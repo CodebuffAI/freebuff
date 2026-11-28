@@ -107,6 +107,24 @@ export type PrintModeReasoningDelta = z.infer<
   typeof printModeReasoningDeltaSchema
 >
 
+/** A tool call's arguments as the model writes them. Display only, never
+ *  input: the call runs, and its `tool_call` event follows under a different
+ *  id, once the arguments are complete. `done` ends the preview, sent for
+ *  every call that started, whether or not a `tool_call` follows. The SDK
+ *  hands these to `handleToolInput` alone, never to `handleEvent`. */
+export const printModeToolInputSchema = z.object({
+  type: z.literal('tool_input'),
+  /** The provider's id for the call being written. */
+  inputId: z.string(),
+  toolName: z.string(),
+  /** Argument text appended since the last event for this call. */
+  delta: z.string(),
+  done: z.boolean().optional(),
+  agentId: z.string().optional(),
+  parentAgentId: z.string().optional(),
+})
+export type PrintModeToolInput = z.infer<typeof printModeToolInputSchema>
+
 export const printModeEventSchema = z.discriminatedUnion('type', [
   printModeDownloadStatusSchema,
   printModeErrorSchema,
@@ -117,6 +135,7 @@ export const printModeEventSchema = z.discriminatedUnion('type', [
   printModeTextSchema,
   printModeToolCallSchema,
   printModeToolResultSchema,
+  printModeToolInputSchema,
 
   printModeReasoningDeltaSchema,
 ])

@@ -40,6 +40,16 @@ export type StreamChunk =
        *  reasoning part so the next request can replay it. */
       providerOptions?: ProviderMetadata
     }
+  | {
+      /** Argument text of a tool call the model is still writing, for
+       *  display only: the call runs from its `tool-call` chunk, which carries
+       *  the same id as `toolCallId`. The name is the one streamed, before any
+       *  repair or alias. */
+      type: 'tool-input'
+      id: string
+      toolName: string
+      delta: string
+    }
   | Pick<
       ToolCallPart,
       'type' | 'toolCallId' | 'toolName' | 'input' | 'providerOptions'

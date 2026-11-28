@@ -88,7 +88,10 @@ import type {
   ToolMessage,
 } from '@codebuff/common/types/messages/codebuff-message'
 import type { ToolResultOutput } from '@codebuff/common/types/messages/content-part'
-import type { PrintModeEvent } from '@codebuff/common/types/print-mode'
+import type {
+  PrintModeEvent,
+  PrintModeToolInput,
+} from '@codebuff/common/types/print-mode'
 import type {
   ConversationSummary,
   SessionState,
@@ -227,7 +230,12 @@ export type CodebuffClientOptions = {
    * interactive console. Headless consumers can omit it. */
   terminalCommandBroker?: TerminalCommandBroker
 
+  /** Every event but `tool_input`, which goes to `handleToolInput` alone. */
   handleEvent?: (event: PrintModeEvent) => void | Promise<void>
+  /** A tool call's arguments while the model writes them, to paint before the
+   *  call's `tool_call` event. Display only: never run or store them. Every
+   *  call that starts ends with a `done` event. Leave unset to receive none. */
+  handleToolInput?: (event: PrintModeToolInput) => void | Promise<void>
   handleStreamChunk?: (
     chunk:
       | string
@@ -720,6 +728,7 @@ async function runOnce({
   terminalCommandBroker,
 
   handleEvent,
+  handleToolInput,
   handleStreamChunk,
 
   fileFilter,
@@ -938,6 +947,8 @@ async function runOnce({
           agentId: chunk.agentId,
           ancestorRunIds: chunk.ancestorRunIds,
         })
+      } else if (chunk.type === 'tool_input') {
+        await handleToolInput?.(chunk)
       } else {
         await handleEvent?.(chunk)
       }

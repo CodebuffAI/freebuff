@@ -489,6 +489,9 @@ export async function* promptAiSdkStream(
   // Tool calls tracked separately: a step that produced tool calls is
   // actionable even with no text, so it is never a silent stop.
   let hasYieldedToolCall = false
+  // Names of the tool calls whose arguments are streaming, by provider id.
+  // Their deltas are for display; neither flag above counts them.
+  const streamingToolNames = new Map<string, string>()
 
   // A healthy stream always delivers a finish part with a real finishReason
   // (and usage) before ending; its absence after the loop can mean a cut
@@ -749,6 +752,26 @@ export async function* promptAiSdkStream(
           type: 'text',
           text: stopSequenceResult.text,
           ...(agentChunkMetadata ?? {}),
+        }
+      }
+    }
+    if (chunkValue.type === 'tool-input-start') {
+      streamingToolNames.set(chunkValue.id, chunkValue.toolName)
+      yield {
+        type: 'tool-input',
+        id: chunkValue.id,
+        toolName: chunkValue.toolName,
+        delta: '',
+      }
+    }
+    if (chunkValue.type === 'tool-input-delta' && chunkValue.delta) {
+      const toolName = streamingToolNames.get(chunkValue.id)
+      if (toolName !== undefined) {
+        yield {
+          type: 'tool-input',
+          id: chunkValue.id,
+          toolName,
+          delta: chunkValue.delta,
         }
       }
     }

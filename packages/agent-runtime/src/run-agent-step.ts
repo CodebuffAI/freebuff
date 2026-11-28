@@ -43,6 +43,7 @@ import { type ToolSet } from 'ai'
 import { cloneDeep, mapValues } from 'lodash'
 import z from 'zod/v4'
 
+import { compactHistoryNow } from './compact-history'
 import type { CompactionTrigger } from './compact-history'
 import {
   closeCompactionWindow,
@@ -1811,23 +1812,42 @@ export async function loopAgentSteps(
 
   /**
    * Replaces the covered history with the newest summary. Waits for a summary
-   * in progress. At the context limit, or on a manual request, with no usable
-   * summary it makes one now (the cache is warm). After an idle gap it never
-   * does: the cache is cold, and the full history costs the same.
+   * in progress. Mid-turn at the context limit, or on a manual request, with
+   * no usable summary it makes one now (the cache is warm). After an idle gap
+   * it never does: the cache is cold, and the full history costs the same.
+   *
+   * Before a turn's first response it never makes one either: the user would
+   * wait out the whole summary, 2–4 minutes on web, before the first token
+   * (COD-1817). Over the hard budget there, the mechanical pass shrinks the
+   * history instead; a background summary replaces it once a response sizes
+   * the context.
    */
   const compactWithSummary = async (options: {
     trigger: CompactionTrigger | 'manual'
     thresholdTokens: number
     /** The provider's last count, when known. Reported, never decided on. */
     preTokens: number | undefined
+    freshTurn: boolean
+    /** Over the hard budget: the request must shrink or the provider refuses. */
+    overBudget: boolean
+    /** System prompt, tools and step prompt, which no compaction shrinks. */
+    fixedTokenCount: number
   }): Promise<boolean> => {
-    const { trigger, thresholdTokens, preTokens } = options
+    const {
+      trigger,
+      thresholdTokens,
+      preTokens,
+      freshTurn,
+      overBudget,
+      fixedTokenCount,
+    } = options
     const started = Date.now()
     const compactionId = crypto.randomUUID()
     let outcome: 'applied' | 'noop' | 'failed' | 'cancelled' = 'noop'
     let readySummary = false
     let waitedForPending = false
     let generatedForeground = false
+    let mechanical = false
     let summaryId: string | undefined
     let summaryContextTokens: number | undefined
     const isRoot = !initialAgentState.parentId
@@ -1898,7 +1918,7 @@ export async function loopAgentSteps(
       const summaryWorthwhile =
         trigger === 'manual'
           ? manualCompactionIsWorthwhile({ messages: before, maxContextLength })
-          : trigger !== 'cache_expiry'
+          : trigger !== 'cache_expiry' && !freshTurn
       if (!usable(applied) && summaryWorthwhile) {
         generatedForeground = true
         summaryId = crypto.randomUUID()
@@ -1921,9 +1941,44 @@ export async function loopAgentSteps(
           })
         } else outcome = 'failed'
       }
-      if (!summary || !usable(applied)) return false
-      summaryId = summary.id
-      summaryContextTokens = summary.contextTokens
+      let next:
+        | {
+            messages: Message[]
+            summaryText: string
+            summary?: ConversationSummary
+          }
+        | undefined
+      if (summary && usable(applied)) {
+        next = {
+          messages: applied.messages,
+          summaryText: summary.text,
+          summary: applied.summary,
+        }
+        summaryId = summary.id
+        summaryContextTokens = summary.contextTokens
+      } else if (freshTurn && overBudget && trigger !== 'manual') {
+        // When even this cannot fit (the fixed prefix alone over the budget),
+        // the caller ends the turn with the over-budget message.
+        mechanical = true
+        outcome = 'failed'
+        let shrunk: ReturnType<typeof compactHistoryNow> = null
+        try {
+          shrunk = compactHistoryNow({
+            messages: before,
+            maxContextLength,
+            fixedTokenCount,
+            trigger,
+          })
+        } catch (error) {
+          logger.warn(
+            { error: getErrorObject(error), agent_run_id: runId },
+            'Mechanical compaction could not fit the request',
+          )
+        }
+        if (shrunk)
+          next = { messages: shrunk.messages, summaryText: shrunk.summaryText }
+      }
+      if (!next) return false
 
       if (compactionWindow)
         closeCompactionWindow({
@@ -1937,13 +1992,15 @@ export async function loopAgentSteps(
         })
       compactionWindow = openCompactionWindow({
         before,
-        after: applied.messages,
+        after: next.messages,
         trigger,
         compactionId,
       })
-      currentAgentState.messageHistory = applied.messages
-      currentAgentState.compactionSummary = applied.summary
-      summaries.replace(applied.summary)
+      currentAgentState.messageHistory = next.messages
+      if (next.summary) {
+        currentAgentState.compactionSummary = next.summary
+        summaries.replace(next.summary)
+      }
       currentAgentState.pendingCompactionTelemetry = {
         id: compactionId,
         summaryId,
@@ -1970,14 +2027,10 @@ export async function loopAgentSteps(
             context_token_count: preTokens,
             max_context_length: maxContextLength,
             message_count: before.length,
-            mid_turn: before
-              .slice(
-                before.findLastIndex((m) => m.tags?.includes('USER_PROMPT')) +
-                  1,
-              )
-              .some((m) => m.role === 'assistant'),
-            summary_estimated_tokens: countTokens(summary.text),
-            preserved_fresh_messages: applied.messages.length - 1,
+            mid_turn: !freshTurn,
+            mechanical,
+            summary_estimated_tokens: countTokens(next.summaryText),
+            preserved_fresh_messages: next.messages.length - 1,
           },
           'Context compaction completed',
         )
@@ -1988,7 +2041,7 @@ export async function loopAgentSteps(
         params.onCompaction?.({
           trigger,
           thresholdTokens,
-          summary: summary.text,
+          summary: next.summaryText,
           preTokens,
           durationMs: Date.now() - started,
         })
@@ -2012,6 +2065,7 @@ export async function loopAgentSteps(
             ready_summary: readySummary,
             waited_for_pending: waitedForPending,
             generated_foreground: generatedForeground,
+            mechanical,
             summary_context_tokens: summaryContextTokens,
             context_token_count: preTokens,
             max_context_length: maxContextLength,
@@ -2096,21 +2150,38 @@ export async function loopAgentSteps(
         // The provider's count for the latest response (input + output),
         // from this run or the saved state. What was added since (tool
         // results, a new message) is not guessed: the limit leaves 20% of
-        // the budget for it. No count yet (a new chat, right after a swap):
-        // no limit decision until the next response.
+        // the budget for it. Only the hard budget before a turn's first
+        // response reads the estimate (below). No count yet (a new chat,
+        // right after a swap): no limit decision until the next response.
         const baseline = currentAgentState.contextTokenBaseline
         const contextTokens =
           baseline && sameContextModel(baseline.model, agentTemplate.model)
             ? baseline.tokens
             : undefined
-        const overLimit =
+        const history = currentAgentState.messageHistory
+        // No response yet since the latest prompt (a new prompt, steering or a
+        // continuation): the user is waiting for the first token.
+        const freshTurn = !history
+          .slice(
+            history.findLastIndex((m) => m.tags?.includes('USER_PROMPT')) + 1,
+          )
+          .some((m) => m.role === 'assistant')
+        // The provider's count leaves out what was added since. Before the
+        // first response that is the new prompt, which no summary covers now:
+        // the request's own estimate decides.
+        const overBudget =
           contextTokens !== undefined &&
-          contextTokens > thresholdTokens &&
-          // The threshold is a convenience, the budget is not. When even a
-          // perfect compaction would land back near the threshold (a small
-          // BYOK window under a large fixed prompt and tool catalog), keep
-          // working until the hard budget instead.
           (contextTokens > maxContextLength ||
+            (freshTurn &&
+              currentAgentState.contextTokenCount > maxContextLength))
+        const overLimit =
+          overBudget ||
+          (contextTokens !== undefined &&
+            contextTokens > thresholdTokens &&
+            // The threshold is a convenience, the budget is not. When even a
+            // perfect compaction would land back near the threshold (a small
+            // BYOK window under a large fixed prompt and tool catalog), keep
+            // working until the hard budget instead.
             automaticCompactionIsWorthwhile({
               messages: currentAgentState.messageHistory,
               maxContextLength,
@@ -2132,15 +2203,14 @@ export async function loopAgentSteps(
               trigger,
               thresholdTokens,
               preTokens: contextTokens,
+              freshTurn,
+              overBudget,
+              fixedTokenCount,
             })
           : false
         // A manual request is a maintenance operation, never a coding turn.
         if (manualCompaction) break
-        if (
-          !compacted &&
-          contextTokens !== undefined &&
-          contextTokens > maxContextLength
-        ) {
+        if (!compacted && overBudget) {
           stoppedOverBudget = true
           throw new Error(
             compactionOverBudgetMessage({

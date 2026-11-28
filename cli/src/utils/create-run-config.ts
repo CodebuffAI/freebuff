@@ -8,6 +8,7 @@ import { gravityIndexRunMetadata } from '../ads/gravity-index-run-metadata'
 import {
   createEventHandler,
   createStreamChunkHandler,
+  createToolInputHandler,
 } from './sdk-event-handlers'
 
 import type { PrintModeEvent } from '@codebuff/common/types/print-mode'
@@ -125,6 +126,7 @@ export const createRunConfig = (params: CreateRunConfigParams) => {
 
   const handleEvent = createEventHandler(eventHandlerState)
   const handleStreamChunk = createStreamChunkHandler(eventHandlerState)
+  const handleToolInput = createToolInputHandler(eventHandlerState)
   return {
     logger,
     agent,
@@ -160,6 +162,7 @@ export const createRunConfig = (params: CreateRunConfigParams) => {
         }
       }
     },
+    handleToolInput,
     signal: params.signal,
     costMode,
     byok,
