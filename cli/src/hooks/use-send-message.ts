@@ -418,13 +418,22 @@ export const useSendMessage = ({
             useChatStore.getState().pendingAttachments.length) > 0,
         character_count: Math.min(content.length, 10_000_000),
       }
+      /** The pre-send agent validation's duration, reported on `send:accepted`. */
+      let validateMs: number | undefined
       const runFunnel = createCliRunFunnel({
         capture: (stage, state, details) => {
           // Sponsored work and its generated followups never count as conversion.
           if (!sponsored) {
-            if (stage === 'send' && state === 'accepted')
+            const accepted = stage === 'send' && state === 'accepted'
+            if (accepted)
               captureCliFunnel('model_selection', 'applied', funnelDetails)
-            captureCliFunnel(stage, state, { ...funnelDetails, ...details })
+            captureCliFunnel(stage, state, {
+              ...funnelDetails,
+              ...details,
+              ...(accepted && validateMs !== undefined
+                ? { validate_ms: validateMs }
+                : {}),
+            })
           }
         },
       })
@@ -621,7 +630,12 @@ export const useSendMessage = ({
       // local one this check exists to validate.
       if (!sponsored)
         try {
+          const validateStartedAt = performance.now()
           const validationResult = await onBeforeMessageSend()
+          validateMs = Math.min(
+            10 * 60 * 1000,
+            Math.max(0, Math.round(performance.now() - validateStartedAt)),
+          )
 
           if (releaseIfStopped()) return
 

@@ -422,6 +422,9 @@ export const productFunnelPropertiesSchema = z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
       .optional(),
+    /** `send` accepted or failed: its POST failed in transit and went once more on its own
+     *  (the workspace's `sendTransitFailure`), so its outcome is the automatic Retry's. */
+    auto_retried: z.boolean().optional(),
     /** `publish:failed` and `preview:failed`, beside `reason`: a stable code for
      *  what failed (`SitePublishFailureCode`, `previewFailureCode`), never its text. */
     failure_code: z
@@ -488,6 +491,13 @@ export const productFunnelPropertiesSchema = z
       .int()
       .min(0)
       .max(7 * 24 * 60 * 60 * 1000)
+      .optional(),
+    /** `send:accepted` (CLI): how long the pre-send agent validation took. */
+    validate_ms: z
+      .number()
+      .int()
+      .min(0)
+      .max(10 * 60 * 1000)
       .optional(),
     has_output: z.boolean().optional(),
     output_kind: z.enum(['text', 'tool', 'file_change']).optional(),

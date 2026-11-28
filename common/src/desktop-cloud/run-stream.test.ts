@@ -1,8 +1,9 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import {
   readCloudRunStream,
   CloudRunReader,
   CloudStreamHttpError,
+  CLOUD_STREAM_ROTATE_MIN_AGE_MS,
 } from './run-stream'
 
 const page = {
@@ -187,3 +188,64 @@ test('keepalives keep a quiet stream attached', async () => {
   await reader.close()
   await next.catch(() => {})
 })
+
+const preview = { base: '1', attempt: '1', parts: [{ kind: 'text' as const, text: 'so far' }] }
+/** A clock the test moves: the reader judges a rotate by how long its connection was open. */
+function clock() {
+  let now = 1_000_000
+  const spy = spyOn(Date, 'now').mockImplementation(() => now)
+  return { advance: (ms: number) => { now += ms }, restore: () => spy.mockRestore() }
+}
+
+test('the server rotating a connection at its cap reopens the stream at once, keeping the preview', async () => {
+  const time = clock()
+  let opens = 0, cleared = false
+  const reader = new CloudRunReader({
+    signal: new AbortController().signal,
+    onDisconnect: () => { cleared = true },
+    open: async (_after, signal) => {
+      if (++opens > 1) return heldStream(signal, [`data: ${JSON.stringify(later)}\n\n`])
+      time.advance(CLOUD_STREAM_ROTATE_MIN_AGE_MS)
+      return response([`data: ${JSON.stringify({ ...page, events: [], preview, rotate: true })}\n\n`])
+    },
+    poll: async () => { throw new Error('unexpected poll') },
+  })
+  try {
+    expect((await reader.next('1')).preview).toEqual(preview)
+    expect(await reader.next('1')).toEqual(later)
+    expect(opens).toBe(2)
+    expect(cleared).toBe(false)
+    expect(reader.delayMs).toBe(0)
+  } finally {
+    await reader.close()
+    time.restore()
+  }
+})
+
+for (const [name, frame, age] of [
+  ['an unmarked close', { ...page, events: [], preview }, CLOUD_STREAM_ROTATE_MIN_AGE_MS],
+  ['a rotate on a young connection', { ...page, events: [], preview, rotate: true }, 1000],
+] as const)
+  test(`${name} falls back to a poll and waits before reopening`, async () => {
+    const time = clock()
+    let opens = 0, polls = 0, cleared = false
+    const reader = new CloudRunReader({
+      signal: new AbortController().signal,
+      onDisconnect: () => { cleared = true },
+      open: async () => {
+        opens++
+        time.advance(age)
+        return response([`data: ${JSON.stringify(frame)}\n\n`])
+      },
+      poll: async () => { polls++; return page },
+    })
+    try {
+      await reader.next('1')
+      expect(await reader.next('1')).toEqual(page)
+      await reader.next('9007199254740993')
+      expect({ opens, polls, cleared, streaming: reader.streaming }).toEqual({ opens: 1, polls: 2, cleared: true, streaming: false })
+    } finally {
+      await reader.close()
+      time.restore()
+    }
+  })

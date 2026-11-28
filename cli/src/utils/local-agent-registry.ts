@@ -168,7 +168,7 @@ const getUserAgentsAsLocalInfo = (): LocalAgentInfo[] => {
 /**
  * Get user agents from the cache as AgentDefinition[]
  */
-const getUserAgentDefinitions = (): AgentDefinition[] => {
+export const getUserAgentDefinitions = (): AgentDefinition[] => {
   return Object.values(userAgentsCache) as AgentDefinition[]
 }
 
@@ -436,6 +436,14 @@ export const getLoadedAgentsData = (): {
  * Clear cached agent listings. Intended for test scenarios that need to
  * re-evaluate the filesystem state between cases.
  */
+/** Replace the user agents loaded from .agents. Tests only. */
+export const __setUserAgentsForTests = (
+  agents: Record<string, AgentDefinition>,
+): void => {
+  cachedAgentsByMode.clear()
+  userAgentsCache = agents
+}
+
 export const __resetLocalAgentRegistryForTests = (): void => {
   cachedAgentsByMode.clear()
   cachedAgentsDir = null

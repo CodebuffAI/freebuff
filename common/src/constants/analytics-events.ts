@@ -413,8 +413,9 @@ export enum AnalyticsEvent {
   // tab was shown before in this page load.
   FREEBUFF_TAB_SWITCHED = 'freebuff.tab_switched',
   // Once per page load: navigation start to the frame that drew the first chat (or the new-chat
-  // screen) after the saved tabs were restored. `duration_ms`; `screen`: chat | new_chat. Not sent
-  // when the window was hidden before it was ready.
+  // screen) after the saved tabs were restored. `duration_ms`; `screen`: chat | new_chat;
+  // `thread_cache` (chat only): hit (run list from disk at once) | late (from disk once it was read)
+  // | miss (from the network). Not sent when the window was hidden before it was ready.
   FREEBUFF_WORKSPACE_READY = 'freebuff.workspace_ready',
   // A sampled share of page loads: the visit's slowest interaction (INP, web-vitals), sent when the
   // page is hidden or left. `inp_ms`; `rating`: good | needs-improvement | poor; `target`: the
