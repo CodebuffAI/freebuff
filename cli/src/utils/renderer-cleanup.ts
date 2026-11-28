@@ -1,5 +1,3 @@
-import { execFile } from 'child_process'
-
 import { resetTerminalTitle } from './terminal-title'
 import { stopActiveRun } from './active-run'
 import { IS_FREEBUFF } from './constants'
@@ -7,9 +5,9 @@ import { getCliEnv } from './env'
 import { exitCliCleanly, registerExitCleanup } from './exit-cleanly'
 import { recordFatalCrashSync } from './fatal-crash-report'
 import { holdsLiveFreebuffSlot } from './freebuff-session-api'
+import { isProcessAlive } from './freebuff-session-relaunch'
 import { isLauncherUpdateTermination } from './launcher-update-restart'
 import { logger } from './logger'
-import { trackHelperProcess } from './helper-process-telemetry'
 import { flushLiveChatState } from './run-state-storage'
 import { reportFatalErrorSync, writeTerminalControlSync } from './terminal-io'
 import { TERMINAL_RESET_SEQUENCES } from './terminal-reset-sequences'
@@ -63,44 +61,6 @@ function ignoreStdoutErrors(): void {
   if (stdoutErrorsIgnored) return
   stdoutErrorsIgnored = true
   process.stdout.on('error', () => {})
-}
-
-function isProcessRunningSync(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
-  }
-}
-
-function isProcessRunning(pid: number, onResult: (running: boolean) => void) {
-  if (process.platform === 'win32') {
-    const probe = execFile(
-      'tasklist',
-      ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
-      // Bounded: a probe hung on a saturated machine would otherwise stall the
-      // (non-overlapping) monitor forever, silently ending launcher watching.
-      { windowsHide: true, timeout: 15_000 },
-      (error, stdout) => {
-        // A failed probe should never terminate a healthy CLI.
-        if (error) {
-          onResult(true)
-          return
-        }
-        onResult(new RegExp(`(?:^|\\D)${pid}(?:\\D|$)`).test(stdout))
-      },
-    )
-    trackHelperProcess('launcher_probe', probe)
-    return
-  }
-
-  try {
-    process.kill(pid, 0)
-    onResult(true)
-  } catch (error) {
-    onResult((error as NodeJS.ErrnoException).code === 'EPERM')
-  }
 }
 
 /**
@@ -270,22 +230,19 @@ export function installProcessCleanupHandlers(cliRenderer: CliRenderer): void {
   // A broad `taskkill node.exe` can kill the package's Node launcher without
   // killing its Bun child. Polling avoids Bun's Windows behavior of terminating
   // before JavaScript can handle a broken IPC channel or inherited pipe.
+  // Signal 0 starts no process (on Windows it is libuv's OpenProcess exit-code
+  // check). The `tasklist` this replaced spawned twice a second, and its spawn
+  // failures were 87% of Windows fatal crashes on 0.2.38.
   const launcherPid = Number(getCliEnv().CODEBUFF_LAUNCHER_PID)
   if (
     Number.isInteger(launcherPid) &&
     launcherPid > 0 &&
     launcherPid !== process.pid
   ) {
-    let launcherCheckInFlight = false
     const launcherMonitor = setInterval(() => {
-      if (launcherCheckInFlight) return
-      launcherCheckInFlight = true
-      isProcessRunning(launcherPid, (running) => {
-        launcherCheckInFlight = false
-        if (running) return
-        clearInterval(launcherMonitor)
-        handleExternalExit()
-      })
+      if (isProcessAlive(launcherPid)) return
+      clearInterval(launcherMonitor)
+      handleExternalExit()
     }, 500)
     launcherMonitor.unref()
   }
@@ -300,7 +257,7 @@ export function installProcessCleanupHandlers(cliRenderer: CliRenderer): void {
       isLauncherUpdateTermination({
         launcherPid,
         parentPid: process.ppid,
-        isProcessRunning: isProcessRunningSync,
+        isProcessRunning: isProcessAlive,
       })
     ) {
       const { session } = useFreebuffSessionStore.getState()

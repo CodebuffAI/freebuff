@@ -91,11 +91,16 @@ function livePath(pid: number): string {
   return path.join(getConfigDir(), `${LIVE_PREFIX}${pid}.json`)
 }
 
-/** Treat only "no such process" as dead: any other answer (EPERM, an
- *  unsupported platform) keeps the record, which costs at worst a new hour. */
-export function isProcessAlive(pid: number): boolean {
+/** Treat only "no such process" as dead. Any other answer (EPERM, an
+ *  unsupported platform, a Windows OpenProcess that failed under memory
+ *  pressure) means alive: that costs at worst a kept record or a late launcher
+ *  check, where "dead" would end a healthy CLI. */
+export function isProcessAlive(
+  pid: number,
+  kill: (pid: number, signal: number) => unknown = process.kill,
+): boolean {
   try {
-    process.kill(pid, 0)
+    kill(pid, 0)
     return true
   } catch (error) {
     return (error as NodeJS.ErrnoException)?.code !== 'ESRCH'

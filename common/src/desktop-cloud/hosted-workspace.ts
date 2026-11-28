@@ -205,6 +205,104 @@ export type HostedTerminalResponse = {
   closed?: boolean
 }
 
+/** What the agent is doing, as the desktop companion shows it. */
+export type HostedCompanionState =
+  | 'idle'
+  | 'thinking'
+  | 'working'
+  | 'running'
+  | 'waiting'
+  | 'needs-you'
+  | 'question'
+  | 'done'
+  | 'celebrate'
+  | 'stuck'
+
+export type HostedCompanionActionId = 'approve' | 'deny' | 'open'
+
+/** The companion's speech bubble: one short line, and buttons only where they answer something. */
+export type HostedCompanionBubble = {
+  text: string
+  kind: 'status' | 'needs-you' | 'question' | 'done' | 'error'
+  actions?: { id: HostedCompanionActionId; label: string }[]
+}
+
+export type HostedCompanionReport = {
+  state: HostedCompanionState
+  bubble?: HostedCompanionBubble | null
+  /** The chat this is about: a click on the companion opens it. */
+  threadId?: string | null
+  /** The open question card the bubble's buttons answer. */
+  requestId?: string | null
+  /** The run, so a repeated report of the same moment (done, stuck) is not shown twice. */
+  runId?: string | null
+  /**
+   * The run was started by a message typed in the companion: it glows while the run works, and a
+   * finished run's summary is the long one (up to ~160 chars, three lines); any other finished run's
+   * is one line of up to 72. Sent only when true.
+   */
+  fromCompanion?: boolean
+  /**
+   * Something worth a party, sent at most once per page load with whatever report goes out next;
+   * Desktop main de-dupes across sessions, rate-limits and turns it into `celebrate`. Absent from
+   * older pages.
+   */
+  milestone?: HostedCompanionMilestone
+  /**
+   * Runs that just ended in other chats while this report shows something else (another run, a
+   * card): Desktop main counts each once (by `state:runId`) as unread and in the recap, without
+   * changing what the pet shows. At most HOSTED_COMPANION_ENDED_MAX. Absent from older pages.
+   */
+  ended?: HostedCompanionEnded[]
+}
+
+/** A run that ended, as `HostedCompanionReport.ended` carries it. */
+export type HostedCompanionEnded = {
+  threadId: string
+  runId: string
+  status: 'done' | 'stuck'
+  /** The done summary or the stuck reason, as the moment's bubble would say it; null: none. */
+  text: string | null
+  /** Started from the companion: `text` is the long summary. Sent only when true. */
+  fromCompanion?: boolean
+}
+
+export const HOSTED_COMPANION_ENDED_MAX = 4
+
+/**
+ * Streak day 7 or 30 (the account's daily streak), the first finished run started from the pet,
+ * a run of 30 minutes or more ending green, and the 100th run this page saw finish.
+ */
+export type HostedCompanionMilestone = 'streak_7' | 'streak_30' | 'first_pet_run' | 'long_run_green' | 'run_100'
+
+export type HostedCompanionSettings = {
+  enabled: boolean
+  character: 'buffy' | 'doc' | 'chef' | 'old-buff' | 'rocker'
+  /** Off: the pet stays idle whatever the agent does. */
+  reactions: boolean
+  /** Bounce and badge the Dock icon while Freebuff waits on the user (macOS). */
+  badge: boolean
+  /** A party for milestones; off, a calm done instead. */
+  celebrate: boolean
+  /** Minutes away before the pet sleeps; 0 is never. */
+  sleepAfterMin: 5 | 10 | 30 | 0
+  /** A soft chime once per needs-you request. */
+  sound: boolean
+  /** The ⌥Space shortcut. */
+  shortcut: boolean
+}
+
+/**
+ * A companion button, for the request it was shown with; or `send`: a message typed in the
+ * companion's compose bar, to send into `threadId` (or the chat on screen when null) as a new turn,
+ * exactly as the main composer's send would. `reply`: the text answers what the companion showed
+ * when its box opened (the question `requestId`, or the summary from `threadId`), so that chat wins
+ * over the one on screen. Absent from older shells.
+ */
+export type HostedCompanionAction =
+  | { id: HostedCompanionActionId; requestId: string | null; threadId: string | null }
+  | { id: 'send'; text: string; requestId: string | null; threadId: string | null; reply?: boolean }
+
 export type HostedWorkspaceMenuCommand = 'new-tab' | 'close-tab' | 'reopen-tab' | 'open-project' | 'settings' | 'zoom-in' | 'zoom-out' | 'zoom-reset'
 
 export type HostedNativeAgent = {
@@ -330,6 +428,36 @@ export type HostedWorkspaceHost = {
   /** Mirrors cloud-managed local work for the native quit confirmation. */
   activity?: {
     report(busy: boolean): Promise<void>
+  }
+  /**
+   * The desktop companion (freebuff-desktop/electron/companion/README.md): the page reports what
+   * the agent is doing, on transitions only, and receives the companion bubble's buttons. Absent
+   * on shells without a companion; the page must treat it as optional.
+   */
+  companion?: {
+    report(report: HostedCompanionReport): Promise<void>
+    /**
+     * Whether this account may have a companion, as the server answered (admin accounts only,
+     * for now). Desktop runs nothing of it until this says true. Absent on older shells.
+     */
+    setAvailable?(available: boolean): Promise<void>
+    /** The active theme's three base colours: the companion is tinted from them as the app's Buffy is. */
+    setColors?(colors: { surface: string; accent: string; text: string }): Promise<void>
+    onAction(callback: (action: HostedCompanionAction) => void): () => void
+    /**
+     * The companion's mic: Desktop hands the page a recorded WAV to transcribe exactly as its
+     * composer does (`/api/workspace/dictation`); the text goes back to the companion's compose
+     * box. Absent on shells whose companion has no mic.
+     */
+    onTranscribe?(callback: (audio: ArrayBuffer) => Promise<string>): () => void
+    /**
+     * Usage the companion saw (a hover, a poke, dictation, visible time): small enums and buckets
+     * only, re-checked by the page before it is captured (companion-usage.ts). Absent on older shells.
+     */
+    onUsage?(callback: (usage: unknown) => void): () => void
+    /** Null on a shell that keeps no companion settings. */
+    settings(): Promise<HostedCompanionSettings | null>
+    setSettings(patch: Partial<HostedCompanionSettings>): Promise<HostedCompanionSettings | null>
   }
   /**
    * The native updater (freebuff-desktop/electron/updater.cjs). While this

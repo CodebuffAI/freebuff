@@ -373,6 +373,9 @@ export enum AnalyticsEvent {
   // rendered | fallback (shown as text) | saved (as `kind`); `blocks`: the block names drawn;
   // `originApp`: web | desktop. The server's per-turn sizes are the Axiom event of the same name.
   FREEBUFF_INLINE_VISUAL = 'freebuff.inline_visual',
+  // Desktop Companions usage: `action` names what happened (companion-usage.ts in the workspace);
+  // counts, ids and small enums only, never message text, file names or window titles.
+  FREEBUFF_COMPANION = 'freebuff.companion',
   // A Cloud chat's undo or redo as the server ended it (web desktop-cloud/chat-revert.ts):
   // the click is the browser's `turn_action` funnel step. `action`: undo | redo;
   // `outcome`: succeeded | failed; `run_id` (the undo's boundary turn; absent for a redo);
