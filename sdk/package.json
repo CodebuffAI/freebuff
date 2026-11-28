@@ -76,7 +76,7 @@
   "devDependencies": {
     "@types/diff": "8.0.0",
     "@types/micromatch": "^4.0.9",
-    "adm-zip": "^0.5.12",
+    "adm-zip": "0.6.1",
     "dts-bundle-generator": "^9.5.1",
     "node-fetch": "^3.3.2"
   },
