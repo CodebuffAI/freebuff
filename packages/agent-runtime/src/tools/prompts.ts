@@ -1,13 +1,9 @@
-import { endsAgentStepParam } from '@codebuff/common/tools/constants'
 import { toolParams } from '@codebuff/common/tools/list'
 import { codeSearchDisplayVariants } from '@codebuff/common/tools/params/tool/code-search'
 import { readFilesDisplayVariants } from '@codebuff/common/tools/params/tool/read-files'
 import { runTerminalCommandNoAttributionDescription } from '@codebuff/common/tools/params/tool/run-terminal-command'
 import { AVAILABLE_SKILLS_PLACEHOLDER } from '@codebuff/common/tools/params/tool/skill'
-import { getToolCallString } from '@codebuff/common/tools/utils'
-import { buildArray } from '@codebuff/common/util/array'
 import { formatAvailableSkillsXml } from '@codebuff/common/util/skills'
-import { pluralize } from '@codebuff/common/util/string'
 import { cloneDeepKeepingZod } from '../util/zod-safe-clone'
 import { serveInputSchema } from './serve-input-schema'
 import z from 'zod/v4'
@@ -34,105 +30,6 @@ export function ensureZodSchema(
   }
   // JSON Schema object - convert to Zod
   return convertJsonSchemaToZod(schema as Record<string, unknown>)
-}
-
-function ensureJsonSchemaCompatible(schema: z.ZodType): z.ZodType {
-  try {
-    z.toJSONSchema(schema, { io: 'input' })
-    return schema
-  } catch {
-    const fallback = z.object({}).passthrough()
-    return schema.description ? fallback.describe(schema.description) : fallback
-  }
-}
-
-function toJsonSchemaSafe(schema: z.ZodType): Record<string, unknown> {
-  try {
-    return z.toJSONSchema(schema, { io: 'input' }) as Record<string, unknown>
-  } catch {
-    return { type: 'object', properties: {} }
-  }
-}
-
-function hasMeaningfulJsonSchema(jsonSchema: Record<string, unknown>): boolean {
-  const properties = jsonSchema.properties
-  if (properties && typeof properties === 'object' && Object.keys(properties).length > 0) {
-    return true
-  }
-
-  for (const key of ['allOf', 'anyOf', 'oneOf']) {
-    const value = jsonSchema[key]
-    if (Array.isArray(value) && value.length > 0) {
-      return true
-    }
-  }
-
-  const required = jsonSchema.required
-  if (Array.isArray(required) && required.length > 0) {
-    return true
-  }
-
-  return false
-}
-
-function paramsSection(params: { schema: z.ZodType; endsAgentStep: boolean }) {
-  const { schema, endsAgentStep } = params
-  const safeSchema = ensureJsonSchemaCompatible(schema)
-  const schemaWithEndsAgentStepParam = endsAgentStep
-    ? safeSchema.and(
-      z.object({
-        [endsAgentStepParam]: z
-          .literal(endsAgentStep)
-          .describe('Easp flag must be set to true'),
-      }),
-    )
-    : safeSchema
-  const jsonSchema = toJsonSchemaSafe(schemaWithEndsAgentStepParam)
-  delete jsonSchema.description
-  delete jsonSchema['$schema']
-  const paramsDescription = hasMeaningfulJsonSchema(jsonSchema)
-    ? JSON.stringify(jsonSchema, null, 2)
-    : 'None'
-
-  let paramsSection = ''
-  if (paramsDescription.length === 1 && paramsDescription[0] === 'None') {
-    paramsSection = 'Params: None'
-  } else if (paramsDescription.length > 0) {
-    paramsSection = `Params: ${paramsDescription}`
-  }
-  return paramsSection
-}
-
-// Helper function to build the full tool description markdown
-export function buildToolDescription(params: {
-  toolName: string
-  schema: z.ZodType
-  description?: string
-  endsAgentStep: boolean
-  exampleInputs?: any[]
-}): string {
-  const {
-    toolName,
-    schema,
-    description = '',
-    endsAgentStep,
-    exampleInputs = [],
-  } = params
-  const descriptionWithExamples = buildArray(
-    description,
-    exampleInputs.length > 0
-      ? `${pluralize(exampleInputs.length, 'Example')}:`
-      : '',
-    ...exampleInputs.map((example) =>
-      getToolCallString(toolName, example, endsAgentStep),
-    ),
-  ).join('\n\n')
-  return buildArray([
-    `### ${toolName}`,
-    schema.description || '',
-    paramsSection({ schema, endsAgentStep }),
-    descriptionWithExamples,
-  ]).join('\n\n')
 }
 
 const readStyleDisplayVariants: Partial<
