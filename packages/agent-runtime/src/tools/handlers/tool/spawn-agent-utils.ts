@@ -337,41 +337,6 @@ export function createAgentState(
 }
 
 /**
- * Logs agent spawn information
- */
-export function logAgentSpawn(params: {
-  agentTemplate: AgentTemplate
-  agentType: string
-  agentId: string
-  parentId: string | undefined
-  prompt?: string
-  spawnParams?: any
-  inline?: boolean
-  logger: Logger
-}): void {
-  const {
-    agentTemplate,
-    agentType,
-    agentId,
-    parentId,
-    prompt,
-    spawnParams,
-    inline = false,
-    logger,
-  } = params
-  logger.debug(
-    {
-      agentTemplate,
-      prompt,
-      params: spawnParams,
-      agentId,
-      parentId,
-    },
-    `Spawning agent${inline ? ' inline' : ''} — ${agentType} (${agentId})`,
-  )
-}
-
-/**
  * Executes a subagent using loopAgentSteps
  */
 export async function executeSubagent(
