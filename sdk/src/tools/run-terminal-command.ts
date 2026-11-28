@@ -11,12 +11,14 @@ import type {
 import type { Readable } from 'stream'
 
 import { COMMAND_TIMEOUT_HINT } from '../../../common/src/tools/params/tool/run-terminal-command'
+import { TERMINAL_COMMAND_TIMING_EVENT } from '../../../common/src/util/axiom-only-log'
 import { shellMismatchHint } from '../../../common/src/util/shell-mismatch-hint'
 import { stripColors } from '../../../common/src/util/string'
 import { getSystemProcessEnv } from '../env'
 import { createWindowsBashNotFoundError, findWindowsBash } from './windows-bash'
 
 import type { CodebuffToolOutput } from '../../../common/src/tools/list'
+import type { Logger } from '../../../common/src/types/contracts/logger'
 
 const COMMAND_OUTPUT_LIMIT = 50_000
 const TRUNCATION_MARKER = '\n[...TRUNCATED DUE TO LENGTH...]\n'
@@ -71,6 +73,40 @@ export interface TerminalCommandBroker {
    * bash invocation. Unset, the request is the bash one, as always.
    */
   readonly ownsShell?: boolean
+}
+
+/**
+ * Where one `runTerminalCommand` call's time went, in milliseconds. Content-free:
+ * never the command, its cwd or its output. Reported once per call through
+ * `onTiming`; hosts ship it as `terminal_command_timing`.
+ */
+export type TerminalCommandTiming = {
+  platform: NodeJS.Platform
+  shell: 'bash' | 'git_bash' | 'broker_shell'
+  broker: boolean
+  process_type: 'SYNC' | 'BACKGROUND'
+  outcome: 'exit' | 'started' | 'timeout' | 'abort' | 'start_error' | 'error'
+  exit_code?: number
+  /** Entry to just before the shell is started: env merge, scrub, shell lookup. */
+  prep_ms?: number
+  /** The synchronous start call (spawn or broker.start). */
+  start_ms?: number
+  /** Shell started to its first stdout/stderr byte. */
+  first_output_ms?: number
+  /** Entry to the result. */
+  total_ms: number
+}
+
+/** An `onTiming` that logs the record as the allowlisted Axiom-only event. */
+export function logTerminalCommandTiming(
+  logger: Logger | undefined,
+): ((timing: TerminalCommandTiming) => void) | undefined {
+  if (!logger) return undefined
+  return (timing) =>
+    logger.info(
+      { axiomEvent: TERMINAL_COMMAND_TIMING_EVENT, ...timing },
+      'Terminal command timing',
+    )
 }
 
 /**
@@ -366,6 +402,7 @@ export function runTerminalCommand({
   scrubEnvironmentValues,
   signal,
   terminalCommandBroker,
+  onTiming,
 }: {
   command: string
   process_type: 'SYNC' | 'BACKGROUND'
@@ -377,9 +414,47 @@ export function runTerminalCommand({
   scrubEnvironmentValues?: readonly string[]
   signal?: AbortSignal
   terminalCommandBroker?: TerminalCommandBroker
+  /** Called once per call with where its time went. Must not throw. */
+  onTiming?: (timing: TerminalCommandTiming) => void
 }): Promise<CodebuffToolOutput<'run_terminal_command'>> {
   return new Promise((resolve, reject) => {
+    const enteredAt = performance.now()
+    let startCalledAt: number | undefined
+    let startReturnedAt: number | undefined
+    let firstOutputAt: number | undefined
+    let timingSent = false
     const isWindows = os.platform() === 'win32'
+    const brokerOwnsShell = terminalCommandBroker?.ownsShell === true
+    const sendTiming = (
+      outcome: TerminalCommandTiming['outcome'],
+      exitCode?: number | null,
+    ) => {
+      if (timingSent || !onTiming) return
+      timingSent = true
+      const ms = (from: number, to: number) => Math.round(to - from)
+      try {
+        onTiming({
+          platform: os.platform(),
+          shell: brokerOwnsShell ? 'broker_shell' : isWindows ? 'git_bash' : 'bash',
+          broker: terminalCommandBroker !== undefined,
+          process_type,
+          outcome,
+          ...(typeof exitCode === 'number' ? { exit_code: exitCode } : {}),
+          ...(startCalledAt !== undefined
+            ? { prep_ms: ms(enteredAt, startCalledAt) }
+            : {}),
+          ...(startCalledAt !== undefined && startReturnedAt !== undefined
+            ? { start_ms: ms(startCalledAt, startReturnedAt) }
+            : {}),
+          ...(startReturnedAt !== undefined && firstOutputAt !== undefined
+            ? { first_output_ms: ms(startReturnedAt, firstOutputAt) }
+            : {}),
+          total_ms: ms(enteredAt, performance.now()),
+        })
+      } catch {
+        // Telemetry never changes a command's result.
+      }
+    }
     const processEnv = {
       ...getSystemProcessEnv(),
       ...(env ?? {}),
@@ -402,6 +477,7 @@ export function runTerminalCommand({
     }
 
     const resolveAbortedBeforeSpawn = () => {
+      sendTiming('abort')
       resolve([
         {
           type: 'json',
@@ -420,7 +496,6 @@ export function runTerminalCommand({
 
     let shell: string
     let shellArgs: string[]
-    const brokerOwnsShell = terminalCommandBroker?.ownsShell === true
 
     if (brokerOwnsShell) {
       // The broker picks the shell and gets the command text itself. Nothing
@@ -432,6 +507,7 @@ export function runTerminalCommand({
       command = rewriteWindowsNulRedirects(command)
       const bashPath = findWindowsBash(processEnv)
       if (!bashPath) {
+        sendTiming('start_error')
         reject(createWindowsBashNotFoundError())
         return
       }
@@ -468,22 +544,32 @@ export function runTerminalCommand({
             cwd: resolvedCwd,
             env: processEnv,
           }
+      startCalledAt = performance.now()
       if (process_type === 'BACKGROUND') {
         startBackgroundCommand(
           request,
           command,
           signal,
           terminalCommandBroker,
-        ).then(resolve, (error) => {
-          const missing = missingCwd(error)
-          reject(missing ? new Error(missing) : error)
-        })
+        ).then(
+          (output) => {
+            sendTiming('started')
+            resolve(output)
+          },
+          (error) => {
+            sendTiming('start_error')
+            const missing = missingCwd(error)
+            reject(missing ? new Error(missing) : error)
+          },
+        )
         return
       }
       childProcess = terminalCommandBroker
         ? terminalCommandBroker.start(request)
         : spawnDirectTerminalCommand(request)
+      startReturnedAt = performance.now()
     } catch (error) {
+      sendTiming('start_error')
       reject(
         spawnFailure(
           error,
@@ -544,6 +630,7 @@ export function runTerminalCommand({
       }
       killChildProcess()
 
+      sendTiming('abort')
       resolve([
         {
           type: 'json',
@@ -574,6 +661,7 @@ export function runTerminalCommand({
           processFinished = true
           signal?.removeEventListener('abort', onAbort)
           killChildProcess()
+          sendTiming('timeout')
           reject(
             new Error(
               `Command timed out after ${timeout_seconds} seconds. ${COMMAND_TIMEOUT_HINT}`,
@@ -585,11 +673,13 @@ export function runTerminalCommand({
 
     // Collect stdout
     childProcess.stdout.on('data', (data: Buffer) => {
+      firstOutputAt ??= performance.now()
       stdout.append(data.toString())
     })
 
     // Collect stderr
     childProcess.stderr.on('data', (data: Buffer) => {
+      firstOutputAt ??= performance.now()
       stderr.append(data.toString())
     })
 
@@ -638,6 +728,7 @@ export function runTerminalCommand({
           ...(hint ? { hint } : {}),
         }
 
+        sendTiming('exit', exitCode)
         resolve([{ type: 'json', value: combinedOutput }])
       })
       .catch((error: unknown) => {
@@ -657,6 +748,7 @@ export function runTerminalCommand({
 
         if (wasFinished) return
 
+        sendTiming('error')
         reject(
           spawnFailure(
             error,

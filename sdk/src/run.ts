@@ -61,7 +61,10 @@ import {
 import { createProjectFence } from './tools/project-confinement'
 import { getFiles, getImageFile } from './tools/read-files'
 import { readUrl } from './tools/read-url'
-import { runTerminalCommand } from './tools/run-terminal-command'
+import {
+  logTerminalCommandTiming,
+  runTerminalCommand,
+} from './tools/run-terminal-command'
 import type { TerminalCommandBroker } from './tools/run-terminal-command'
 
 import type { CustomToolDefinition } from './custom-tool'
@@ -1038,6 +1041,7 @@ async function runOnce({
         terminalCommandBroker,
         byok,
         signal,
+        logger,
         projectFence,
       })
     },
@@ -1515,6 +1519,7 @@ async function handleToolCall({
   terminalCommandBroker,
   byok,
   signal,
+  logger,
   projectFence,
 }: {
   action: ServerAction<'tool-call-request'>
@@ -1527,6 +1532,7 @@ async function handleToolCall({
   terminalCommandBroker?: TerminalCommandBroker
   byok?: ResolvedByokConnection
   signal?: AbortSignal
+  logger?: Logger
   /** RunOptions.confineFileToolsToProject: unset for every other run. */
   projectFence?: ProjectFence
 }): Promise<{ output: ToolResultOutput[] }> {
@@ -1646,6 +1652,7 @@ async function handleToolCall({
         scrubEnvironmentValues: byok ? [byok.apiKey] : undefined,
         signal,
         terminalCommandBroker,
+        onTiming: logTerminalCommandTiming(logger),
       } as Parameters<typeof runTerminalCommand>[0])
     } else if (toolName === 'read_url') {
       result = await readPage(input as CodebuffToolCall<'read_url'>['input'])

@@ -64,6 +64,11 @@ export const TOOL_CALL_REPAIR_EVENT = 'tool_call_repair' as const
  *  the stretch the transcript stood still before tool arguments were painted
  *  as they streamed (COD-1820). Sizes and times only, never the arguments. */
 export const TOOL_CALL_WRITE_EVENT = 'tool_call_write' as const
+/** One `run_terminal_command` call, split into phases
+ *  (sdk/src/tools/run-terminal-command.ts): the SDK's own work before the
+ *  shell starts, the start call, and the whole call. Content-free: never the
+ *  command, its cwd or its output. */
+export const TERMINAL_COMMAND_TIMING_EVENT = 'terminal_command_timing' as const
 /** A compaction the mechanical pass did not apply: it threw (the live request
  *  alone over budget), could not shrink the history, or would have left the
  *  run back at the threshold that triggered it. Content-free: a fixed
@@ -423,6 +428,25 @@ const TOOL_CALL_WRITE_FIELDS = {
   arg_tokens: 'number',
   /** Whether the arguments arrived as deltas the clients can paint. */
   streamed: 'boolean',
+} as const satisfies AxiomOnlyFieldSchema
+
+const TERMINAL_COMMAND_TIMING_FIELDS = {
+  platform: 'string',
+  /** `bash`, `git_bash` (Windows) or `broker_shell` (a broker that picks its own). */
+  shell: 'string',
+  broker: 'boolean',
+  process_type: 'string',
+  /** `exit`, `started` (BACKGROUND), `timeout`, `abort`, `start_error` or `error`. */
+  outcome: 'string',
+  exit_code: 'number',
+  /** Entry to just before the shell is started: env merge, scrub, shell lookup. */
+  prep_ms: 'number',
+  /** The synchronous start call (spawn or broker.start). */
+  start_ms: 'number',
+  /** Shell started to its first stdout/stderr byte. Absent when it printed nothing. */
+  first_output_ms: 'number',
+  /** Entry to the result. */
+  total_ms: 'number',
 } as const satisfies AxiomOnlyFieldSchema
 
 const MECHANICAL_COMPACTION_SKIPPED_FIELDS = {
@@ -1525,6 +1549,7 @@ export type AxiomOnlyLogEvent = {
     | typeof FILE_WRITE_GUARD_EVENT
     | typeof TOOL_CALL_REPAIR_EVENT
     | typeof TOOL_CALL_WRITE_EVENT
+    | typeof TERMINAL_COMMAND_TIMING_EVENT
     | typeof MECHANICAL_COMPACTION_SKIPPED_EVENT
     | typeof CONTEXT_COMPACTION_COMPLETED_EVENT
     | typeof COMPACTION_FOLLOWUP_EVENT
@@ -1625,6 +1650,12 @@ export function getAxiomOnlyLogEvent(
     return {
       event: eventName,
       data: sanitizeAllowlistedFields(record, TOOL_CALL_WRITE_FIELDS),
+    }
+  }
+  if (eventName === TERMINAL_COMMAND_TIMING_EVENT) {
+    return {
+      event: eventName,
+      data: sanitizeAllowlistedFields(record, TERMINAL_COMMAND_TIMING_FIELDS),
     }
   }
   if (eventName === MECHANICAL_COMPACTION_SKIPPED_EVENT) {

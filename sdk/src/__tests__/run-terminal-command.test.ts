@@ -6,11 +6,19 @@ import { basename, join } from 'path'
 import { PassThrough } from 'stream'
 
 import {
+  getAxiomOnlyLogEvent,
+  TERMINAL_COMMAND_TIMING_EVENT,
+} from '@codebuff/common/util/axiom-only-log'
+
+import {
   BoundedOutputBuffer,
   getActiveTerminalCommandProcesses,
+  logTerminalCommandTiming,
   rewriteWindowsNulRedirects,
   runTerminalCommand,
 } from '../tools/run-terminal-command'
+
+import type { TerminalCommandTiming } from '../tools/run-terminal-command'
 
 function isProcessRunning(pid: number): boolean {
   if (process.platform === 'linux') {
@@ -758,5 +766,77 @@ describe('managed background commands', () => {
         timeout_seconds: 1,
       }),
     ).rejects.toThrow()
+  })
+})
+
+describe('terminal command timing', () => {
+  test('a timed-out command reports once, not again when it exits', async () => {
+    const timings: TerminalCommandTiming[] = []
+    let finishCompletion: (code: number) => void = () => {}
+    await expect(
+      runTerminalCommand({
+        command: 'sleep 5',
+        process_type: 'SYNC',
+        cwd: process.cwd(),
+        timeout_seconds: 0,
+        terminalCommandBroker: {
+          start: () => ({
+            pid: 999_998,
+            stdout: new PassThrough(),
+            stderr: new PassThrough(),
+            completion: new Promise<number>((resolve) => {
+              finishCompletion = resolve
+            }),
+            kill: () => {},
+            isAlive: () => false,
+          }),
+        },
+        onTiming: (timing) => timings.push(timing),
+      }),
+    ).rejects.toThrow('timed out')
+
+    finishCompletion(0)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(timings.map((timing) => timing.outcome)).toEqual(['timeout'])
+  })
+
+  test('a throwing reporter never changes the result', async () => {
+    const [{ value }] = await runTerminalCommand({
+      command: 'printf ok',
+      process_type: 'SYNC',
+      cwd: process.cwd(),
+      timeout_seconds: 5,
+      onTiming: () => {
+        throw new Error('reporter broke')
+      },
+    })
+    expect('stdout' in value ? value.stdout : '').toBe('ok')
+  })
+
+  test('the logged record survives the Axiom allowlist with no command text', () => {
+    const logged: unknown[] = []
+    const report = logTerminalCommandTiming({
+      info: (data: unknown) => logged.push(data),
+    } as never)!
+    const timing: TerminalCommandTiming = {
+      platform: 'win32',
+      shell: 'git_bash',
+      broker: true,
+      process_type: 'SYNC',
+      outcome: 'exit',
+      exit_code: 1,
+      prep_ms: 12,
+      start_ms: 3,
+      first_output_ms: 140,
+      total_ms: 410,
+    }
+    report(timing)
+
+    const event = getAxiomOnlyLogEvent({
+      ...(logged[0] as object),
+      command: 'cat ~/.ssh/id_rsa',
+    })
+    expect(event?.event).toBe(TERMINAL_COMMAND_TIMING_EVENT)
+    expect(event?.data).toEqual(timing)
   })
 })
