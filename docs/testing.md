@@ -366,8 +366,10 @@ the first gets an empty database of its own (`scripts/ci/fresh-test-database.ts`
 
 Give a suite its own lane when its runtime is a real fraction of the critical
 path (the big four: `freebuff/web`, `freebuff-desktop`, `web`, `cli`), and add
-it to `small` otherwise. The three Windows areas are one `test-windows` job
-for the same reason: setup was 75–95% of each.
+it to `small` otherwise. The Windows suites are one `test-windows` job for
+the same reason (setup was 75–95% of each area), split into two matrix legs,
+`process` and `bash`, once the suites alone outgrew the setup: as one leg it
+ran every step in sequence for ~250s (COD-1870).
 
 ### Big suites are sharded
 
@@ -382,10 +384,20 @@ runs `affected-lanes.ts` itself and skips its steps when the PR cannot reach
 the package (`ci.yml` has the reasoning).
 
 - **Assignment is a hash of the file's path** (FNV-1a over the path
-  `test:files` prints, modulo n). Adding or deleting a file changes one shard's
-  count and no other. A split by position in the sorted list would move files
-  between shards on every addition, and a healthy shard could fall below its
-  file floor.
+  `test:files` prints, modulo n), unless the suite has measured times. Adding
+  or deleting a file changes one shard's count and no other. A split by
+  position in the sorted list would move files between shards on every
+  addition, and a healthy shard could fall below its file floor.
+- **A suite with times in `scripts/ci/test-timings.json` is packed by them**
+  (today `test:freebuff/web`): each listed file's median CI time, heaviest
+  first onto the lightest shard. The packing reads the manifest, not the disk,
+  so a new file is hashed and moves nothing else. Refresh it with
+  `bun scripts/ci/update-test-timings.ts` (the last five green `main` runs) when
+  the shards drift apart; that moves files between shards, so the same PR
+  re-records the suite's shard floors from its CI run. A stale manifest costs
+  balance, never coverage. Hand-pinning files was tried first (PR #12381) and
+  did not converge: a file's time is close to stable, but one runner is up to
+  20% faster than another, so one run's numbers mislead.
 - **Each shard has its own baseline**, recorded from a CI log like any other
   (never `--update` locally). Changing n, or the hash, moves files between
   shards, so every shard of that package needs re-recording from the first CI
