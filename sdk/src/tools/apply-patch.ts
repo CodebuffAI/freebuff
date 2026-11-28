@@ -108,13 +108,13 @@ function isWrappedAtHeader(line: string): boolean {
 
 function parseCreateDiff(lines: string[]): string {
   // Keep compatibility with unified create payloads by ignoring common diff headers.
-  const filteredLines = lines.filter(
-    (line) =>
-      !line.startsWith('---') &&
-      !line.startsWith('+++') &&
-      !line.startsWith('@@') &&
-      !line.startsWith('***'),
+  const contentLines = lines.filter(
+    (line) => !line.startsWith('@@') && !line.startsWith('***'),
   )
+  // Only the leading pair is metadata: an added `++counter` is `+++counter`.
+  const hasUnifiedHeaders =
+    contentLines[0]?.startsWith('--- ') && contentLines[1]?.startsWith('+++ ')
+  const filteredLines = hasUnifiedHeaders ? contentLines.slice(2) : contentLines
 
   const parser: ParserState = {
     lines: [...filteredLines, END_PATCH],
