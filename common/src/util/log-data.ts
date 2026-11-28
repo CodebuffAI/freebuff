@@ -75,10 +75,20 @@ function errorToJson(original: Error): Record<string, unknown> {
   }
 }
 
+export function modelSelectorForLog<T extends string | null | undefined>(
+  value: T,
+): T | 'catalog' {
+  return isFreebuffModelHandle(value) ? 'catalog' : value
+}
+
 function redactModelSelector(key: string, value: unknown): unknown {
   if (typeof value !== 'string') return value
-  if (key === 'model' || key === 'compaction_root_model') {
-    return isFreebuffModelHandle(value) ? 'catalog' : value
+  if (
+    key === 'model' ||
+    key === 'requestedModel' ||
+    key === 'compaction_root_model'
+  ) {
+    return modelSelectorForLog(value)
   }
   if (key === 'requestBodyValues') {
     return value.replace(/("model"\s*:\s*")fbm1\.[\w-]*/g, '$1catalog')

@@ -45,6 +45,19 @@ describe('serializeLogData', () => {
     ).toBe('catalog')
   })
 
+  test('redacts requested model selectors from structured logs', () => {
+    const requestedModel = 'fbm1.synthetic-catalog-handle'
+    const nested = { diagnostic: { requestedModel } }
+    const expected = { diagnostic: { requestedModel: 'catalog' } }
+    expect(toJsonSafeLogData(nested)).toEqual(expected)
+    expect(parse({ ...nested, blob: 'x'.repeat(200_000) })).toMatchObject(
+      expected,
+    )
+    expect(parse({ requestedModel: 'openrouter/example' })).toEqual({
+      requestedModel: 'openrouter/example',
+    })
+  })
+
   test('redacts selectors in nested CLI request diagnostics, even when capped', () => {
     const handle = 'fbm1.synthetic-catalog-handle'
     const error = {
