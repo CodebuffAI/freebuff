@@ -1,3 +1,4 @@
+import { promises as diskFs } from 'fs'
 import path from 'path'
 
 import { callWebFetchAPI } from '@codebuff/agent-runtime/llm-api/codebuff-web-api'
@@ -1691,6 +1692,8 @@ async function handleToolCall({
           cwd: globInput.cwd,
           maxResults: globInput.max_results,
           fs,
+          useRipgrep: !projectFence && fs === diskFs,
+          signal,
         })
         if (projectFence) {
           result = await dropMatchesOutsideProject(result, projectFence)
