@@ -6,9 +6,11 @@ import {
 } from '@codebuff/common/testing/mocks/tree-sitter'
 import { describe, it, expect } from 'bun:test'
 
+import packageJson from '../package.json'
 import {
   parseTokens,
   DEBUG_PARSING,
+  GRAMMAR_PACKAGES,
   getFileTokenScores,
   type TokenCallerMap,
   type FileTokenData,
@@ -636,5 +638,15 @@ console.log('Total:', formatCurrency(total));
       expect(result.tokenScores).toBeDefined()
       expect(result.tokenCallers).toBeDefined()
     })
+  })
+
+  // Users' parse caches are keyed on these versions: a grammar upgrade they
+  // miss would keep serving parses from the old grammar.
+  it('keys the parse cache on the installed grammar packages', () => {
+    for (const name of ['web-tree-sitter', '@vscode/tree-sitter-wasm']) {
+      const version =
+        packageJson.dependencies[name as keyof typeof packageJson.dependencies]
+      expect(GRAMMAR_PACKAGES.split(' ')).toContain(`${name}@${version}`)
+    }
   })
 })

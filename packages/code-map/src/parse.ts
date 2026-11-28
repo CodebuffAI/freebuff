@@ -1,7 +1,13 @@
+import { createHash } from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
 
-import { getLanguageConfig } from './languages'
+import {
+  findLanguageConfigByExtension,
+  getLanguageConfig,
+  languageTable,
+  loadQueryText,
+} from './languages'
 
 import type { LanguageConfig } from './languages'
 import type { Parser, Query } from 'web-tree-sitter'
@@ -37,9 +43,50 @@ type ParsedTokens = {
   calls: string[]
 }
 
-type ParsedTokensForScoring = ParsedTokens & {
+/** One file's parse. It depends only on the file's text and its grammar. */
+export type ParsedSource = ParsedTokens & {
+  /** The text's length as the parse byte limits count it. */
   bytes: number
-  skipped: boolean
+}
+
+/** `failed` (the read or parse threw) still counts as a parsed file with no
+ *  tokens; `skipped` (over a limit, or no text) does not count at all. */
+type ParsedTokensForScoring = ParsedSource & {
+  status: 'parsed' | 'failed' | 'skipped'
+}
+
+/** Parses kept from an earlier build, so a build re-parses only the files that
+ *  changed. `get` is asked before a file is read and answers only while the
+ *  file is unchanged since its parse was stored; `set` receives each
+ *  successful parse of a file this build read. */
+export interface ParseCache {
+  get(filePath: string): Promise<ParsedSource | undefined>
+  set(filePath: string, parsed: ParsedSource): void
+}
+
+/** Bump when the same text would parse to different tokens. */
+const PARSE_FORMAT = 1
+/** The grammar packages in package.json, which a test keeps in step. */
+export const GRAMMAR_PACKAGES =
+  'web-tree-sitter@0.25.10 @vscode/tree-sitter-wasm@0.1.4'
+
+let parseCacheVersion: string | undefined
+
+/** Names everything a stored parse depends on besides the file's text: the
+ *  parse format, the grammars and every language's query. A cache stored under
+ *  another version must be discarded. */
+export function getParseCacheVersion(): string {
+  if (parseCacheVersion) return parseCacheVersion
+  const hash = createHash('sha256').update(
+    `${PARSE_FORMAT}\n${GRAMMAR_PACKAGES}`,
+  )
+  for (const language of languageTable) {
+    hash.update(
+      `\n${language.extensions.join(',')}\n${language.wasmFile}\n${loadQueryText(language)}`,
+    )
+  }
+  parseCacheVersion = hash.digest('hex')
+  return parseCacheVersion
 }
 
 type SourceReader = (filePath: string) => string | null | Promise<string | null>
@@ -64,6 +111,7 @@ export async function getFileTokenScores(
   projectRoot: string,
   filePaths: string[],
   readFile?: SourceReader,
+  cache?: ParseCache,
 ): Promise<FileTokenData> {
   const startTime = Date.now()
   const tokenScores: Record<string, Record<string, number>> = {}
@@ -81,17 +129,36 @@ export async function getFileTokenScores(
     }
 
     const fullPath = path.join(projectRoot, filePath)
-    const languageConfig = await getLanguageConfig(fullPath)
-    if (!languageConfig) continue
+    if (!findLanguageConfigByExtension(fullPath)) continue
 
-    const parsed = await parseTokensForScoring({
-      filePath,
-      fullPath,
-      languageConfig,
-      readFile,
-      remainingBytes: MAX_TOTAL_PARSE_BYTES - totalParsedBytes,
-    })
-    if (parsed.skipped) continue
+    const remainingBytes = MAX_TOTAL_PARSE_BYTES - totalParsedBytes
+    const cached = await cache?.get(filePath)
+    let parsed: ParsedTokensForScoring
+    if (cached) {
+      parsed = fitsParseLimits(
+        cached.bytes,
+        MAX_PARSE_FILE_BYTES,
+        remainingBytes,
+      )
+        ? { ...cached, status: 'parsed' }
+        : emptyParsedTokens('skipped')
+    } else {
+      const languageConfig = await getLanguageConfig(fullPath)
+      if (!languageConfig) continue
+
+      parsed = await parseTokensForScoring({
+        filePath,
+        fullPath,
+        languageConfig,
+        readFile,
+        remainingBytes,
+      })
+      if (parsed.status === 'parsed') {
+        const { numLines, identifiers, calls, bytes } = parsed
+        cache?.set(filePath, { numLines, identifiers, calls, bytes })
+      }
+    }
+    if (parsed.status === 'skipped') continue
 
     parsedFiles++
     totalParsedBytes += parsed.bytes
@@ -175,7 +242,7 @@ async function parseTokensForScoring(params: {
       console.error(`Error reading source: ${e}`)
       console.log(filePath)
     }
-    return emptyParsedTokens(false)
+    return emptyParsedTokens('failed')
   }
 }
 
@@ -191,7 +258,7 @@ function parseTokensWithLimits(
     const maxBytes = options.maxBytes ?? MAX_PARSE_FILE_BYTES
     const remainingBytes = options.remainingBytes ?? MAX_TOTAL_PARSE_BYTES
     if (remainingBytes <= 0) {
-      return emptyParsedTokens(true)
+      return emptyParsedTokens('skipped')
     }
 
     const source = loadSourceWithinLimits({
@@ -201,7 +268,7 @@ function parseTokensWithLimits(
       remainingBytes,
     })
     if (!source) {
-      return emptyParsedTokens(true)
+      return emptyParsedTokens('skipped')
     }
 
     if (!parser || !query) {
@@ -223,14 +290,14 @@ function parseTokensWithLimits(
       identifiers: identifiers ?? [],
       calls: calls ?? [],
       bytes: source.bytes,
-      skipped: false,
+      status: 'parsed',
     }
   } catch (e) {
     if (DEBUG_PARSING) {
       console.error(`Error parsing query: ${e}`)
       console.log(filePath)
     }
-    return emptyParsedTokens(false)
+    return emptyParsedTokens('failed')
   }
 }
 
@@ -244,7 +311,7 @@ function loadSourceWithinLimits(params: {
 
   if (!readFile) {
     const bytes = fs.statSync(filePath).size
-    if (bytes > maxBytes || bytes > remainingBytes) return null
+    if (!fitsParseLimits(bytes, maxBytes, remainingBytes)) return null
 
     return {
       code: fs.readFileSync(filePath, 'utf8'),
@@ -256,9 +323,17 @@ function loadSourceWithinLimits(params: {
   if (code === null) return null
 
   const bytes = Buffer.byteLength(code, 'utf8')
-  if (bytes > maxBytes || bytes > remainingBytes) return null
+  if (!fitsParseLimits(bytes, maxBytes, remainingBytes)) return null
 
   return { code, bytes }
+}
+
+function fitsParseLimits(
+  bytes: number,
+  maxBytes: number,
+  remainingBytes: number,
+): boolean {
+  return bytes <= maxBytes && bytes <= remainingBytes
 }
 
 function scoreFileTokens(fullPath: string, parsed: ParsedTokens): FileCallData {
@@ -329,13 +404,15 @@ function boostScoresByExternalCalls(
   }
 }
 
-function emptyParsedTokens(skipped: boolean): ParsedTokensForScoring {
+function emptyParsedTokens(
+  status: 'failed' | 'skipped',
+): ParsedTokensForScoring {
   return {
     numLines: 0,
     identifiers: [],
     calls: [],
     bytes: 0,
-    skipped,
+    status,
   }
 }
 
