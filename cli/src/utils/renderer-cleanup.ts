@@ -182,6 +182,37 @@ export function exitCliWithFatalError(label: string, error: unknown): never {
   process.exit(1)
 }
 
+// A signal from OUTSIDE the app — the terminal window closed (SIGHUP), a
+// kill/shutdown (SIGTERM), the npm launcher gone — is not the user choosing
+// to end their Freebuff hour. It is usually how they get out of a CLI that
+// froze or went blank. Ending the hour there was a pure loss: no early-end
+// refund settles, and a multi-session (`cli:`) relaunch is never covered by
+// the earlier debit, so the next launch bought the same hour again ("the CLI
+// crashed ... when manually opened again the Freebucks are deducted"). Keep
+// the hour exactly as a crash does: the live record survives, and the next
+// launch resumes it (consumeCrashedFreebuffSession). Quitting from inside
+// the app (Ctrl+C, /exit) still ends it.
+function handleExternalExit(): void {
+  if (IS_FREEBUFF) {
+    try {
+      useFreebuffSessionStore.getState().keepSlotForResume()
+    } catch {
+      // Never let session bookkeeping block the exit.
+    }
+  }
+  void exitCliCleanly()
+}
+
+/**
+ * The terminal went away (window closed, SSH dropped): a write or read on it
+ * fails. Not a crash. Mid-exit, let the exit already running finish;
+ * otherwise leave as a closed window does, keeping the hour for resume.
+ */
+export function exitAfterTerminalGone(): void {
+  if (cleanupStarted) return
+  handleExternalExit()
+}
+
 /**
  * Install process-level signal handlers to ensure terminal cleanup on all exit scenarios.
  * Call this once after creating the renderer in index.tsx.
@@ -204,27 +235,6 @@ export function installProcessCleanupHandlers(cliRenderer: CliRenderer): void {
 
   const handleExitRequest = () => {
     void exitCliCleanly()
-  }
-
-  // A signal from OUTSIDE the app — the terminal window closed (SIGHUP), a
-  // kill/shutdown (SIGTERM), the npm launcher gone — is not the user choosing
-  // to end their Freebuff hour. It is usually how they get out of a CLI that
-  // froze or went blank. Ending the hour there was a pure loss: no early-end
-  // refund settles, and a multi-session (`cli:`) relaunch is never covered by
-  // the earlier debit, so the next launch bought the same hour again ("the CLI
-  // crashed ... when manually opened again the Freebucks are deducted"). Keep
-  // the hour exactly as a crash does: the live record survives, and the next
-  // launch resumes it (consumeCrashedFreebuffSession). Quitting from inside
-  // the app (Ctrl+C, /exit) still ends it.
-  const handleExternalExit = () => {
-    if (IS_FREEBUFF) {
-      try {
-        useFreebuffSessionStore.getState().keepSlotForResume()
-      } catch {
-        // Never let session bookkeeping block the exit.
-      }
-    }
-    handleExitRequest()
   }
 
   // A broad `taskkill node.exe` can kill the package's Node launcher without
@@ -308,23 +318,15 @@ export function installProcessCleanupHandlers(cliRenderer: CliRenderer): void {
     }
   })
 
-  // The terminal went away (window closed, SSH dropped): a write or read on
-  // it fails. Not a crash. Mid-exit, let the exit already running finish;
-  // otherwise leave as a closed window does, keeping the hour for resume.
-  const handleTerminalGone = () => {
-    if (cleanupStarted) return
-    handleExternalExit()
-  }
-
   // uncaughtException - Safety net for unhandled errors
   process.on('uncaughtException', (error) => {
-    if (isTerminalGoneError(error)) return handleTerminalGone()
+    if (isTerminalGoneError(error)) return exitAfterTerminalGone()
     exitCliWithFatalError('Uncaught exception', error)
   })
 
   // unhandledRejection - Safety net for unhandled promise rejections
   process.on('unhandledRejection', (reason) => {
-    if (isTerminalGoneError(reason)) return handleTerminalGone()
+    if (isTerminalGoneError(reason)) return exitAfterTerminalGone()
     exitCliWithFatalError('Unhandled rejection', reason)
   })
 }
