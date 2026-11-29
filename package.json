@@ -31,7 +31,7 @@
   "dependencies": {
     "canvas": "^3.2.0",
     "gif-encoder-2": "^1.0.5",
-    "zod": "^4.2.1"
+    "zod": "^4.6.6"
   },
   "overrides": {
     "react": "^19.0.0",
@@ -40,7 +40,7 @@
     "@types/react-dom": "19.2.3",
     "baseline-browser-mapping": "^2.9.14",
     "caniuse-lite": "^1.0.30001792",
-    "zod": "^4.2.1",
+    "zod": "^4.6.6",
     "signal-exit": "3.0.7"
   },
   "devDependencies": {
@@ -56,7 +56,7 @@
     "eslint-plugin-import": "^2.29.1",
     "eslint-plugin-unused-imports": "^4.1.4",
     "ignore": "^6.0.2",
-    "lodash": "4.17.23",
+    "lodash": "4.18.1",
     "prettier": "^3.10.1",
     "ts-node": "^10.9.2",
     "ts-pattern": "^5.9.2",

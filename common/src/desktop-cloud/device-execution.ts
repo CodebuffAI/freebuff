@@ -189,7 +189,7 @@ export const deviceToolRequest = z
     scope: deviceToolScope,
     name: z.string().min(1).max(200),
     callId: z.string().min(1).max(200).optional(),
-    input: z.unknown(),
+    input: z.unknown().optional(),
   })
   .strict()
 export const deviceManifestRequest = z
@@ -281,7 +281,7 @@ export const deviceProgress = z
   .object({
     id: deviceIdSchema,
     sequence: z.number().int().positive(),
-    value: z.unknown(),
+    value: z.unknown().optional(),
   })
   .strict()
 export const deviceReceiptRequest = z
@@ -402,7 +402,7 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
       method: z.literal('harness_answer'),
       scope: deviceToolScope,
       questionId: deviceIdSchema,
-      answer: z.unknown(),
+      answer: z.unknown().optional(),
     })
     .strict(),
   z
@@ -555,7 +555,7 @@ export function deviceHarnessUnnamedFailure(harness: DeviceHarness): string {
 export const deviceValueResult = z
   .object({
     kind: z.literal('value'),
-    value: z.unknown(),
+    value: z.unknown().optional(),
     changes: z.array(z.unknown()).max(2000).optional(),
   })
   .strict()
