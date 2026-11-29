@@ -332,6 +332,26 @@ export type ArtifactLabelResponse = { artifact: Pick<ArtifactMeta, 'id' | 'kind'
 /** A 409 from save: someone saved first. Re-read, reapply, retry. */
 export type ArtifactConflict = { error: string; currentRevision: number }
 
+/**
+ * share_artifact's request to the owner's open workspace tab: send the invite email it just
+ * created (`/api/artifacts/invite-email`, as the Share dialog does; email leaves only from
+ * freebuff-web) and answer what happened. Payload `{ artifactId, inviteId, expiresAt }`; the
+ * tab's answer lands on the same row (web/src/server/desktop-cloud/artifact-invite-emails.ts).
+ */
+export const ARTIFACT_INVITE_EVENT_KIND = 'artifact_invite'
+/** How long share_artifact waits for a tab to send the email. */
+export const ARTIFACT_INVITE_EMAIL_TIMEOUT_MS = 20_000
+
+/** What sending an invite email did: the Share dialog's result, and a tab's answer to the run. */
+export const artifactInviteEmailResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('sent') }),
+  /** No mail transport here, or the provider refused: copy the link instead. */
+  z.object({ status: z.literal('not_sent'), reason: z.enum(['email_unavailable', 'send_failed']) }),
+  /** A 4xx: too soon, over a cap (`rateLimited`), revoked, not the owner's. */
+  z.object({ status: z.literal('refused'), message: z.string().max(300), rateLimited: z.boolean() }),
+])
+export type ArtifactInviteEmailResult = z.infer<typeof artifactInviteEmailResultSchema>
+
 export type ArtifactInvite = {
   id: string
   email: string
