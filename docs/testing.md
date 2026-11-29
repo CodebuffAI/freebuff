@@ -272,6 +272,17 @@ packages had finished and the runner idled on one tsc. So the typecheck job is a
 matrix over *lanes* — `freebuff-web` gets its own runner, `rest` takes the other
 17 — defined in `scripts/ci/typecheck-lanes.ts`.
 
+Within a lane the script starts each package's `typecheck` itself, heaviest
+first, as many at once as the runner's CPUs and memory allow (4 GiB per tsc).
+It does not use `bun --filter`, which runs scripts in workspace dependency
+order: every typecheck is `tsc --noEmit` over source imports and needs nothing
+another package produced, yet that order made `web` wait for internal, billing,
+auth and jobs and start ~160s into the lane. `web` has its own lane too, with
+internal, jobs, auth and billing, which it imports anyway: cold, `rest` was
+~480s of one-at-a-time tsc work, ~255s of it in those five (COD-1899). Unlike
+`rest`, which runs on any code change, the `web` lane runs only on PRs whose
+files web's imports can reach.
+
 The `freebuff/web` typecheck allows an 8 GiB Node heap. A cold check measured
 6,239,321 KiB after the October 2026 Desktop/Web changes; the previous 6 GiB
 limit exhausted the heap on both `main` and PR runners. Its dedicated
