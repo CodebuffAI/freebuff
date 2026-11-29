@@ -283,12 +283,44 @@ internal, jobs, auth and billing, which it imports anyway: cold, `rest` was
 `rest`, which runs on any code change, the `web` lane runs only on PRs whose
 files web's imports can reach.
 
-The `freebuff/web` typecheck allows an 8 GiB Node heap. A cold check measured
-6,239,321 KiB after the October 2026 Desktop/Web changes; the previous 6 GiB
-limit exhausted the heap on both `main` and PR runners. Its dedicated
-`ubicloud-standard-4` runner has 16 GiB RAM, leaving room for Node and the
-runner outside the heap. Keep the full check; incremental caches only reduce
-the work when the prior build info is usable.
+The `freebuff/web` typecheck is `freebuff/web/scripts/typecheck.mjs`, not one
+`tsc -p .`. One program over the package is ~17,000 files: 9.8 GB RSS and
+206-241 s cold on CI (2026-11-29), and its heap had grown 4, 6, 8 and 12 GiB.
+The script finds every file that program checks: the 7,677 roots
+tsconfig.json gives tsc, plus the 2,426 files they import from other packages
+(`packages/internal`, `common`, `freebuff-desktop/src`, ...). It gives each
+file one owner slice and runs `scripts/typecheck-slice.mjs` once per slice,
+each in its own Node process with a 4 GiB heap:
+
+- A slice builds the program for its files through the TypeScript API, so it
+  parses and binds everything they import (4,000-8,600 files), but asks only
+  for the semantic diagnostics of the files it owns. Shared code is parsed in
+  every slice and checked once. `tsc -p` checks every file in its program, so
+  the first version of the split, 126 `tsc` programs, re-checked the shared
+  code 126 times and took ~49 min cold (run 46222938488).
+- Files that import a hub (the workspace app, the function registry) share a
+  slice. The rest are cut by directory, and `src/app/` also by what it
+  imports, so no slice's program passes ~8,600 files. Every slice must still
+  pass at `TYPECHECK_HEAP_MB=3584`.
+- Files that declare globals or augment modules (`src/types/*.d.ts`,
+  `declare global`) go into every slice. A slice without them fails on the
+  NextAuth `User` fields and untyped packages.
+- Each slice keeps tsc's incremental build info in the cached directory.
+  Before it reads a cached result, the slice walks TypeScript's queue of
+  changed files and the files they affect. Without that walk, an edit to an
+  imported file returns its importers' stale cached diagnostics.
+
+CI runs 2 slices at once (`TYPECHECK_JOBS=2`) on the 15.6 GiB
+`ubicloud-standard-4` runner. In one comparison, on different runners and
+heaps, 3 at once finished no sooner: 369 s against 376 s, with summed slice
+time up from 738 s to 1,077 s (run 46233981509). The work is CPU on 4 vCPUs.
+
+A cold pass is 24 slices in 315-436 s, peaking at 3.3 GB RSS (run 46234928789
+at 315 s, and two runs at the 3584 MB gate heap). The single program took
+~5 min. With build info and no source change a pass is 132-220 s (two reruns of
+that job), nearly all of it building the programs. Identical work varies that
+much by runner. Each PR's first run is cold until `main` has saved slice build
+info.
 
 Membership lives in that script rather than in `ci.yml` because both obvious
 ways to write it in YAML fail silently:
@@ -510,9 +542,10 @@ the backstop for an edge the scanner misses.
 What is left on the critical path is not test time. `test-windows` used to
 spend ~130s of its ~264s restoring the whole monorepo's `node_modules`; it now
 installs only the workspaces its suites load (see "Windows installs" below).
-`typecheck-freebuff-web` and `typecheck-rest` are one `tsc` each
-(160–220s) behind ~45s of setup; the lever there is incremental `tsc` or a
-larger runner, and both need their own measurement. `build-freebuff-web`'s
+`typecheck-rest` is one `tsc` per package (160–220s) behind ~45s of setup.
+`typecheck-freebuff-web` is 24 slices (see "Typecheck runs in lanes"): 5-7
+min cold, 2-4 min with build info and no source change, the latter nearly all
+spent building each slice's program. `build-freebuff-web`'s
 ~110s Turbopack compile now starts from the previous run's persistent cache
 (next section).
 
