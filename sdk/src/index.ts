@@ -154,6 +154,16 @@ export type {
   TerminalCommandProcess,
   TerminalCommandSpawnRequest,
 } from './tools/run-terminal-command'
+export {
+  applyTerminalCommandHook,
+  TERMINAL_COMMAND_HOOK_DISABLE_ENV,
+  TERMINAL_COMMAND_HOOK_TIMEOUT_MAX_MS,
+  TERMINAL_COMMAND_HOOK_TIMEOUT_MS,
+} from './tools/terminal-command-hook'
+export type {
+  TerminalCommandHook,
+  TerminalCommandHookResult,
+} from './tools/terminal-command-hook'
 // Containment for a sponsored run on the user's own machine (COD-336). Exported
 // from the SDK rather than kept in Desktop because the CLI needs the same
 // boundary, and a second copy of a seatbelt profile is a second thing to be
