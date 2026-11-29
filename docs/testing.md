@@ -419,12 +419,14 @@ ran every step in sequence for ~250s (COD-1870).
 The opposite case: a suite too slow for one runner gets several lanes, one per
 `shard: i/n`, each naming the same single package. `test-with-guard --shard i/n`
 runs the files `scripts/ci/test-shard.ts` assigns to that shard and guards them
-under the key `<key>#i/n`. Today that is the `freebuff/web` and `web` unit
-suites (three shards each), the `freebuff-desktop` unit suite and `web`'s DB
-integration suite (two each). The `freebuff/web` unit shards are a job of
-their own, `test-freebuff-web`, which does not wait on `changes`: each shard
-runs `affected-lanes.ts` itself and skips its steps when the PR cannot reach
-the package (`ci.yml` has the reasoning).
+under the key `<key>#i/n`. Today the unit suites are `freebuff/web` and `web`
+at three shards each and `freebuff-desktop` at two, and the DB integration
+suites are `web` at four, `packages/internal` at three and `freebuff/web` at
+two (`ci.yml`, the `test` and `test-db-integration` matrices). The
+`freebuff/web` unit shards are a job of their own, `test-freebuff-web`, which
+does not wait on `changes`: each shard runs `affected-lanes.ts` itself and
+skips its steps when the PR cannot reach the package (`ci.yml` has the
+reasoning).
 
 - **Assignment is a hash of the file's path** (FNV-1a over the path
   `test:files` prints, modulo n), unless the suite has measured times. Adding
@@ -453,18 +455,25 @@ the package (`ci.yml` has the reasoning).
   no declared shard or to two. Without that check, dropping the `2/2` lane would
   lose half the suite while every remaining lane passed.
 - **Some files must share a shard.** `SHARD_TOGETHER` in `test-shard.ts`
-  hashes a directory of one suite as one unit (a suite is a guard key, so a
+  treats a listed directory or file as one unit (a suite is a guard key, so a
   package's unit and integration suites are separate). Giving the group a
   shard to itself was tried on 2026-11-11 (PR #10617) to even out web's DB
   shards, 92s and 267s: alone, the directory ran in ~140s, but
   `device-execution/execution.redis.integration.test.ts` then failed in 3 of
   5 attempts ("Device transport unavailable"), which it does not do with the
   rest of its shard around it. Find that dependency before trying again.
-  web's DB suite's `src/server/desktop-cloud/` is one:
-  its suites start and stop local R2 (workerd) in-process, and split by file,
-  `store.integration.test.ts` hung for 60s after `org-invite-store`, `storage`
-  and `github` ran before it, reproducibly in CI. With the rest of the
-  directory between them, as in an unsharded run, it passes. Add a group only
+  web's DB suite (`test-db-integration:web`) is four shards.
+  `SHARD_TOGETHER` lists `store.integration.test.ts` first, then
+  `src/server/desktop-cloud/`, so the file is the whole of shard 3 and the
+  rest of the directory is the whole of shard 4. The other files hash across
+  shards 1 and 2. Split by file, `store.integration.test.ts` hung for 60s
+  after `org-invite-store`, `storage` and `github` ran before it. It now runs
+  in its own process, so it never shares one with workerd;
+  `storage.integration.test.ts`, the file that starts workerd, stays with the
+  rest of the directory. web's unit suite is not grouped: nothing there starts
+  workerd in the test process. The Valkey lane (`test-valkey:web`,
+  `valkey-lane.yml`) is two shards, and its one group is
+  `store.integration.test.ts` alone on shard 2. Add a group only
   for a cross-file hazard you have reproduced, and fix the hazard where you can.
 - **A new file order surfaces leaks.** Sharding's first CI run found two
   freebuff/web tests leaving a fake `window` behind (a later server render then
@@ -472,7 +481,7 @@ the package (`ci.yml` has the reasoning).
   before the killed process had finished exiting. Fix the leaking test; do
   not move files between shards to hide it.
 - **Conditions that mean "this package" test `matrix.packages`**, not
-  `matrix.lane`: a shard's lane is named `web (1/2)`, so `matrix.lane == 'web'`
+  `matrix.lane`: a shard's lane is named `web (1/3)`, so `matrix.lane == 'web'`
   would quietly stop matching (and stop starting its Redis service).
 
 Measured before sharding (8 green main runs, 2026-10-07; median job time):
@@ -485,13 +494,20 @@ split, `test-freebuff-desktop` (164–267s of tests on its pinned Bun, 255s
 median job, 330s in the PR's run) was the slowest job, so it is split too,
 96s/98s by per-file time.
 
-Two shards each, not three: the jobs behind them sit at 220–265s
-(`test-windows`, `build-freebuff-web`, `typecheck-freebuff-web`,
-`typecheck-rest`), so a third shard would buy no wall clock for another ~70s of
-setup. Shard a suite only when it is clearly the long pole. Each extra shard
-costs a full job's setup (~50–70s of runner time), and on this pool runner
-pickup was the larger delay in the slowest runs: up to ~350s before a job
-started, which more concurrent jobs make no better.
+A suite stays at two shards when a third would not shorten the run.
+`freebuff-desktop` is still two. `freebuff/web`'s DB suite is two: one job
+was 181–237s on 2026-11-29, and a third shard would save ~26s of tests for
+another ~72s of setup (`ci.yml`). It went past two where one shard was the
+long pole. `web`'s unit suite is three. Its DB suite is four, so
+`store.integration.test.ts` and the rest of `src/server/desktop-cloud/` each
+have a shard: on 2026-11-28 shard 2/2 spent 319s in the test step (run
+46186419277), and as three shards the directory was the whole of shard 3 at
+247s of tests (run 46190530104). `packages/internal`'s DB suite is three: one
+job's test step ran 220s that day (run 46190530104), and two shards would
+still leave ~214s jobs. Each extra shard costs a full job's setup (~50–70s
+of runner time). On the
+October runs above, runner pickup was the larger delay: up to ~350s before a
+job started, which more concurrent jobs make no better.
 
 ### A pull request runs only the lanes it can reach
 
@@ -542,8 +558,9 @@ the backstop for an edge the scanner misses.
 What is left on the critical path is not test time. `test-windows` used to
 spend ~130s of its ~264s restoring the whole monorepo's `node_modules`; it now
 installs only the workspaces its suites load (see "Windows installs" below).
-`typecheck-rest` is one `tsc` per package (160–220s) behind ~45s of setup.
-`typecheck-freebuff-web` is 24 slices (see "Typecheck runs in lanes"): 5-7
+Typecheck is three lanes, `rest`, `web` and `freebuff-web` (see "Typecheck
+runs in lanes"). `web` left `rest` because a cold `rest` was ~480s of
+one-at-a-time `tsc` (COD-1899). `typecheck-freebuff-web` is 24 slices: 5-7
 min cold, 2-4 min with build info and no source change, the latter nearly all
 spent building each slice's program. `build-freebuff-web`'s
 ~110s Turbopack compile now starts from the previous run's persistent cache
