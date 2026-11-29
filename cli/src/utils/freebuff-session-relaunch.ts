@@ -131,10 +131,22 @@ export function recordLiveFreebuffSession(
   }
 }
 
-/** This process no longer holds a resumable hour (ended, released, switched). */
-export function forgetLiveFreebuffSession(): void {
+/** This process no longer holds a resumable hour (ended, released, switched).
+ *  With `instanceId`, only a record of that instance: a confirmed end of an
+ *  older claim must not drop the record of the hour this process holds now. */
+export function forgetLiveFreebuffSession(instanceId?: string): void {
+  const file = livePath(process.pid)
   try {
-    fs.unlinkSync(livePath(process.pid))
+    if (
+      instanceId !== undefined &&
+      JSON.parse(fs.readFileSync(file, 'utf8')).instanceId !== instanceId
+    )
+      return
+  } catch {
+    return
+  }
+  try {
+    fs.unlinkSync(file)
   } catch {}
 }
 
