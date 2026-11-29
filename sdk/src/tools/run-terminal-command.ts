@@ -922,7 +922,7 @@ async function startBackgroundCommand(
         stderrPath,
         message: signal?.aborted
           ? 'Background command cancelled: the run was aborted.'
-          : `Started background command. Check readiness and logs at ${stdoutPath} and ${stderrPath}; starting is not proof of success. Use subsequent terminal calls to inspect or stop PID ${child.pid}.`,
+          : `Started background command. Check readiness and logs at ${stdoutPath} and ${stderrPath}; starting is not proof of success. When its shell exits, ${path.join(logDirectory, 'exit.json')} is written with the exit code: to wait for it, poll for that file in a bounded loop instead of sleeping a fixed time. Use subsequent terminal calls to inspect or stop PID ${child.pid}.`,
       },
     },
   ]
