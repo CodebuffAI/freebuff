@@ -477,7 +477,8 @@ the backstop for an edge the scanner misses.
   `bun scripts/ci/affected-lanes.ts --files <path>…`, and
   `AFFECTED_LANES_DEBUG=1` prints the import chain to each package.
 - **A matrix row** is picked up from `ci.yml` by its `packages`; nothing to add.
-  Shards share `packages`, so they run or skip together. In `test` and
+  Shards share `packages`, so a lane's shards are selected together (and a
+  shard with no selected file is then dropped; next bullet). In `test` and
   `test-db-integration` the rows are the JSON table inside the matrix's
   `include: ${{ fromJSON(needs.changes.outputs.…_matrix || '[…]') }}`: edit it
   there (no `}}` inside it). `changes` emits the selected rows, every key kept,
@@ -487,6 +488,22 @@ the backstop for an edge the scanner misses.
 - **A new non-matrix job** that should be filtered needs an entry in
   `SINGLE_JOBS` in the script and its output in the `changes` job; a job with no
   `needs: changes` simply always runs.
+- **Inside a selected suite, only the test files that reach the change run.**
+  The same graph, walked backwards from each changed file through imports,
+  whole-directory imports, test reads and deleted imports, gives the test
+  entries that can load it. `changes` emits them as `test_files` (guard key ->
+  paths as `test:files` prints them); ci.yml passes it to `test-with-guard.ts`
+  as `AFFECTED_TEST_FILES` on `pull_request` only, and the guard runs just
+  those files, skips the suite's file and test floors (a partial run cannot
+  meet them; import crashes still fail), and passes a shard left with none. A
+  sharded leg with none of its suite's files is dropped from the matrix
+  (`emptyShards`). A suite runs whole whenever one changed file that selected
+  its lane is a load config (`package.json`, `tsconfig*.json`, `bunfig.toml`,
+  `.d.ts`), reaches a bunfig preload, or reaches none of the lane's tests (a
+  migration, a dev script, a path a test builds at run time); a source file
+  named but not imported by non-test code (tailwind's `content` globs) does not
+  count as a dependent. Main, the merge path and any non-PR event never get the
+  list, so they run and guard every whole suite.
 
 ### Known remaining cost
 
