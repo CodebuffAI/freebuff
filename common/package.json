@@ -31,7 +31,6 @@
     "lodash": "4.18.1",
     "posthog-node": "^5.8.0",
     "seedrandom": "^3.0.5",
-    "stripe": "^16.11.0",
     "yaml": "^2.8.1",
     "zod": "^4.2.1",
     "zod-from-json-schema": "0.4.2"
