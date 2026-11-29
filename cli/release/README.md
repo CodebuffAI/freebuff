@@ -23,10 +23,12 @@ npm install -g codebuff
 After installation, you can start Codebuff by running:
 
 ```bash
-codebuff [project-directory]
+codebuff
+codebuff --cwd <directory>
+codebuff "describe the change you want"
 ```
 
-If no project directory is specified, Codebuff will use the current directory.
+Run it from the project directory, or pass `--cwd` to choose one. Started from your home directory or a folder above it, Codebuff asks you to pick a project first. Text after the command name (other than `login`, `publish` or `doctor`) is sent as your first message; it is not read as a path.
 
 Once running, simply chat with Codebuff to say what coding task you want done.
 
@@ -51,7 +53,7 @@ Some have said every change should be paired with a unit test. In 2024, every ch
 
 1. Type '/help' or just '/' to see available commands.
 2. Create a `knowledge.md` file and collect specific points of advice. The assistant will use this knowledge to improve its responses.
-3. Type `undo` or `redo` to revert or reapply file changes from the conversation.
+3. There is no `undo` or `redo` command.
 4. Press `Esc` or `Ctrl+C` while Codebuff is generating a response to stop it.
 
 ## Troubleshooting

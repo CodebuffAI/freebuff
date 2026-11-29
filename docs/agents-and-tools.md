@@ -73,16 +73,6 @@ Trust is per directory, not per file content: a trusted repository that later
 pulls a malicious agent file is loaded without a new prompt, the same trade-off
 other coding agents make for their project-level config.
 
-### Shell Shims
-
-Direct commands without `codebuff` prefix:
-
-```bash
-codebuff shims install codebuff/base-lite@1.0.0
-eval "$(codebuff shims env)"
-base-lite "fix this bug"
-```
-
 ### How a turn ends on its own
 
 A turn that keeps calling tools has two limits of its own, and the first to bind
