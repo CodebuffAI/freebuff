@@ -147,6 +147,20 @@ describe('terminal command process diagnostics', () => {
     }
   })
 
+  test('a timed-out command keeps the output it printed and says it timed out', async () => {
+    // A rejection used to discard it, so the model could not tell a hang from
+    // near-completion and started the same command over.
+    const result = await runTerminalCommand({
+      command: 'printf "partial work"; sleep 30',
+      process_type: 'SYNC',
+      cwd: process.cwd(),
+      timeout_seconds: 1,
+    })
+    const text = JSON.stringify(result)
+    expect(text).toContain('partial work')
+    expect(text).toContain('timed out after 1 seconds')
+  })
+
   test('names a missing working directory instead of the shell', async () => {
     // Spawning in a missing cwd fails with an ENOENT naming the shell
     // ("uv_spawn 'C:\Program Files\Git\bin\bash.exe'"), which models read as
@@ -773,8 +787,7 @@ describe('terminal command timing', () => {
   test('a timed-out command reports once, not again when it exits', async () => {
     const timings: TerminalCommandTiming[] = []
     let finishCompletion: (code: number) => void = () => {}
-    await expect(
-      runTerminalCommand({
+    const result = await runTerminalCommand({
         command: 'sleep 5',
         process_type: 'SYNC',
         cwd: process.cwd(),
@@ -792,8 +805,8 @@ describe('terminal command timing', () => {
           }),
         },
         onTiming: (timing) => timings.push(timing),
-      }),
-    ).rejects.toThrow('timed out')
+      })
+    expect(JSON.stringify(result)).toContain('timed out')
 
     finishCompletion(0)
     await new Promise((resolve) => setTimeout(resolve, 10))

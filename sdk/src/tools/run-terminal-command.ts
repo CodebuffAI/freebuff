@@ -621,16 +621,15 @@ export function runTerminalCommand({
       sigkillTimer.unref?.()
     }
 
-    const onAbort = () => {
-      if (processFinished) return
+    // An abort or a timeout ends the command but keeps what it printed: that is
+    // the only record of how far it got. A timeout used to reject and lose it,
+    // so the model started the same build over with nothing to read (11-26).
+    const stopWith = (outcome: 'abort' | 'timeout', message: string) => {
       processFinished = true
-
-      if (timer) {
-        clearTimeout(timer)
-      }
+      if (timer) clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
       killChildProcess()
-
-      sendTiming('abort')
+      sendTiming(outcome)
       resolve([
         {
           type: 'json',
@@ -638,16 +637,21 @@ export function runTerminalCommand({
             command,
             stdout: stdout.format(),
             ...(stderr.retainedLength > 0 ? { stderr: stderr.format() } : {}),
-            message:
-              'Command interrupted: the run was aborted by the user and the process was killed before it completed.',
+            message,
           },
         },
       ])
-
       // The result is already settled; stop buffering output from a child
       // that may linger through the SIGTERM grace period.
       childProcess.stdout.destroy()
       childProcess.stderr.destroy()
+    }
+    const onAbort = () => {
+      if (processFinished) return
+      stopWith(
+        'abort',
+        'Command interrupted: the run was aborted by the user and the process was killed before it completed.',
+      )
     }
     signal?.addEventListener('abort', onAbort, { once: true })
     if (signal?.aborted) {
@@ -657,17 +661,11 @@ export function runTerminalCommand({
     // Set up timeout if timeout_seconds >= 0 (infinite timeout when < 0)
     if (timeout_seconds >= 0 && !processFinished) {
       timer = setTimeout(() => {
-        if (!processFinished) {
-          processFinished = true
-          signal?.removeEventListener('abort', onAbort)
-          killChildProcess()
-          sendTiming('timeout')
-          reject(
-            new Error(
-              `Command timed out after ${timeout_seconds} seconds. ${COMMAND_TIMEOUT_HINT}`,
-            ),
+        if (!processFinished)
+          stopWith(
+            'timeout',
+            `Command timed out after ${timeout_seconds} seconds. ${COMMAND_TIMEOUT_HINT}`,
           )
-        }
       }, timeout_seconds * 1000)
     }
 

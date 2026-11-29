@@ -534,7 +534,11 @@ describe('terminal command broker', () => {
     )
     expect(tracked).toBeDefined()
 
-    await expect(run).rejects.toThrow('Command timed out')
+    // A timeout is a result that says so, so the output printed before it is not
+    // thrown away; the process group below is still killed.
+    expect(JSON.stringify(await run)).toContain(
+      'Command timed out after 0.05 seconds',
+    )
     const deadline = Date.now() + 3_000
     while (
       Date.now() < deadline &&
