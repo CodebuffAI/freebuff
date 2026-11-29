@@ -135,8 +135,13 @@ export function cloudResourceUsage(
       : `Its memory limit is ${gigabytes(limit)}.`
   }
   if (kind === 'processes') {
-    const project = finite(reading.projectPidLimit) && reading.projectPidLimit > 0
-    const limit = project ? reading.projectPidLimit! : reading.pidLimit
+    // The chat and its project each have a cap; name the one nearer its limit,
+    // which is the one that stopped the turn (a chat's own cap is a quarter of
+    // its project's, so naming the project's quoted a limit never reached).
+    const share = (used: number | undefined, limit: number | undefined) =>
+      finite(limit) && limit > 0 ? (finite(used) ? used : 0) / limit : -1
+    const project = share(reading.projectPids, reading.projectPidLimit) >= share(reading.pids, reading.pidLimit)
+    const limit = project ? reading.projectPidLimit : reading.pidLimit
     const used = project ? reading.projectPids : reading.pids
     if (!finite(limit) || limit === 0) return null
     return finite(used) && used >= limit / 2

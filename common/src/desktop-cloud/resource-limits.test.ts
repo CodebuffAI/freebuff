@@ -79,6 +79,10 @@ test('the note says how much of the limit was in use, when the runner read it', 
   expect(cloudResourceExplanation('processes', true, true, { projectPids: 1020, projectPidLimit: 1024, pids: 900, pidLimit: 2048 })).toContain(
     'too many processes. Its limit is 1,024 processes and threads, and 1,020 were running at the last check. Your files are saved.',
   )
+  // A chat at its own cap (a quarter of its project's) names that cap, not the project's (11-29).
+  expect(cloudResourceUsage('processes', { projectPids: 256, projectPidLimit: 1024, pids: 256, pidLimit: 256 })).toBe(
+    'Its limit is 256 processes and threads, and 256 were running at the last check.',
+  )
   // Without a project limit, the chat's own.
   expect(cloudResourceUsage('processes', { pids: 10, pidLimit: 512 })).toBe('Its limit is 512 processes and threads.')
   expect(cloudResourceUsage('memory', { memory: 7.8 * gb, memoryInactiveFile: 0.3 * gb, memoryLimit: 8 * gb })).toBe(
