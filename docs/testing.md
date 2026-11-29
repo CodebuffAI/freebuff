@@ -400,7 +400,8 @@ the package (`ci.yml` has the reasoning).
   position in the sorted list would move files between shards on every
   addition, and a healthy shard could fall below its file floor.
 - **A suite with times in `scripts/ci/test-timings.json` is packed by them**
-  (today `test:freebuff/web`): each listed file's median CI time, heaviest
+  (today `test:freebuff/web` and the `packages/internal` and `freebuff/web`
+  DB integration suites, `test-db-integration:<package>`): each listed file's median CI time, heaviest
   first onto the lightest shard. The packing reads the manifest, not the disk,
   so a new file is hashed and moves nothing else. Refresh it with
   `bun scripts/ci/update-test-timings.ts` (the last five green `main` runs) when
