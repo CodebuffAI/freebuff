@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, test } from 'bun:test'
 import { spawnSync } from 'child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
@@ -45,6 +45,20 @@ async function waitFor(
   const deadline = Date.now() + timeoutMs
   while (!condition() && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  return condition()
+}
+
+/** {@link waitFor} on a fake clock: steps it 25 ms at a time until `condition`
+ *  holds or `timeoutMs` of fake time has passed. */
+async function waitForOnFakeClock(
+  condition: () => boolean,
+  timeoutMs: number,
+): Promise<boolean> {
+  for (let elapsed = 0; !condition() && elapsed < timeoutMs; elapsed += 25) {
+    jest.advanceTimersByTime(25)
+    // `setImmediate` is not faked: let the fired timers' async work settle.
+    await new Promise((resolve) => setImmediate(resolve))
   }
   return condition()
 }
@@ -392,40 +406,47 @@ describe('terminal command process diagnostics', () => {
     const controller = new AbortController()
     const pid = 987_654_321
     const signals: NodeJS.Signals[] = []
-    const run = runTerminalCommand({
-      command: `printf 'never exits'`,
-      process_type: 'SYNC',
-      cwd: process.cwd(),
-      timeout_seconds: -1,
-      signal: controller.signal,
-      terminalCommandBroker: {
-        start: () => ({
-          pid,
-          stdout,
-          stderr,
-          completion: new Promise(() => {}),
-          kill: (signal) => signals.push(signal),
-          isAlive: () => true,
-        }),
-      },
-    })
+    // The SIGKILL grace and the post-kill observation window are timers
+    // (1.5 s each); a fake clock runs them without the 3 s of wall time.
+    jest.useFakeTimers()
+    try {
+      const run = runTerminalCommand({
+        command: `printf 'never exits'`,
+        process_type: 'SYNC',
+        cwd: process.cwd(),
+        timeout_seconds: -1,
+        signal: controller.signal,
+        terminalCommandBroker: {
+          start: () => ({
+            pid,
+            stdout,
+            stderr,
+            completion: new Promise(() => {}),
+            kill: (signal) => signals.push(signal),
+            isAlive: () => true,
+          }),
+        },
+      })
 
-    controller.abort()
-    await run
-    expect(
-      getActiveTerminalCommandProcesses().some((child) => child.pid === pid),
-    ).toBe(true)
-    expect(
-      await waitFor(
-        () =>
-          !getActiveTerminalCommandProcesses().some(
-            (child) => child.pid === pid,
-          ),
-        4_000,
-      ),
-    ).toBe(true)
-    expect(signals).toEqual(['SIGTERM', 'SIGKILL'])
-  }, 6_000)
+      controller.abort()
+      await run
+      expect(
+        getActiveTerminalCommandProcesses().some((child) => child.pid === pid),
+      ).toBe(true)
+      expect(
+        await waitForOnFakeClock(
+          () =>
+            !getActiveTerminalCommandProcesses().some(
+              (child) => child.pid === pid,
+            ),
+          4_000,
+        ),
+      ).toBe(true)
+      expect(signals).toEqual(['SIGTERM', 'SIGKILL'])
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 
   test('cancelled-process observation does not keep the host alive', () => {
     const fixture = join(

@@ -6,14 +6,16 @@ import {
 } from '@codebuff/common/constants/freebuff-errors'
 import { extractApiErrorDetails } from '@codebuff/common/util/error'
 import { APICallError, streamText } from 'ai'
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 
 import { getModelForRequest } from '../model-provider'
+import { onFakeRetryClock } from '../../../test/fake-retry-clock'
 
 const originalFetch = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = originalFetch
+  jest.useRealTimers()
 })
 
 function serve429(body: Record<string, unknown>): { calls: () => number } {
@@ -78,8 +80,8 @@ describe('per-turn spend breaker on the SDK side', () => {
   test('any other 429 is still retried', async () => {
     const server = serve429({ error: 'free_mode_rate_limited', message: 'slow down' })
 
-    await failureOf(1)
+    await onFakeRetryClock(() => failureOf(1))
 
     expect(server.calls()).toBe(2)
-  }, 15_000)
+  })
 })

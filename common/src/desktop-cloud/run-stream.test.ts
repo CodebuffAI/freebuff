@@ -1,4 +1,4 @@
-import { expect, spyOn, test } from 'bun:test'
+import { expect, jest, spyOn, test } from 'bun:test'
 import {
   readCloudRunStream,
   CloudRunReader,
@@ -173,20 +173,32 @@ test('a stream whose headers never arrive is abandoned for a poll', async () => 
 })
 
 test('keepalives keep a quiet stream attached', async () => {
-  const stalls: unknown[] = []
-  const reader = new CloudRunReader({
-    signal: new AbortController().signal,
-    idleMs: 300,
-    onStall: (stall) => stalls.push(stall),
-    open: async (_after, signal) => heldStream(signal, [], { ms: 100, chunk: ': keepalive\n\n' }),
-    poll: async () => { throw new Error('unexpected poll') },
-  })
-  const next = reader.next('0')
-  const outcome = await Promise.race([next.then(() => 'frame'), Bun.sleep(1200).then(() => 'still attached')])
-  expect(outcome).toBe('still attached')
-  expect(stalls).toEqual([])
-  await reader.close()
-  await next.catch(() => {})
+  // The keepalives, the idle watchdog and the 1.2 s the test watches are all
+  // timers, so a fake clock runs four idle windows without the wall time.
+  jest.useFakeTimers()
+  try {
+    const stalls: unknown[] = []
+    const reader = new CloudRunReader({
+      signal: new AbortController().signal,
+      idleMs: 300,
+      onStall: (stall) => stalls.push(stall),
+      open: async (_after, signal) => heldStream(signal, [], { ms: 100, chunk: ': keepalive\n\n' }),
+      poll: async () => { throw new Error('unexpected poll') },
+    })
+    let outcome = 'still attached'
+    const next = reader.next('0').then(() => { outcome = 'frame' }, () => { outcome = 'failed' })
+    for (let elapsed = 0; elapsed < 1200 && outcome === 'still attached'; elapsed += 25) {
+      jest.advanceTimersByTime(25)
+      // `setImmediate` is not faked: let each keepalive reach the reader.
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    expect(outcome).toBe('still attached')
+    expect(stalls).toEqual([])
+    await reader.close()
+    await next
+  } finally {
+    jest.useRealTimers()
+  }
 })
 
 const preview = { base: '1', attempt: '1', parts: [{ kind: 'text' as const, text: 'so far' }] }
