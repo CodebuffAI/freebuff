@@ -30,6 +30,7 @@ import {
   TypeValidationError,
 } from 'ai'
 
+import { isExpectedFreeSessionStreamError } from './free-session-stream-error'
 import { getModelForRequest } from './model-provider'
 import type { CodebuffRequestHeadersProvider } from './model-provider'
 import { byokModelLimits } from '../byok'
@@ -694,13 +695,18 @@ export async function* promptAiSdkStream(
         break
       }
 
-      logger.error(
+      // The free hour ending (410/428/409) is the gate doing its job. The CLI
+      // already stops the turn and says so. It is not a stream failure.
+      const sessionEnded = isExpectedFreeSessionStreamError(chunkValue.error)
+      ;(sessionEnded ? logger.warn : logger.error)(
         {
           chunk: { ...chunkValue, error: undefined },
           error: getErrorObject(chunkValue.error),
           model: params.model,
         },
-        'Error in AI SDK stream',
+        sessionEnded
+          ? 'Free session ended in AI SDK stream'
+          : 'Error in AI SDK stream',
       )
 
       // For all other errors, throw them -- they are fatal.
