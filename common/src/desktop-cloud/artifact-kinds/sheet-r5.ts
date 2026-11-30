@@ -407,7 +407,7 @@ export function describeSheet(workbook: Workbook, tabRef?: string): string {
     for (const chart of tab.charts ?? []) {
       const s = chart.spec
       lines.push(
-        `chart ${chart.id} at ${chart.anchor}${chart.width ? ` ${chart.width}×${chart.height ?? 300}` : ''}: ${s.stacked ? 'stacked ' : ''}${s.type} of ${s.range}${s.title ? ` "${clip(s.title, 60)}"` : ''}${s.seriesIn === 'rows' ? ', series in rows' : ''}${s.header === false ? ', no header' : ''}${s.legend === false ? ', no legend' : ''}`,
+        `chart ${chart.id} at ${chart.anchor}${chart.width ? ` ${chart.width}×${chart.height ?? 300}` : ''}: ${s.stacked ? 'stacked ' : ''}${s.type} of ${s.range}${s.series ? ` + ${s.series.join(', ')}` : ''}${s.title ? ` "${clip(s.title, 60)}"` : ''}${s.seriesIn === 'rows' ? ', series in rows' : ''}${s.header === false ? ', no header' : ''}${s.legend === false ? ', no legend' : ''}`,
       )
     }
     lines.push(...formatLines(tab))

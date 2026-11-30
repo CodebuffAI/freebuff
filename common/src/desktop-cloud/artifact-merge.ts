@@ -1120,22 +1120,56 @@ function mergeSheet(base0: Obj, mine0: Obj, theirs0: Obj, ctx: MergeContext, und
 }
 
 const tokensUnit = unit('tokens', 'design tokens')
+/** What a person calls a slide element: "a text box", "a connector". */
+const SLIDE_ELEMENT_NOUN: Record<string, string> = {
+  text: 'a text box', rect: 'a rectangle', ellipse: 'an ellipse', line: 'a line', arrow: 'an arrow',
+  image: 'an image', icon: 'an icon', link: 'a link card', connector: 'a connector',
+}
+
 const mergeSlides: JsonMerger = (base, mine, theirs, ctx) => {
+  // Labels are for people: a slide by its number and title, an element by its kind, never their
+  // ids (the keys keep the ids). Numbers follow one order for the whole merge: mine, then the
+  // slides only theirs have, then those only the base has, so two added slides never share one.
+  const sides = [mine, theirs, base].map((body) => (isObj(body) && Array.isArray(body.slides) ? body.slides : []))
+  const order: string[] = []
+  const titles = new Map<string, string>()
+  for (const slides of sides)
+    for (const slide of slides) {
+      const id = idOf(slide)
+      if (id === null) continue
+      if (!order.includes(id)) order.push(id)
+      const title = isObj(slide) && typeof slide.title === 'string' ? slide.title.replace(/\s+/g, ' ').trim() : ''
+      if (title && !titles.has(id)) titles.set(id, title.length > 40 ? `${title.slice(0, 39)}…` : title)
+    }
+  const slideName = (id: string) => {
+    const at = order.indexOf(id)
+    if (at === -1) return 'a slide'
+    const title = titles.get(id)
+    return title ? `slide ${at + 1} (${title})` : `slide ${at + 1}`
+  }
+  const elementNoun = (slideId: string, elementId: string) => {
+    for (const slides of sides) {
+      const slide = slides.find((item) => idOf(item) === slideId)
+      const element = isObj(slide) && Array.isArray(slide.elements) ? slide.elements.find((item) => idOf(item) === elementId) : undefined
+      if (isObj(element) && typeof element.type === 'string') return SLIDE_ELEMENT_NOUN[element.type] ?? 'an element'
+    }
+    return 'an element'
+  }
   const deck = mergeFields(base, mine, theirs, ctx, topUnit, {
     // A design-system token set: each colour role, the spacing and the name its own unit.
     tokens: objectField(tokensUnit, { colors: objectField(tokensUnit) }),
     slides: keyedListField({
-      item: (id) => unit(`slides/${id}`, `slide ${quote(id)}`),
+      item: (id) => unit(`slides/${id}`, slideName(id)),
       order: unit('slides:order', 'slide order'),
       whole: unit('slides', 'slides'),
       inner: (id) =>
-        objectInner(unit(`slides/${id}`, `slide ${quote(id)}`), {
+        objectInner(unit(`slides/${id}`, slideName(id)), {
           // Free-position elements: each its own entity, merged key by key; their order is the
           // stacking order (back to front).
           elements: keyedListField({
-            item: (elementId) => unit(`slides/${id}/elements/${elementId}`, `element ${quote(elementId)} on slide ${quote(id)}`),
-            order: unit(`slides/${id}/elements:order`, `element order on slide ${quote(id)}`),
-            whole: unit(`slides/${id}/elements`, `elements of slide ${quote(id)}`),
+            item: (elementId) => unit(`slides/${id}/elements/${elementId}`, `${elementNoun(id, elementId)} on ${slideName(id)}`),
+            order: unit(`slides/${id}/elements:order`, `element order on ${slideName(id)}`),
+            whole: unit(`slides/${id}/elements`, `elements on ${slideName(id)}`),
           }),
         }),
     }),
