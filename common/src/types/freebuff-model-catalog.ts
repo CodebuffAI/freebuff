@@ -265,8 +265,8 @@ export const freebuffModelCatalogSchema = z.object({
    *  model. A client that does not read it shows no picker. Absent: no
    *  switch. */
   hybridModelPicker: z.boolean().optional(),
-  /** The picker A/Bs of 2026-12 (every arm of `powerful_toggle_2026_12` and
-   *  `full_access_picker_2026_12`; same module): whichever picker the other
+  /** The new picker (every arm of `powerful_toggle_2026_12`, and tier 1/2
+   *  full access's slider alone; same module): whichever picker the other
    *  flags draw, its reasoning slider is the filled one (Instant, Balanced,
    *  High), shown wherever the model has more than one level. A client that
    *  does not read it draws that picker with its old slider. */
