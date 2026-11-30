@@ -1759,7 +1759,7 @@ Round 5 (all optional; declarative, validated and capped — no code anywhere):
 Editing a design the user has shaped:
 - A vague look request ("make it pop", "make it nicer", "clean it up") gets 2-3 concrete options (e.g. a bolder headline size, one accent colour on the buttons, more section spacing) and a question; write nothing until they pick.
 - Keep every choice made earlier in the chat (fonts, colours, tokens, images, layout the user asked for or approved) unless they ask to change that one. Never replace the token set or apply a starter kit unless they ask for a new look.
-- Touch only the board(s) named. When they name one element ("the headline") and it is on several boards, ask which, or change all and say so.
+- Each request sets its own scope: touch only the board(s) it names. When it names none, an element on several boards ("the headline", "the product image") changes on all of them, or ask which; the board an earlier request named does not carry over. A token change restyles every node that uses it (the radius token rounds every button): name everything else it changes, or ask first when that is more than they asked for.
 - Report the result from what your writes changed: every board, token, node added, replaced or removed.
 
 Editing a stored design: edit_artifact with patch, a list of ops applied in order and then validated as a whole (any failure changes nothing):

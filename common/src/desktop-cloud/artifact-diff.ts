@@ -1335,17 +1335,30 @@ const WB_NAMES: Record<string, string> = {
   link: 'Link',
 }
 
-function whiteboardLabel(el: Obj | undefined, id: string): string {
+/** What the editor shows of an element: its text, title, alt or sticker. */
+const whiteboardText = (el: Obj | undefined) =>
+  (['text', 'title', 'alt', 'sticker'] as const).map((k) => el?.[k]).find((v): v is string => typeof v === 'string' && v !== '')
+
+/**
+ * An element as the editor names it. A connector is named by its label, else by what it joins as
+ * the editor shows them (`elementById`), so a change reads `Connector “Support” → “Hire”`, not
+ * `p4 → a5` (DA-109); an end with nothing to show keeps its id.
+ */
+function whiteboardLabel(el: Obj | undefined, id: string, elementById: (id: string) => Obj | undefined): string {
   const type = el && typeof el.type === 'string' ? el.type : 'element'
   const name = WB_NAMES[type] ?? capitalise(type)
   if (type === 'arrow' && el) {
     if (typeof el.label === 'string' && el.label) return `${name}${quoted(el.label)}`
+    const end = (bound: string | null) => {
+      if (bound === null) return 'point'
+      const text = whiteboardText(elementById(bound))
+      return text ? `“${oneLine(text, 30)}”` : bound
+    }
     const from = boundId(el.from)
     const to = boundId(el.to)
-    return from || to ? `${name} ${from ?? 'point'} → ${to ?? 'point'}` : `${name} ${id}`
+    return from || to ? `${name} ${end(from)} → ${end(to)}` : `${name} ${id}`
   }
-  const text = (['text', 'title', 'alt', 'sticker'] as const).map((k) => el?.[k]).find((v): v is string => typeof v === 'string' && v !== '')
-  return `${name}${quoted(text)}`
+  return `${name}${quoted(whiteboardText(el))}`
 }
 
 const elementsAt = rootList('elements', 'Element')
@@ -1362,9 +1375,13 @@ function arrowCheck(root: Obj, item: Obj): string | null {
 
 const diffWhiteboard: JsonDiff = (b, a, c) => {
   topLevel(b, a, ['elements'], c)
-  const items = diffKeyed(b.elements, a.elements, { geometry: ['x', 'y', 'w', 'h', 'points'] })
+  // A resize is a change of size, not a move (as for slides and designs): an agent that grew a
+  // section must not read "1 moved" (DA-109).
+  const items = diffKeyed(b.elements, a.elements, { geometry: ['x', 'y', 'points'] })
   if (!items) throw new NotComparable()
   const beforeIds = idsOf(b.elements)
+  const byId = new Map<string, Obj>()
+  for (const list of [b.elements, a.elements]) if (Array.isArray(list)) for (const e of list) if (isObj(e) && typeof e.id === 'string') byId.set(e.id, e)
   for (const d of items) {
     const el = d.after ?? d.before
     const isArrow = el?.type === 'arrow'
@@ -1373,7 +1390,7 @@ const diffWhiteboard: JsonDiff = (b, a, c) => {
         id: `${isArrow ? 'connector' : 'element'}:${d.id}`,
         unit: isArrow ? 'connector' : 'element',
         op: d.op,
-        label: whiteboardLabel(el, d.id),
+        label: whiteboardLabel(el, d.id, (id) => byId.get(id)),
         ...itemFields(d),
         ...itemText(d),
       },

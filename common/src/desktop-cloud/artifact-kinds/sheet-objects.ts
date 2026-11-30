@@ -4,7 +4,7 @@
  * Every function returns its input unchanged when there is nothing to do.
  */
 
-import { parseRange, rectToRange, toAddress, type CellRect } from './sheet-address'
+import { parseAddress, parseRange, rectToRange, toAddress, type CellRect } from './sheet-address'
 import { applyInput, editText, formatValue } from './sheet-format'
 import { setCells } from './sheet-ops'
 import { rewriteFormula, type SheetEngine } from './sheet-formula'
@@ -98,6 +98,44 @@ export function unmergeCells(workbook: Workbook, tabId: string, rect: CellRect):
     })
     return kept.length === tab.merges.length ? tab : withList(tab, 'merges', kept)
   })
+}
+
+/** Whether a cell holds something a merge would hide or clear (formatting alone does not count). */
+const holdsContent = (cell: SheetCell) =>
+  Boolean(cell.f) || (cell.v !== undefined && cell.v !== null && cell.v !== '') || Boolean(cell.runs?.length) || Boolean(cell.note)
+
+/** The filled cells of `tab` a merge of `rect` would hide: every one but the top-left. */
+export function mergeHides(tab: SheetTab, rect: CellRect): string[] {
+  return Object.entries(tab.cells)
+    .filter(([address, cell]) => {
+      const pos = parseAddress(address)
+      if (!pos || pos.row < rect.top || pos.row > rect.bottom || pos.col < rect.left || pos.col > rect.right) return false
+      return !(pos.row === rect.top && pos.col === rect.left) && holdsContent(cell)
+    })
+    .map(([address]) => address)
+}
+
+/**
+ * Why an agent's write of `next` over `prev` is refused because a merge it adds hides filled
+ * cells, or null (DA-026, DA-030). Only merges new to a tab count, judged on `next`'s cells: an
+ * approved merge (`mergeCells` with "clear") or an insert-a-row-then-merge has emptied them.
+ */
+export function mergeOverContentRefusal(prev: Workbook, next: Workbook): string | null {
+  for (const tab of next.tabs) {
+    const before = new Set(prev.tabs.find((t) => t.id === tab.id)?.merges ?? [])
+    for (const range of tab.merges ?? []) {
+      if (before.has(range)) continue
+      const rect = parseRange(range)
+      const lost = rect ? mergeHides(tab, rect) : []
+      if (lost.length) return mergeRefusalText(`${tab.name}!${range}`, lost)
+    }
+  }
+  return null
+}
+
+export function mergeRefusalText(range: string, lost: string[]): string {
+  const shown = lost.slice(0, 12).join(', ') + (lost.length > 12 ? ` and ${lost.length - 12} more` : '')
+  return `merging ${range} would clear ${shown} (a merge keeps only the top-left cell). Nothing was changed. Ask the user whether to clear them or to insert a row above for the new text instead, and do neither unasked; once they choose clearing, send the mergeCells op with "clear": true`
 }
 
 export function mergesIn(tab: SheetTab, rect: CellRect): boolean {

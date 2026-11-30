@@ -669,9 +669,18 @@ describe('whiteboard', () => {
     const edit = change(d, 'element:q2')
     expect(edit).toMatchObject({ op: 'changed', fields: ['text'], label: 'Note “Offer Google and GitHub sign-in?”' })
     expect(edit.words?.some((w) => w.op === 'add')).toBe(true)
-    expect(change(d, 'connector:a2')).toMatchObject({ unit: 'connector', op: 'changed', fields: ['to'], label: 'Connector form → welcome' })
+    expect(change(d, 'connector:a2')).toMatchObject({ unit: 'connector', op: 'changed', fields: ['to'], label: 'Connector “Sign-up form” → “Welcome”' })
     expect(change(d, 'element:q4').op).toBe('added')
     expect(d.summary).toBe('1 connector changed; 1 element changed, 1 added, 1 moved')
+  })
+
+  test('a resize is a change, not a move', () => {
+    const b = board()
+    const a = board()
+    Object.assign(a.elements.find((e) => e.id === 'form') as Json, { h: 120 })
+    const d = diff('whiteboard', b, a)
+    expect(change(d, 'element:form')).toMatchObject({ op: 'changed', fields: ['h'] })
+    expect(d.summary).not.toContain('moved')
   })
 
   test('restore a moved element and a removed connector', () => {

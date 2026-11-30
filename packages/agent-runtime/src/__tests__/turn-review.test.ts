@@ -252,6 +252,11 @@ describe('turnReviewPrompt', () => {
     expect(turnReviewPrompt(['  ', ''])).toBe(TURN_REVIEW_PROMPT)
   })
 
+  it('never lets a suggested prompt invent a fact about the user (DA-054)', () => {
+    for (const prompt of [TURN_REVIEW_PROMPT, TURN_REVIEW_CHAT_PROMPT])
+      expect(prompt).toContain("put a fact in the user's mouth (something they have, did or want) that this conversation does not show")
+  })
+
   it("asks a Chat-mode turn for follow-ups and a next message, with no verdict", () => {
     expect(turnReviewPrompt([], 'chat')).toBe(TURN_REVIEW_CHAT_PROMPT)
     const prompt = turnReviewPrompt(['Plan a trip to Lisbon'], 'chat')
