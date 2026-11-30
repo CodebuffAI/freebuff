@@ -293,11 +293,8 @@ export type HostedCompanionSettings = {
 }
 
 /**
- * A companion button, for the request it was shown with; or `send`: a message typed in the
- * companion's compose bar, to send into `threadId` (or the chat on screen when null) as a new turn,
- * exactly as the main composer's send would. `reply`: the text answers what the companion showed
- * when its box opened (the question `requestId`, or the summary from `threadId`), so that chat wins
- * over the one on screen. Absent from older shells.
+ * A companion button for the request it was shown with, or a message to Buffy. A typed reply to
+ * a question carries its `requestId` and `threadId`. Older shells can also send summary context.
  */
 export type HostedCompanionAction =
   | { id: HostedCompanionActionId; requestId: string | null; threadId: string | null }
@@ -444,6 +441,8 @@ export type HostedWorkspaceHost = {
     /** The active theme's three base colours: the companion is tinted from them as the app's Buffy is. */
     setColors?(colors: { surface: string; accent: string; text: string }): Promise<void>
     onAction(callback: (action: HostedCompanionAction) => void): () => void
+    /** Acknowledge a typed message once the workspace has accepted it. Absent on older shells. */
+    onSend?(callback: (action: Extract<HostedCompanionAction, { id: 'send' }>) => boolean | Promise<boolean>): () => void
     /**
      * The companion's mic: Desktop hands the page a recorded WAV to transcribe exactly as its
      * composer does (`/api/workspace/dictation`); the text goes back to the companion's compose
