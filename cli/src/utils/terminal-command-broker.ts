@@ -37,6 +37,10 @@ const STOP_GRACE_MS = 10_000
 // A kill of the whole group reached the command as well. Given this long to
 // end by it, the command is not sent a second TERM.
 const STOP_SETTLE_MS = 150
+// A broker killed outright: how long its pipes may stay open before its
+// orphaned group is killed, then before the pipes are let go regardless.
+const ORPHAN_GROUP_GRACE_MS = 250
+const ORPHAN_PIPE_RELEASE_MS = 750
 const STOP_SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const
 type StopSignal = keyof typeof STOP_SIGNAL_NUMBERS
 const PROTOCOL_FILE_PREFIX = 'freebuff-terminal-command-broker-'
@@ -783,10 +787,33 @@ export function createTerminalCommandBroker({
       child.stdin.on('error', () => {})
       child.stdin.end(JSON.stringify(request))
 
+      let hasClosed = false
       const closed = new Promise<NodeJS.Signals | null>((resolve, reject) => {
         child.once('error', reject)
-        child.once('close', (_code, signal) => resolve(signal))
+        child.once('close', (_code, signal) => {
+          hasClosed = true
+          resolve(signal)
+        })
       })
+      // A broker that stops on signals answers TERM, INT and HUP itself, so one
+      // that dies by a signal was killed outright (`kill -9`) and never reaped
+      // its group. The command still holds the broker's stdout and stderr, so
+      // `close` would wait for it forever: end the orphaned group, then, if
+      // something outside the group still holds the pipes, let them go.
+      if (stops && process.platform !== 'win32') {
+        child.once('exit', (_code, signal) => {
+          if (!signal || terminationRequested) return
+          setTimeout(() => {
+            if (hasClosed) return
+            terminate(child, 'SIGKILL')
+            setTimeout(() => {
+              if (hasClosed) return
+              child.stdout?.destroy()
+              child.stderr?.destroy()
+            }, ORPHAN_PIPE_RELEASE_MS).unref()
+          }, ORPHAN_GROUP_GRACE_MS).unref()
+        })
+      }
       // Ended by a signal it could not answer, and not one of ours: the
       // terminal is fine, so nothing here asks for a restart.
       let outsideSignal: NodeJS.Signals | null = null
