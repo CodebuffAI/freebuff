@@ -438,6 +438,11 @@ export type HostedWorkspaceHost = {
      * for now). Desktop runs nothing of it until this says true. Absent on older shells.
      */
     setAvailable?(available: boolean): Promise<void>
+    /**
+     * Which characters this account has unlocked. Until a page says so Desktop
+     * locks nothing (an older page never does). Absent on older shells.
+     */
+    setUnlocks?(unlocks: import('../constants/freebuff-companions').CompanionUnlocksForDesktop): Promise<void>
     /** The active theme's three base colours: the companion is tinted from them as the app's Buffy is. */
     setColors?(colors: { surface: string; accent: string; text: string }): Promise<void>
     onAction(callback: (action: HostedCompanionAction) => void): () => void
