@@ -51,7 +51,7 @@ export const devicePanelOperation = z.object({
 }).strict()
 export type DevicePanelOperation = z.infer<typeof devicePanelOperation>
 export const devicePanelResult = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), value: z.unknown() }).strict(),
+  z.object({ ok: z.literal(true), value: z.unknown().optional() }).strict(),
   z.object({ ok: z.literal(false), error: z.string().max(4000) }).strict(),
 ])
 export type DevicePanelResult = z.infer<typeof devicePanelResult>

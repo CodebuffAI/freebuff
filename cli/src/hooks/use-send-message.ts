@@ -1,4 +1,5 @@
 import {
+  freebuffBackgroundWakes,
   freebuffChatNeedsAdmission,
   requestFreebuffChatAdmission,
 } from '../state/freebuff-chat-store'
@@ -28,7 +29,10 @@ import {
   selectedByokConnection,
 } from '../utils/byok'
 import { AGENT_MODE_TO_COST_MODE, IS_FREEBUFF } from '../utils/constants'
-import { isPromptPolicyRefusal } from '../utils/error-handling'
+import {
+  isPromptPolicyRefusal,
+  WAKE_TURN_FAILED_MESSAGE,
+} from '../utils/error-handling'
 import { createEventHandlerState } from '../utils/create-event-handler-state'
 import { captureCliFunnel, cliFunnelKey } from '../utils/cli-product-funnel'
 import { createCliRunFunnel } from '../utils/cli-run-funnel'
@@ -41,7 +45,12 @@ import {
 import { loadAgentDefinitions } from '../utils/local-agent-registry'
 import { runWithFreebuffCatalogStaleRetry } from '../utils/freebuff-model-catalog'
 import { logger } from '../utils/logger'
-import { clearActiveRun, registerActiveRun } from '../utils/active-run'
+import {
+  clearActiveRun,
+  getChatEpoch,
+  registerActiveRun,
+} from '../utils/active-run'
+import { seenExitsFor, trackRunKills } from '../utils/background-wake'
 import { readChatTitle, titleChat } from '../utils/chat-title'
 import {
   clearLiveChatStateProvider,
@@ -78,6 +87,7 @@ import { yieldToEventLoop } from '../utils/yield-to-event-loop'
 
 import type { ElapsedTimeTracker } from './use-elapsed-time'
 import type { StreamStatus } from './use-message-queue'
+import type { BackgroundWake } from '../utils/background-wake'
 import type { PendingAttachment } from '../types/store'
 import type { ChatMessage } from '../types/chat'
 import type {
@@ -128,6 +138,11 @@ interface UseSendMessageOptions {
   /** Drop queued copies of a message the server refused under the usage
    *  policy, which would each be refused again and count again. */
   dropQueuedCopies?: (content: string) => void
+  /** A BACKGROUND command of this chat ended; Freebuff only. */
+  onBackgroundWake?: (wake: BackgroundWake) => void
+  /** A turn the user sent ended without being interrupted. Never called for a
+   *  sponsored or event turn. */
+  onUserTurnSettled?: () => void
   continueChat: boolean
   continueChatId?: string
   subscriptionData?: SubscriptionResponse | null
@@ -217,6 +232,8 @@ export const useSendMessage = ({
   requeueMessageAtFront,
   pauseQueue,
   dropQueuedCopies,
+  onBackgroundWake,
+  onUserTurnSettled,
   continueChat,
   continueChatId,
   subscriptionData,
@@ -343,7 +360,14 @@ export const useSendMessage = ({
   )
 
   const sendMessage = useCallback<SendMessageFn>(
-    async ({ content, agentMode, postUserMessage, attachments, sponsored }) => {
+    async ({
+      content,
+      agentMode,
+      postUserMessage,
+      attachments,
+      sponsored,
+      wake,
+    }) => {
       // CRITICAL: Set chain in progress immediately (synchronously) before any async work.
       // This ensures the router can detect that we're busy and queue subsequent messages.
       // Set the ref directly first to guarantee immediate visibility to other code paths,
@@ -377,12 +401,15 @@ export const useSendMessage = ({
         !sponsored &&
         freebuffChatNeedsAdmission()
       ) {
-        // BYOK setup must never purchase a Freebuff session.
-        if (!isByokSetupOpen()) requestFreebuffChatAdmission()
-        requeueMessageAtFront?.({
-          content,
-          attachments: attachments ?? capturePendingAttachments(),
-        })
+        // An event turn never starts a session and is never kept for one.
+        if (!wake) {
+          // BYOK setup must never purchase a Freebuff session.
+          if (!isByokSetupOpen()) requestFreebuffChatAdmission()
+          requeueMessageAtFront?.({
+            content,
+            attachments: attachments ?? capturePendingAttachments(),
+          })
+        }
         resetEarlyReturnState({
           setCanProcessQueue,
           updateChainInProgress,
@@ -418,13 +445,23 @@ export const useSendMessage = ({
             useChatStore.getState().pendingAttachments.length) > 0,
         character_count: Math.min(content.length, 10_000_000),
       }
+      /** The pre-send agent validation's duration, reported on `send:accepted`. */
+      let validateMs: number | undefined
       const runFunnel = createCliRunFunnel({
         capture: (stage, state, details) => {
-          // Sponsored work and its generated followups never count as conversion.
-          if (!sponsored) {
-            if (stage === 'send' && state === 'accepted')
+          // Sponsored work and its generated followups never count as
+          // conversion, and neither does an event turn the user did not send.
+          if (!sponsored && !wake) {
+            const accepted = stage === 'send' && state === 'accepted'
+            if (accepted)
               captureCliFunnel('model_selection', 'applied', funnelDetails)
-            captureCliFunnel(stage, state, { ...funnelDetails, ...details })
+            captureCliFunnel(stage, state, {
+              ...funnelDetails,
+              ...details,
+              ...(accepted && validateMs !== undefined
+                ? { validate_ms: validateMs }
+                : {}),
+            })
           }
         },
       })
@@ -438,6 +475,10 @@ export const useSendMessage = ({
       )
       const runChatDir = resolveCurrentChatDir()
       const runChatIsCurrent = () => resolveCurrentChatDir() === runChatDir
+      const runChatEpoch = getChatEpoch()
+      const seenExits = seenExitsFor(runChatDir, runChatEpoch)
+      const runReads = seenExits.run()
+      const runKills = trackRunKills()
       const runStateBeforeRun = previousRunStateRef.current
       let latestRunStateSnapshot: RunState = runStateBeforeRun ?? {
         traceSessionId: randomUUID(),
@@ -536,7 +577,7 @@ export const useSendMessage = ({
       // of it would each be refused again and count again. Dropped before the
       // run's completion reopens the queue.
       const dropCopiesIfRefused = (failure: unknown) => {
-        if (sponsored || !isPromptPolicyRefusal(failure)) return
+        if (sponsored || wake || !isPromptPolicyRefusal(failure)) return
         if (!runChatIsCurrent()) return
         dropQueuedCopies?.(content)
       }
@@ -567,6 +608,14 @@ export const useSendMessage = ({
         messageContent = undefined
         bashContextForPrompt = undefined
         finalContent = sponsored.plan.prompt
+      } else if (wake) {
+        // Not prepared as the user's message: that would take their draft's
+        // attachments and bash output, and attach any image path the log names.
+        setMessages((prev) => [...prev, wake.anchor])
+        userMessageId = wake.anchor.id
+        messageContent = undefined
+        bashContextForPrompt = undefined
+        finalContent = content
       } else {
         const firstPrompt = !useChatStore
           .getState()
@@ -621,7 +670,12 @@ export const useSendMessage = ({
       // local one this check exists to validate.
       if (!sponsored)
         try {
+          const validateStartedAt = performance.now()
           const validationResult = await onBeforeMessageSend()
+          validateMs = Math.min(
+            10 * 60 * 1000,
+            Math.max(0, Math.round(performance.now() - validateStartedAt)),
+          )
 
           if (releaseIfStopped()) return
 
@@ -653,7 +707,9 @@ export const useSendMessage = ({
                 }
               }),
               createErrorChatMessage(
-                `Message not sent: agent validation failed. ${errorsToAttach[0].message} Check the error and try again.`,
+                wake
+                  ? `${WAKE_TURN_FAILED_MESSAGE} Agent validation failed: ${errorsToAttach[0].message}`
+                  : `Message not sent: agent validation failed. ${errorsToAttach[0].message} Check the error and try again.`,
               ),
             ])
             await yieldToEventLoop()
@@ -672,7 +728,9 @@ export const useSendMessage = ({
           setMessages((prev) => [
             ...prev,
             createErrorChatMessage(
-              '⚠️ Agent validation failed unexpectedly. Please try again.',
+              wake
+                ? WAKE_TURN_FAILED_MESSAGE
+                : '⚠️ Agent validation failed unexpectedly. Please try again.',
             ),
           ])
           await yieldToEventLoop()
@@ -683,10 +741,12 @@ export const useSendMessage = ({
           return
         }
 
-      // Reset UI focus state
-      setFocusedAgentId(null)
-      setInputFocused(true)
-      inputRef.current?.focus()
+      // Reset UI focus state. An event turn never moves the user's focus.
+      if (!wake) {
+        setFocusedAgentId(null)
+        setInputFocused(true)
+        inputRef.current?.focus()
+      }
 
       // Get SDK client
       let client: Awaited<ReturnType<typeof getCodebuffClient>>
@@ -732,6 +792,14 @@ export const useSendMessage = ({
         await yieldToEventLoop()
         if (releaseIfStopped()) return
         setTimeout(() => scrollToLatest(), 0)
+        finishPreflight()
+        return
+      }
+
+      // The session can end during the awaits above. An event turn must not
+      // be the request that finds out: nobody asked for it.
+      if (wake && !shouldUseByok && freebuffChatNeedsAdmission()) {
+        setMessages((prev) => prev.filter((msg) => msg.id !== wake.anchor.id))
         finishPreflight()
         return
       }
@@ -907,7 +975,11 @@ export const useSendMessage = ({
               previousRunState: previousRunStateForTurn,
               agentDefinitions,
               eventHandlerState,
-              observeEvent: (event) => runFunnel.event(event),
+              observeEvent: (event) => {
+                runFunnel.event(event)
+                runReads.event(event)
+                runKills.event(event)
+              },
               observeChunk: (chunk) => runFunnel.chunk(chunk),
               signal: abortController.signal,
               // BYOK never enters the Freebuff free-mode admission or budget path.
@@ -976,6 +1048,22 @@ export const useSendMessage = ({
                   runChatDir,
                 )
               },
+              promptIsContinuation: wake ? true : undefined,
+              onBackgroundCommandExit:
+                IS_FREEBUFF &&
+                !shouldUseByok &&
+                onBackgroundWake &&
+                freebuffBackgroundWakes()
+                  ? (exit) => {
+                      seenExits.exited(exit)
+                      onBackgroundWake({
+                        exit,
+                        isCurrent: () =>
+                          runChatIsCurrent() && getChatEpoch() === runChatEpoch,
+                        isSeen: () => seenExits.saw(exit),
+                      })
+                    }
+                  : undefined,
               // Mid-turn steering: the agent loop calls this at each step
               // boundary; texts pushed by the router since the last boundary are
               // injected into the running turn as user prompts. The transcript
@@ -1053,6 +1141,11 @@ export const useSendMessage = ({
               runChatIsCurrent(),
           }),
           selectedByok,
+        )
+        // Before the completion below can dispatch a wake.
+        runReads.settle(
+          !abortController.signal.aborted &&
+            Boolean(runState.output && runState.output.type !== 'error'),
         )
         runFunnel.finish(
           Boolean(runState.output && runState.output.type !== 'error'),
@@ -1143,6 +1236,9 @@ export const useSendMessage = ({
             previousRunStateRef.current = interrupted
             setRunState(interrupted)
             adoptedRunState = interrupted
+            runReads.interrupted(
+              interrupted.sessionState?.mainAgentState.messageHistory ?? [],
+            )
             await settleCheckpointSave()
             saveChatState(
               interrupted,
@@ -1181,6 +1277,7 @@ export const useSendMessage = ({
           // read exactly as a BYOK turn's are.
           isByokRun: shouldUseByok || Boolean(sponsored),
           hasReceivedContent: hasReceivedContentRef.current,
+          isWake: wake !== undefined,
           setStreamStatus,
           setCanProcessQueue,
           updateChainInProgress,
@@ -1224,6 +1321,7 @@ export const useSendMessage = ({
             isProcessingQueueRef,
             isQueuePausedRef,
             hasReceivedContent: hasReceivedContentRef.current,
+            isWake: wake !== undefined,
             isByokRun: shouldUseByok || Boolean(sponsored),
           })
           // Persist the last checkpoint plus the error banner so a restart
@@ -1307,6 +1405,9 @@ export const useSendMessage = ({
             isProcessingQueueRef.current = false
           }
         }
+        runKills.end()
+        if (!sponsored && !wake && !abortController.signal.aborted)
+          onUserTurnSettled?.()
         updater.dispose()
         // The verdict is the run service's, read off its own receipts; this
         // only says how the turn ended.
@@ -1330,6 +1431,8 @@ export const useSendMessage = ({
       resumeQueue,
       pauseQueue,
       dropQueuedCopies,
+      onBackgroundWake,
+      onUserTurnSettled,
       scrollToLatest,
       setCanProcessQueue,
       setFocusedAgentId,

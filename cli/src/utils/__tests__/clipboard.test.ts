@@ -1,4 +1,6 @@
-import { execSync } from 'child_process'
+import * as childProcess from 'child_process'
+import { EventEmitter } from 'events'
+import * as fs from 'fs'
 
 import { createMockTimers } from '@codebuff/common/testing/mocks/timers'
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
@@ -7,6 +9,7 @@ import {
   copyTextToClipboard,
   OSC52_BLOCKED_MESSAGE,
   OSC52_UNVERIFIED_MESSAGE,
+  REMOTE_CLIPBOARD_ERROR_MESSAGE,
   showClipboardMessage,
   subscribeClipboardMessages,
   clearClipboardMessage,
@@ -397,7 +400,7 @@ describe('clipboard', () => {
       await copyTextToClipboard(testText, { suppressGlobalMessage: true })
 
       // Verify with pbpaste
-      const clipboardContent = execSync('pbpaste', { encoding: 'utf8' })
+      const clipboardContent = childProcess.execSync('pbpaste', { encoding: 'utf8' })
 
       expect(clipboardContent).toBe(testText)
     })
@@ -629,10 +632,9 @@ describe('clipboard', () => {
   })
 
   describe('copyTextToClipboard - SSH session detection behavior', () => {
-    // These tests verify the copy behavior changes based on SSH environment variables.
-    // In remote sessions (SSH), OSC52 is tried first; in local sessions, platform tools are tried first.
-    // We can't directly test isRemoteSession() since it's not exported, but we can verify
-    // the behavior by observing what happens when platform tools are unavailable.
+    // freebsd + TERM=dumb + no renderer leaves no clipboard route, so the
+    // failure message is what reveals whether the session counted as remote.
+    // The local counterpart is 'shows default error message when both methods fail'.
 
     let originalEnv: Record<string, string | undefined>
     let originalPlatform: PropertyDescriptor | undefined
@@ -646,14 +648,28 @@ describe('clipboard', () => {
         TERM: process.env.TERM,
         TMUX: process.env.TMUX,
         STY: process.env.STY,
+        TERM_PROGRAM: process.env.TERM_PROGRAM,
+        CODESPACES: process.env.CODESPACES,
       }
       originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
       loggerErrorSpy = spyOn(logger, 'error').mockImplementation(() => {})
+
+      Object.defineProperty(process, 'platform', { value: 'freebsd', configurable: true })
+      delete process.env.SSH_CLIENT
+      delete process.env.SSH_TTY
+      delete process.env.SSH_CONNECTION
+      delete process.env.TMUX
+      delete process.env.STY
+      delete process.env.TERM_PROGRAM
+      delete process.env.CODESPACES
+      process.env.TERM = 'dumb'
+
       clearClipboardMessage()
+      unregisterClipboardRenderer()
     })
 
     afterEach(() => {
-      // Restore all env vars
+      unregisterClipboardRenderer()
       for (const [key, value] of Object.entries(originalEnv)) {
         if (value !== undefined) process.env[key] = value
         else delete process.env[key]
@@ -665,90 +681,69 @@ describe('clipboard', () => {
       clearClipboardMessage()
     })
 
-    test('SSH_CLIENT env var triggers remote session behavior', async () => {
-      // Set up as remote session with SSH_CLIENT
-      process.env.SSH_CLIENT = '192.168.1.100 54321 22'
-      delete process.env.SSH_TTY
-      delete process.env.SSH_CONNECTION
-      process.env.TERM = 'xterm-256color'
-      delete process.env.TMUX
-      delete process.env.STY
+    test.each([
+      ['SSH_CLIENT', '192.168.1.100 54321 22'],
+      ['SSH_TTY', '/dev/pts/0'],
+      ['SSH_CONNECTION', '192.168.1.100 54321 10.0.0.1 22'],
+    ])('%s env var triggers remote session behavior', async (key, value) => {
+      process.env[key] = value
+      const messages: (string | null)[] = []
+      const unsubscribe = subscribeClipboardMessages((msg) => messages.push(msg))
 
-      // Use freebsd platform so platform tools fail, forcing OSC52 path
-      Object.defineProperty(process, 'platform', { value: 'freebsd', configurable: true })
+      await expect(copyTextToClipboard('test')).rejects.toThrow(
+        'No clipboard method available',
+      )
 
-      // In remote session with working /dev/tty, OSC52 should succeed
-      // This test verifies that having SSH_CLIENT set changes the behavior
-      // (the copy may succeed or fail depending on /dev/tty availability)
-      try {
-        await copyTextToClipboard('test', { suppressGlobalMessage: true })
-        // If it succeeded, OSC52 worked in remote mode
-      } catch {
-        // If it failed, that's expected when /dev/tty isn't available
-        // The important thing is that the code path was triggered
-      }
+      expect(messages).toContain(REMOTE_CLIPBOARD_ERROR_MESSAGE)
+      expect(messages).not.toContain('Failed to copy to clipboard')
 
-      // Test passed - code executed the SSH detection path
-      expect(true).toBe(true)
+      unsubscribe()
     })
 
-    test('SSH_TTY env var triggers remote session behavior', async () => {
-      delete process.env.SSH_CLIENT
-      process.env.SSH_TTY = '/dev/pts/0'
-      delete process.env.SSH_CONNECTION
+    test('no SSH env vars tries platform tools before OSC52', async () => {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
       process.env.TERM = 'xterm-256color'
+      const spawned: { command: string; args: string[]; stdin?: string }[] = []
+      const spawnSpy = spyOn(childProcess, 'spawn').mockImplementation(((
+        command: string,
+        args: string[],
+      ) => {
+        const call: (typeof spawned)[number] = { command, args }
+        spawned.push(call)
+        const child = Object.assign(new EventEmitter(), {
+          pid: 4242,
+          kill: () => true,
+          stdin: {
+            once: () => {},
+            end: (text: string) => {
+              call.stdin = text
+              queueMicrotask(() => child.emit('close', 0))
+            },
+          },
+        })
+        return child
+      }) as unknown as typeof childProcess.spawn)
+      const rendererCalls: string[] = []
+      registerClipboardRenderer({
+        copyToClipboardOSC52: (text: string) => {
+          rendererCalls.push(text)
+          return true
+        },
+      })
 
-      Object.defineProperty(process, 'platform', { value: 'freebsd', configurable: true })
+      const messages: (string | null)[] = []
+      const unsubscribe = subscribeClipboardMessages((msg) => messages.push(msg))
 
       try {
-        await copyTextToClipboard('test', { suppressGlobalMessage: true })
-      } catch {
-        // Expected when /dev/tty isn't available
-      }
+        const result = await copyTextToClipboard('local text')
 
-      expect(true).toBe(true)
-    })
-
-    test('SSH_CONNECTION env var triggers remote session behavior', async () => {
-      delete process.env.SSH_CLIENT
-      delete process.env.SSH_TTY
-      process.env.SSH_CONNECTION = '192.168.1.100 54321 10.0.0.1 22'
-      process.env.TERM = 'xterm-256color'
-
-      Object.defineProperty(process, 'platform', { value: 'freebsd', configurable: true })
-
-      try {
-        await copyTextToClipboard('test', { suppressGlobalMessage: true })
-      } catch {
-        // Expected when /dev/tty isn't available
-      }
-
-      expect(true).toBe(true)
-    })
-
-    test('no SSH env vars triggers local session behavior (platform tools first)', async () => {
-      // Clear all SSH env vars
-      delete process.env.SSH_CLIENT
-      delete process.env.SSH_TTY
-      delete process.env.SSH_CONNECTION
-      process.env.TERM = 'xterm-256color'
-
-      // Restore the original platform for this test since we need real platform tools
-      if (originalPlatform) {
-        Object.defineProperty(process, 'platform', originalPlatform)
-      }
-
-      // On macOS with no SSH vars, should try pbcopy first (local session)
-      if (process.platform === 'darwin' && !process.env.CI) {
-        const testText = `local-session-test-${Date.now()}`
-        await copyTextToClipboard(testText, { suppressGlobalMessage: true })
-
-        // Verify pbcopy was used (local path)
-        const clipboardContent = execSync('pbpaste', { encoding: 'utf8' })
-        expect(clipboardContent).toBe(testText)
-      } else {
-        // On non-macOS or CI, just verify no errors when detecting local session
-        expect(true).toBe(true)
+        expect(result).toBeUndefined()
+        expect(spawned).toEqual([{ command: 'pbcopy', args: [], stdin: 'local text' }])
+        expect(rendererCalls).toEqual([])
+        expect(messages).toContain('Copied: "local text"')
+      } finally {
+        unsubscribe()
+        spawnSpy.mockRestore()
       }
     })
   })
@@ -903,13 +898,18 @@ describe('clipboard', () => {
         TERM: process.env.TERM,
         TMUX: process.env.TMUX,
         STY: process.env.STY,
+        TERM_PROGRAM: process.env.TERM_PROGRAM,
+        CODESPACES: process.env.CODESPACES,
       }
       originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
       loggerErrorSpy = spyOn(logger, 'error').mockImplementation(() => {})
+      ttySpies = []
       clearClipboardMessage()
+      unregisterClipboardRenderer()
     })
 
     afterEach(() => {
+      for (const spy of ttySpies) spy.mockRestore()
       for (const [key, value] of Object.entries(originalEnv)) {
         if (value !== undefined) process.env[key] = value
         else delete process.env[key]
@@ -920,6 +920,24 @@ describe('clipboard', () => {
       loggerErrorSpy.mockRestore()
       clearClipboardMessage()
     })
+
+    let ttySpies: { mockRestore: () => void }[] = []
+    const captureTtyWrites = () => {
+      const opened: string[] = []
+      const written: string[] = []
+      ttySpies.push(
+        spyOn(fs, 'openSync').mockImplementation(((path: string) => {
+          opened.push(path)
+          return 99
+        }) as typeof fs.openSync),
+        spyOn(fs, 'writeSync').mockImplementation(((_fd: number, data: string) => {
+          written.push(data)
+          return data.length
+        }) as typeof fs.writeSync),
+        spyOn(fs, 'closeSync').mockImplementation(() => {}),
+      )
+      return { opened, written }
+    }
 
     test('TERM=dumb disables OSC52 (returns null sequence)', async () => {
       // TERM=dumb should cause OSC52 to be skipped entirely
@@ -963,41 +981,35 @@ describe('clipboard', () => {
     })
 
     test('TMUX env var should use tmux passthrough wrapping for OSC52', async () => {
-      // When TMUX is set, OSC52 should wrap in DCS passthrough
-      // We can't directly verify the sequence, but we can verify the path is taken
-      process.env.SSH_CLIENT = '192.168.1.100 54321 22' // Force remote session
+      process.env.SSH_CLIENT = '192.168.1.100 54321 22'
       process.env.TERM = 'xterm-256color'
       process.env.TMUX = '/tmp/tmux-1000/default,12345,0'
       delete process.env.STY
-
+      delete process.env.TERM_PROGRAM
       Object.defineProperty(process, 'platform', { value: 'freebsd', configurable: true })
+      const tty = captureTtyWrites()
 
-      try {
-        await copyTextToClipboard('test', { suppressGlobalMessage: true })
-        // Success means tmux passthrough worked
-      } catch {
-        // Failure expected if /dev/tty not available, but path was exercised
-      }
+      const result = await copyTextToClipboard('test', { suppressGlobalMessage: true })
 
-      expect(true).toBe(true)
+      expect(result).toBe('unverified')
+      expect(tty.opened).toEqual(['/dev/tty'])
+      expect(tty.written).toEqual(['\x1bPtmux;\x1b\x1b]52;c;dGVzdA==\x07\x1b\\'])
     })
 
     test('STY env var (GNU screen) should use screen passthrough wrapping for OSC52', async () => {
-      // When STY is set (GNU screen), OSC52 should use screen-style passthrough
       process.env.SSH_CLIENT = '192.168.1.100 54321 22'
       process.env.TERM = 'screen-256color'
       delete process.env.TMUX
       process.env.STY = '12345.pts-0.hostname'
-
+      delete process.env.TERM_PROGRAM
       Object.defineProperty(process, 'platform', { value: 'freebsd', configurable: true })
+      const tty = captureTtyWrites()
 
-      try {
-        await copyTextToClipboard('test', { suppressGlobalMessage: true })
-      } catch {
-        // Expected if /dev/tty not available
-      }
+      const result = await copyTextToClipboard('test', { suppressGlobalMessage: true })
 
-      expect(true).toBe(true)
+      expect(result).toBe('unverified')
+      expect(tty.opened).toEqual(['/dev/tty'])
+      expect(tty.written).toEqual(['\x1bP\x1b]52;c;dGVzdA==\x07\x1b\\'])
     })
   })
 })

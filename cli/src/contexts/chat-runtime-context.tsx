@@ -6,6 +6,8 @@ import {
 import {
   useFreebuffChatStore,
   freebuffChatNeedsAdmission,
+  freebuffBackgroundWakes,
+  freebuffWakeSession,
   requestFreebuffChatAdmission,
 } from '../state/freebuff-chat-store'
 import {
@@ -36,9 +38,15 @@ import {
   sponsoredTurnHoldsQueue,
   useSponsoredRunStore,
 } from '../state/sponsored-run-store'
+import {
+  buildWakePrompt,
+  createWakeTurnLimiter,
+  wakeLabel,
+} from '../utils/background-wake'
 import { useByokSelectionStore } from '../utils/byok'
 import { IS_FREEBUFF } from '../utils/constants'
 import { logger } from '../utils/logger'
+import { setTerminalStopsOnSignal } from '../utils/terminal-command-broker'
 import { getSystemMessage } from '../utils/message-history'
 import { setPendingSponsoredBrief } from '../utils/sponsored-brief'
 import {
@@ -87,6 +95,11 @@ export interface ChatRuntime {
   clearMessages: () => void
   subscriptionData: SubscriptionResponse | null | undefined
 }
+
+setTerminalStopsOnSignal(freebuffBackgroundWakes)
+
+/** Per process, not per chat: `/new` must not refill it. */
+const takeWakeTurn = createWakeTurnLimiter()
 
 const ChatRuntimeContext = createContext<ChatRuntime | null>(null)
 
@@ -177,7 +190,33 @@ export const ChatRuntimeProvider = ({
       }) ?? Promise.resolve(),
     isChainInProgressRef,
     activeAgentStreamsRef,
-    { sendBlocked },
+    {
+      sendBlocked,
+      wakes: {
+        send: (wakes) => {
+          const exits = wakes.map((wake) => wake.exit)
+          return (
+            sendMessageRef.current?.({
+              content: buildWakePrompt(exits),
+              agentMode,
+              attachments: [],
+              wake: {
+                anchor: {
+                  ...getSystemMessage(wakeLabel(exits)),
+                  id: `wake-${crypto.randomUUID()}`,
+                },
+              },
+            }) ?? Promise.resolve()
+          )
+        },
+        // No wakes on the user's own key: nothing unattended spends it.
+        session: () =>
+          useByokSelectionStore.getState().selected !== undefined
+            ? { key: null, ready: false }
+            : freebuffWakeSession(),
+        takeTurn: takeWakeTurn,
+      },
+    },
   )
 
   // The module-level stop entry point keeps this callback for the runtime's
@@ -241,6 +280,8 @@ export const ChatRuntimeProvider = ({
     requeueMessageAtFront: queue.addToQueueFront,
     pauseQueue: queue.pauseQueue,
     dropQueuedCopies: queue.dropQueuedCopies,
+    onBackgroundWake: queue.addWake,
+    onUserTurnSettled: queue.releaseInterruptHold,
     continueChat,
     continueChatId,
     subscriptionData,

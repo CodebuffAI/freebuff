@@ -180,6 +180,21 @@ export function formatCommunityCount(value: number): string {
   return `${scaled < 100 ? scaled.toFixed(1).replace(/\.0$/, '') : Math.round(scaled)}${unit}`
 }
 
+/** A captured screenshot's card copy: `…/community/thumbs/<post>/<ms>.webp`. */
+const CARD_THUMBNAIL = /(\/community\/thumbs\/[^/]+\/\d{13})\.webp$/
+
+/**
+ * The picture a post's own page and a shared link show. A site's screenshot
+ * is stored twice, side by side: the page at 1280 by 800 as the browser took
+ * it (`<ms>.jpg`), and a 640 by 400 copy for cards (`<ms>.webp`, a fifth of
+ * the bytes), which is what `thumbnailUrl` holds. Any other address (an
+ * owner's picture, a capture from before the card copies) is already the
+ * picture at full size.
+ */
+export function fullSizeCommunityThumbnail(url: string): string {
+  return url.replace(CARD_THUMBNAIL, '$1.jpg')
+}
+
 /** Everything a card needs to show who made something. */
 export type CommunityUser = {
   handle: string
@@ -212,7 +227,10 @@ export type CommunityPost = {
   tags: string[]
   /** The live address: a Freebuff site, or any address for a manual listing. */
   url: string
-  /** 16:10 landing screenshot; null until the first capture lands. */
+  /**
+   * 16:10 landing screenshot, sized for a card; null until the first capture
+   * lands. A post's own page shows `fullSizeCommunityThumbnail` of it.
+   */
   thumbnailUrl: string | null
   /** `site` is a published Freebuff site and can be embedded; `listing` was added by hand. */
   kind: 'site' | 'listing'

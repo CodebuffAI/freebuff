@@ -5,9 +5,7 @@
  * the names so a surface's report can cite them. These run ONCE, here: the
  * view model is shared, and a surface that re-implemented them would be
  * asserting against its own copy of the state machine rather than the one
- * every surface renders. `sponsoredProposalConformance.test.ts`, beside the
- * Web panel, fails if an ID in `./sponsored-proposal-conformance.ts` has no
- * case naming it.
+ * every surface renders.
  */
 import { describe, expect, test } from 'bun:test'
 

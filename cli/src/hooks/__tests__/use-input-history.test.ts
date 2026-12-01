@@ -440,6 +440,9 @@ describe('use-input-history - isNavigating flag behavior', () => {
       nav.state.historyIndex = 1
       nav.simulateInputModeChange('default')
       nav.state.isNavigating = false
+
+      expect(nav.state.historyIndex).toBe(1)
+      expect(nav.state.inputMode).toBe('default')
     })
 
     test('exiting feedback mode explicitly resets history navigation', () => {

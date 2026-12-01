@@ -27,13 +27,16 @@ export const isCloudResourceMessage = (message: string | null | undefined) =>
 
 /**
  * Limits a running process hits, not the project itself: a watcher holding too
- * many files open, a burst of processes or threads, a memory spike. The chat's
- * saved copy restores without the processes that tripped it, so the chat may
- * run in Cloud again. A full disk (the files themselves are the problem) and
- * sustained CPU (the shape of mining) still keep a chat out of Cloud.
- * Web-only users had no way back from these at all (Lescence, Brendan, 11-04).
+ * many files open, a burst of processes or threads, a memory spike, a build that
+ * kept the CPU busy. The chat's saved copy restores without the processes that
+ * tripped it, so the chat may run in Cloud again, at most
+ * CLOUD_RESOURCE_RESTARTS_PER_DAY times a day. Only a full disk (the files
+ * themselves are the problem) still keeps a chat out of Cloud. Web-only users
+ * had no way back from these at all (Lescence, Brendan, 11-04). CPU joined on
+ * 11-26: Agent 37 VM chats were held to one CPU (#12044), so ordinary builds
+ * stopped about 550 chats for good on 11-25; the daily cap still bounds a miner.
  */
-export const CLOUD_RESTARTABLE_RESOURCES: readonly CloudResourceKind[] = ['files', 'processes', 'memory']
+export const CLOUD_RESTARTABLE_RESOURCES: readonly CloudResourceKind[] = ['files', 'processes', 'memory', 'cpu']
 export const cloudResourceRestarts = (kind: string | null | undefined) =>
   (CLOUD_RESTARTABLE_RESOURCES as readonly string[]).includes(kind ?? '')
 /** Restarts after a restartable trip, per chat per rolling day; past it the chat waits or goes to Desktop. */
@@ -132,8 +135,13 @@ export function cloudResourceUsage(
       : `Its memory limit is ${gigabytes(limit)}.`
   }
   if (kind === 'processes') {
-    const project = finite(reading.projectPidLimit) && reading.projectPidLimit > 0
-    const limit = project ? reading.projectPidLimit! : reading.pidLimit
+    // The chat and its project each have a cap; name the one nearer its limit,
+    // which is the one that stopped the turn (a chat's own cap is a quarter of
+    // its project's, so naming the project's quoted a limit never reached).
+    const share = (used: number | undefined, limit: number | undefined) =>
+      finite(limit) && limit > 0 ? (finite(used) ? used : 0) / limit : -1
+    const project = share(reading.projectPids, reading.projectPidLimit) >= share(reading.pids, reading.pidLimit)
+    const limit = project ? reading.projectPidLimit : reading.pidLimit
     const used = project ? reading.projectPids : reading.pids
     if (!finite(limit) || limit === 0) return null
     return finite(used) && used >= limit / 2

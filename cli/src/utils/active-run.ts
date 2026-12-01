@@ -62,6 +62,15 @@ type ActiveRun = {
 }
 
 let activeRun: ActiveRun | null = null
+
+/** Counts the times the user left a chat (/new, history, logout, a session
+ *  change). Something started in one chat compares it before delivering late:
+ *  a chat directory alone can be the same again after a logout. */
+let chatEpoch = 0
+
+export function getChatEpoch(): number {
+  return chatEpoch
+}
 let runtimeStopHandler: ((reason: ActiveRunStopReason) => void) | null = null
 
 /**
@@ -113,6 +122,7 @@ export function clearActiveRun(ownerId: string): void {
 export function stopActiveRun(reason: ActiveRunStopReason): boolean {
   const run = activeRun
   if (run) activeRun = null
+  if (ACTIVE_RUN_QUEUE_POLICIES[reason] === 'clear-and-block') chatEpoch++
 
   try {
     run?.stop(reason)

@@ -9,7 +9,8 @@ import { z } from 'zod/v4'
  *
  * Routes, all under `/api/v1/cloud/` (the workspace gateway serves the same
  * paths under `/api/workspace/cloud/`):
- *  - `GET  artifacts?scope=mine|shared&kind=&search=&limit=&sort=` → `ArtifactListResponse` (pinned first)
+ *  - `GET  artifacts?scope=mine|shared&kind=&search=&limit=&sort=` → `ArtifactListResponse` (pinned first);
+ *    `scope=all` and `kinds=doc,slides,…` list both scopes and every kind named at once, unordered
  *  - `GET  artifacts/:id/head?linkToken=` → `ArtifactHeadResponse` (the open tab's poll)
  *  - `PUT  artifacts/:id/pin` `ArtifactPinRequest` → `{ pinned }`
  *  - `PUT  artifacts/:id/template` `ArtifactTemplateRequest` → `ArtifactTemplateResponse` (owner only)
@@ -154,6 +155,7 @@ export const artifactCreateRequestSchema = z
     projectId: optionalId,
     /** Made from another artifact the creator can open (a duplicate): recorded for "Made from …". */
     sourceArtifactId: optionalId,
+    sourceLinkToken: z.string().max(64).optional(),
   })
   .strict()
 export type ArtifactCreateRequest = z.infer<typeof artifactCreateRequestSchema>
@@ -234,8 +236,15 @@ export type ArtifactHeadResponse = {
 
 export const artifactListQuerySchema = z
   .object({
-    scope: z.enum(['mine', 'shared']).default('mine'),
+    /** `all`: the account's own and those shared with it, in one list. */
+    scope: z.enum(['mine', 'shared', 'all']).default('mine'),
     kind: artifactKindSchema.optional(),
+    /** Several kinds, comma-separated (the gallery's one request); each kind gets its own `limit`. */
+    kinds: z
+      .string()
+      .transform((value) => [...new Set(value.split(','))])
+      .pipe(z.array(artifactKindSchema).min(1))
+      .optional(),
     search: z.string().trim().min(1).max(200).optional(),
     limit: z.coerce.number().int().min(1).max(ARTIFACT_LIST_MAX).optional(),
     /** Pinned first always; then newest change (default), newest created, or title A to Z. */
@@ -244,6 +253,7 @@ export const artifactListQuerySchema = z
     filter: z.enum(['templates']).optional(),
   })
   .strict()
+  .refine((query) => !(query.kind && query.kinds), 'kind or kinds, not both')
 export type ArtifactListQuery = z.infer<typeof artifactListQuerySchema>
 
 /** An artifact's id as the store mints it (a UUID, lower-case). */
@@ -252,6 +262,21 @@ export const ARTIFACT_ID_PATTERN =
 
 /** A link token as minted: 32 random bytes, base64url. */
 export const ARTIFACT_LINK_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
+
+export const artifactCopySlideRequestSchema = z
+  .object({
+    sourceArtifactId: z.string().regex(ARTIFACT_ID_PATTERN),
+    sourceRevision: z.number().int().min(1),
+    slideId: z.string().min(1).max(120),
+    expectedRevision: z.number().int().min(1),
+    elementId: z.string().min(1).max(120).optional(),
+    assetId: z.string().regex(ARTIFACT_ID_PATTERN).optional(),
+    afterSlideId: z.string().min(1).max(120).optional(),
+    sourceLinkToken: linkToken,
+    linkToken,
+  })
+  .strict()
+export type ArtifactCopySlideRequest = z.infer<typeof artifactCopySlideRequestSchema>
 
 export type ArtifactMeta = {
   id: string
@@ -306,6 +331,26 @@ export type ArtifactListResponse = { artifacts: ArtifactMeta[] }
 export type ArtifactLabelResponse = { artifact: Pick<ArtifactMeta, 'id' | 'kind' | 'title' | 'revision'> }
 /** A 409 from save: someone saved first. Re-read, reapply, retry. */
 export type ArtifactConflict = { error: string; currentRevision: number }
+
+/**
+ * share_artifact's request to the owner's open workspace tab: send the invite email it just
+ * created (`/api/artifacts/invite-email`, as the Share dialog does; email leaves only from
+ * freebuff-web) and answer what happened. Payload `{ artifactId, inviteId, expiresAt }`; the
+ * tab's answer lands on the same row (web/src/server/desktop-cloud/artifact-invite-emails.ts).
+ */
+export const ARTIFACT_INVITE_EVENT_KIND = 'artifact_invite'
+/** How long share_artifact waits for a tab to send the email. */
+export const ARTIFACT_INVITE_EMAIL_TIMEOUT_MS = 20_000
+
+/** What sending an invite email did: the Share dialog's result, and a tab's answer to the run. */
+export const artifactInviteEmailResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('sent') }),
+  /** No mail transport here, or the provider refused: copy the link instead. */
+  z.object({ status: z.literal('not_sent'), reason: z.enum(['email_unavailable', 'send_failed']) }),
+  /** A 4xx: too soon, over a cap (`rateLimited`), revoked, not the owner's. */
+  z.object({ status: z.literal('refused'), message: z.string().max(300), rateLimited: z.boolean() }),
+])
+export type ArtifactInviteEmailResult = z.infer<typeof artifactInviteEmailResultSchema>
 
 export type ArtifactInvite = {
   id: string
@@ -706,6 +751,7 @@ export type ArtifactAsset = {
   contentType: ArtifactAssetContentType
   bytes: number
   sha256: string
+  filename?: string
   /** From the image header; null when it could not be read cheaply. */
   width: number | null
   height: number | null
@@ -714,6 +760,15 @@ export type ArtifactAsset = {
   ref: string
 }
 export type ArtifactAssetListResponse = { assets: ArtifactAsset[] }
+export type ArtifactCopySlideResponse = ArtifactResponse & { copiedId: string; assets: ArtifactAsset[] }
+
+export const ARTIFACT_ASSET_FILENAME_MAX = 255
+
+/** Keep the upload's basename and discard path separators, control bytes and empty names. */
+export function cleanArtifactAssetFilename(value?: string): string | undefined {
+  const name = value?.split(/[\\/]/).pop()?.replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  return name && name !== '.' && name !== '..' && !/[\uD800-\uDFFF]/u.test(name) && name.length <= ARTIFACT_ASSET_FILENAME_MAX ? name : undefined
+}
 
 const ASSET_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 /** An asset reference as it appears in a body; group 1 is the asset id. */

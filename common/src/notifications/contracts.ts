@@ -132,6 +132,12 @@ export type NotificationDeviceView = {
 export type NotificationPushData = {
   notificationId: string
   trigger: string
+  /**
+   * What the phone collapses this push under: one notification per chat, so
+   * the chat's next push replaces it. A client that posts its own notification
+   * (Android in the foreground) tags it with this too, or the two would stack.
+   */
+  collapseId: string
   target: NotificationTarget | null
 }
 

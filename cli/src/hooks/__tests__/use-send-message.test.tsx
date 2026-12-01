@@ -8,10 +8,17 @@ import { createRoot, flushSync } from '@opentui/react'
 import React, { useEffect, useRef } from 'react'
 
 import { useSendMessage } from '../use-send-message'
-import { useAgentValidation } from '../use-agent-validation'
+import {
+  __resetAgentValidationCacheForTests,
+  useAgentValidation,
+} from '../use-agent-validation'
 import { setProjectRoot, tryGetProjectRoot } from '../../project-files'
 import { useChatStore } from '../../state/chat-store'
 import { stopActiveRun } from '../../utils/active-run'
+import {
+  __resetLocalAgentRegistryForTests,
+  __setUserAgentsForTests,
+} from '../../utils/local-agent-registry'
 import { setChatDirOverrideForTesting } from '../../utils/run-state-storage'
 
 import {
@@ -171,6 +178,8 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch
+  __resetLocalAgentRegistryForTests()
+  __resetAgentValidationCacheForTests()
   stopActiveRun('process-exit')
   setChatDirOverrideForTesting(undefined)
   setProjectRoot(originalProjectRoot)
@@ -219,6 +228,13 @@ describe('useSendMessage continuation state', () => {
     'shows a $name before running the model and allows retry',
     async ({ respond, detail, reason }) => {
       useHostedValidation = true
+      __setUserAgentsForTests({
+        'my-agent': {
+          id: 'my-agent',
+          displayName: 'My agent',
+          model: 'openai/gpt-5',
+        } as any,
+      })
       globalThis.fetch = Object.assign(respond, {
         preconnect: originalFetch.preconnect,
       }) as typeof fetch
@@ -258,6 +274,30 @@ describe('useSendMessage continuation state', () => {
       }
     },
   )
+
+  test('sends without a validation request when there are no user agents', async () => {
+    useHostedValidation = true
+    let fetches = 0
+    globalThis.fetch = Object.assign(
+      async (): Promise<Response> => {
+        fetches++
+        throw new Error('Connection reset')
+      },
+      { preconnect: originalFetch.preconnect },
+    ) as typeof fetch
+    const { setup, root } = await mountHost()
+    let send: Promise<void> | undefined
+    try {
+      send = sendMessageFromHost!({ content: 'hi', agentMode: 'DEFAULT' })
+      await waitFor('SDK run', () => runCalls.length === 1)
+      expect(fetches).toBe(0)
+    } finally {
+      settlePendingRuns()
+      await send
+      flushSync(() => root.unmount())
+      setup.renderer.destroy()
+    }
+  })
 
   test('shows a fallback when validation refuses without error details', async () => {
     validateBeforeSend = async () => ({ success: false, errors: [] })

@@ -12,7 +12,7 @@ import {
   closeNativeReasoningInAgent,
   markAgentComplete,
 } from './block-operations'
-import { shouldHideAgent } from './constants'
+import { canAgentHideToolCall, shouldHideAgent } from './constants'
 import {
   createAgentBlock,
   extractPlanFromBuffer,
@@ -31,6 +31,7 @@ import {
   destinationFromChunkEvent,
   processTextChunk,
 } from './stream-chunk-processor'
+import { applyToolInput } from './tool-input-blocks'
 
 import type { AgentMode } from './constants'
 import type { MessageUpdater } from './message-updater'
@@ -45,6 +46,7 @@ import type {
   PrintModeSubagentFinish,
   PrintModeSubagentStart,
   PrintModeToolCall,
+  PrintModeToolInput,
   PrintModeToolResult,
 } from '@codebuff/common/types/print-mode'
 import type { ToolName } from '@codebuff/sdk'
@@ -117,6 +119,14 @@ const isHiddenToolName = (
   toolName: string,
 ): toolName is ToolName | 'spawn_agent_inline' =>
   hiddenToolNames.has(toolName as ToolName | 'spawn_agent_inline')
+
+// Calls drawn as no card (hidden, asked of the user, or agent bookkeeping) or
+// as their own card get no preview either.
+const previewsToolInput = (toolName: string): boolean =>
+  !isHiddenToolName(toolName) &&
+  toolName !== 'ask_user' &&
+  toolName !== 'suggest_followups' &&
+  !canAgentHideToolCall(toolName)
 
 const ensureStreaming = (state: EventHandlerState) => {
   if (!state.message.hasReceivedContentRef.current) {
@@ -626,6 +636,23 @@ const handleStreamChunk = (
     processTextChunk(blocks, destination, text),
   )
 }
+
+/** Paints a tool call's arguments while the model writes them; the call's
+ *  tool_call event replaces the preview with its card. */
+export const createToolInputHandler = (state: EventHandlerState) =>
+  isolateUiHandler<PrintModeToolInput>(
+    state,
+    'tool_input',
+    (event) => event.type,
+    (event) => {
+      if (state.isActive?.() === false) return
+      if (!previewsToolInput(event.toolName)) return
+      if (!event.done) ensureStreaming(state)
+      state.message.updater.updateAiMessageBlocks((blocks) =>
+        applyToolInput(blocks, event),
+      )
+    },
+  )
 
 export const createEventHandler = (state: EventHandlerState) =>
   isolateUiHandler<SDKEvent>(

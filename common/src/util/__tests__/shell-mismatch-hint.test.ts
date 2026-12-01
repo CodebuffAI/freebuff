@@ -48,6 +48,23 @@ describe('bash on Windows', () => {
   test('a genuinely missing program gets no hint', () => {
     expect(bashWin('pnpm i', 'bash: pnpm: command not found')).toBeUndefined()
   })
+
+  test('a PowerShell $env: variable bash expanded is named', () => {
+    // trace 76476574 / bad98d59: `$env:USERNAME` reached the command as
+    // `:USERNAME`, and the failure named something else entirely.
+    expect(
+      bashWin(
+        'cd $env:USERPROFILE && ls',
+        'bash: cd: :USERPROFILE: No such file or directory',
+      ),
+    ).toContain('$env:NAME expands to :NAME')
+    expect(
+      bashWin("powershell -Command '$env:NOPE'", 'Cannot find path'),
+    ).toBeUndefined()
+    // `$_` and `${x}` are bash too.
+    expect(bashWin('echo ${HOME} $_', 'x')).toBeUndefined()
+    expect(bashWin('powercfg /list', 'Invalid Parameters')).toBeUndefined()
+  })
 })
 
 describe('PowerShell host', () => {
@@ -70,6 +87,31 @@ describe('PowerShell host', () => {
     expect(
       ps('pnpm i', "The term 'pnpm' is not recognized as the name of a cmdlet"),
     ).toBeUndefined()
+  })
+})
+
+describe('a heredoc bash never saw the end of', () => {
+  const stderr =
+    "bash: line 257: warning: here-document at line 1 delimited by end-of-file (wanted `PY')\nFile \"<stdin>\", line 256\nSyntaxError: unterminated triple-quoted string literal"
+
+  test('says the command was cut off, on every platform', () => {
+    // trace 76476574 and 718e6d10: a long paste lost its last line, and bash
+    // ran the partial script; the error blamed the script instead.
+    for (const platform of ['win32', 'darwin', 'linux'])
+      expect(run(platform, 'bash', "python3 - <<'PY'\nprint(1)", stderr)).toContain(
+        'never reached its closing PY line',
+      )
+  })
+
+  test('an indented closing line is named instead of truncation', () => {
+    expect(run('darwin', 'bash', "python3 - <<'PY'\nprint(1)\n  PY", stderr)).toContain(
+      'Put PY alone at the start of its line',
+    )
+  })
+
+  test('a heredoc that closed gets no hint', () => {
+    expect(run('darwin', 'bash', 'cat <<EOF\nx\nEOF', 'x')).toBeUndefined()
+    expect(run('linux', 'bash', 'cat <<EOF\nx\nEOF', 'x', 127)).toBeUndefined()
   })
 })
 
