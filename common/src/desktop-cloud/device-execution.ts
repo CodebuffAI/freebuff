@@ -42,6 +42,20 @@ export const DEVICE_ELEVATION_COMMAND_MS = 5 * 60_000
  */
 export const DEVICE_ELEVATION_MS =
   DEVICE_ELEVATION_APPROVAL_MS + DEVICE_ELEVATION_COMMAND_MS + 60_000
+/**
+ * A `sites_prepare_next` operation's deadline: the Next.js preparation's own limit
+ * (NEXT_PREPARE_MS, sites/next-prepare.ts) plus a minute for delivery and the answer. It installs
+ * the OpenNext adapter and Wrangler, builds Next.js and bundles the Worker; at DEVICE_EXEC_MS a
+ * first build on Windows was cut off part way (in the week to 2026-12-01, 68 device runs ended
+ * at exactly 300 s, 65 of them on Windows), and the agent's retry started the build over.
+ */
+export const DEVICE_NEXT_PREPARE_MS = 16 * 60_000
+/** The longest deadline `deviceOperationMs` gives: what a lane's index and the ledger outlive. */
+export const DEVICE_LONGEST_OPERATION_MS = Math.max(
+  DEVICE_EXEC_MS,
+  DEVICE_ELEVATION_MS,
+  DEVICE_NEXT_PREPARE_MS,
+)
 export const deviceExecutionTarget = z
   .object({
     sessionId: z.string().uuid(),
@@ -587,9 +601,10 @@ export type DeviceResult = z.infer<typeof deviceResult>
  * is shorter (DEVICE_OPERATION_MS or the caller's `answerMs`).
  */
 export function deviceOperationMs(request: DeviceRequest): number {
-  return request.method === 'tool' && (request.name === 'request_elevation' || request.name === 'propose_hook')
-    ? DEVICE_ELEVATION_MS
-    : DEVICE_EXEC_MS
+  if (request.method !== 'tool') return DEVICE_EXEC_MS
+  if (request.name === 'request_elevation' || request.name === 'propose_hook') return DEVICE_ELEVATION_MS
+  if (request.name === 'sites_prepare_next') return DEVICE_NEXT_PREPARE_MS
+  return DEVICE_EXEC_MS
 }
 export const deviceRegistration = z
   .object({
