@@ -17,6 +17,9 @@ export const DEVICE_READ_BYTES = 64 * 1024
 export const DEVICE_DIRECTORY_ENTRIES = 100
 export const DEVICE_OPERATION_MS = 25_000
 export const DEVICE_HEARTBEAT_MS = 10_000
+/** The longest ago a wake's command may be told to have ended; Desktop tells an older one as this old.
+ * Well inside the two days of Stops Cloud compares it with. */
+export const DEVICE_WAKE_AGE_MAX_MS = 24 * 60 * 60_000
 /**
  * How long a folder's enrollment outlives its last heartbeat (server only: Desktop does not read
  * it). Until then a turn reads it `reconnecting` and waits 45 s for it, not 15 s, and its stream
@@ -674,6 +677,12 @@ export const deviceCapabilities = z
     githubConnect: z.literal(true).optional(),
     localMcp: z.literal(true).optional(),
     previousDevices: z.literal(true).optional(),
+    /** Accepts a wake with a payload (`{workspaceId, source, dedupeKey, body}`). */
+    wakePayloads: z.literal(true).optional(),
+    /** Accepts such a wake's `ageMs`. */
+    wakeAge: z.literal(true).optional(),
+    /** Its prompt classifier reads a CI wake's body. Desktop offers `watch_pr_checks` only to such a server. */
+    ciWakes: z.literal(true).optional(),
     /** Accepts `origin: 'scratch'` on a project Desktop creates or binds. */
     projectOrigin: z.literal(true).optional(),
   })

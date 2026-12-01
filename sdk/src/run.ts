@@ -65,7 +65,10 @@ import {
   logTerminalCommandTiming,
   runTerminalCommand,
 } from './tools/run-terminal-command'
-import type { TerminalCommandBroker } from './tools/run-terminal-command'
+import type {
+  BackgroundCommandExit,
+  TerminalCommandBroker,
+} from './tools/run-terminal-command'
 
 import type { CustomToolDefinition } from './custom-tool'
 import type { CodebuffRequestHeadersProvider } from './impl/model-provider'
@@ -320,6 +323,14 @@ export type RunOptions = {
    * message. It never counts as the user returning after an idle gap, so it
    * never swaps the history for its summary on that ground. */
   promptIsContinuation?: boolean
+  /** Called once when a BACKGROUND command this run started with the SDK's own
+   * `run_terminal_command` ends by itself with its whole process group, which
+   * is usually after the run. Never for a command killed by the run's abort,
+   * or handed over with `releaseBackgroundTerminalCommands`. The command text
+   * is untrusted. Passing this promises the agent a new message with the exit
+   * code and log paths (the tool result says so), so the host must start that
+   * turn. Unset: nothing is watched and the tool result is unchanged. */
+  onBackgroundCommandExit?: (exit: BackgroundCommandExit) => void
   costMode?: string
   /** Extra key/values merged into each LLM request's `codebuff_metadata`.
    *  Used by hosts (e.g. the CLI) to forward client-scoped identifiers like
@@ -755,6 +766,7 @@ async function runOnce({
   deadlineAt,
   drainSteeringMessages,
   promptIsContinuation,
+  onBackgroundCommandExit,
   costMode,
   extraCodebuffMetadata,
   onStateSnapshot,
@@ -1043,6 +1055,7 @@ async function runOnce({
         signal,
         logger,
         projectFence,
+        onBackgroundCommandExit,
       })
     },
     requestMcpToolData: async ({ mcpConfig, toolNames }) => {
@@ -1521,6 +1534,7 @@ async function handleToolCall({
   signal,
   logger,
   projectFence,
+  onBackgroundCommandExit,
 }: {
   action: ServerAction<'tool-call-request'>
   overrides: NonNullable<CodebuffClientOptions['overrideTools']>
@@ -1535,6 +1549,7 @@ async function handleToolCall({
   logger?: Logger
   /** RunOptions.confineFileToolsToProject: unset for every other run. */
   projectFence?: ProjectFence
+  onBackgroundCommandExit?: (exit: BackgroundCommandExit) => void
 }): Promise<{ output: ToolResultOutput[] }> {
   const toolName = action.toolName
   const input = action.input
@@ -1653,6 +1668,7 @@ async function handleToolCall({
         signal,
         terminalCommandBroker,
         onTiming: logTerminalCommandTiming(logger),
+        onBackgroundCommandExit,
       } as Parameters<typeof runTerminalCommand>[0])
     } else if (toolName === 'read_url') {
       result = await readPage(input as CodebuffToolCall<'read_url'>['input'])

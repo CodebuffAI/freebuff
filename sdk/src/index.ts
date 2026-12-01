@@ -150,6 +150,7 @@ export {
 } from './tools/run-terminal-command'
 export type {
   ActiveTerminalCommandProcess,
+  BackgroundCommandExit,
   TerminalCommandBroker,
   TerminalCommandProcess,
   TerminalCommandSpawnRequest,

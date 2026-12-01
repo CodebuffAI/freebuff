@@ -16,6 +16,7 @@ import type { EventHandlerState, StreamChunkEvent } from './sdk-event-handlers'
 import type { Logger } from '@codebuff/common/types/contracts/logger'
 import type {
   AgentDefinition,
+  BackgroundCommandExit,
   ConversationSummary,
   FileFilter,
   MessageContent,
@@ -47,6 +48,10 @@ export type CreateRunConfigParams = {
    *  returned texts are appended as user prompts and keep the turn going
    *  (see RunOptions.drainSteeringMessages). */
   drainSteeringMessages?: () => string[]
+  /** See RunOptions.onBackgroundCommandExit. Never set for a sponsored run. */
+  onBackgroundCommandExit?: (exit: BackgroundCommandExit) => void
+  /** See RunOptions.promptIsContinuation. */
+  promptIsContinuation?: boolean
   /** Best-effort native analytics observers, independent of UI projection. */
   observeEvent?: (event: PrintModeEvent) => void
   observeChunk?: (event: StreamChunkEvent) => void
@@ -122,6 +127,8 @@ export const createRunConfig = (params: CreateRunConfigParams) => {
     onCompactionStart,
     onCompaction,
     drainSteeringMessages,
+    onBackgroundCommandExit,
+    promptIsContinuation,
   } = params
 
   const handleEvent = createEventHandler(eventHandlerState)
@@ -177,6 +184,8 @@ export const createRunConfig = (params: CreateRunConfigParams) => {
     onCompactionStart,
     onCompaction,
     drainSteeringMessages,
+    onBackgroundCommandExit,
+    promptIsContinuation,
     fileFilter: ((filePath: string) => {
       if (isSensitiveFile(filePath)) return { status: 'blocked' }
       return { status: 'allow' }
