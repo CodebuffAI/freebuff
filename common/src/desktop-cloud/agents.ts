@@ -175,6 +175,20 @@ export function claudeCredentialKind(value: string): ClaudeCredentialKind | null
   return value.startsWith('sk-ant-oat') ? 'oauth_token' : 'api_key'
 }
 
+/**
+ * The code Claude's sign-in page shows to paste back into `claude setup-token`: `<code>#<state>`.
+ * Claude Code refuses either half alone ("Invalid code. Please make sure the full code was
+ * copied"), and double-clicking the code selects only one half.
+ */
+export function isSetupTokenCode(value: string): boolean {
+  return /^[A-Za-z0-9_-]{8,512}#[A-Za-z0-9_-]{8,512}$/.test(value)
+}
+
+/** A pasted sign-in code without the spaces and line breaks a copy of a wrapped line brings. */
+export function setupTokenCodeFrom(pasted: string): string {
+  return pasted.replace(/\s+/g, '')
+}
+
 export const claudeCredentialInputSchema = z
   .object({ key: z.string().trim().min(1).max(512) })
   .strict()
