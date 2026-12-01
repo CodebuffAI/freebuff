@@ -1,6 +1,6 @@
 {
   "name": "codebuff",
-  "version": "1.0.688",
+  "version": "1.0.689",
   "description": "Codebuff has shut down and has been replaced by Freebuff: npm install -g freebuff",
   "license": "MIT",
   "bin": {
