@@ -1,6 +1,8 @@
 import { z } from 'zod/v4'
 
+import { artifactViewContextSchema } from './artifact-view-context'
 import { chatAttachmentSchema, CHAT_ATTACHMENT_MAX_COUNT } from './chat-attachments'
+import { CLOUD_DOCUMENT_MAX_COUNT, cloudDocumentSchema } from './documents'
 import { CLOUD_PROMPT_MAX_CHARS } from './runtime-move'
 
 /**
@@ -80,6 +82,13 @@ export function chatQueuePrompt(prompt: string): string {
  *   out; a send refused as "Run id already used" means another device sent it.
  * - A send or Resume writes `paused: false`. Cloud pauses it itself, once, when
  *   a turn fails (not for its own interruptions) or is stopped.
+ * - `model` is the catalog key, which every platform resolves.
+ * - Images are uploaded when queued (`POST cloud/attachments`) and read back
+ *   and inlined at send time; documents are the `cloud/documents` references
+ *   a send already carries.
+ *
+ * Who uses it is decided per account (`GET cloud/history/shared-queue-access`),
+ * so every device of an account agrees; the rest keep their own queue.
  */
 export const SHARED_QUEUE_MAX_ROWS = 50
 /** A whole document: 50 rows, prompts of any length a send allows, attachments as references. */
@@ -93,8 +102,11 @@ export const sharedQueueRowSchema = z.object({
   /** The composer mode it is sent in (build, plan, mission, chat). */
   mode: z.string().max(20),
   effort: z.string().max(30).optional(),
-  /** Images and files, uploaded when queued: a row carries references, never bytes. */
+  /** Images, uploaded when queued: a row carries references, never bytes. */
   attachments: z.array(chatAttachmentSchema).max(CHAT_ATTACHMENT_MAX_COUNT).optional(),
+  documents: z.array(cloudDocumentSchema).max(CLOUD_DOCUMENT_MAX_COUNT).optional(),
+  /** The open artifact's view when queued (web): "this slide" means what was on screen then. */
+  artifactContext: artifactViewContextSchema.optional(),
   /** Epoch ms. */
   createdAt: z.number(),
 })
