@@ -906,6 +906,26 @@ describe('terminal command broker', () => {
     }
   })
 
+  // The command outlives a broker killed outright and holds its pipes: the
+  // answer must not wait for the command (GrokBot's FAIL at 4aa8f304).
+  posixTest('a broker killed outright while its command runs on settles at once and ends the command', async () => {
+    const run = await startReady(
+      'trap "" TERM; sleep 60 & echo $! > child; touch ready; while :; do sleep 0.05; done',
+    )
+    try {
+      const childPid = Number(readFileSync(run.file('child'), 'utf8'))
+      const killedAt = Date.now()
+      process.kill(run.started.pid!, 'SIGKILL')
+      const { error } = await run.outcome
+      expect(Date.now() - killedAt).toBeLessThan(2_000)
+      expect(error).toContain('stopped by SIGKILL')
+      expect(error).not.toContain('Restart Freebuff')
+      expect(await waitFor(() => !isProcessRunning(childPid), 1_000)).toBe(true)
+    } finally {
+      run.cleanup()
+    }
+  })
+
   // As before wakes: what an account without them gets.
   posixTest('without stops, a plain kill takes the broker alone and asks for a restart', async () => {
     const run = await startReady('echo $$ > pid; trap "touch asked" TERM; touch ready; while :; do sleep 0.05; done', false)

@@ -17,6 +17,7 @@ import {
   parseRawToolCall,
   tryTransformAgentToolCall,
 } from './tool-executor'
+import { rootOnlySpawnRefusal } from './handlers/tool/spawn-agent-utils'
 import { withSystemTags } from '../util/messages'
 import {
   historyLeaksThinkTags,
@@ -418,10 +419,19 @@ export async function processStream(
                 rawToolCall: { toolName, toolCallId, input },
               })
             : null
+        // A refused inline spawn runs nothing, so it replaces no history and
+        // must not claim this response's messages either.
         const inlineWillConsumeHistory = Boolean(
           parsedInlineCall &&
           !('error' in parsedInlineCall) &&
-          agentTemplate.toolNames.includes('spawn_agent_inline'),
+          agentTemplate.toolNames.includes('spawn_agent_inline') &&
+          !rootOnlySpawnRefusal({
+            rootOnlySpawning: params.rootOnlySpawning,
+            agentState: params.agentState,
+            toolName,
+            inlineAgentType: (parsedInlineCall.input as Record<string, unknown>)
+              .agent_type,
+          }),
         )
         if (inlineWillConsumeHistory) {
           currentAssistantMessages.forEach((message) =>

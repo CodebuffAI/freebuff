@@ -41,6 +41,12 @@ const inputSchema = z
       z
         .object({
           agent_type: z.string().describe('Agent to spawn'),
+          name: z
+            .string()
+            .optional()
+            .describe(
+              'A one- or two-word name for this agent\'s piece of the work, distinct from its siblings\' (e.g. "Requests", "Deployment", "Data jobs"). The user sees it in place of the agent type.',
+            ),
           prompt: z.string().optional().describe('Prompt to send to the agent'),
           params: z
             .preprocess(

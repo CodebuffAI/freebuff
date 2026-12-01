@@ -71,6 +71,8 @@ export const printModeSubagentStartSchema = z.object({
   agentId: z.string(),
   agentType: z.string(),
   displayName: z.string(),
+  /** The spawner's 1-2 word name for this agent's piece of work. */
+  name: z.string().optional(),
   onlyChild: z.boolean(),
   parentAgentId: z.string().optional(),
   params: z.record(z.string(), z.any()).optional(),
@@ -85,10 +87,16 @@ export const printModeSubagentFinishSchema = z.object({
   agentId: z.string(),
   agentType: z.string(),
   displayName: z.string(),
+  /** The spawner's 1-2 word name for this agent's piece of work. */
+  name: z.string().optional(),
   onlyChild: z.boolean(),
   parentAgentId: z.string().optional(),
   params: z.record(z.string(), z.any()).optional(),
   prompt: z.string().optional(),
+  /** Optional for older senders. A terminal event can mean failure or cancellation. */
+  status: z.enum(['completed', 'failed', 'interrupted']).optional(),
+  /** A short, safe explanation; never an exception dump or provider response. */
+  detail: z.string().optional(),
 })
 export type PrintModeSubagentFinish = z.infer<
   typeof printModeSubagentFinishSchema
