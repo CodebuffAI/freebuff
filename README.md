@@ -113,6 +113,43 @@ See the [Contributing Guide](./CONTRIBUTING.md), [development guide](./docs/deve
 
 Freebuff is built on [Codebuff](https://codebuff.com), the open multi-agent framework that powers its orchestration, tools, and SDK. To create custom agents or embed them in another application, see the [Codebuff documentation](https://codebuff.com/docs) and [`@codebuff/sdk`](https://www.npmjs.com/package/@codebuff/sdk).
 
+## Unified multi-function agent
+
+This repository also bundles a unified agent entrypoint (`agent.py`) that combines:
+
+- **code** — Freebuff coding agent (TypeScript CLI, LLM via OpenRouter/Codebuff)
+- **chat/hermes** — Hermes Agent (general-purpose agent, OpenRouter-backed)
+- **scan/osint** — User Scanner (OSINT username/email scanner)
+- **gateway** — Hermes gateway (Telegram/Discord/Slack/etc.)
+
+Run any capability:
+
+```bash
+python3 agent.py setup        # once: bootstrap Hermes' pm env (stages uv + Python 3.14)
+python3 agent.py code --help  # Freebuff coding CLI (bun)
+python3 agent.py chat         # Hermes interactive agent (OpenRouter)
+python3 agent.py scan --help  # User Scanner
+python3 agent.py gateway --help  # Hermes messaging gateway (python -m gateway.run)
+```
+
+Set `OPENROUTER_API_KEY` (and optionally `CODEBUFF_API_KEY`) in a `.env` file at the repo root. See `.env.example`.
+
+Hermes' core dependencies are gated on Python >= 3.14, so the system Python
+(3.12) cannot run it. `python3 agent.py setup` runs
+`vendor/hermes-agent/setup-hermes.sh`, which stages a pinned `uv` and a
+Python 3.14 interpreter under `~/.hermes/tools/` and installs the hash-verified
+dependency set. `agent.py` then auto-detects that interpreter for
+`chat`/`hermes`/`gateway`. If the launcher step prints
+"launcher publication failed", the tools are still usable through `agent.py`.
+
+Notes:
+- Hermes still needs a model provider: set `OPENROUTER_API_KEY` (or run
+  `hermes model` / `hermes auth add` inside its env) before `chat`/`gateway`.
+- Bundled `cua-driver` (computer-use) is optional and needs `libX11`; it is
+  skipped on headless machines without affecting the rest.
+- The `hermes` shell command refuses to run when the checkout is reached
+  through a symlinked path; `agent.py` invokes `cli.py` directly instead.
+
 ## Links
 
 - [Website](https://freebuff.com)
