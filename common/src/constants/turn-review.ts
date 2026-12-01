@@ -1,7 +1,7 @@
 /**
  * The review a root agent's own model writes once a turn ends
  * (packages/agent-runtime/src/turn-review.ts): a few one-click next prompts
- * and, when the turn made a change, a verdict on it. It is one request after
+ * and, when the conversation made a change, a verdict on it as it stands. It is one request after
  * the same system prompt, tools and history the agent's own requests send, so
  * the provider serves the conversation from its prompt cache. The request and
  * its reply never join the conversation.
@@ -41,7 +41,7 @@ export type TurnReviewAction = {
 }
 
 export type TurnReview = {
-  /** null when the turn made no change to judge. */
+  /** null when the conversation made no change to judge. */
   verdict: TurnReviewVerdict | null
   /** Why, in one short line; null without a verdict. */
   reason: string | null
@@ -100,7 +100,7 @@ Consider these questions. Not every one makes sense for every turn: for a code c
 2. If we keep this approach, what could we cut that is not worth its complexity?
 3. What else should this change include before it is done?
 4. What follow-ups would be most valuable?
-5. Is the change on track to merge? "ready": useful and a net positive after the complexity it adds, nothing important left. "needs_changes": a good direction with a few things to fix first. "not_promising": the wrong change, or not worth it. Use null when the turn made no change to judge. The assistant who did the work is biased toward it, so do not rubber-stamp it.
+5. Is the change on track to merge? "ready": useful and a net positive after the complexity it adds, nothing important left. "needs_changes": a good direction with a few things to fix first. "not_promising": the wrong change, or not worth it. Judge the change as it stands now, not only this turn's part: this verdict replaces every earlier one, so give one even when this turn only answered a question about it or committed, pushed or deployed it. Use null when the conversation made no change to judge. The assistant who did the work is biased toward it, so do not rubber-stamp it.
 
 With a verdict, give its "reason": one plain sentence of at most 10 words that a non-expert understands, saying what makes it ready or what is wrong, like "Does what you asked with one small, clean change." or "Drop the retry wrapper; handle empty input." It shares one line with the verdict, so keep it short. Use null with no verdict.
 
