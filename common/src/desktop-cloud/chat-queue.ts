@@ -1,5 +1,8 @@
 import { z } from 'zod/v4'
 
+import { chatAttachmentSchema, CHAT_ATTACHMENT_MAX_COUNT } from './chat-attachments'
+import { CLOUD_PROMPT_MAX_CHARS } from './runtime-move'
+
 /**
  * A Cloud chat's message queue, as each device holding one last reported it.
  *
@@ -64,3 +67,46 @@ export type ChatQueueReports = {
 export function chatQueuePrompt(prompt: string): string {
   return prompt.slice(0, CHAT_QUEUE_PROMPT_MAX)
 }
+
+/*
+ * The shared queue: one per chat, the same on every device, replacing the
+ * reports above once every client reads it (`GET`/`PATCH chats/:id/queue/shared`).
+ * Devices send its rows as ordinary sends. What a client must do:
+ *
+ * - Write the whole document at the revision it read. A 409 means another
+ *   device or Cloud wrote first: reread, apply the change to that, write again.
+ *   Never write back a list kept from before.
+ * - Send a row with the row's id as the run id. The accepted run takes the row
+ *   out; a send refused as "Run id already used" means another device sent it.
+ * - A send or Resume writes `paused: false`. Cloud pauses it itself, once, when
+ *   a turn fails (not for its own interruptions) or is stopped.
+ */
+export const SHARED_QUEUE_MAX_ROWS = 50
+/** A whole document: 50 rows, prompts of any length a send allows, attachments as references. */
+export const SHARED_QUEUE_BODY_MAX = 2 * 1024 * 1024
+
+export const sharedQueueRowSchema = z.object({
+  /** The run id the row is sent as. */
+  id: z.string().regex(/^[a-zA-Z0-9_-]{1,120}$/),
+  prompt: z.string().max(CLOUD_PROMPT_MAX_CHARS),
+  model: z.string().max(200),
+  /** The composer mode it is sent in (build, plan, mission, chat). */
+  mode: z.string().max(20),
+  effort: z.string().max(30).optional(),
+  /** Images and files, uploaded when queued: a row carries references, never bytes. */
+  attachments: z.array(chatAttachmentSchema).max(CHAT_ATTACHMENT_MAX_COUNT).optional(),
+  /** Epoch ms. */
+  createdAt: z.number(),
+})
+  // An unknown field is refused, not dropped: inline image bytes must never reach the document.
+  .strict()
+
+/** The document; a device writes it with the revision it read. */
+export const sharedQueueSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  paused: z.boolean(),
+  items: z.array(sharedQueueRowSchema).max(SHARED_QUEUE_MAX_ROWS),
+}).strict()
+
+export type SharedQueueRow = z.infer<typeof sharedQueueRowSchema>
+export type SharedQueue = z.infer<typeof sharedQueueSchema>
