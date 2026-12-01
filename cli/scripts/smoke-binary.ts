@@ -32,7 +32,7 @@
 import { spawn } from 'child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join, resolve as resolvePath } from 'path'
+import { basename, join, resolve as resolvePath } from 'path'
 
 import {
   ALLOW_CUSTOM_APP_URL_ENV_VAR,
@@ -90,6 +90,23 @@ const FATAL_PATTERNS = [
   /UnhandledPromiseRejection/i,
   /Cannot find module/i,
 ] as const
+
+// Codebuff shut down: its binaries (codebuff, and codecane on staging) print
+// this notice from cli/src/codebuff-shutdown.ts instead of booting. It is the
+// only boot signal for them, and fatal in any other product's binary.
+const CODEBUFF_SHUTDOWN_SIGNAL = /Codebuff has shut down/
+const CODEBUFF_BINARY_NAME = /^(codebuff|codecane)(\.exe)?$/
+
+type BootSignals = { boot: readonly RegExp[]; fatal: readonly RegExp[] }
+
+function bootSignalsFor(binary: string): BootSignals {
+  return CODEBUFF_BINARY_NAME.test(basename(binary))
+    ? { boot: [CODEBUFF_SHUTDOWN_SIGNAL], fatal: FATAL_PATTERNS }
+    : {
+        boot: BOOT_SIGNAL_PATTERNS,
+        fatal: [...FATAL_PATTERNS, CODEBUFF_SHUTDOWN_SIGNAL],
+      }
+}
 
 // Long enough that an unhandled rejection from the eager Parser.init has
 // time to surface through the renderer-cleanup handler — that path is
@@ -320,6 +337,7 @@ type AttemptOutcome =
 async function runBootAttempt(
   binary: string,
   runSeconds: number,
+  signals: BootSignals,
 ): Promise<AttemptOutcome> {
   const { captured, exitCode } = await spawnAndCapture(binary, [], {
     timeoutMs: runSeconds * 1_000,
@@ -327,14 +345,14 @@ async function runBootAttempt(
 
   // Negative gate first: a known fatal marker gives us a more specific
   // error message than "no boot signal found" would.
-  for (const pattern of FATAL_PATTERNS) {
+  for (const pattern of signals.fatal) {
     if (pattern.test(captured)) {
       return { kind: 'fatal', pattern, captured, exitCode }
     }
   }
 
   // Positive gate: the binary must have rendered a known boot screen.
-  const matched = BOOT_SIGNAL_PATTERNS.find((p) => p.test(captured))
+  const matched = signals.boot.find((p) => p.test(captured))
   if (matched) {
     return { kind: 'boot', pattern: matched, bytes: captured.length, exitCode }
   }
@@ -369,13 +387,14 @@ async function main(): Promise<void> {
   await runDotenvIsolationSmoke(binary)
   console.log('smoke-binary: working-directory dotenv files ignored OK.')
 
+  const signals = bootSignalsFor(binary)
   let lastNoSignal: Extract<AttemptOutcome, { kind: 'no-signal' }> | null = null
 
   for (let attempt = 1; attempt <= MAX_BOOT_ATTEMPTS; attempt++) {
     console.log(
       `smoke-binary: boot attempt ${attempt}/${MAX_BOOT_ATTEMPTS} (running ${runSeconds}s)…`,
     )
-    const outcome = await runBootAttempt(binary, runSeconds)
+    const outcome = await runBootAttempt(binary, runSeconds, signals)
 
     if (outcome.kind === 'boot') {
       console.log(
@@ -405,7 +424,7 @@ async function main(): Promise<void> {
 
   throw new SmokeFailure(
     `binary never reached a known boot screen across ${MAX_BOOT_ATTEMPTS} attempts — ` +
-      `checked ${BOOT_SIGNAL_PATTERNS.length} patterns (exit code ${lastNoSignal?.exitCode ?? null}).`,
+      `checked ${signals.boot.length} patterns (exit code ${lastNoSignal?.exitCode ?? null}).`,
     lastNoSignal?.captured ?? '',
   )
 }
