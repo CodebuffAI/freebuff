@@ -88,6 +88,7 @@ import type {
 import type { TurnReview } from '@codebuff/common/constants/turn-review'
 import type { TraceWriter } from '@codebuff/common/types/contracts/trace'
 import type { DrainSteeringMessages } from '@codebuff/common/types/contracts/steering'
+import type { AcquireSubagentSlots } from '@codebuff/common/types/contracts/subagent-slots'
 import type { CodebuffFileSystem } from '@codebuff/common/types/filesystem'
 import type {
   Message,
@@ -331,6 +332,16 @@ export type RunOptions = {
    * code and log paths (the tool result says so), so the host must start that
    * turn. Unset: nothing is watched and the tool result is unchanged. */
   onBackgroundCommandExit?: (exit: BackgroundCommandExit) => void
+  /** Only the agent this run starts may spawn subagents. A subagent that
+   * tries (spawn_agents, spawn_agent_inline, an agent called by name, a
+   * `handleSteps` yield) gets a tool error telling it to hand the work back
+   * instead; the inline context pruner, which is how an agent compacts its
+   * own history, still runs. Unset, subagents may spawn their own as before. */
+  rootOnlySpawning?: boolean
+  /** The host's own limit on running subagents, asked before each
+   * `spawn_agents` batch the run's agent starts. Unset, only the runtime's
+   * caps apply. */
+  acquireSubagentSlots?: AcquireSubagentSlots
   costMode?: string
   /** Extra key/values merged into each LLM request's `codebuff_metadata`.
    *  Used by hosts (e.g. the CLI) to forward client-scoped identifiers like
@@ -767,6 +778,8 @@ async function runOnce({
   drainSteeringMessages,
   promptIsContinuation,
   onBackgroundCommandExit,
+  rootOnlySpawning,
+  acquireSubagentSlots,
   costMode,
   extraCodebuffMetadata,
   onStateSnapshot,
@@ -946,10 +959,15 @@ async function runOnce({
   const onResponseChunk = async (
     action: ServerAction<'response-chunk'>,
   ): Promise<void> => {
+    const { chunk } = action
     if (signal?.aborted) {
+      // Children unwind after their parent is stopped. Their terminal event
+      // must still settle the durable transcript; no other late output runs.
+      if (typeof chunk !== 'string' && chunk.type === 'subagent_finish') {
+        await handleEvent?.({ ...chunk, status: chunk.status ?? 'interrupted' })
+      }
       return
     }
-    const { chunk } = action
 
     if (typeof chunk !== 'string') {
       if (chunk.type === 'reasoning_delta') {
@@ -1332,6 +1350,8 @@ async function runOnce({
     },
     drainSteeringMessages,
     promptIsContinuation,
+    rootOnlySpawning,
+    acquireSubagentSlots,
     deadlineAt,
     repoUrl: undefined,
     repoId: undefined,
