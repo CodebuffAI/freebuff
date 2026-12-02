@@ -2,8 +2,8 @@ import {
   FREEBUFF_PROJECTS_MAX_LIVE_SUBAGENTS,
   FREEBUFF_PROJECTS_SUBAGENT_ID,
 } from '@codebuff/common/constants/free-agents'
-import { MAX_LIVE_SUBAGENTS_PER_ROOT } from '@codebuff/common/tools/params/tool/spawn-agents'
 
+import { base3ProviderOptions } from './base3'
 import { publisher } from './constants'
 
 import type { SecretAgentDefinition } from './types/secret-agent-definition'
@@ -12,40 +12,36 @@ import type { SecretAgentDefinition } from './types/secret-agent-definition'
  * The subagent a Freebuff Projects account's threads may spawn (the
  * Projects allowlist only; the completions route refuses the id for anyone
  * else). Unlike fast mode's worker it is a full agent: it has the root's
- * coding tools, terminal included, and may spawn more of itself, so a thread
- * can fan out as wide and as deep as the work calls for.
+ * coding tools, terminal included. It spawns nothing: it has no spawn
+ * tool and names no agent, so a thread fans out only from its main agent,
+ * which is the one place that sees every subagent's report. A hosted chat
+ * also enforces that in the runtime (the run's `rootOnlySpawning`).
  *
  * It runs the root's model with `inheritParentSystemPrompt` and
  * `includeMessageHistory`, like the fast-mode worker (agents/base3-fast.ts):
  * the request is the root's prefix plus the assignment, a prompt-cache hit on
  * a prefix-cached provider, and the session gate accepts it because the model
- * is the session's own.
+ * is the session's own. The inherited prompt was written for the root, so
+ * the instructions below say which parts of it are not the subagent's.
  *
- * At most FREEBUFF_PROJECTS_MAX_LIVE_SUBAGENTS run at once under one root,
- * nested ones included (the agent runtime's spawn_agents handler). The helpers
- * one of them spawns (code-searcher, researcher-web) count against that subagent's own MAX_LIVE_SUBAGENTS_PER_ROOT,
- * apart from the root's and its siblings', so they neither starve nor are
- * starved by the rest of the tree. Every spawn_agents call is held to
- * MAX_SPAWN_AGENTS_PER_CALL. Every agent also has its step budget, and
- * the server refuses a run more than MAX_ANCESTOR_RUN_IDS (32) levels deep
- * (web/src/app/api/v1/agent-runs/_post.ts).
+ * At most FREEBUFF_PROJECTS_MAX_LIVE_SUBAGENTS run at once under one root
+ * (the agent runtime's spawn_agents handler), and every spawn_agents call is
+ * held to MAX_SPAWN_AGENTS_PER_CALL. Every agent also has its step budget.
  */
 export function createProjectsSubagent(options: {
   model: SecretAgentDefinition['model']
   /** The tools the subagent may run: the root's own, minus any that address
-   *  the human. `spawn_agents` is added here. */
+   *  the human. Never a spawn tool: one passed here is dropped. */
   toolNames: readonly string[]
-  /** Other agents it may spawn besides itself (they must be in the run's
-   *  agent definitions). */
-  extraSpawnableAgents?: readonly string[]
 }): SecretAgentDefinition {
   return {
     id: FREEBUFF_PROJECTS_SUBAGENT_ID,
     publisher,
     model: options.model,
+    providerOptions: base3ProviderOptions(options.model),
     displayName: 'Buffy Subagent',
     spawnerPrompt:
-      `A full coding agent that takes one piece of the current task and works it to the end in parallel with any siblings: it reads, edits, runs commands and tests, and can spawn subagents of its own. It sees this whole conversation and inherits your system prompt, so brief it rather than re-explaining. At most ${FREEBUFF_PROJECTS_MAX_LIVE_SUBAGENTS} may run at once in a session, counting the ones they spawn of themselves; the helpers each one spawns count against its own limit of ${MAX_LIVE_SUBAGENTS_PER_ROOT}, not yours. Its last message is its report.`,
+      `A full coding agent that takes one piece of the current task and works it to the end in parallel with any siblings: it reads, edits, runs commands and tests. It cannot start subagents of its own. It sees this whole conversation and inherits your system prompt, so brief it rather than re-explaining. At most ${FREEBUFF_PROJECTS_MAX_LIVE_SUBAGENTS} may run at once in a session. Its last message is its report.`,
     inputSchema: {
       prompt: {
         type: 'string',
@@ -57,20 +53,16 @@ export function createProjectsSubagent(options: {
     includeMessageHistory: true,
     inheritParentSystemPrompt: true,
     windowedFileReads: true,
-    toolNames: Array.from(
-      new Set([...options.toolNames, 'spawn_agents']),
+    toolNames: options.toolNames.filter(
+      (name) => name !== 'spawn_agents' && name !== 'spawn_agent_inline',
     ) as SecretAgentDefinition['toolNames'],
-    spawnableAgents: Array.from(
-      new Set([
-        FREEBUFF_PROJECTS_SUBAGENT_ID,
-        ...(options.extraSpawnableAgents ?? []),
-      ]),
-    ),
+    spawnableAgents: [],
     instructionsPrompt: `You are a SUBAGENT spawned by the agent whose conversation appears above, possibly one of several running in parallel. The plan to spawn you has already happened: you are that spawn.
 
 - Do your assignment and only that. Stay inside what it says you own; if the work needs a change a sibling owns, leave it and say so in your report.
 - Do not re-explore what the conversation above already established.
-- If your piece itself splits into independent parts, you may spawn subagents of your own for them, in one spawn_agents call.
+- The system prompt above was written for the main agent. Anything in it about spawning subagents or the researcher-web agent does not apply to you: you cannot start subagents, only the main agent can. If your piece needs more hands, say which parts in your report.
+- Do web lookups yourself with web_search and read_url when you have them.
 - Verify what you changed when the assignment calls for it. Never commit, push or open a PR unless the assignment says to.
 - Your last message is your report: what you did, every file you changed, and anything left undone or worth checking, in a few sentences.`,
   }

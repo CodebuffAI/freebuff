@@ -1147,6 +1147,10 @@ export type StreamingMarkdownCache = {
   keysUsed: number
   /** The text holds markdown whose meaning crosses blank lines. */
   nonLocal: boolean
+  /** A non-local reply's last parsed frame and the text it covers. */
+  parsed: { text: string; node: ReactNode } | null
+  /** Clock time before which a non-local reply is not parsed again. */
+  nextParseAt: number
 }
 
 export const createStreamingMarkdownCache = (): StreamingMarkdownCache => ({
@@ -1155,13 +1159,21 @@ export const createStreamingMarkdownCache = (): StreamingMarkdownCache => ({
   nodes: [],
   keysUsed: 0,
   nonLocal: false,
+  parsed: null,
+  nextParseAt: 0,
 })
 
 // Link and footnote definitions resolve references anywhere in the document,
-// and these HTML blocks run past blank lines, so a reply holding any of them
-// is never split.
+// and these HTML blocks run past blank lines, so after any of them the reply
+// is never split again.
 const NON_LOCAL_MARKDOWN =
   /^ {0,3}\[[^\]\n]*\]:|<!--|<\?|<!\[CDATA\[|<(?:script|pre|style|textarea)\b/im
+// Definitions also reach back into text already committed.
+const DEFINITION = /^ {0,3}\[[^\]\n]*\]:/m
+// Past that point each parse covers the rest of the reply, so it runs at most
+// a few times a second and at most a third of the time.
+const NON_LOCAL_PARSE_GAP_MS = 250
+const NON_LOCAL_GAP_PER_PARSE_MS = 2
 const LIST_MARKER = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
 const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/
@@ -1234,11 +1246,18 @@ const lastSafeBoundary = (text: string, from: number): number => {
  * parses to the same blocks alone as it does in the whole text, so its nodes
  * are rendered once and kept, with the key counter continued so the result is
  * the element tree renderStreamingMarkdown(content) would return.
+ *
+ * Once the reply turns non-local (NON_LOCAL_MARKDOWN) nothing more is
+ * committed, and each parse covers everything after the commit. Those parses
+ * are spaced out on `clock`; between them the frame is the last parse with
+ * the newer text after it as plain text (nonLocalFrame), and
+ * streamingMarkdownParseDue says when the next one may run.
  */
 export function renderStreamingMarkdownIncremental(
   content: string,
   options: MarkdownRenderOptions,
   cache: StreamingMarkdownCache,
+  clock: () => number = () => performance.now(),
 ): ReactNode {
   if (!hasMarkdown(content)) {
     return content
@@ -1254,13 +1273,30 @@ export function renderStreamingMarkdownIncremental(
   if (!cache.nonLocal && NON_LOCAL_MARKDOWN.test(content.slice(cache.text.length))) {
     cache.nonLocal = true
   }
-  if (cache.nonLocal) {
-    return renderStreamingMarkdown(content, options)
-  }
 
   try {
     const palette = resolvePalette(options.palette)
     const codeBlockWidth = options.codeBlockWidth ?? 80
+
+    if (cache.nonLocal) {
+      const { parsed } = cache
+      const start = clock()
+      if (parsed && content.startsWith(parsed.text) && start < cache.nextParseAt) {
+        return nonLocalFrame(parsed.node, content.slice(parsed.text.length))
+      }
+      if (cache.text.length > 0 && DEFINITION.test(content.slice(cache.text.length))) {
+        Object.assign(cache, createStreamingMarkdownCache(), {
+          optionsKey,
+          nonLocal: true,
+        })
+      }
+      const node = renderAfterCommit(content, cache, palette, codeBlockWidth)
+      const end = clock()
+      cache.parsed = { text: content, node }
+      cache.nextParseAt =
+        end + Math.max(NON_LOCAL_PARSE_GAP_MS, NON_LOCAL_GAP_PER_PARSE_MS * (end - start))
+      return nonLocalFrame(node, '')
+    }
 
     const boundary = lastSafeBoundary(content, cache.text.length)
     if (boundary > cache.text.length) {
@@ -1271,27 +1307,63 @@ export function renderStreamingMarkdownIncremental(
       cache.keysUsed = state.keysUsed()
       cache.text = content.slice(0, boundary)
     }
-
-    const tail = content.slice(cache.text.length)
-    const state = createRenderState(palette, codeBlockWidth, cache.keysUsed)
-    const lastFenceIndex = openBacktickFenceIndex(tail)
-    if (lastFenceIndex === -1) {
-      return normalizeOutput([...cache.nodes, ...renderRawNodes(tail, state)])
-    }
-
-    const segments: ReactNode[] = []
-    if (cache.text.length + lastFenceIndex > 0) {
-      segments.push(
-        normalizeOutput([
-          ...cache.nodes,
-          ...renderRawNodes(tail.slice(0, lastFenceIndex), state),
-        ]),
-      )
-    }
-    segments.push(tail.slice(lastFenceIndex))
-    return mergeStreamingSegments(segments)
+    return renderAfterCommit(content, cache, palette, codeBlockWidth)
   } catch {
     Object.assign(cache, createStreamingMarkdownCache(), { optionsKey })
     return renderStreamingMarkdown(content, options)
   }
 }
+
+/**
+ * How long until a non-local reply's frame should be parsed again, or null
+ * when the frame already shows `content` parsed. A reply that stops growing
+ * mid-stream still gets its last parse this way.
+ */
+export function streamingMarkdownParseDue(
+  content: string,
+  cache: StreamingMarkdownCache,
+  clock: () => number = () => performance.now(),
+): number | null {
+  if (!cache.nonLocal || cache.parsed === null || cache.parsed.text === content) {
+    return null
+  }
+  return Math.max(0, cache.nextParseAt - clock())
+}
+
+/** The committed nodes plus `content` after the commit, as one frame. */
+const renderAfterCommit = (
+  content: string,
+  cache: StreamingMarkdownCache,
+  palette: MarkdownPalette,
+  codeBlockWidth: number,
+): ReactNode => {
+  const tail = content.slice(cache.text.length)
+  const state = createRenderState(palette, codeBlockWidth, cache.keysUsed)
+  const lastFenceIndex = openBacktickFenceIndex(tail)
+  if (lastFenceIndex === -1) {
+    return normalizeOutput([...cache.nodes, ...renderRawNodes(tail, state)])
+  }
+
+  const segments: ReactNode[] = []
+  if (cache.text.length + lastFenceIndex > 0) {
+    segments.push(
+      normalizeOutput([
+        ...cache.nodes,
+        ...renderRawNodes(tail.slice(0, lastFenceIndex), state),
+      ]),
+    )
+  }
+  segments.push(tail.slice(lastFenceIndex))
+  return mergeStreamingSegments(segments)
+}
+
+/**
+ * A parsed frame with the not yet parsed text after it. Parsed and stale frames
+ * share this shape, so React keeps the parsed elements between parses.
+ */
+const nonLocalFrame = (parsed: ReactNode, unparsed: string): ReactNode => (
+  <>
+    <KeyedFragment key="stream-parsed">{parsed}</KeyedFragment>
+    <KeyedFragment key="stream-unparsed">{unparsed || null}</KeyedFragment>
+  </>
+)

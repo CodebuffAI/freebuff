@@ -23,7 +23,7 @@ export const HOURS_LABEL = 'Hours'
  * a balance, an allowance or a price, so a user who knew Freebucks learns what
  * changed where they look. Every surface uses this exact sentence.
  */
-export const HOURS_RELABEL_NOTE = `Balances now read in hours instead of Freebucks: 1 hour = ${FREEBUCKS_PER_HOUR} Freebucks, an hour on DeepSeek V4.1 Flash Slow. Nothing was taken from your balance, and a 3x model uses 3 hours per session hour.`
+export const HOURS_RELABEL_NOTE = `Balances now read in hours instead of Freebucks: 1 hour = ${FREEBUCKS_PER_HOUR} Freebucks, an hour on DeepSeek V4.1 Flash Efficient. Nothing was taken from your balance, and a 3x model uses 3 hours per session hour.`
 
 /** Freebucks as hours, unrounded. */
 export function freebucksToHours(freebucks: number): number {
@@ -191,34 +191,50 @@ export const FREEBUCKS_SHARED_DEVICE_NOTE =
  *
  * `sharedDevice`: the account has spent nothing to explain this, so the line
  * says whose allowance it was.
+ *
+ * `modelPickerHidden`: the viewer has no model picker (it sits behind Settings
+ * → Advanced Mode), so "pick a model" would name a control they cannot see
+ * (reported 2026-11-17, with 2 hours left and no way to use them).
+ *
+ * `usage`: the viewer reads usage, not hours (`readsUsage`). Their picker
+ * shows no prices, so the line names no figure or multiplier.
  */
 export function freebucksShortfallLine(params: {
   price: number
   balance: number
   modelName?: string
   sharedDevice?: boolean
+  modelPickerHidden?: boolean
+  usage?: boolean
 }): { line: string; cheaperModelFits: boolean } {
   const model = params.modelName ?? 'this model'
   const cheaperModelFits = params.balance >= FREEBUCKS_PER_HOUR
+  const pick = params.usage ? 'another model' : 'a model with a lower multiplier'
+  const suggestion = !cheaperModelFits
+    ? ''
+    : params.modelPickerHidden
+      ? ` To keep going, turn on Advanced Mode in Settings → General and pick ${pick}.`
+      : ` Pick ${pick} to keep going.`
   if (params.sharedDevice) {
     return {
       line:
-        `The accounts on this device share one daily allowance, and what's left today doesn't cover an hour of ${model}.` +
-        (cheaperModelFits
-          ? ' Pick a model with a lower multiplier to keep going.'
-          : ''),
+        `The accounts on this device share one daily allowance, and what's left today doesn't cover ${params.usage ? 'a session' : 'an hour'} of ${model}.` +
+        suggestion,
       cheaperModelFits,
     }
   }
+  if (params.usage)
+    return {
+      line: `Today's usage doesn't cover a session of ${model}.${suggestion}`,
+      cheaperModelFits,
+    }
   const left = cheaperModelFits
     ? `${formatHoursWithUnit(params.balance)} left`
     : 'less than an hour left'
   return {
     line:
       `An hour of ${model} uses ${formatHoursWithUnit(params.price)}, and you have ${left}.` +
-      (cheaperModelFits
-        ? ' Pick a model with a lower multiplier to keep going.'
-        : ''),
+      suggestion,
     cheaperModelFits,
   }
 }

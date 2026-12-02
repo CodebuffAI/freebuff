@@ -59,6 +59,16 @@ export const FILE_WRITE_GUARD_EVENT = 'file_write_guard' as const
  *  or an invented tool name run as the real tool (`tool_renamed`, with the alias). Names only,
  *  never the arguments. */
 export const TOOL_CALL_REPAIR_EVENT = 'tool_call_repair' as const
+/** A native tool call that followed the model's text, timed from its last text
+ *  delta to the finished call (packages/agent-runtime/src/tools/tool-input-stream.ts):
+ *  the stretch the transcript stood still before tool arguments were painted
+ *  as they streamed (COD-1820). Sizes and times only, never the arguments. */
+export const TOOL_CALL_WRITE_EVENT = 'tool_call_write' as const
+/** One `run_terminal_command` call, split into phases
+ *  (sdk/src/tools/run-terminal-command.ts): the SDK's own work before the
+ *  shell starts, the start call, and the whole call. Content-free: never the
+ *  command, its cwd or its output. */
+export const TERMINAL_COMMAND_TIMING_EVENT = 'terminal_command_timing' as const
 /** A compaction the mechanical pass did not apply: it threw (the live request
  *  alone over budget), could not shrink the history, or would have left the
  *  run back at the threshold that triggered it. Content-free: a fixed
@@ -146,6 +156,15 @@ export const ADS_EXTERNAL_CONVERSION_SELECTED_RAILS = [
 ] as const
 export type AdsExternalConversionSelectedRail =
   (typeof ADS_EXTERNAL_CONVERSION_SELECTED_RAILS)[number]
+
+/** The payload field names `replay_mismatch_fields` may carry. */
+export const ADS_EXTERNAL_CONVERSION_REPLAY_MISMATCH_FIELDS = [
+  'event_type',
+  'value',
+  'currency',
+  'plan',
+  'occurred_at',
+] as const
 /**
  * Durable campaign-health evidence. This stream also carries an opaque
  * campaign identifier, beyond the postback census's authenticated advertiser, so
@@ -395,6 +414,41 @@ const TOOL_CALL_REPAIR_FIELDS = {
   model: 'string',
 } as const satisfies AxiomOnlyFieldSchema
 
+const TOOL_CALL_WRITE_FIELDS = {
+  model: 'string',
+  agent_id: 'string',
+  tool_name: 'string',
+  /** Last text delta to the finished tool call. */
+  gap_ms: 'number',
+  /** First streamed argument delta to the finished call; absent when the
+   *  provider sent the call whole. */
+  write_ms: 'number',
+  arg_chars: 'number',
+  /** Estimated (three characters a token), not the provider's count. */
+  arg_tokens: 'number',
+  /** Whether the arguments arrived as deltas the clients can paint. */
+  streamed: 'boolean',
+} as const satisfies AxiomOnlyFieldSchema
+
+const TERMINAL_COMMAND_TIMING_FIELDS = {
+  platform: 'string',
+  /** `bash`, `git_bash` (Windows) or `broker_shell` (a broker that picks its own). */
+  shell: 'string',
+  broker: 'boolean',
+  process_type: 'string',
+  /** `exit`, `started` (BACKGROUND), `timeout`, `abort`, `start_error` or `error`. */
+  outcome: 'string',
+  exit_code: 'number',
+  /** Entry to just before the shell is started: env merge, scrub, shell lookup. */
+  prep_ms: 'number',
+  /** The synchronous start call (spawn or broker.start). */
+  start_ms: 'number',
+  /** Shell started to its first stdout/stderr byte. Absent when it printed nothing. */
+  first_output_ms: 'number',
+  /** Entry to the result. */
+  total_ms: 'number',
+} as const satisfies AxiomOnlyFieldSchema
+
 const MECHANICAL_COMPACTION_SKIPPED_FIELDS = {
   model: 'string',
   agent_run_id: 'string',
@@ -515,7 +569,11 @@ const COMPACTION_SUMMARY_FIELDS = {
 const TURN_REVIEW_FIELDS = {
   ...COMPACTION_CORRELATION_FIELDS,
   agent_run_id: 'string',
+  /** The agent's own model: `catalog` when it ran on a per-session catalog handle. */
   model: 'string',
+  /** The canonical model id a catalog handle resolved to (`fbc/...`), never
+   *  the handle; absent when `model` is already a plain id. */
+  resolved_model: 'string',
   /** `claude-code` or `codex` for a review of a turn on the user's computer; absent for Freebuff's agent. */
   harness: 'string',
   /** `completed`, `empty` (nothing to suggest), `unrecognized` (no review in the reply) or `failed`. */
@@ -524,8 +582,12 @@ const TURN_REVIEW_FIELDS = {
   /** `ready`, `needs_changes` or `not_promising`; absent with no verdict. */
   verdict: 'string',
   action_count: 'number',
+  /** Whether the review offered the "Code review" button. */
+  offers_code_review: 'boolean',
   /** Whether the review offered the "Brainstorm follow-ups" button. */
   offers_brainstorm: 'boolean',
+  /** Whether the review offered the "Challenge the change" button. */
+  offers_challenge: 'boolean',
   input_tokens: 'number',
   cached_input_tokens: 'number',
   output_tokens: 'number',
@@ -603,6 +665,13 @@ const ADS_FETCH_COMPLETED_FIELDS = {
    * serving, eligibility, pricing, or billing.
    */
   client_inline_cadence: 'string',
+  /**
+   * Why the request's stored client context is what it is: `parsed`,
+   * `absent`, `invalid`, `gpc`, `opted_out` or `consent_denied`
+   * (`AdClientContextStatus`). A label for counting dropped contexts; it never
+   * drives serving, eligibility, pricing, or billing.
+   */
+  client_context_status: 'string',
   /**
    * The REQUEST-grain correlation handle (`adr_`, COD-406): one per HTTP ad
    * request on both rails. Opaque and server-minted: never derived from the
@@ -910,6 +979,12 @@ const ADS_FETCH_COMPLETED_FIELDS = {
   new_user_ramp_keep_bps: 'number',
   new_user_signup_day: 'string',
   /**
+   * The zero-ads holdout (`zero_ads_holdout_2026_12`,
+   * `ad-serving/zero-ads-holdout.ts`): `control` or `no_ads`. Present only
+   * for an assigned account while the experiment is running.
+   */
+  zero_ads_arm: 'string',
+  /**
    * Why a response carried zero ads (COD-760; COD-453 introduced it for
    * `break_capped` alone). Set on EVERY response with zero ads, on both
    * rails, naming the PAID stage that decided it -- never the house floor.
@@ -919,7 +994,8 @@ const ADS_FETCH_COMPLETED_FIELDS = {
    *   drives `exclusion_reasons: 'break_capped:1'`), `setup_invitation`,
    *   `invitation_recheck`, `partner_slot_empty`, `billboard_slot_empty`,
    *   `no_visible_slot`, `global_load`, `no_placements`, `new_user_ramp`
-   *   (COD-904: the new-user ad ramp withheld this request);
+   *   (COD-904: the new-user ad ramp withheld this request),
+   *   `zero_ads_holdout` (COD-1680: the zero-ads holdout withheld it);
    * - Gravity, when it was the last paid stage asked:
    *   `gravity_passed_to_us` (a 205), `gravity_kept_slot_empty` (a 204),
    *   `gravity_timeout`, `gravity_error`, `gravity_no_api_key`,
@@ -1279,6 +1355,10 @@ const ADS_EXTERNAL_CONVERSION_POSTBACK_FIELDS = {
   email_hash_valid: 'boolean',
   outcome: 'string',
   rejection_reason: 'string',
+  // Only on `outcome: 'replay_mismatch'`: which payload fields of a reused
+  // event id differ from its first report, comma-joined from the fixed
+  // vocabulary below. Field names, never their values.
+  replay_mismatch_fields: 'string',
   click_id_shape: 'string',
   event_type: 'string',
   traffic_class: 'string',
@@ -1324,6 +1404,18 @@ function sanitizeExternalConversionPostbackFields(
     )
   ) {
     delete data.selected_rail
+  }
+  if (
+    typeof data.replay_mismatch_fields === 'string' &&
+    !data.replay_mismatch_fields
+      .split(',')
+      .every((field) =>
+        (
+          ADS_EXTERNAL_CONVERSION_REPLAY_MISMATCH_FIELDS as readonly string[]
+        ).includes(field),
+      )
+  ) {
+    delete data.replay_mismatch_fields
   }
   return data
 }
@@ -1460,6 +1552,8 @@ export type AxiomOnlyLogEvent = {
     | typeof STREAM_RECOVERY_EVENT
     | typeof FILE_WRITE_GUARD_EVENT
     | typeof TOOL_CALL_REPAIR_EVENT
+    | typeof TOOL_CALL_WRITE_EVENT
+    | typeof TERMINAL_COMMAND_TIMING_EVENT
     | typeof MECHANICAL_COMPACTION_SKIPPED_EVENT
     | typeof CONTEXT_COMPACTION_COMPLETED_EVENT
     | typeof COMPACTION_FOLLOWUP_EVENT
@@ -1554,6 +1648,18 @@ export function getAxiomOnlyLogEvent(
     return {
       event: eventName,
       data: sanitizeAllowlistedFields(record, TOOL_CALL_REPAIR_FIELDS),
+    }
+  }
+  if (eventName === TOOL_CALL_WRITE_EVENT) {
+    return {
+      event: eventName,
+      data: sanitizeAllowlistedFields(record, TOOL_CALL_WRITE_FIELDS),
+    }
+  }
+  if (eventName === TERMINAL_COMMAND_TIMING_EVENT) {
+    return {
+      event: eventName,
+      data: sanitizeAllowlistedFields(record, TERMINAL_COMMAND_TIMING_FIELDS),
     }
   }
   if (eventName === MECHANICAL_COMPACTION_SKIPPED_EVENT) {

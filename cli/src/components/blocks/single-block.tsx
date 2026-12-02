@@ -7,6 +7,7 @@ import { AskUserBranch } from './ask-user-branch'
 import { trimNewlines, isReasoningTextBlock } from './block-helpers'
 import { ContentWithMarkdown } from './content-with-markdown'
 import { ImageBlock } from './image-block'
+import { ToolInputPreview } from './tool-input-preview'
 import { UserBlockTextWithInlineCopy } from './user-content-copy'
 import { useTheme } from '../../hooks/use-theme'
 import { PlanBox } from '../renderers/plan-box'
@@ -146,6 +147,16 @@ export const SingleBlock = memo(
 
       case 'tool': {
         return null
+      }
+
+      case 'tool-input': {
+        return (
+          <ToolInputPreview
+            key={`${messageId}-tool-input-${block.inputId}`}
+            toolName={block.toolName}
+            text={block.text}
+          />
+        )
       }
 
       case 'ask-user': {

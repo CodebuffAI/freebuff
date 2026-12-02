@@ -1,5 +1,12 @@
 import { spawn, spawnSync } from 'child_process'
-import { readFileSync, rmSync, writeFileSync } from 'fs'
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'fs'
 import os from 'os'
 import path from 'path'
 
@@ -16,12 +23,26 @@ import { trackHelperProcess } from './helper-process-telemetry'
 import { reportWindowsTerminalFailure } from './windows-terminal-health'
 
 export const TERMINAL_COMMAND_BROKER_FLAG = '--terminal-command-broker'
+/** Beside it: a signal from outside the owning CLI stops the command in its own time. */
+const STOPS_ON_SIGNAL_FLAG = '--stops-on-signal'
 const TERMINAL_COMMAND_BROKER_ENV = 'CODEBUFF_TERMINAL_COMMAND_BROKER'
 const TERMINAL_COMMAND_BROKER_PROTOCOL_ENV =
   'CODEBUFF_TERMINAL_COMMAND_BROKER_PROTOCOL'
 
 const MAX_REQUEST_BYTES = 4 * 1024 * 1024
 const MAX_PROTOCOL_BYTES = 64 * 1024
+// A signal that ends the broker from outside (`kill <pid>`) first asks the
+// command to stop. Anything still running after this is killed.
+const STOP_GRACE_MS = 10_000
+// A kill of the whole group reached the command as well. Given this long to
+// end by it, the command is not sent a second TERM.
+const STOP_SETTLE_MS = 150
+// A broker killed outright: how long its pipes may stay open before its
+// orphaned group is killed, then before the pipes are let go regardless.
+const ORPHAN_GROUP_GRACE_MS = 250
+const ORPHAN_PIPE_RELEASE_MS = 750
+const STOP_SIGNAL_NUMBERS = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 } as const
+type StopSignal = keyof typeof STOP_SIGNAL_NUMBERS
 const PROTOCOL_FILE_PREFIX = 'freebuff-terminal-command-broker-'
 const TERMINAL_COMMAND_BROKER_RECOVERY = 'Restart Freebuff and try again.'
 const INCOMPLETE_RESPONSE_MESSAGE =
@@ -277,6 +298,185 @@ function waitForParentDisconnect(): Promise<void> {
   })
 }
 
+/** Exists while the owning CLI itself is signalling the group (an abort or a
+ *  timeout). It escalates on its own clock, so the broker must not add to it. */
+const ownerStopPath = (protocolPath: string) => `${protocolPath}.stop`
+
+/**
+ * Resolves when something other than the owning CLI tells this broker to end.
+ * Left to its default, the signal ended the broker alone: the command ran on as
+ * an orphan in its group, and its result was lost with the broker.
+ *
+ * A signal from the owner still ends the broker at once, as it always has. It
+ * reached the command too, since the owner signals the whole group.
+ */
+function waitForOutsideStop(protocolPath: string): Promise<StopSignal> {
+  // Windows delivers no such signal, and its tree is not a process group.
+  if (process.platform === 'win32') return new Promise(() => {})
+  return new Promise((resolve) => {
+    for (const signal of Object.keys(STOP_SIGNAL_NUMBERS) as StopSignal[]) {
+      process.on(signal, () => {
+        const ownerStop = ownerStopPath(protocolPath)
+        if (existsSync(ownerStop)) {
+          removeProtocolFile(ownerStop)
+          // KILL rather than the signal again: no runtime can have kept a
+          // handler for it.
+          process.kill(process.pid, 'SIGKILL')
+          return
+        }
+        // Later ones are ignored, the group's own TERM included.
+        resolve(signal)
+      })
+    }
+  })
+}
+
+type ProcessEntry = {
+  pid: number
+  parent: number
+  group: number
+  /** With the pid, names one process: a reused pid starts at another time. */
+  start: string
+}
+
+/** One `/proc/<pid>/stat` line; null for a zombie or anything unreadable. */
+export function parseProcStat(line: string): ProcessEntry | null {
+  // The name is in parentheses and may hold spaces and parentheses itself.
+  const fields = line.slice(line.lastIndexOf(')') + 2).split(' ')
+  const [state, parent, group] = fields
+  const start = fields[19]
+  if (!start || state === 'Z' || state === 'X') return null
+  return {
+    pid: Number.parseInt(line, 10),
+    parent: Number(parent),
+    group: Number(group),
+    start,
+  }
+}
+
+/** Every live process, or null when they cannot be listed. */
+function listProcesses(): ProcessEntry[] | null {
+  if (process.platform === 'linux') {
+    try {
+      // Another PID namespace's /proc (`unshare --pid`) names other processes.
+      if (readlinkSync('/proc/self') !== String(process.pid)) return null
+      return readdirSync('/proc')
+        .filter((name) => /^\d+$/.test(name))
+        .flatMap((name) => {
+          try {
+            return parseProcStat(readFileSync(`/proc/${name}/stat`, 'utf8')) ?? []
+          } catch {
+            return []
+          }
+        })
+    } catch {
+      return null
+    }
+  }
+  const result = spawnSync(
+    'ps',
+    ['-A', '-o', 'pid=,ppid=,pgid=,stat=,lstart='],
+    {
+      encoding: 'utf8',
+      env: { ...getSystemProcessEnv(), LC_ALL: 'C' },
+      maxBuffer: 8 * 1024 * 1024,
+      timeout: 500,
+    },
+  )
+  if (result.error || result.status !== 0) return null
+  return result.stdout.split('\n').flatMap((line) => {
+    const [pid, parent, group, state, ...start] = line.trim().split(/\s+/)
+    if (!pid || state?.startsWith('Z') || Number(pid) === result.pid) return []
+    return {
+      pid: Number(pid),
+      parent: Number(parent),
+      group: Number(group),
+      start: start.join(' '),
+    }
+  })
+}
+
+function signalProcess(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(pid, signal)
+  } catch {
+    // It ended first.
+  }
+}
+
+/**
+ * Ask everything this broker started to stop and wait for it, at most
+ * `STOP_GRACE_MS`. Resolves the command's own result, or null when it has none.
+ *
+ * A program in a process group of its own (`timeout`, `setsid`) is reached by
+ * descent instead. One that detached itself from its parents is not ours any
+ * more. A pid is only signalled while it is still the process that was seen.
+ */
+async function stopOwnProcesses(
+  commandResult: Promise<BrokerProtocol>,
+  parentDisconnected: Promise<void>,
+  commandProcess: () => ChildProcess | undefined,
+): Promise<BrokerProtocol | null> {
+  const deadline = Date.now() + STOP_GRACE_MS
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => setTimeout(resolve, ms))
+  const state: { message: BrokerProtocol | null; parentGone: boolean } = {
+    message: null,
+    parentGone: false,
+  }
+  const commandEnded = commandResult.then((result) => {
+    state.message = result
+  })
+  const parentLeft = parentDisconnected.then(() => {
+    state.parentGone = true
+  })
+
+  /** Descendants outside the group: pid to start time. */
+  const known = new Map<number, string>()
+  const look = () => {
+    const all = listProcesses()
+    if (!all) return null
+    const ours = new Set([process.pid])
+    for (const entry of all)
+      if (known.get(entry.pid) === entry.start) ours.add(entry.pid)
+    for (let before = 0; before !== ours.size; ) {
+      before = ours.size
+      for (const entry of all) if (ours.has(entry.parent)) ours.add(entry.pid)
+    }
+    for (const entry of all)
+      if (ours.has(entry.pid) && entry.group !== process.pid)
+        known.set(entry.pid, entry.start)
+    return {
+      inGroup: all.some(
+        ({ pid, group }) => group === process.pid && pid !== process.pid,
+      ),
+      outside: all.filter(({ pid, start }) => known.get(pid) === start),
+    }
+  }
+  const signalOutside = (signal: NodeJS.Signals) => {
+    const seen = look()
+    if (seen) for (const { pid } of seen.outside) signalProcess(pid, signal)
+    else commandProcess()?.kill(signal)
+  }
+
+  // Seen before the shell ends: after that its children have other parents.
+  look()
+  await Promise.race([commandEnded, parentLeft, sleep(STOP_SETTLE_MS)])
+  if (!state.parentGone) {
+    signalOutside('SIGTERM')
+    if (!state.message) signalProcess(-process.pid, 'SIGTERM')
+  }
+  for (let polls = 0; !state.parentGone && Date.now() < deadline; polls++) {
+    const seen = look()
+    if (state.message && seen && !seen.inGroup && seen.outside.length === 0) {
+      break
+    }
+    await Promise.race([parentLeft, sleep(polls < 20 ? 50 : 250)])
+  }
+  signalOutside('SIGKILL')
+  return state.message
+}
+
 async function reapOwnProcessGroup(): Promise<never> {
   if (process.platform === 'win32') {
     const killer = spawn(
@@ -326,10 +526,21 @@ async function readRequest(): Promise<TerminalCommandSpawnRequest> {
 
 /** Run inside the detached helper process. It never initializes OpenTUI. */
 export async function serveTerminalCommandBroker(): Promise<void> {
+  const stop: { signal?: StopSignal } = {}
+  let commandProcess: ChildProcess | undefined
+  const stopsOnSignal = process.argv.includes(STOPS_ON_SIGNAL_FLAG)
+  const outsideStop = !stopsOnSignal
+    ? new Promise<void>(() => {})
+    : waitForOutsideStop(
+        getSystemProcessEnv()[TERMINAL_COMMAND_BROKER_PROTOCOL_ENV] ?? '',
+      ).then((signal) => {
+        stop.signal = signal
+      })
   const parentDisconnected = waitForParentDisconnect()
   const commandResult = (async (): Promise<BrokerProtocol> => {
     try {
       const request = await readRequest()
+      if (stop.signal) return { ok: true, exitCode: null }
       const child = spawn(request.executable, request.args, {
         cwd: request.cwd,
         env: request.env,
@@ -339,6 +550,7 @@ export async function serveTerminalCommandBroker(): Promise<void> {
         detached: false,
         windowsHide: true,
       })
+      commandProcess = child
       const exitCode = await new Promise<number | null>((resolve, reject) => {
         child.once('error', reject)
         child.once('close', resolve)
@@ -352,11 +564,46 @@ export async function serveTerminalCommandBroker(): Promise<void> {
   const outcome = await Promise.race([
     commandResult.then((message) => ({ kind: 'result', message }) as const),
     parentDisconnected.then(() => ({ kind: 'parent-disconnected' }) as const),
+    outsideStop.then(() => ({ kind: 'stopped' }) as const),
   ])
   if (outcome.kind === 'parent-disconnected') return reapOwnProcessGroup()
+  // A signal to the whole group can end the shell before it is handled here: a
+  // shell ended by a signal waits for it, so its children get their time too.
+  if (
+    stopsOnSignal &&
+    process.platform !== 'win32' &&
+    outcome.kind === 'result' &&
+    outcome.message.ok &&
+    outcome.message.exitCode === null &&
+    !stop.signal
+  ) {
+    await Promise.race([
+      outsideStop,
+      parentDisconnected,
+      new Promise((resolve) => setTimeout(resolve, STOP_SETTLE_MS)),
+    ])
+  }
+  let message: BrokerProtocol
+  const stopSignal = stop.signal
+  if (stopSignal) {
+    const result = await stopOwnProcesses(
+      commandResult,
+      parentDisconnected,
+      () => commandProcess,
+    )
+    message =
+      result && (!result.ok || result.exitCode !== null)
+        ? result
+        : // No code of its own: a shell's code for the signal, never a success.
+          { ok: true, exitCode: 128 + STOP_SIGNAL_NUMBERS[stopSignal] }
+  } else if (outcome.kind === 'result') {
+    message = outcome.message
+  } else {
+    return reapOwnProcessGroup()
+  }
 
   try {
-    writeProtocol(outcome.message)
+    writeProtocol(message)
   } catch {
     // Without a protocol response, the parent reports an actionable broker
     // failure. Keep the shell tree contained even when the temp write fails.
@@ -451,16 +698,25 @@ function defaultBrokerInvocation(): {
   }
 }
 
+let terminalStopsOnSignal = () => false
+/** Injected: the helper process loads this file, and no session store. */
+export function setTerminalStopsOnSignal(on: () => boolean): void {
+  terminalStopsOnSignal = on
+}
+
 export function createTerminalCommandBroker({
   invocation = defaultBrokerInvocation,
   terminate = terminateProcessGroup,
   reportFailure = reportTerminalBrokerFailure,
   probeTempDir = probeTempDirectory,
+  stopsOnSignal = () => terminalStopsOnSignal(),
 }: {
   invocation?: () => { executable: string; args: string[] }
   terminate?: typeof terminateProcessGroup
   reportFailure?: (failure: TerminalBrokerFailureTelemetry) => void
   probeTempDir?: () => string | null
+  /** Asked as each command starts. Off, a signal to the broker ends it alone, as it always has. */
+  stopsOnSignal?: () => boolean
 } = {}): TerminalCommandBroker {
   const tempDirectoryProblem = (): string | null => {
     try {
@@ -482,13 +738,17 @@ export function createTerminalCommandBroker({
   }
 
   return {
+    // `reapOwnProcessGroup` runs when the shell exits. Windows has no group: a
+    // process whose parent shell is gone is outside taskkill's tree.
+    ...(process.platform === 'win32' ? {} : { endsWithShell: true }),
     start(request): TerminalCommandProcess {
       let child: ChildProcess
       let terminationRequested = false
       const protocolPath = createProtocolPath()
+      const stops = stopsOnSignal()
       try {
         const { executable, args } = invocation()
-        child = spawn(executable, args, {
+        child = spawn(executable, stops ? [...args, STOPS_ON_SIGNAL_FLAG] : args, {
           env: {
             ...getSystemProcessEnv(),
             [TERMINAL_COMMAND_BROKER_ENV]: '1',
@@ -527,17 +787,45 @@ export function createTerminalCommandBroker({
       child.stdin.on('error', () => {})
       child.stdin.end(JSON.stringify(request))
 
-      const closed = new Promise<void>((resolve, reject) => {
+      let hasClosed = false
+      const closed = new Promise<NodeJS.Signals | null>((resolve, reject) => {
         child.once('error', reject)
-        child.once('close', () => resolve())
+        child.once('close', (_code, signal) => {
+          hasClosed = true
+          resolve(signal)
+        })
       })
+      // A broker that stops on signals answers TERM, INT and HUP itself, so one
+      // that dies by a signal was killed outright (`kill -9`) and never reaped
+      // its group. The command still holds the broker's stdout and stderr, so
+      // `close` would wait for it forever: end the orphaned group, then, if
+      // something outside the group still holds the pipes, let them go.
+      if (stops && process.platform !== 'win32') {
+        child.once('exit', (_code, signal) => {
+          if (!signal || terminationRequested) return
+          setTimeout(() => {
+            if (hasClosed) return
+            terminate(child, 'SIGKILL')
+            setTimeout(() => {
+              if (hasClosed) return
+              child.stdout?.destroy()
+              child.stderr?.destroy()
+            }, ORPHAN_PIPE_RELEASE_MS).unref()
+          }, ORPHAN_GROUP_GRACE_MS).unref()
+        })
+      }
+      // Ended by a signal it could not answer, and not one of ours: the
+      // terminal is fine, so nothing here asks for a restart.
+      let outsideSignal: NodeJS.Signals | null = null
       const completion = closed
-        .then(() => {
+        .then((signal) => {
           let payload: Buffer
           try {
             payload = readFileSync(protocolPath)
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+              if (stops && process.platform !== 'win32' && !terminationRequested)
+                outsideSignal = signal
               throw new Error(
                 'terminal command broker protocol response was missing',
               )
@@ -551,6 +839,11 @@ export function createTerminalCommandBroker({
         })
         .catch((error) => {
           if (terminationRequested) throw brokerFailure(error)
+          if (outsideSignal) {
+            throw new Error(
+              `the terminal command was stopped by ${outsideSignal}; its exit code is unknown`,
+            )
+          }
           report('completion', error)
           // Each command gets a fresh broker, so a temp-directory problem is
           // recoverable in place once space is freed; only probe when the
@@ -565,7 +858,10 @@ export function createTerminalCommandBroker({
           if (!message.ok) throw new Error(message.error)
           return message.exitCode
         })
-        .finally(() => removeProtocolFile(protocolPath))
+        .finally(() => {
+          removeProtocolFile(protocolPath)
+          removeProtocolFile(ownerStopPath(protocolPath))
+        })
 
       return {
         pid: child.pid,
@@ -574,6 +870,15 @@ export function createTerminalCommandBroker({
         completion,
         kill: (signal) => {
           terminationRequested = true
+          // SIGKILL needs no telling: the broker never sees it.
+          if (stops && signal !== 'SIGKILL' && process.platform !== 'win32') {
+            try {
+              writeFileSync(ownerStopPath(protocolPath), '', { mode: 0o600 })
+            } catch {
+              // Full or read-only temp directory: the broker then stops the
+              // group itself, inside the caller's own escalation.
+            }
+          }
           terminate(child, signal)
         },
         isAlive: () => isProcessGroupAlive(child),

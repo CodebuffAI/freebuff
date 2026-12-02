@@ -153,6 +153,7 @@ export {
 } from './tools/run-terminal-command'
 export type {
   ActiveTerminalCommandProcess,
+  BackgroundCommandExit,
   TerminalCommandBroker,
   TerminalCommandProcess,
   TerminalCommandSpawnRequest,
@@ -183,3 +184,5 @@ export {
   promptAiSdkStream,
   promptAiSdkStructured,
 } from './impl/llm'
+
+export { setLocalMcpCredentialResolver } from '@codebuff/common/mcp/client'

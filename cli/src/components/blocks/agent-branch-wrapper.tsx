@@ -14,6 +14,7 @@ import { ContentWithMarkdown } from './content-with-markdown'
 import { ImplementorGroup } from './implementor-row'
 import { ThinkingBlock } from './thinking-block'
 import { ToolBlockGroup } from './tool-block-group'
+import { ToolInputPreview } from './tool-input-preview'
 import { useTheme } from '../../hooks/use-theme'
 import { useChatStore } from '../../state/chat-store'
 import { isTextBlock } from '../../types/chat'
@@ -313,6 +314,16 @@ const AgentBody = memo(
                   theme: p.theme,
                 })}
               </box>
+            )
+          }
+
+          if (block.type === 'tool-input') {
+            return (
+              <ToolInputPreview
+                key={`${p.keyPrefix}-tool-input-${block.inputId}`}
+                toolName={block.toolName}
+                text={block.text}
+              />
             )
           }
 

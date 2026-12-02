@@ -169,6 +169,35 @@ describe('OpenAICompatibleChatLanguageModel doStream', () => {
     ])
   })
 
+  it('reassembles one tool call the server pacer split into many slices', async () => {
+    // web/.../output-rate.ts splitOversizedDelta (COD-1747): the first slice
+    // names the call, the rest carry only its index (or id) and a fragment.
+    const args = JSON.stringify({ path: 'big.ts', content: 'x = "é😀";\n'.repeat(500) })
+    const fragments = args.match(/[\s\S]{1,256}/g)!
+    for (const ref of [{ index: 0 }, { id: 'call_1' }]) {
+      const parts = await streamParts(
+        sseResponse([
+          chunk({ role: 'assistant' }),
+          ...fragments.map((fragment, i) =>
+            chunk({
+              tool_calls: [
+                i === 0
+                  ? { ...ref, id: 'call_1', type: 'function', function: { name: 'write_file', arguments: fragment } }
+                  : { ...ref, function: { arguments: fragment } },
+              ],
+            }),
+          ),
+          chunk({}, { finish_reason: 'tool_calls' }),
+          '[DONE]',
+        ]),
+      )
+      expect(parts.some((part) => part.type === 'error')).toBe(false)
+      expect(parts.filter((part) => part.type === 'tool-call')).toEqual([
+        { type: 'tool-call', toolCallId: 'call_1', toolName: 'write_file', input: args },
+      ])
+    }
+  })
+
   it('surfaces a provider error chunk that also carries empty choices', async () => {
     // Verbatim shape OpenRouter streams when the upstream provider refuses:
     // an `error` object alongside an EMPTY `choices` array, HTTP 200. That

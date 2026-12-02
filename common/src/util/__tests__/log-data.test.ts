@@ -5,6 +5,83 @@ import { serializeLogData, toJsonSafeLogData } from '../log-data'
 const parse = (data: unknown) => JSON.parse(serializeLogData(data)!)
 
 describe('serializeLogData', () => {
+  test('groups account-bound models in stream recovery logs without exposing handles', () => {
+    const handle = 'fbm1.synthetic-catalog-handle'
+    for (const metric of [
+      'stream_recovery_detected',
+      'stream_recovery_rescued',
+      'stream_recovery_gave_up',
+      'stream_silent_timeout_continued',
+    ]) {
+      const data = { metric, model: handle, runId: 'run-123' }
+      expect(parse(data)).toEqual({ ...data, model: 'catalog' })
+      expect(data.model).toBe(handle)
+      const plain = { ...data, model: 'openrouter/example' }
+      expect(parse(plain)).toEqual(plain)
+    }
+  })
+
+  test('redacts an account-bound model in an unmarked error payload', () => {
+    const model = 'fbm1.synthetic-catalog-handle'
+    const error = { name: 'TypeError', message: 'fetch failed' }
+    expect(parse({ model, error })).toEqual({ model: 'catalog', error })
+    expect(parse({ model: 'openrouter/example', error })).toEqual({
+      model: 'openrouter/example',
+      error,
+    })
+  })
+
+  test('redacts compaction root selectors without changing ordinary models', () => {
+    const data = {
+      compaction_root_model: 'fbm1.synthetic-catalog-handle',
+      model: 'openrouter/example',
+      receipt_complete: true,
+    }
+    expect(parse(data)).toEqual({ ...data, compaction_root_model: 'catalog' })
+    const plain = { ...data, compaction_root_model: 'openrouter/other' }
+    expect(parse(plain)).toEqual(plain)
+    expect(
+      parse({ ...data, blob: 'x'.repeat(200_000) }).compaction_root_model,
+    ).toBe('catalog')
+  })
+
+  test('redacts requested model selectors from structured logs', () => {
+    const requestedModel = 'fbm1.synthetic-catalog-handle'
+    const nested = { diagnostic: { requestedModel } }
+    const expected = { diagnostic: { requestedModel: 'catalog' } }
+    expect(toJsonSafeLogData(nested)).toEqual(expected)
+    expect(parse({ ...nested, blob: 'x'.repeat(200_000) })).toMatchObject(
+      expected,
+    )
+    expect(parse({ requestedModel: 'openrouter/example' })).toEqual({
+      requestedModel: 'openrouter/example',
+    })
+  })
+
+  test('redacts selectors in nested CLI request diagnostics, even when capped', () => {
+    const handle = 'fbm1.synthetic-catalog-handle'
+    const error = {
+      requestBody: { model: handle, messageCount: 2 },
+      cause: {
+        requestBody: { model: 'openrouter/example' },
+        requestBodyValues: `{"fallback":{"model":"openrouter/example"},"model":"${handle}`,
+      },
+    }
+    const expected = {
+      requestBody: { model: 'catalog', messageCount: 2 },
+      cause: {
+        ...error.cause,
+        requestBodyValues:
+          '{"fallback":{"model":"openrouter/example"},"model":"catalog',
+      },
+    }
+    expect(toJsonSafeLogData({ error })).toEqual({ error: expected })
+    const row = parse({ error, blob: 'x'.repeat(200_000) })
+    expect(row._truncated).toBe(true)
+    expect(row.error).toEqual(expected)
+    expect(error.requestBody.model).toBe(handle)
+  })
+
   // JSON.stringify(new Error('x')) is '{}': the reason never reached Axiom.
   test('an error keeps its name and message', () => {
     const row = parse({ error: new TypeError('fetch failed') })

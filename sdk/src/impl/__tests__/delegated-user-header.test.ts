@@ -4,7 +4,7 @@ import {
   FREEBUFF_SSE_GZIP_RECOVERY_HEADER,
   FREEBUFF_SSE_GZIP_RECOVERY_VALUE,
 } from '@codebuff/common/constants/sse-compression'
-import { afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, describe, expect, jest, mock, test } from 'bun:test'
 
 import { addAgentStep, finishAgentRun, startAgentRun } from '../database'
 import {
@@ -15,6 +15,7 @@ import {
   redactProviderStream,
   sanitizeByokTransportError,
 } from '../model-provider'
+import { onFakeRetryClock } from '../../../test/fake-retry-clock'
 import { streamText } from 'ai'
 
 import type { Logger } from '@codebuff/common/types/contracts/logger'
@@ -30,6 +31,7 @@ const logger = {
 afterEach(() => {
   globalThis.fetch = originalFetch
   mock.restore()
+  jest.useRealTimers()
 })
 
 describe('SDK delegated user headers', () => {
@@ -413,7 +415,7 @@ describe('BYOK transport recovery classification', () => {
       } }),
       messages: [{ role: 'user', content: 'hello' }], maxRetries: 1,
     })
-    expect(await result.text).toBe('ok')
+    expect(await onFakeRetryClock(async () => result.text)).toBe('ok')
     expect(calls).toBe(2)
   })
 })

@@ -74,7 +74,7 @@ export function parseArgs({
         'Serve the Agent Client Protocol (ACP) over stdio (for editors and other ACP clients)',
       )
       .addArgument(
-        new Argument('[command]', 'Command to run: login, or doctor to check this computer for common problems').choices(['login', 'doctor']),
+        new Argument('[command]', 'Command to run: login, doctor, or /import to review your local setup').choices(['login', 'doctor', '/import']),
       )
       .helpOption('-h, --help', 'Show this help message')
   } else {

@@ -16,7 +16,6 @@ test('finds controls on unopened pages using their names and everyday terms', ()
     ['buy freebucks', 'billing', 'Buy hours'],
     ['unarchive', 'archived', 'Archived chats'],
     ['claude.md', 'general', 'Include AGENTS.md'],
-    ['invite friends', 'earn', 'Referrals'],
   ]) {
     const result = search(query!)[0]
     expect(result?.page.id).toBe(page)
@@ -80,4 +79,9 @@ test('skips controls the caller hides', () => {
   expect(
     searchSettings('auto start', SHARED_SETTINGS_PAGES, 'desktop', [label]),
   ).toEqual([])
+})
+
+test('Hooks is not a shared page, so search never offers it', () => {
+  expect(SHARED_SETTINGS_PAGES.map(({ label }) => label)).not.toContain('Hooks')
+  expect(search('hooks').map(({ page }) => page.label)).not.toContain('Hooks')
 })

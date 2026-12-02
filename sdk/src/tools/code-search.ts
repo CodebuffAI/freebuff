@@ -304,7 +304,10 @@ export function codeSearch({
           : stderrBuf
 
       settle({
-        errorMessage: `Code search timed out after ${timeoutSeconds} seconds. The search may be too broad or the pattern too complex. Try narrowing your search with more specific flags or a more specific pattern.`,
+        // Name the folder: an agent whose root was a home directory answered a
+        // bare timeout with `grep -r` and timed out three more times (2e57be27).
+        // stdout keeps only its first 1,000 characters, so it holds the first matches, not all.
+        errorMessage: `Code search timed out after ${timeoutSeconds} seconds searching ${searchCwd}. ${matchesGlobal > 0 ? `${matchesGlobal} matches were found before then; stdout shows the first.` : 'Nothing matched before then.'} If that folder is larger than you meant, pass cwd; otherwise narrow the pattern.`,
         stdout: truncatedStdout,
         stderr: truncatedStderr,
       })

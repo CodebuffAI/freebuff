@@ -1,6 +1,17 @@
 /** Shared history and attachment contract for the Postgres-backed Cloud service. */
 export type CloudHistoryPage<T> = { items: T[]; nextCursor: string | null }
+/**
+ * A page of a chat search. `items` is this page of history (newest first) narrowed to the chats
+ * that match. `titleMatches`, on the first page only, is the account's chats whose title holds
+ * every word of the search, from all of history: a title is found however old its chat is,
+ * while what was said is read a page at a time. Absent from older servers.
+ */
+export type CloudHistoryChatSearchPage = CloudHistoryPage<CloudHistoryChat> & {
+  titleMatches?: CloudHistoryChat[]
+}
 export type CloudHistoryProject = {
+  /** Multiplayer: set when another account shared this project, or a chat in it, with the caller. */
+  sharedBy?: CloudHistorySharer | null
   /** A durable local target; absence means a hosted project. Never inferred from presence. */
   deviceExecution?: import('./device-execution').DeviceExecutionTarget | null
   id: string
@@ -15,6 +26,12 @@ export type CloudHistoryProject = {
    */
   seeded?: boolean
   /**
+   * The user started it empty in Freebuff ("From scratch"), the only kind of project whose new chat
+   * offers templates. False for a chosen folder, a GitHub repository, a template, a copy, and every
+   * project created before this was recorded; absent from older servers.
+   */
+  startedFromScratch?: boolean
+  /**
    * When the user archived it, or null. Archiving archives its chats too; an archived project is
    * left out of `listProjects` (Settings > Archived lists it) until it is restored or someone
    * prompts in it again. Absent from older servers, which send only `removedAt`.
@@ -28,7 +45,7 @@ export type CloudHistoryProject = {
    * Which workspace the project belongs to (workspace-mode.ts). Set at creation; absent or null
    * from older servers and for every project created before modes existed, both meaning Code.
    */
-  mode?: import('./workspace-mode').WorkspaceMode | null
+  mode?: import('./workspace-mode').ProjectWorkspaceMode | null
 }
 export type CloudHistoryRun = {
   id: string
@@ -64,6 +81,8 @@ export function isUntitledCloudChat(chat: Pick<CloudHistoryChat, 'title' | 'late
     (chat.title === UNTITLED_CLOUD_CHAT_TITLE || chat.title === UNTITLED_DEVICE_CHAT_TITLE)
 }
 export type CloudHistoryChat = {
+  /** Multiplayer: set when another account shared this chat with the caller; null or absent for their own. */
+  sharedBy?: CloudHistorySharer | null
   deviceExecution?: import('./device-execution').DeviceExecutionTarget | null
   mission?: import('./mission').CloudMission | null
   /** The chat this one was forked from (the sidebar nests it there), or null. Absent from older servers. */
@@ -73,9 +92,19 @@ export type CloudHistoryChat = {
    * Side chats are left out of `listChats`. Absent from older servers.
    */
   sideOf?: string | null
+  /**
+   * The account's one Buffy thread (buffy.ts): Buffy mode's only chat. Left out of `listChats`,
+   * search, pins and archive lists, since Code and Chat mode never show it. Absent from older servers.
+   */
+  buffy?: boolean
   id: string
   projectId: string | null
   title: string
+  /**
+   * On a search's results only: the words around the match, on one line, for a chat found by
+   * what was said in it. Absent for a chat found by its title, and from older servers.
+   */
+  snippet?: string
   archivedAt: string | null
   /** Continue locally (COD-878): when the chat moved to a computer, or null. Absent from older servers. */
   handedBackAt?: string | null
@@ -104,6 +133,19 @@ export type CloudHistoryChat = {
    * holds names it as `holderInstanceId`. Empty when it has none. Absent from older servers.
    */
   instanceId?: string
+  /**
+   * A staged undo (web chat-revert.ts): runs from `runId` on are hidden and the files they changed
+   * were put back. Redo cancels it; the next prompt makes it permanent (`rollbackChat`). Absent from
+   * older servers.
+   */
+  revert?: CloudChatRevert | null
+}
+export type CloudChatRevert = {
+  runId: string
+  /** The files the undo put back. */
+  files: string[]
+  /** Reverted runs whose file changes could not be put back (no snapshot). */
+  unrestored: number
 }
 /**
  * Each settled run raises `revision`; opening the chat on any device acknowledges through it.
@@ -138,20 +180,55 @@ export type CloudHistoryChatUpdate = {
   archived?: boolean
 }
 /**
- * Fork a chat on the computer it runs on: a new chat with its transcript, attachments and agent
- * session, holding no Freebuff session of its own until it is sent to. `chatId` is the new chat's
+ * Fork a chat: a new chat with its transcript and attachments, holding no Freebuff session
+ * of its own until it is sent to. `chatId` is the new chat's
  * id, minted by the client and reused on a retry so the fork is created once.
  */
-export type CloudHistoryChatFork = { chatId: string }
+export type CloudHistoryChatFork = {
+  chatId: string
+  /** A finished Freebuff response to include as the last turn in a hosted fork. */
+  runId?: string
+  /** As a side chat's (`CloudHistorySideChat.cutAtTurn`): a running chat of one of these harnesses
+   *  forks from its last finished turn now. Absent or without the chat's harness: it waits. */
+  cutAtTurn?: SideChatCutHarness[]
+  /**
+   * The folder the fork runs in, with the files Desktop copied there.
+   * - Multiplayer: the fork of a chat shared with the caller lands in the caller's own account, in
+   *   this project of theirs, on this computer binding of theirs (history-store.ts `forkSharedChat`).
+   *   Required for a shared chat.
+   * - One's own chat in its own worktree: the fork's own worktree, without `projectId`
+   *   (history-store.ts `forkChatToFolder`). The chat must not be running.
+   */
+  into?: { projectId?: string; deviceExecution: import('./device-execution').DeviceExecutionTarget }
+}
+/** Multiplayer: the owner of a chat or project another account shared with the caller. */
 /**
- * Open a side chat beside a chat on the computer it runs on: a fork, read-only and hidden from
- * chat lists, made from the chat's last saved turn even while a turn runs. Deleting it (or its
- * parent) discards it. `chatId` is minted by the client and reused on a retry.
+ * Who shared a chat or project with the caller. `role` is the caller's on a shared chat: a
+ * `viewer` reads and follows it, an `editor` also sends, steers and cancels. Absent from older
+ * servers, which gave every teammate an editor's access.
+ */
+export type CloudHistorySharer = {
+  email: string
+  name: string | null
+  role?: 'viewer' | 'editor'
+  /**
+   * On a chat's attachment for its editor: which of the owner's own logins a send may run on
+   * (a teammate's send runs on the owner's account, as Claude Code or Codex only). Whether each
+   * is connected, never anything of the login itself.
+   */
+  agents?: { claudeCode: boolean; codex: boolean }
+}
+/**
+ * Open a side chat beside a chat: a fork, read-only and hidden from chat lists, made from a
+ * settled response even while another turn runs. Closing it or deleting its parent discards it.
+ * `chatId` is minted by the client and reused on a retry.
  */
 /** A harness whose running turn's session a side chat can be cut back from (history-store.ts `sideChatCut`). */
 export type SideChatCutHarness = 'claude-code' | 'codex'
 export type CloudHistorySideChat = {
   chatId: string
+  /** A finished Freebuff response to include as the last source turn in a hosted side chat. */
+  runId?: string
   /** The harnesses this Desktop can cut a running turn's session for at a finished turn (Claude Code:
    *  `claudeRollback`; Codex: `codexForkBeforeTurn`), so a side chat of a chat running one opens
    *  now. Absent or without the chat's harness: it waits for the turn to finish. */
@@ -187,6 +264,12 @@ export type CloudHistoryProjectUpdate = {
 }
 /** Archived listings: Settings > Archived. */
 export type CloudHistoryArchivedFilter = { archived?: boolean }
+/**
+ * A project deleted for good from Settings > Archived. It is never listed, restored or reused
+ * again, and counts as archived forever: a folder Desktop still lists for it stays out of the
+ * sidebar, as an archived project's folder does.
+ */
+export type CloudDeletedProject = { id: string; deletedAt: string }
 /**
  * A server-internal run event marking that the run's SDK traces are stored in
  * R2 rather than as `trace` events. Never returned by the history API or the
@@ -292,6 +375,9 @@ export function createCloudHistoryClient(
       get<CloudHistoryPage<CloudHistoryProject>>('projects', page, undefined, undefined, undefined, 'GET', page.archived),
     getProject: (projectId: string, signal?: AbortSignal) =>
       get<CloudHistoryProject>(`projects/${id(projectId)}`, { signal }),
+    /** The account's most recently deleted projects (at most 1000); older servers answer 404. */
+    listDeletedProjects: (signal?: AbortSignal) =>
+      get<{ projects: CloudDeletedProject[] }>('deleted-projects', { signal }),
     updateProject: (
       projectId: string,
       update: CloudHistoryProjectUpdate,
@@ -305,7 +391,7 @@ export function createCloudHistoryClient(
       ),
     /** `archived`: the chats Settings > Archived lists, archived alone or with their project. */
     listChats: (page: CloudHistoryOptions & CloudHistoryArchivedFilter & { projectId?: string; search?: string } = {}) =>
-      get<CloudHistoryPage<CloudHistoryChat>>('chats', page, page.projectId, undefined, page.search, 'GET', page.archived),
+      get<CloudHistoryChatSearchPage>('chats', page, page.projectId, undefined, page.search, 'GET', page.archived),
     getChat: (chatId: string, signal?: AbortSignal) =>
       get<CloudHistoryChat>(`chats/${id(chatId)}`, { signal }),
     forkChat: (chatId: string, fork: CloudHistoryChatFork, signal?: AbortSignal) =>
@@ -316,6 +402,12 @@ export function createCloudHistoryClient(
     sideChatAvailability: (chatId: string, cutAtTurn: readonly SideChatCutHarness[] | null, signal?: AbortSignal) =>
       get<CloudHistorySideChatAvailability>(
         `chats/${id(chatId)}/side${cutAtTurn?.length ? `?cutAtTurn=${cutAtTurn.join(',')}` : ''}`,
+        { signal },
+      ),
+    /** Why forking this chat would be refused right now, or null when it would fork. */
+    forkAvailability: (chatId: string, cutAtTurn: readonly SideChatCutHarness[] | null, signal?: AbortSignal) =>
+      get<CloudHistorySideChatAvailability>(
+        `chats/${id(chatId)}/fork${cutAtTurn?.length ? `?cutAtTurn=${cutAtTurn.join(',')}` : ''}`,
         { signal },
       ),
     rollbackChat: (chatId: string, rollback: CloudHistoryChatRollback, signal?: AbortSignal) =>

@@ -21,7 +21,9 @@ import {
 import {
   classifyTerminalBrokerFailure,
   createTerminalCommandBroker,
+  setTerminalStopsOnSignal,
   isTerminalCommandBrokerInvocation,
+  parseProcStat,
   parseProtocol,
   probeTempDirectory,
   protocolPathFromEnv,
@@ -77,8 +79,9 @@ async function waitFor(
   return condition()
 }
 
-function createTestBroker() {
+function createTestBroker(stopsOnSignal = true) {
   return createTerminalCommandBroker({
+    stopsOnSignal: () => stopsOnSignal,
     invocation: () => ({
       executable: process.execPath,
       args: [brokerFixture],
@@ -534,7 +537,11 @@ describe('terminal command broker', () => {
     )
     expect(tracked).toBeDefined()
 
-    await expect(run).rejects.toThrow('Command timed out')
+    // A timeout is a result that says so, so the output printed before it is not
+    // thrown away; the process group below is still killed.
+    expect(JSON.stringify(await run)).toContain(
+      'Command timed out after 0.05 seconds',
+    )
     const deadline = Date.now() + 3_000
     while (
       Date.now() < deadline &&
@@ -597,6 +604,379 @@ describe('terminal command broker', () => {
 
     expect(stdoutOf(result)).toBe('self-reaped')
     expect(parentTerminations).toBe(0)
+  })
+
+  /** A command in the broker that says it is ready, then is signalled. */
+  const startReady = async (command: string, stopsOnSignal = true) => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), 'codebuff-broker-stop-'))
+    const failures: unknown[] = []
+    const started = createTerminalCommandBroker({
+      stopsOnSignal: () => stopsOnSignal,
+      invocation: () => ({
+        executable: process.execPath,
+        args: [brokerFixture],
+      }),
+      reportFailure: (failure) => failures.push(failure),
+    }).start({
+      executable: 'bash',
+      args: ['-c', `cd ${JSON.stringify(tempDir)}; ${command}`],
+      cwd: process.cwd(),
+      env: { PATH: process.env.PATH ?? '' },
+    })
+    let output = ''
+    started.stdout.on('data', (data) => (output += data))
+    const outcome = started.completion.then(
+      (exitCode) => ({ exitCode, error: undefined }),
+      (error: Error) => ({ exitCode: undefined, error: error.message }),
+    )
+    expect(
+      await waitFor(() => existsSync(path.join(tempDir, 'ready')), 5_000),
+    ).toBe(true)
+    return {
+      started,
+      outcome,
+      failures,
+      output: () => output,
+      file: (name: string) => path.join(tempDir, name),
+      cleanup: () => {
+        try {
+          process.kill(-started.pid!, 'SIGKILL')
+        } catch {}
+        rmSync(tempDir, { recursive: true, force: true })
+      },
+    }
+  }
+  const posixTest = process.platform === 'win32' ? test.skip : test
+  const descendants = (root: number): number[] => {
+    const rows = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], {
+      encoding: 'utf8',
+    })
+      .stdout.trim()
+      .split('\n')
+      .map((row) => row.trim().split(/\s+/).map(Number))
+    const found = new Set([root])
+    for (let before = 0; before !== found.size; ) {
+      before = found.size
+      for (const [pid, parent] of rows)
+        if (found.has(parent!)) found.add(pid!)
+    }
+    found.delete(root)
+    return [...found]
+  }
+
+  // `kill <pid>` of the PID the agent was given used to end the broker alone:
+  // the command ran on as an orphan and its result was lost.
+  for (const [signal, code] of [
+    ['SIGTERM', 143],
+    ['SIGINT', 130],
+    ['SIGHUP', 129],
+  ] as const) {
+    posixTest(`a plain ${signal} to the broker ends its command`, async () => {
+      const run = await startReady('echo $$ > pid; touch ready; sleep 60; echo no')
+      try {
+        const commandPid = Number(readFileSync(run.file('pid'), 'utf8'))
+        const at = Date.now()
+        process.kill(run.started.pid!, signal)
+        expect(await run.outcome).toEqual({ exitCode: code, error: undefined })
+        // Nothing left to wait for: well inside the grace period.
+        expect(Date.now() - at).toBeLessThan(1_500)
+        expect(isProcessRunning(commandPid)).toBe(false)
+        expect(run.started.isAlive()).toBe(false)
+        expect(run.failures).toEqual([])
+      } finally {
+        run.cleanup()
+      }
+    })
+  }
+
+  posixTest('a stopped command may shut down cleanly, with its own exit code', async () => {
+    const run = await startReady(
+      `trap 'sleep 0.5; touch clean; echo bye; exit 7' TERM; touch ready; while :; do sleep 0.05; done`,
+    )
+    try {
+      process.kill(run.started.pid!, 'SIGTERM')
+      expect(await run.outcome).toEqual({ exitCode: 7, error: undefined })
+      expect(existsSync(run.file('clean'))).toBe(true)
+      expect(run.output()).toContain('bye')
+    } finally {
+      run.cleanup()
+    }
+  })
+
+  posixTest('what the shell started also gets the time to shut down', async () => {
+    const run = await startReady(
+      `bash -c 'trap "sleep 0.5; touch clean; exit 0" TERM; touch ready; while :; do sleep 0.05; done'; echo after`,
+    )
+    try {
+      process.kill(run.started.pid!, 'SIGTERM')
+      expect(await run.outcome).toEqual({ exitCode: 143, error: undefined })
+      expect(existsSync(run.file('clean'))).toBe(true)
+    } finally {
+      run.cleanup()
+    }
+  })
+
+  // The 10 s grace is the behaviour under test.
+  posixTest('a command that ignores TERM is killed after the grace period', async () => {
+    const run = await startReady(
+      `trap '' TERM; echo $$ > pid; touch ready; while :; do sleep 0.05; done`,
+    )
+    try {
+      const commandPid = Number(readFileSync(run.file('pid'), 'utf8'))
+      const at = Date.now()
+      // Repeats neither shorten nor extend it.
+      process.kill(run.started.pid!, 'SIGTERM')
+      await Bun.sleep(300)
+      process.kill(run.started.pid!, 'SIGTERM')
+      expect(await run.outcome).toEqual({ exitCode: 143, error: undefined })
+      expect(Date.now() - at).toBeGreaterThan(9_000)
+      expect(Date.now() - at).toBeLessThan(13_000)
+      expect(isProcessRunning(commandPid)).toBe(false)
+    } finally {
+      run.cleanup()
+    }
+  }, 20_000)
+
+  // A database or a draining server.
+  posixTest('a shutdown of 4 s is not cut short', async () => {
+    const run = await startReady(
+      `trap 'sleep 4; touch clean; exit 0' TERM; touch ready; while :; do sleep 0.05; done`,
+    )
+    try {
+      process.kill(run.started.pid!, 'SIGTERM')
+      expect(await run.outcome).toEqual({ exitCode: 0, error: undefined })
+      expect(existsSync(run.file('clean'))).toBe(true)
+    } finally {
+      run.cleanup()
+    }
+  }, 15_000)
+
+  posixTest('a group kill the shell ends by is one TERM, with time to finish', async () => {
+    // The shell dies of the TERM; its child is still shutting down after it.
+    const run = await startReady(
+      `bash -c 'trap "echo term >> terms" TERM; touch ready; i=0; while [ $i -lt 30 ]; do [ -f terms ] && i=$((i+1)); sleep 0.1; done; touch clean'; echo after`,
+    )
+    try {
+      process.kill(-run.started.pid!, 'SIGTERM')
+      expect(await run.outcome).toEqual({ exitCode: 143, error: undefined })
+      expect(readFileSync(run.file('terms'), 'utf8')).toBe('term\n')
+      expect(existsSync(run.file('clean'))).toBe(true)
+    } finally {
+      run.cleanup()
+    }
+  }, 15_000)
+
+  // A shell that takes a moment to end by the group kill: the broker waits for
+  // it before adding a TERM. Retried, since a loaded machine can overrun that
+  // moment; an unwaited TERM fails every time.
+  posixTest(
+    'a shell ending shortly after a group kill still gets one TERM',
+    async () => {
+      const run = await startReady(
+        `bash -c 'trap "echo term >> terms" TERM; touch ready; i=0; while [ $i -lt 10 ]; do [ -f terms ] && i=$((i+1)); sleep 0.1; done' & trap 'sleep 0.06; exit 9' TERM; wait`,
+      )
+      try {
+        process.kill(-run.started.pid!, 'SIGTERM')
+        expect(await run.outcome).toEqual({ exitCode: 9, error: undefined })
+        expect(readFileSync(run.file('terms'), 'utf8')).toBe('term\n')
+      } finally {
+        run.cleanup()
+      }
+    },
+    { retry: 3 },
+  )
+
+  const ownGroup = `perl -e 'setpgrp(0, 0); exec @ARGV'`
+  const outsiders: Array<[string, string]> = [
+    ['its own process group', `${ownGroup} sleep 60`],
+    ['its own group in a nested shell', `(${ownGroup} sleep 60; echo x)`],
+    ...(Bun.which('timeout')
+      ? ([['timeout', 'timeout 60 sleep 59']] as Array<[string, string]>)
+      : []),
+    ...(Bun.which('setsid')
+      ? ([['setsid', 'setsid --wait sleep 60']] as Array<[string, string]>)
+      : []),
+  ]
+  for (const [name, command] of outsiders)
+    posixTest(`a plain kill reaches a command under ${name}`, async () => {
+      const run = await startReady(`touch ready; ${command}; echo after`)
+      try {
+        // Its whole tree, seen before the kill.
+        await Bun.sleep(500)
+        const tree = descendants(run.started.pid!)
+        expect(tree.length).toBeGreaterThan(1)
+        const at = Date.now()
+        process.kill(run.started.pid!, 'SIGTERM')
+        expect(await run.outcome).toEqual({ exitCode: 143, error: undefined })
+        expect(Date.now() - at).toBeLessThan(4_000)
+        expect(tree.filter(isProcessRunning)).toEqual([])
+      } finally {
+        run.cleanup()
+      }
+    })
+
+  // The 10 s grace again, for a process only its pid reaches.
+  posixTest('one in its own group that ignores TERM is killed at the deadline', async () => {
+    const run = await startReady(
+      `touch ready; perl -e 'setpgrp(0, 0); $SIG{TERM} = "IGNORE"; sleep 60'; echo after`,
+    )
+    try {
+      await Bun.sleep(500)
+      const tree = descendants(run.started.pid!)
+      process.kill(run.started.pid!, 'SIGTERM')
+      expect((await run.outcome).exitCode).toBe(143)
+      expect(tree.filter(isProcessRunning)).toEqual([])
+    } finally {
+      run.cleanup()
+    }
+  }, 20_000)
+
+  // What only an outside stop may do: these two must keep ending as they did.
+  posixTest('a process in its own group outlives a normal exit and an owner stop', async () => {
+    const survivors: number[] = []
+    try {
+      for (const end of ['exit', 'owner'] as const) {
+        const run = await startReady(
+          `${ownGroup} sleep 60 >/dev/null 2>&1 & echo $! > child; sleep 0.5; touch ready; ${end === 'exit' ? 'sleep 0.3' : 'sleep 60'}`,
+        )
+        const child = Number(readFileSync(run.file('child'), 'utf8'))
+        survivors.push(child)
+        if (end === 'owner') {
+          run.started.kill('SIGTERM')
+          run.started.kill('SIGKILL')
+        }
+        await run.outcome
+        expect([end, isProcessRunning(child)]).toEqual([end, true])
+        run.cleanup()
+      }
+    } finally {
+      for (const pid of survivors)
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {}
+    }
+  })
+
+  test('reads a /proc stat line whatever the program is called', () => {
+    const line = (state: string) =>
+      `42 (a) b (c) ${state} 7 9 9 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 1 0 987654 1 2`
+    expect(parseProcStat(line('S'))).toEqual({
+      pid: 42,
+      parent: 7,
+      group: 9,
+      start: '987654',
+    })
+    expect(parseProcStat(line('Z'))).toBeNull()
+    expect(parseProcStat('')).toBeNull()
+  })
+
+  // The CLI's own abort and timeout signal the group and escalate themselves:
+  // the command must get one TERM, and the broker must leave at once.
+  posixTest('the owner stopping the group is not answered by the broker', async () => {
+    const run = await startReady(
+      `trap 'echo term >> terms' TERM; touch ready; while :; do sleep 0.05; done`,
+    )
+    try {
+      run.started.kill('SIGTERM')
+      expect(
+        await waitFor(() => !isProcessRunning(run.started.pid!), 1_000),
+      ).toBe(true)
+      await Bun.sleep(400)
+      expect(readFileSync(run.file('terms'), 'utf8')).toBe('term\n')
+      // Still there for the owner's own KILL.
+      expect(run.started.isAlive()).toBe(true)
+      run.started.kill('SIGKILL')
+      expect((await run.outcome).error).toBeDefined()
+      // A killed orphan counts in its group until init reaps it.
+      expect(await waitFor(() => !run.started.isAlive(), 1_000)).toBe(true)
+    } finally {
+      run.cleanup()
+    }
+  })
+
+  posixTest('a broker killed outright says so, and asks for no restart', async () => {
+    const run = await startReady('touch ready; sleep 1')
+    try {
+      process.kill(run.started.pid!, 'SIGKILL')
+      const { error } = await run.outcome
+      expect(error).toContain('stopped by SIGKILL')
+      expect(error).not.toContain('Restart Freebuff')
+    } finally {
+      run.cleanup()
+    }
+  })
+
+  // The command outlives a broker killed outright and holds its pipes: the
+  // answer must not wait for the command (GrokBot's FAIL at 4aa8f304).
+  posixTest('a broker killed outright while its command runs on settles at once and ends the command', async () => {
+    const run = await startReady(
+      'trap "" TERM; sleep 60 & echo $! > child; touch ready; while :; do sleep 0.05; done',
+    )
+    try {
+      const childPid = Number(readFileSync(run.file('child'), 'utf8'))
+      const killedAt = Date.now()
+      process.kill(run.started.pid!, 'SIGKILL')
+      const { error } = await run.outcome
+      expect(Date.now() - killedAt).toBeLessThan(2_000)
+      expect(error).toContain('stopped by SIGKILL')
+      expect(error).not.toContain('Restart Freebuff')
+      expect(await waitFor(() => !isProcessRunning(childPid), 1_000)).toBe(true)
+    } finally {
+      run.cleanup()
+    }
+  })
+
+  // As before wakes: what an account without them gets.
+  posixTest('without stops, a plain kill takes the broker alone and asks for a restart', async () => {
+    const run = await startReady('echo $$ > pid; trap "touch asked" TERM; touch ready; while :; do sleep 0.05; done', false)
+    try {
+      const commandPid = Number(readFileSync(run.file('pid'), 'utf8'))
+      process.kill(run.started.pid!, 'SIGTERM')
+      expect(await waitFor(() => !isProcessRunning(run.started.pid!), 1_000)).toBe(true)
+      await Bun.sleep(300)
+      expect(isProcessRunning(commandPid)).toBe(true)
+      expect(existsSync(run.file('asked'))).toBe(false)
+      process.kill(commandPid, 'SIGKILL')
+      const { error } = await run.outcome
+      expect(error).toContain('protocol response was missing')
+      expect(error).toContain('Restart Freebuff')
+      expect(run.failures).toHaveLength(1)
+    } finally {
+      run.cleanup()
+    }
+  })
+
+  posixTest('without stops, the owner’s signal leaves no marker, and no flag is passed', async () => {
+    const before = protocolFilesForThisProcess()
+    const run = await startReady('touch ready; sleep 60', false)
+    try {
+      const args = spawnSync('ps', ['-o', 'args=', '-p', String(run.started.pid)], { encoding: 'utf8' }).stdout
+      expect(args).toContain('terminal-command-broker-entry')
+      expect(args).not.toContain('--stops-on-signal')
+      run.started.kill('SIGTERM')
+      expect([...protocolFilesForThisProcess()].filter((name) => !before.has(name) && name.endsWith('.stop'))).toEqual([])
+      expect((await run.outcome).error).toBeDefined()
+    } finally {
+      run.cleanup()
+    }
+  })
+
+  posixTest('the CLI’s own broker asks as each command starts, off until told', async () => {
+    const broker = createTerminalCommandBroker({
+      invocation: () => ({ executable: 'bash', args: ['-c', 'echo "$@"', 'broker'] }),
+    })
+    const ran = async () => {
+      const started = broker.start({ executable: 'true', args: [], cwd: process.cwd(), env: {} })
+      let output = ''
+      started.stdout.on('data', (data) => (output += data))
+      await started.completion.catch(() => {})
+      return output.includes('--stops-on-signal')
+    }
+    expect(await ran()).toBe(false)
+    setTerminalStopsOnSignal(() => true)
+    expect(await ran()).toBe(true)
+    setTerminalStopsOnSignal(() => false)
+    expect(await ran()).toBe(false)
   })
 
   test('reaps its command when the owning CLI process disappears', async () => {

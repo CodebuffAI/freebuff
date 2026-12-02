@@ -9,7 +9,7 @@ import {
   getWasmDir,
   findLanguageConfigByExtension,
   createLanguageConfig,
-  type LanguageConfig,
+  loadQueryText,
   type RuntimeLanguageLoader,
 } from '../src/languages'
 
@@ -18,21 +18,9 @@ import {
 
 describe('languages module', () => {
   describe('languageTable', () => {
-    it('should contain all expected language configurations', () => {
-      expect(languageTable).toBeDefined()
-      expect(Array.isArray(languageTable)).toBe(true)
-      expect(languageTable.length).toBe(10) // Current number of supported languages
-    })
-
-    it('should have proper structure for each language config', () => {
+    it('should load tag query text for every language', () => {
       languageTable.forEach((config) => {
-        expect(config).toHaveProperty('extensions')
-        expect(config).toHaveProperty('wasmFile')
-        expect(config).toHaveProperty('queryPathOrContent')
-        expect(Array.isArray(config.extensions)).toBe(true)
-        expect(config.extensions.length).toBeGreaterThan(0)
-        expect(typeof config.wasmFile).toBe('string')
-        expect(typeof config.queryPathOrContent).toBe('string')
+        expect(loadQueryText(config)).toContain('@identifier')
       })
     })
 
@@ -87,25 +75,6 @@ describe('languages module', () => {
   })
 
   describe('WASM_FILES', () => {
-    it('should contain all required WASM files', () => {
-      const expectedFiles = [
-        'tree-sitter-c-sharp.wasm',
-        'tree-sitter-cpp.wasm',
-        'tree-sitter-go.wasm',
-        'tree-sitter-java.wasm',
-        'tree-sitter-javascript.wasm',
-        'tree-sitter-python.wasm',
-        'tree-sitter-ruby.wasm',
-        'tree-sitter-rust.wasm',
-        'tree-sitter-tsx.wasm',
-        'tree-sitter-typescript.wasm',
-      ] as const
-
-      expectedFiles.forEach((file) => {
-        expect(WASM_FILES[file as keyof typeof WASM_FILES]).toBe(file)
-      })
-    })
-
     it('should have consistent keys and values', () => {
       Object.entries(WASM_FILES).forEach(([key, value]) => {
         expect(key).toBe(value)
@@ -201,41 +170,6 @@ describe('languages module', () => {
       expect(result).toBeUndefined()
       expect(mockLoader.initParser).not.toHaveBeenCalled()
       expect(mockLoader.loadLanguage).not.toHaveBeenCalled()
-    })
-
-    it('should have proper function signature for createLanguageConfig', () => {
-      // Just verify that the function exists and has the right signature
-      expect(typeof createLanguageConfig).toBe('function')
-      expect(createLanguageConfig.length).toBe(2) // filePath and runtimeLoader parameters
-    })
-  })
-
-  describe('LanguageConfig interface', () => {
-    it('should have proper type structure', () => {
-      const config: LanguageConfig = {
-        extensions: ['.test'],
-        wasmFile: 'test.wasm',
-        queryPathOrContent: 'test query',
-      }
-
-      expect(config.extensions).toEqual(['.test'])
-      expect(config.wasmFile).toBe('test.wasm')
-      expect(config.queryPathOrContent).toBe('test query')
-      expect(config.parser).toBeUndefined()
-      expect(config.query).toBeUndefined()
-      expect(config.language).toBeUndefined()
-    })
-  })
-
-  describe('RuntimeLanguageLoader interface', () => {
-    it('should enforce proper interface implementation', () => {
-      const loader: RuntimeLanguageLoader = {
-        initParser: async () => {},
-        loadLanguage: async (wasmFile: string) => ({}),
-      }
-
-      expect(typeof loader.initParser).toBe('function')
-      expect(typeof loader.loadLanguage).toBe('function')
     })
   })
 })

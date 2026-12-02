@@ -17,6 +17,9 @@ export const DEVICE_READ_BYTES = 64 * 1024
 export const DEVICE_DIRECTORY_ENTRIES = 100
 export const DEVICE_OPERATION_MS = 25_000
 export const DEVICE_HEARTBEAT_MS = 10_000
+/** The longest ago a wake's command may be told to have ended; Desktop tells an older one as this old.
+ * Well inside the two days of Stops Cloud compares it with. */
+export const DEVICE_WAKE_AGE_MAX_MS = 24 * 60 * 60_000
 /**
  * How long a folder's enrollment outlives its last heartbeat (server only: Desktop does not read
  * it). Until then a turn reads it `reconnecting` and waits 45 s for it, not 15 s, and its stream
@@ -42,6 +45,20 @@ export const DEVICE_ELEVATION_COMMAND_MS = 5 * 60_000
  */
 export const DEVICE_ELEVATION_MS =
   DEVICE_ELEVATION_APPROVAL_MS + DEVICE_ELEVATION_COMMAND_MS + 60_000
+/**
+ * A `sites_prepare_next` operation's deadline: the Next.js preparation's own limit
+ * (NEXT_PREPARE_MS, sites/next-prepare.ts) plus a minute for delivery and the answer. It installs
+ * the OpenNext adapter and Wrangler, builds Next.js and bundles the Worker; at DEVICE_EXEC_MS a
+ * first build on Windows was cut off part way (in the week to 2026-12-01, 68 device runs ended
+ * at exactly 300 s, 65 of them on Windows), and the agent's retry started the build over.
+ */
+export const DEVICE_NEXT_PREPARE_MS = 16 * 60_000
+/** The longest deadline `deviceOperationMs` gives: what a lane's index and the ledger outlive. */
+export const DEVICE_LONGEST_OPERATION_MS = Math.max(
+  DEVICE_EXEC_MS,
+  DEVICE_ELEVATION_MS,
+  DEVICE_NEXT_PREPARE_MS,
+)
 export const deviceExecutionTarget = z
   .object({
     sessionId: z.string().uuid(),
@@ -60,12 +77,18 @@ export const deviceExecutionContext = z
     concurrentHarnesses: z.literal(true).optional(),
     /** Answers `move_export`: another of the account's computers can take over this folder's chats. */
     deviceMove: z.literal(true).optional(),
+    /** Answers `connect_chat`: Cloud may ask this project folder to connect one of its chats' own folders. */
+    connectChat: z.literal(true).optional(),
     /** Answers `agentic_offer_facts`: Cloud may ask the agentic offer route after this folder's turns. */
     agenticOffers: z.literal(true).optional(),
     /** Answers `sponsored_exec`: Cloud's sponsored agent may run its commands here, contained. */
     sponsoredExec: z.literal(true).optional(),
     /** Honours `scope.warmup`: a new Cloud chat's first turn runs here read-only while it moves (warmup.ts). */
     readOnlyOpener: z.literal(true).optional(),
+    /** Honours `scope.sideParentId`: a side chat's read-only turn runs in its parent's own worktree. */
+    sideParentScope: z.literal(true).optional(),
+    /** Honours `harness_start`'s `cloudTools`: a native turn may call tools Cloud runs (cloud-tools.ts). */
+    cloudTools: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     /** Answers `local_mcp_call` and publishes its local MCP servers (local-mcp.ts). Desktop's
      * account-wide local MCP connection registers with only this; it is no folder's binding. */
@@ -171,6 +194,12 @@ export const deviceToolScope = z
      * WARMUP_REFUSAL. Sent only to a device whose context has `readOnlyOpener`.
      */
     warmup: z.literal(true).optional(),
+    /**
+     * A side chat's parent (history-store.ts `openSideChat`): its read-only turns may run in the
+     * parent's own checkout, a worktree that otherwise serves only the parent. Sent only to a
+     * device whose context has `sideParentScope`.
+     */
+    sideParentId: z.string().min(1).max(200).optional(),
   })
   .strict()
 export const deviceToolRequest = z
@@ -179,7 +208,7 @@ export const deviceToolRequest = z
     scope: deviceToolScope,
     name: z.string().min(1).max(200),
     callId: z.string().min(1).max(200).optional(),
-    input: z.unknown(),
+    input: z.unknown().optional(),
   })
   .strict()
 export const deviceManifestRequest = z
@@ -207,6 +236,20 @@ export const deviceMoveExport = z
   .strict()
 export type DeviceMoveExport = z.infer<typeof deviceMoveExport>
 export type DeviceMoveExportRequest = z.infer<typeof deviceMoveExportRequest>
+/**
+ * Asks a project's connected folder to connect a chat's own folder (its Desktop worktree or
+ * per-chat directory) that Desktop has not connected since it started, as opening the chat would:
+ * Buffy's send to an idle chat (web buffy/run.ts `reconnect`). Desktop connects only the folder the
+ * chat is already bound to, under the project folder's saved approval, and answers its target
+ * (`deviceExecutionTarget`).
+ */
+export const deviceConnectChatRequest = z
+  .object({
+    method: z.literal('connect_chat'),
+    workspaceId: z.string().min(1).max(200),
+  })
+  .strict()
+export type DeviceConnectChatRequest = z.infer<typeof deviceConnectChatRequest>
 /**
  * The folder's agentic offer facts, as Desktop sent them with its own offer request (capability,
  * fit facts, OS); its value is read with `deviceAgenticOfferFactsSchema`. Read-only, never journaled.
@@ -271,7 +314,7 @@ export const deviceProgress = z
   .object({
     id: deviceIdSchema,
     sequence: z.number().int().positive(),
-    value: z.unknown(),
+    value: z.unknown().optional(),
   })
   .strict()
 export const deviceReceiptRequest = z
@@ -285,6 +328,21 @@ export const deviceReceiptRequest = z
 export const deviceSteeringMessage = z
   .object({ id: deviceIdSchema, prompt: z.string().min(1).max(200_000) })
   .strict()
+/** Journal event kind of a native turn's call to a tool Cloud runs (`harness_start`'s `cloudTools`). */
+export const DEVICE_CLOUD_TOOL_EVENT = 'cloud_tool'
+export const DEVICE_CLOUD_TOOLS_MAX = 40
+/** The largest input (as JSON) Desktop journals for one call: well inside one `harness_read` (2 MB). */
+export const DEVICE_CLOUD_TOOL_INPUT_CHARS = 1_000_000
+/** One tool Cloud runs for a native turn: what the CLI is shown. Cloud parses the input again itself. */
+export const deviceCloudTool = z
+  .object({
+    name: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/),
+    description: z.string().max(20_000),
+    /** The input's JSON Schema (an object schema). */
+    inputSchema: z.record(z.string(), z.unknown()),
+  })
+  .strict()
+export type DeviceCloudTool = z.infer<typeof deviceCloudTool>
 export const deviceHarnessRequest = z.discriminatedUnion('method', [
   z
     .object({
@@ -361,6 +419,15 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
         .max(12)
         .optional(),
       injectAgentsMd: z.boolean().optional(),
+      /**
+       * Tools Cloud runs for this turn (web cloud-tools.ts: the artifact tools). Desktop offers
+       * each to the CLI beside its own; a call is journaled as a `cloud_tool` event
+       * `{ callId, name, input }` and answered with `harness_answer` (`questionId` is the call's
+       * id). Sent only to a device whose context has `cloudTools`: the schema is strict.
+       */
+      cloudTools: z.array(deviceCloudTool).max(DEVICE_CLOUD_TOOLS_MAX).optional(),
+      /** How to use `cloudTools`, appended to the CLI's instructions. */
+      cloudToolsPrompt: z.string().max(20_000).optional(),
     })
     .strict(),
   z
@@ -368,7 +435,7 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
       method: z.literal('harness_answer'),
       scope: deviceToolScope,
       questionId: deviceIdSchema,
-      answer: z.unknown(),
+      answer: z.unknown().optional(),
     })
     .strict(),
   z
@@ -425,6 +492,9 @@ const PICK_FREEBUFF = 'choose a Freebuff model from the model picker to keep goi
 
 /** Desktop's own copy for a turn it could not run, already worded for the
  *  user (harness/claude-code.ts, codex-errors.ts, codex.ts). */
+/** Desktop's refusal of a chat whose checkout (a worktree, or a chat moved there) is another chat's. */
+export const CHECKOUT_OTHER_CHAT_REFUSAL = 'This checkout belongs to another chat'
+
 const DESKTOP_WORDED = [
   /^This agent runs your local (Claude Code|Codex CLI), which is signed out\./,
   /^Your organization’s Claude Code policy disables autonomous permission mode\b/,
@@ -477,6 +547,9 @@ export function deviceHarnessFailureMessage(
     return message
   if (/process aborted by user/i.test(message))
     return DEVICE_HARNESS_STOPPED_MESSAGE
+  // Desktops before `sideParentScope` refused every side chat of a chat in its own worktree.
+  if (message === CHECKOUT_OTHER_CHAT_REFUSAL)
+    return 'Freebuff on your computer refused this chat because its folder is another chat’s worktree. Update Freebuff Desktop on that computer, then send your message again.'
   if (message.length <= 1000 && DESKTOP_WORDED.some((pattern) => pattern.test(message)))
     return message
   if (!harness) return null
@@ -515,7 +588,7 @@ export function deviceHarnessUnnamedFailure(harness: DeviceHarness): string {
 export const deviceValueResult = z
   .object({
     kind: z.literal('value'),
-    value: z.unknown(),
+    value: z.unknown().optional(),
     changes: z.array(z.unknown()).max(2000).optional(),
   })
   .strict()
@@ -527,6 +600,7 @@ export const deviceRequest = z.union([
   deviceHarnessRequest,
   deviceReceiptRequest,
   deviceMoveExportRequest,
+  deviceConnectChatRequest,
   deviceAgenticOfferFactsRequest,
   deviceSponsoredExecRequest,
   deviceGitHubRequest,
@@ -547,9 +621,10 @@ export type DeviceResult = z.infer<typeof deviceResult>
  * is shorter (DEVICE_OPERATION_MS or the caller's `answerMs`).
  */
 export function deviceOperationMs(request: DeviceRequest): number {
-  return request.method === 'tool' && request.name === 'request_elevation'
-    ? DEVICE_ELEVATION_MS
-    : DEVICE_EXEC_MS
+  if (request.method !== 'tool') return DEVICE_EXEC_MS
+  if (request.name === 'request_elevation' || request.name === 'propose_hook') return DEVICE_ELEVATION_MS
+  if (request.name === 'sites_prepare_next') return DEVICE_NEXT_PREPARE_MS
+  return DEVICE_EXEC_MS
 }
 export const deviceRegistration = z
   .object({
@@ -611,12 +686,23 @@ export const deviceCapabilities = z
     tasksPanel: z.literal(true).optional(),
     concurrentHarnesses: z.literal(true).optional(),
     deviceMove: z.literal(true).optional(),
+    connectChat: z.literal(true).optional(),
     agenticOffers: z.literal(true).optional(),
     sponsoredExec: z.literal(true).optional(),
     readOnlyOpener: z.literal(true).optional(),
+    sideParentScope: z.literal(true).optional(),
+    cloudTools: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     localMcp: z.literal(true).optional(),
     previousDevices: z.literal(true).optional(),
+    /** Accepts a wake with a payload (`{workspaceId, source, dedupeKey, body}`). */
+    wakePayloads: z.literal(true).optional(),
+    /** Accepts such a wake's `ageMs`. */
+    wakeAge: z.literal(true).optional(),
+    /** Its prompt classifier reads a CI wake's body. Desktop offers `watch_pr_checks` only to such a server. */
+    ciWakes: z.literal(true).optional(),
+    /** Accepts `origin: 'scratch'` on a project Desktop creates or binds. */
+    projectOrigin: z.literal(true).optional(),
   })
   .strict()
 
