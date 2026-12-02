@@ -18,6 +18,10 @@ import z from 'zod/v4'
 
 import { getUserAgentDir, loadLocalAgents } from './agents/load-agents'
 import { loadSkills } from './skills/load-skills'
+import {
+  defaultSymbolIndexCacheDir,
+  openSymbolIndexCache,
+} from './symbol-index-cache'
 
 // Re-export for SDK consumers
 export {
@@ -121,6 +125,12 @@ export type InitialSessionStateOptions = {
    *  `tokenCallers` empty. Only the file-picker's tree prompt, `read_subtree`
    *  and `read_files`' `referencedBy` read them. */
   skipSymbolIndex?: boolean
+  /** Where the symbol index keeps each file's parse, so a new chat re-parses
+   *  only the files changed since the last one. Defaults to
+   *  `<config dir>/cache/symbol-index`. Used only for a project discovered from
+   *  `cwd` through this process's own `fs`: with an injected `fs` or with
+   *  `projectFiles`, nothing is written to this machine's disk. */
+  symbolIndexCacheDir?: string
   knowledgeFiles?: Record<string, string>
   /** User-provided knowledge files that will be merged with home directory files */
   userKnowledgeFiles?: Record<string, string>
@@ -203,6 +213,9 @@ type ProjectIndexInput = {
   fileTree: FileTreeNode[]
   filePaths: string[]
   readFile?: (filePath: string) => string | null | Promise<string | null>
+  /** Set only when `readFile` reads this machine's disk. */
+  cacheDir?: string
+  logger?: Logger
 }
 
 const MAX_DISCOVERED_PROJECT_READ_BYTES = 1_000_000
@@ -341,16 +354,40 @@ async function computeProjectIndex(params: ProjectIndexInput): Promise<{
   fileTokenScores: Record<string, any>
   tokenCallers: Record<string, any>
 }> {
-  const { cwd, fileTree, filePaths, readFile } = params
+  const { cwd, fileTree, filePaths, readFile, cacheDir, logger } = params
   let fileTokenScores = {}
   let tokenCallers = {}
 
   if (filePaths.length > 0) {
     try {
-      const { getFileTokenScores } = await import('@codebuff/code-map/parse')
-      const tokenData = await getFileTokenScores(cwd, filePaths, readFile)
+      const startedAt = Date.now()
+      const { getFileTokenScores, getParseCacheVersion } =
+        await import('@codebuff/code-map/parse')
+      const cache = cacheDir
+        ? await openSymbolIndexCache({
+            dir: cacheDir,
+            projectRoot: cwd,
+            getVersion: getParseCacheVersion,
+          })
+        : undefined
+      const tokenData = await getFileTokenScores(
+        cwd,
+        filePaths,
+        readFile,
+        cache?.parseCache,
+      )
       fileTokenScores = tokenData.tokenScores
       tokenCallers = tokenData.tokenCallers
+      await cache?.save()
+      logger?.debug?.(
+        {
+          files: filePaths.length,
+          cacheHits: cache?.hits(),
+          cacheMisses: cache?.misses(),
+          durationMs: Date.now() - startedAt,
+        },
+        'Built the symbol index',
+      )
     } catch (error) {
       // If token scoring fails, continue with empty scores
       console.warn('Failed to generate parsed symbol scores:', error)
@@ -385,8 +422,16 @@ function getProjectIndexInput(params: {
   logger?: Logger
   projectFiles?: Record<string, string>
   discoveredProject?: { fileTree: FileTreeNode[]; filePaths: string[] }
+  symbolIndexCacheDir?: string
 }): ProjectIndexInput | undefined {
-  const { cwd, fs, logger, projectFiles, discoveredProject } = params
+  const {
+    cwd,
+    fs,
+    logger,
+    projectFiles,
+    discoveredProject,
+    symbolIndexCacheDir,
+  } = params
 
   if (projectFiles) {
     const filePaths = Object.keys(projectFiles).sort()
@@ -401,11 +446,18 @@ function getProjectIndexInput(params: {
   if (discoveredProject) {
     if (!fs || !logger) return undefined
 
+    // An injected fs may read another machine (a Cloud sandbox), whose files
+    // must not leave a trace on this one.
+    const readsThisDisk = fs === (require('fs') as typeof fsType).promises
     return {
       cwd,
       fileTree: discoveredProject.fileTree,
       filePaths: discoveredProject.filePaths.sort(),
       readFile: createDiscoveredProjectReader({ cwd, fs, logger }),
+      cacheDir: readsThisDisk
+        ? (symbolIndexCacheDir ?? defaultSymbolIndexCacheDir())
+        : undefined,
+      logger,
     }
   }
 
@@ -865,6 +917,7 @@ export async function initialSessionState(
     skillsDir,
     skillsLoader,
     includeHomeSkills = false,
+    symbolIndexCacheDir,
   } = params
   let {
     agentDefinitions,
@@ -964,6 +1017,7 @@ export async function initialSessionState(
           logger,
           projectFiles,
           discoveredProject,
+          symbolIndexCacheDir,
         })
       : undefined
     if (projectIndex && params.skipSymbolIndex) {

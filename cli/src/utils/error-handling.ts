@@ -133,6 +133,17 @@ const getCliApiErrorDetails = (error: unknown) => {
   }
 }
 
+/** What a failed event turn shows. A usage-policy refusal counts as a strike,
+ *  so the server's own words are shown, marked as not the user's message. */
+export const getWakeFailureMessage = (error: unknown): string => {
+  const message = isPromptPolicyRefusal(error)
+    ? getCliApiErrorDetails(error).message?.trim()
+    : undefined
+  return message
+    ? `Automatic turn for a finished background command: ${message}`
+    : WAKE_TURN_FAILED_MESSAGE
+}
+
 export const getFreebuffRateLimitErrorMessage = (
   error: unknown,
 ): string | null => {
@@ -285,6 +296,13 @@ export const getFreebuffSupersededReason = (
  *  fail again, so name the way out. */
 export const FREEBUFF_REFUNDED_START_HINT =
   'The model may be busy or unavailable right now: send your message again to retry, or pick another model with /model.'
+
+/** Event turns (`WakeSend`): the user wrote nothing, so there is nothing for
+ *  them to send again, rephrase or retry. */
+export const WAKE_TURN_FAILED_MESSAGE =
+  'The automatic turn for a finished background command did not complete.'
+export const WAKE_SESSION_ENDED_MESSAGE =
+  'Your free session ended, so the automatic turn for a finished background command stopped here.'
 
 export const OUT_OF_CREDITS_MESSAGE =`Out of credits. Please add credits at ${defaultAppUrl}/usage`
 

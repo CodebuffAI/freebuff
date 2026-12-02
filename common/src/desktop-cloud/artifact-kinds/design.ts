@@ -1731,7 +1731,7 @@ Components (reuse one design across boards):
 - Built-in library (insert with insertComponent "library"; plain nodes with fresh ids, phone variant on boards under 600 wide): ${LIBRARY_IDS_FOR_GUIDE}.
 Limits: depth ${DESIGN_LIMITS.maxDepth}, ${DESIGN_LIMITS.maxNodesPerBoard} nodes per board, ${DESIGN_LIMITS.maxNodes} in all, ${DESIGN_LIMITS.maxExpandedNodesPerBoard} drawn per board once instances expand, 1 MB of JSON.
 
-Make it look designed:
+Make a new design look designed (these rules are for building; they never license restyling a design the user already has):
 - Spacing: only multiples of the spacing unit, from the scale 4, 8, 12, 16, 24, 32, 48, 64, 96, 128. Small gaps inside a group (8-16), larger between groups (24-48), largest between sections (64-128). Desktop sections pad [96, 120], phone [48, 24]. Generous white space beats borders.
 - Type: one display or h1 per screen, then h2 for sections, h3 for card titles, body for copy, small/caption for meta. At most three sizes in one block. Cap line length with w (480-640 for body copy on desktop); never break lines by hand. Use muted for secondary text, not a smaller size alone.
 - Colour: a restrained palette in tokens — neutrals (background, surface, text, muted, border), ONE brand primary with on-primary, at most one accent. Every colour field names a token. Surfaces (cards) are surface or background with a border token or a sm shadow, not both heavy. Check contrast: text on primary uses on-primary.
@@ -1755,6 +1755,12 @@ Round 5 (all optional; declarative, validated and capped — no code anywhere):
 - Vectors: a path shape's "curves": [[c1x, c1y, c2x, c2y] | null per segment] (box shares) makes curved segments; gradients take "kind": "radial".
 - Design systems: "system": { "name", "version"?, "description"?, "guidelines"?, "components"?: [main ids] } publishes this design's tokens (light and dark), spacing ("tokens.spacingScale": [px...]), text and fill styles and main components. Another design installs it by reference (installSystem below): copies with "ds-<name>-" ids on their own page, recorded in "installedSystems" with the source artifact and revision; with a system installed or declared, Checks also flags colours, spacing and type off the system.
 - Link cards: "links": [{ "id", "artifactId", "kind": ${LINK_KINDS.join('|')}, "title", "x", "y", "page"?, "note"? }] — cards on the canvas linking artifacts made from this design (a deck, a doc); never exported.
+
+Editing a design the user has shaped:
+- A vague look request ("make it pop", "make it nicer", "clean it up") gets 2-3 concrete options (e.g. a bolder headline size, one accent colour on the buttons, more section spacing) and a question; write nothing until they pick.
+- Keep every choice made earlier in the chat (fonts, colours, tokens, images, layout the user asked for or approved) unless they ask to change that one. Never replace the token set or apply a starter kit unless they ask for a new look.
+- Each request sets its own scope: touch only the board(s) it names. When it names none, an element on several boards ("the headline", "the product image") changes on all of them, or ask which; the board an earlier request named does not carry over. A token change restyles every node that uses it (the radius token rounds every button): name everything else it changes, or ask first when that is more than they asked for.
+- Report the result from what your writes changed: every board, token, node added, replaced or removed.
 
 Editing a stored design: edit_artifact with patch, a list of ops applied in order and then validated as a whole (any failure changes nothing):
 - {"op":"addBoard","board":{...},"after"?:"<board id>"} (x and y may be left out: it goes 120 to the right of the rightmost board on its page)

@@ -133,7 +133,10 @@ import { codeSearch } from '../../../sdk/src/tools/code-search'
 import { glob } from '../../../sdk/src/tools/glob'
 import { listDirectory } from '../../../sdk/src/tools/list-directory'
 import { getFiles } from '../../../sdk/src/tools/read-files'
-import { runTerminalCommand } from '../../../sdk/src/tools/run-terminal-command'
+import {
+  logTerminalCommandTiming,
+  runTerminalCommand,
+} from '../../../sdk/src/tools/run-terminal-command'
 import { createSponsoredRootedFileSystem } from '../../../sdk/src/tools/sponsored-rooted-filesystem'
 import {
   assertSponsoredReadPath,
@@ -2466,6 +2469,7 @@ export function sponsoredOverrideTools(
         // so scrubbing anywhere but inside the broker would be scrubbing
         // something that is put back.
         terminalCommandBroker: processBroker,
+        onTiming: logTerminalCommandTiming(logger),
       })
     },
   }

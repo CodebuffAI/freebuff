@@ -3,6 +3,7 @@ import { carryDocBlockIds } from './artifact-kinds/doc-block-ids'
 import { applyDocBodyEdit } from './artifact-kinds/doc-blocks'
 import { docTabs, parseTabMarker, splitBlocks, tabOfBlock, type DocBlockEdit, type DocTab } from './artifact-kinds/doc-tabs'
 import { colName, parseAddress, toAddress } from './artifact-kinds/sheet-address'
+import { pdfBodySchema } from './artifact-kinds/pdf'
 
 import type { ArtifactKind } from './artifacts'
 import { boundId, deepEqual, has, idOf, isObj, keyed, parseObject, withoutBoundTo } from './artifact-merge'
@@ -1335,17 +1336,30 @@ const WB_NAMES: Record<string, string> = {
   link: 'Link',
 }
 
-function whiteboardLabel(el: Obj | undefined, id: string): string {
+/** What the editor shows of an element: its text, title, alt or sticker. */
+const whiteboardText = (el: Obj | undefined) =>
+  (['text', 'title', 'alt', 'sticker'] as const).map((k) => el?.[k]).find((v): v is string => typeof v === 'string' && v !== '')
+
+/**
+ * An element as the editor names it. A connector is named by its label, else by what it joins as
+ * the editor shows them (`elementById`), so a change reads `Connector “Support” → “Hire”`, not
+ * `p4 → a5` (DA-109); an end with nothing to show keeps its id.
+ */
+function whiteboardLabel(el: Obj | undefined, id: string, elementById: (id: string) => Obj | undefined): string {
   const type = el && typeof el.type === 'string' ? el.type : 'element'
   const name = WB_NAMES[type] ?? capitalise(type)
   if (type === 'arrow' && el) {
     if (typeof el.label === 'string' && el.label) return `${name}${quoted(el.label)}`
+    const end = (bound: string | null) => {
+      if (bound === null) return 'point'
+      const text = whiteboardText(elementById(bound))
+      return text ? `“${oneLine(text, 30)}”` : bound
+    }
     const from = boundId(el.from)
     const to = boundId(el.to)
-    return from || to ? `${name} ${from ?? 'point'} → ${to ?? 'point'}` : `${name} ${id}`
+    return from || to ? `${name} ${end(from)} → ${end(to)}` : `${name} ${id}`
   }
-  const text = (['text', 'title', 'alt', 'sticker'] as const).map((k) => el?.[k]).find((v): v is string => typeof v === 'string' && v !== '')
-  return `${name}${quoted(text)}`
+  return `${name}${quoted(whiteboardText(el))}`
 }
 
 const elementsAt = rootList('elements', 'Element')
@@ -1362,9 +1376,13 @@ function arrowCheck(root: Obj, item: Obj): string | null {
 
 const diffWhiteboard: JsonDiff = (b, a, c) => {
   topLevel(b, a, ['elements'], c)
-  const items = diffKeyed(b.elements, a.elements, { geometry: ['x', 'y', 'w', 'h', 'points'] })
+  // A resize is a change of size, not a move (as for slides and designs): an agent that grew a
+  // section must not read "1 moved" (DA-109).
+  const items = diffKeyed(b.elements, a.elements, { geometry: ['x', 'y', 'points'] })
   if (!items) throw new NotComparable()
   const beforeIds = idsOf(b.elements)
+  const byId = new Map<string, Obj>()
+  for (const list of [b.elements, a.elements]) if (Array.isArray(list)) for (const e of list) if (isObj(e) && typeof e.id === 'string') byId.set(e.id, e)
   for (const d of items) {
     const el = d.after ?? d.before
     const isArrow = el?.type === 'arrow'
@@ -1373,7 +1391,7 @@ const diffWhiteboard: JsonDiff = (b, a, c) => {
         id: `${isArrow ? 'connector' : 'element'}:${d.id}`,
         unit: isArrow ? 'connector' : 'element',
         op: d.op,
-        label: whiteboardLabel(el, d.id),
+        label: whiteboardLabel(el, d.id, (id) => byId.get(id)),
         ...itemFields(d),
         ...itemText(d),
       },
@@ -1734,10 +1752,75 @@ const diffDesign: JsonDiff = (b, a, c) => {
   }
 }
 
+const diffPdf: JsonDiff = (b, a, c) => {
+  topLevel(b, a, ['sources', 'pages', 'marks', 'fields'], c)
+  if (!deepEqual(b.sources, a.sources)) {
+    const before = Array.isArray(b.sources) ? b.sources.length : 0
+    const after = Array.isArray(a.sources) ? a.sources.length : 0
+    c.add({
+      id: 'sources', unit: 'source', op: 'changed', label: 'PDF source files',
+      ...textual(String(before), String(after)),
+    })
+  }
+  for (const key of ['pages', 'marks'] as const) {
+    const diffs = diffKeyed(b[key], a[key])
+    if (!diffs) throw new NotComparable()
+    const unit = key === 'pages' ? 'page' : 'mark'
+    for (const d of diffs) {
+      const item = d.after ?? d.before
+      const label = key === 'pages'
+        ? `Page ${(d.afterIndex < 0 ? d.beforeIndex : d.afterIndex) + 1}`
+        : capitalise(typeof item?.kind === 'string' ? item.kind : 'Mark')
+      c.add(
+        { id: `${unit}:${d.id}`, unit, op: d.op, label, ...itemFields(d), ...itemText(d) },
+        jsonRestorer((root) => {
+          const refusal = restoreKeyed(root, rootList(key, label), d, idsOf(b[key]), key === 'pages' ? { min: 1 } : {})
+          if (refusal) return refusal
+          return pdfBodySchema.safeParse(root).success ? null : 'Other PDF edits depend on this change'
+        }),
+      )
+    }
+  }
+  const bf = isObj(b.fields) ? b.fields : {}
+  const af = isObj(a.fields) ? a.fields : {}
+  for (const name of new Set([...Object.keys(bf), ...Object.keys(af)])) {
+    if (deepEqual(bf[name], af[name])) continue
+    c.add({
+      id: `field:${name}`, unit: 'field', op: !has(bf, name) ? 'added' : !has(af, name) ? 'removed' : 'changed',
+      label: name,
+      ...textual(has(bf, name) ? show(bf[name]) : undefined, has(af, name) ? show(af[name]) : undefined),
+    })
+  }
+}
+
+const diffVideo: JsonDiff = (before, after, collector) => {
+  topLevel(before, after, ['clips', 'titles'], collector)
+  for (const { key, noun, labelKey } of [
+    { key: 'clips', noun: 'Clip', labelKey: 'name' },
+    { key: 'titles', noun: 'Title', labelKey: 'text' },
+  ]) {
+    const changes = diffKeyed(before[key], after[key], {})
+    if (!changes) throw new NotComparable()
+    const beforeIds = idsOf(before[key])
+    const list = rootList(key, noun)
+    for (const change of changes) {
+      const name = (change.after ?? change.before)?.[labelKey]
+      collector.add({
+        id: `${key}:${change.id}`, unit: 'element', op: change.op,
+        label: `${noun}${quoted(typeof name === 'string' ? name : change.id)}`,
+        ...itemFields(change),
+        ...itemText(change),
+      }, jsonRestorer((root) => restoreKeyed(root, list, change, beforeIds)))
+    }
+  }
+}
+
 const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc'>, JsonDiff> = {
   sheet: diffSheet,
   slides: diffSlides,
   data: diffData,
   whiteboard: diffWhiteboard,
   design: diffDesign,
+  pdf: diffPdf,
+  video: diffVideo,
 }

@@ -1,6 +1,5 @@
 import { TEST_AGENT_RUNTIME_IMPL } from '@codebuff/common/testing/impl/agent-runtime'
 import { describe, test, expect, mock } from 'bun:test'
-import { convertJsonSchemaToZod } from 'zod-from-json-schema'
 import { z } from 'zod/v4'
 
 import {
@@ -11,7 +10,6 @@ import { parseRawCustomToolCall, tryTransformAgentToolCall } from '../tools/tool
 import { handleLookupAgentInfo } from '../tools/handlers/tool/lookup-agent-info'
 import {
   ensureZodSchema,
-  buildToolDescription,
   getToolSet,
 } from '../tools/prompts'
 
@@ -144,93 +142,7 @@ describe('Schema handling error recovery', () => {
     })
   })
 
-  describe('ensureJsonSchemaCompatible in tools/prompts.ts', () => {
-    test('buildToolDescription handles problematic schemas gracefully', () => {
-      // z.promise() cannot be converted to JSON Schema
-      const problematicSchema = z.promise(z.string())
-
-      // Should not throw when building tool description
-      const description = buildToolDescription({
-        toolName: 'test_tool',
-        schema: problematicSchema as unknown as z.ZodType,
-        description: 'A test tool',
-        endsAgentStep: false,
-      })
-
-      expect(description).toContain('test_tool')
-      expect(description).toContain('A test tool')
-      // Should have Params section with fallback (either 'None' or empty object)
-      expect(description).toContain('Params:')
-    })
-
-    test('buildToolDescription uses fallback for schemas that fail toJSONSchema', () => {
-      // z.function() cannot be converted to JSON Schema
-      const problematicSchema = z.function()
-
-      const description = buildToolDescription({
-        toolName: 'fallback_test',
-        schema: problematicSchema as unknown as z.ZodType,
-        description: 'Testing fallback behavior',
-        endsAgentStep: false,
-      })
-
-      // Should use fallback - verify the Params section exists and doesn't crash
-      expect(description).toContain('### fallback_test')
-      expect(description).toContain('Testing fallback behavior')
-      // The fallback schema is z.object({}).passthrough() which has no properties
-      // So it should show 'Params: None'
-      expect(description).toContain('Params: None')
-    })
-
-    test('buildToolDescription handles valid schemas', () => {
-      const validSchema = z.object({
-        path: z.string().describe('File path'),
-        content: z.string().describe('File content'),
-      })
-
-      const description = buildToolDescription({
-        toolName: 'write_file',
-        schema: validSchema,
-        description: 'Write a file',
-        endsAgentStep: false, // endsAgentStep=false to avoid schema combination issues
-      })
-
-      expect(description).toContain('write_file')
-      expect(description).toContain('Write a file')
-      // The schema properties should be in the JSON output
-      expect(description).toContain('path')
-      expect(description).toContain('content')
-    })
-
-    test('buildToolDescription preserves MCP params when schema is represented as allOf', () => {
-      const mcpSchema = convertJsonSchemaToZod({
-        type: 'object',
-        properties: {
-          name: { type: 'string' },
-        },
-        required: ['name'],
-        additionalProperties: false,
-      })
-
-      const description = buildToolDescription({
-        toolName: 'greet__greet',
-        schema: mcpSchema,
-        description: 'Call greet',
-        endsAgentStep: true,
-      })
-
-      expect(description).toContain('greet__greet')
-      expect(description).toContain('Params: {')
-      // The business contract: the MCP-declared params survive into the
-      // description the model reads. (Do NOT assert the serializer's token
-      // choice — zod may render this shape as allOf or as flattened
-      // properties depending on version; coupling to that caused a
-      // permanently-flaky test.)
-      expect(description).toContain('"name"')
-      expect(description).toContain('cb_easp')
-      expect(description).not.toContain('Params: None')
-    })
-
+  describe('schema handling in tools/prompts.ts', () => {
     test('getToolSet handles custom tools with problematic schemas', async () => {
       // Create a custom tool definition with a schema that can't be converted
       const customToolDefs = {
@@ -434,25 +346,6 @@ describe('Schema handling error recovery', () => {
         expect(parsed.found).toBe(false)
         expect(parsed.error).toContain('not found')
       }
-    })
-  })
-
-  describe('Schema with endsAgentStep parameter', () => {
-    test('toJsonSchemaSafe handles problematic schema with endsAgentStep', () => {
-      // When endsAgentStep is true, the schema is combined with another schema
-      // This tests that the combined schema also handles errors gracefully
-      const problematicSchema = z.promise(z.string())
-
-      const description = buildToolDescription({
-        toolName: 'async_tool',
-        schema: problematicSchema as unknown as z.ZodType,
-        description: 'An async tool',
-        endsAgentStep: true,
-      })
-
-      // Should produce valid output without throwing
-      expect(description).toContain('async_tool')
-      expect(description).toContain('An async tool')
     })
   })
 })

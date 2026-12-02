@@ -1,5 +1,7 @@
 import { z } from 'zod/v4'
 
+import { videoCommentAnchorSchema } from './artifact-kinds/video-targets'
+
 /**
  * Freebuff artifacts: hosted, agent-authored things a user keeps, edits and
  * shares by link (a doc, a deck, a sheet...). The wire contract between the
@@ -9,7 +11,8 @@ import { z } from 'zod/v4'
  *
  * Routes, all under `/api/v1/cloud/` (the workspace gateway serves the same
  * paths under `/api/workspace/cloud/`):
- *  - `GET  artifacts?scope=mine|shared&kind=&search=&limit=&sort=` → `ArtifactListResponse` (pinned first)
+ *  - `GET  artifacts?scope=mine|shared&kind=&search=&limit=&sort=` → `ArtifactListResponse` (pinned first);
+ *    `scope=all` and `kinds=doc,slides,…` list both scopes and every kind named at once, unordered
  *  - `GET  artifacts/:id/head?linkToken=` → `ArtifactHeadResponse` (the open tab's poll)
  *  - `PUT  artifacts/:id/pin` `ArtifactPinRequest` → `{ pinned }`
  *  - `PUT  artifacts/:id/template` `ArtifactTemplateRequest` → `ArtifactTemplateResponse` (owner only)
@@ -53,24 +56,50 @@ import { z } from 'zod/v4'
  * signed-in account, never a link alone.
  */
 
-export const ARTIFACT_KINDS = [
+const EXISTING_ARTIFACT_KINDS = [
   'doc',
   'slides',
   'sheet',
   'data',
   'whiteboard',
   'design',
+  'pdf',
 ] as const
+export const ARTIFACT_KINDS = [...EXISTING_ARTIFACT_KINDS, 'video'] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 export const artifactKindSchema = z.enum(ARTIFACT_KINDS)
 
 /**
- * Artifact kinds offered by the workspace gallery and the agent's creation tool: all six,
- * everywhere. (`publicOrigin` is what callers pass from the days Docs alone was offered outside
- * staging; it no longer changes the answer.)
+ * Artifact kinds offered for creation. PDF needs account access and Video uses the
+ * configured workspace origin.
  */
-export function workspaceArtifactKinds(_publicOrigin?: string): readonly ArtifactKind[] {
-  return ARTIFACT_KINDS
+export function workspaceArtifactKinds(
+  publicOrigin?: string,
+  isAdmin?: boolean | null,
+): readonly ArtifactKind[] {
+  return ARTIFACT_KINDS.filter((kind) => {
+    if (kind === 'pdf') return canCreatePdfArtifact(isAdmin)
+    if (kind === 'video') return canCreateVideoArtifact(publicOrigin)
+    return true
+  })
+}
+
+export function canCreatePdfArtifact(isAdmin: boolean | null | undefined): boolean {
+  return isAdmin === true
+}
+
+/** A developer's own dev server (`bun lab`, `dev:ui`): a loopback origin with a port. */
+const LOCAL_DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/
+
+const VIDEO_ARTIFACT_ORIGINS: readonly string[] = [
+  'https://2.staging.freebuff.com',
+  'https://5.staging.freebuff.com',
+  'https://staging-2-auth.freebuffweb.site',
+]
+
+/** This gate uses the configured workspace origin, never an origin supplied by the caller. */
+export function canCreateVideoArtifact(publicOrigin?: string): boolean {
+  return VIDEO_ARTIFACT_ORIGINS.includes(publicOrigin ?? '') || LOCAL_DEV_ORIGIN.test(publicOrigin ?? '')
 }
 
 /** Design authoring, and its compact canvas, are available wherever artifacts are. */
@@ -98,7 +127,7 @@ export const ARTIFACT_LIST_MAX = 100
 /** Live (not deleted) artifacts one account may own. */
 export const ARTIFACTS_PER_ACCOUNT_MAX = 2000
 /**
- * What one account's live artifacts may hold in all: their current bodies plus their images.
+ * What one account's live artifacts may hold in all: their current bodies plus their assets.
  * Superseded bodies (the history) are not counted; the daily write budget bounds those.
  */
 export const ARTIFACT_ACCOUNT_STORED_BYTES_MAX = 1024 * 1024 * 1024
@@ -154,9 +183,16 @@ export const artifactCreateRequestSchema = z
     projectId: optionalId,
     /** Made from another artifact the creator can open (a duplicate): recorded for "Made from …". */
     sourceArtifactId: optionalId,
+    sourceLinkToken: z.string().max(64).optional(),
   })
   .strict()
 export type ArtifactCreateRequest = z.infer<typeof artifactCreateRequestSchema>
+
+export const artifactPdfCreateQuerySchema = z.object({
+  title,
+  chatId: optionalId,
+  projectId: optionalId,
+}).strict()
 
 /** A link's editor saves or renames by presenting the link token. */
 const linkToken = z.string().max(64).optional()
@@ -234,8 +270,15 @@ export type ArtifactHeadResponse = {
 
 export const artifactListQuerySchema = z
   .object({
-    scope: z.enum(['mine', 'shared']).default('mine'),
+    /** `all`: the account's own and those shared with it, in one list. */
+    scope: z.enum(['mine', 'shared', 'all']).default('mine'),
     kind: artifactKindSchema.optional(),
+    /** Several kinds, comma-separated (the gallery's one request); each kind gets its own `limit`. */
+    kinds: z
+      .string()
+      .transform((value) => [...new Set(value.split(','))])
+      .pipe(z.array(artifactKindSchema).min(1))
+      .optional(),
     search: z.string().trim().min(1).max(200).optional(),
     limit: z.coerce.number().int().min(1).max(ARTIFACT_LIST_MAX).optional(),
     /** Pinned first always; then newest change (default), newest created, or title A to Z. */
@@ -244,6 +287,7 @@ export const artifactListQuerySchema = z
     filter: z.enum(['templates']).optional(),
   })
   .strict()
+  .refine((query) => !(query.kind && query.kinds), 'kind or kinds, not both')
 export type ArtifactListQuery = z.infer<typeof artifactListQuerySchema>
 
 /** An artifact's id as the store mints it (a UUID, lower-case). */
@@ -252,6 +296,21 @@ export const ARTIFACT_ID_PATTERN =
 
 /** A link token as minted: 32 random bytes, base64url. */
 export const ARTIFACT_LINK_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
+
+export const artifactCopySlideRequestSchema = z
+  .object({
+    sourceArtifactId: z.string().regex(ARTIFACT_ID_PATTERN),
+    sourceRevision: z.number().int().min(1),
+    slideId: z.string().min(1).max(120),
+    expectedRevision: z.number().int().min(1),
+    elementId: z.string().min(1).max(120).optional(),
+    assetId: z.string().regex(ARTIFACT_ID_PATTERN).optional(),
+    afterSlideId: z.string().min(1).max(120).optional(),
+    sourceLinkToken: linkToken,
+    linkToken,
+  })
+  .strict()
+export type ArtifactCopySlideRequest = z.infer<typeof artifactCopySlideRequestSchema>
 
 export type ArtifactMeta = {
   id: string
@@ -306,6 +365,26 @@ export type ArtifactListResponse = { artifacts: ArtifactMeta[] }
 export type ArtifactLabelResponse = { artifact: Pick<ArtifactMeta, 'id' | 'kind' | 'title' | 'revision'> }
 /** A 409 from save: someone saved first. Re-read, reapply, retry. */
 export type ArtifactConflict = { error: string; currentRevision: number }
+
+/**
+ * share_artifact's request to the owner's open workspace tab: send the invite email it just
+ * created (`/api/artifacts/invite-email`, as the Share dialog does; email leaves only from
+ * freebuff-web) and answer what happened. Payload `{ artifactId, inviteId, expiresAt }`; the
+ * tab's answer lands on the same row (web/src/server/desktop-cloud/artifact-invite-emails.ts).
+ */
+export const ARTIFACT_INVITE_EVENT_KIND = 'artifact_invite'
+/** How long share_artifact waits for a tab to send the email. */
+export const ARTIFACT_INVITE_EMAIL_TIMEOUT_MS = 20_000
+
+/** What sending an invite email did: the Share dialog's result, and a tab's answer to the run. */
+export const artifactInviteEmailResultSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('sent') }),
+  /** No mail transport here, or the provider refused: copy the link instead. */
+  z.object({ status: z.literal('not_sent'), reason: z.enum(['email_unavailable', 'send_failed']) }),
+  /** A 4xx: too soon, over a cap (`rateLimited`), revoked, not the owner's. */
+  z.object({ status: z.literal('refused'), message: z.string().max(300), rateLimited: z.boolean() }),
+])
+export type ArtifactInviteEmailResult = z.infer<typeof artifactInviteEmailResultSchema>
 
 export type ArtifactInvite = {
   id: string
@@ -477,6 +556,17 @@ export const artifactCommentAnchorSchemas = {
   design: z
     .object({ kind: z.literal('design'), boardId: anchorId, nodeId: anchorId.optional() })
     .strict(),
+  pdf: z.object({
+    kind: z.literal('pdf'),
+    pageId: anchorId,
+    rect: z.object({
+      x: coord.nonnegative(),
+      y: coord.nonnegative(),
+      width: coord.positive(),
+      height: coord.positive(),
+    }).strict(),
+  }).strict(),
+  video: videoCommentAnchorSchema,
 } satisfies Record<ArtifactKind, z.ZodType>
 
 export const artifactCommentAnchorSchema = z.union([
@@ -486,6 +576,8 @@ export const artifactCommentAnchorSchema = z.union([
   artifactCommentAnchorSchemas.data,
   artifactCommentAnchorSchemas.whiteboard,
   artifactCommentAnchorSchemas.design,
+  artifactCommentAnchorSchemas.pdf,
+  artifactCommentAnchorSchemas.video,
 ])
 export type ArtifactCommentAnchor = z.infer<typeof artifactCommentAnchorSchema>
 
@@ -684,14 +776,24 @@ export const ARTIFACT_INVITE_OTHER_ACCOUNT_MESSAGE =
  * never SVG, whatever the declared type) and stored content-addressed in the
  * artifact owner's Cloud R2 prefix, so account erasure removes them.
  */
-export const ARTIFACT_ASSET_CONTENT_TYPES = [
+export const ARTIFACT_IMAGE_CONTENT_TYPES = [
   'image/png',
   'image/jpeg',
   'image/webp',
   'image/gif',
 ] as const
+export const ARTIFACT_VIDEO_CONTENT_TYPES = ['video/mp4', 'video/webm'] as const
+export const ARTIFACT_AUDIO_CONTENT_TYPES = ['audio/mpeg', 'audio/wav'] as const
+export const ARTIFACT_ASSET_CONTENT_TYPES = [...ARTIFACT_IMAGE_CONTENT_TYPES, ...ARTIFACT_VIDEO_CONTENT_TYPES, ...ARTIFACT_AUDIO_CONTENT_TYPES, 'application/pdf'] as const
 export type ArtifactAssetContentType = (typeof ARTIFACT_ASSET_CONTENT_TYPES)[number]
+export type ArtifactImageContentType = (typeof ARTIFACT_IMAGE_CONTENT_TYPES)[number]
+export type ArtifactVideoContentType = (typeof ARTIFACT_VIDEO_CONTENT_TYPES)[number]
+export type ArtifactAudioContentType = (typeof ARTIFACT_AUDIO_CONTENT_TYPES)[number]
 export const ARTIFACT_ASSET_MAX_BYTES = 5 * 1024 * 1024
+export const ARTIFACT_PDF_MAX_BYTES = 20 * 1024 * 1024
+export const ARTIFACT_PDF_MAX_PAGES = 500
+export const ARTIFACT_VIDEO_ASSET_MAX_BYTES = 20 * 1024 * 1024
+export const ARTIFACT_AUDIO_ASSET_MAX_BYTES = 20 * 1024 * 1024
 export const ARTIFACT_ASSETS_MAX = 200
 export const ARTIFACT_ASSETS_MAX_TOTAL_BYTES = 100 * 1024 * 1024
 /** New uploads one account may make per hour, across artifacts. */
@@ -706,6 +808,7 @@ export type ArtifactAsset = {
   contentType: ArtifactAssetContentType
   bytes: number
   sha256: string
+  filename?: string
   /** From the image header; null when it could not be read cheaply. */
   width: number | null
   height: number | null
@@ -714,6 +817,15 @@ export type ArtifactAsset = {
   ref: string
 }
 export type ArtifactAssetListResponse = { assets: ArtifactAsset[] }
+export type ArtifactCopySlideResponse = ArtifactResponse & { copiedId: string; assets: ArtifactAsset[] }
+
+export const ARTIFACT_ASSET_FILENAME_MAX = 255
+
+/** Keep the upload's basename and discard path separators, control bytes and empty names. */
+export function cleanArtifactAssetFilename(value?: string): string | undefined {
+  const name = value?.split(/[\\/]/).pop()?.replace(/[\u0000-\u001f\u007f]/g, '').trim()
+  return name && name !== '.' && name !== '..' && !/[\uD800-\uDFFF]/u.test(name) && name.length <= ARTIFACT_ASSET_FILENAME_MAX ? name : undefined
+}
 
 const ASSET_ID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 /** An asset reference as it appears in a body; group 1 is the asset id. */
@@ -766,7 +878,9 @@ export function resolveArtifactAssetSrc(src: string, where: ArtifactAssetSurface
 
 /** The file extension served for a stored type. */
 export function artifactAssetExtension(type: ArtifactAssetContentType): string {
-  return type === 'image/jpeg' ? 'jpg' : type.slice('image/'.length)
+  if (type === 'image/jpeg') return 'jpg'
+  if (type === 'audio/mpeg') return 'mp3'
+  return type.slice(type.indexOf('/') + 1)
 }
 
 /**
@@ -798,4 +912,17 @@ export function artifactAssetHeaders(asset: {
 
 export function isArtifactAssetContentType(value: string): value is ArtifactAssetContentType {
   return (ARTIFACT_ASSET_CONTENT_TYPES as readonly string[]).includes(value)
+}
+
+export function isArtifactVideoAssetContentType(value: string): value is ArtifactVideoContentType {
+  return (ARTIFACT_VIDEO_CONTENT_TYPES as readonly string[]).includes(value)
+}
+
+export function isArtifactAudioAssetContentType(value: string): value is ArtifactAudioContentType {
+  return (ARTIFACT_AUDIO_CONTENT_TYPES as readonly string[]).includes(value)
+}
+
+/** These asset types support a single authorized byte-range read. */
+export function isArtifactSeekableAssetContentType(value: string): boolean {
+  return value === 'application/pdf' || isArtifactVideoAssetContentType(value) || isArtifactAudioAssetContentType(value)
 }

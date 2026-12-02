@@ -277,8 +277,15 @@ export function applyRemap(workbook: Workbook, tabId: string, remap: AxisRemap):
         const f = remapFormula(`=${chart.spec.range}`, tab.name, targetName, remap)
         if (f.includes('#REF!')) return []
         const range = f.slice(1)
-        if (anchor === chart.anchor && range === chart.spec.range) return [chart]
-        return [{ ...chart, anchor, spec: { ...chart.spec, range } }]
+        // Extra series follow too; one whose block was deleted is dropped, as Excel drops the series.
+        const series = chart.spec.series?.flatMap((s) => {
+          const g = remapFormula(`=${s}`, tab.name, targetName, remap)
+          return g.includes('#REF!') ? [] : [g.slice(1)]
+        })
+        const seriesSame = series?.length === chart.spec.series?.length && (series ?? []).every((s, i) => s === chart.spec.series![i])
+        if (anchor === chart.anchor && range === chart.spec.range && seriesSame) return [chart]
+        const { series: _old, ...spec } = chart.spec
+        return [{ ...chart, anchor, spec: { ...spec, range, ...(series?.length ? { series } : {}) } }]
       })
       if (charts.length !== tab.charts.length || charts.some((c, i) => c !== tab.charts![i])) {
         const { charts: _old, ...rest } = next

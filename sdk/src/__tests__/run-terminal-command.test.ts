@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, jest, test } from 'bun:test'
 import { spawnSync } from 'child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
@@ -6,11 +6,19 @@ import { basename, join } from 'path'
 import { PassThrough } from 'stream'
 
 import {
+  getAxiomOnlyLogEvent,
+  TERMINAL_COMMAND_TIMING_EVENT,
+} from '@codebuff/common/util/axiom-only-log'
+
+import {
   BoundedOutputBuffer,
   getActiveTerminalCommandProcesses,
+  logTerminalCommandTiming,
   rewriteWindowsNulRedirects,
   runTerminalCommand,
 } from '../tools/run-terminal-command'
+
+import type { TerminalCommandTiming } from '../tools/run-terminal-command'
 
 function isProcessRunning(pid: number): boolean {
   if (process.platform === 'linux') {
@@ -37,6 +45,20 @@ async function waitFor(
   const deadline = Date.now() + timeoutMs
   while (!condition() && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  return condition()
+}
+
+/** {@link waitFor} on a fake clock: steps it 25 ms at a time until `condition`
+ *  holds or `timeoutMs` of fake time has passed. */
+async function waitForOnFakeClock(
+  condition: () => boolean,
+  timeoutMs: number,
+): Promise<boolean> {
+  for (let elapsed = 0; !condition() && elapsed < timeoutMs; elapsed += 25) {
+    jest.advanceTimersByTime(25)
+    // `setImmediate` is not faked: let the fired timers' async work settle.
+    await new Promise((resolve) => setImmediate(resolve))
   }
   return condition()
 }
@@ -137,6 +159,20 @@ describe('terminal command process diagnostics', () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true })
     }
+  })
+
+  test('a timed-out command keeps the output it printed and says it timed out', async () => {
+    // A rejection used to discard it, so the model could not tell a hang from
+    // near-completion and started the same command over.
+    const result = await runTerminalCommand({
+      command: 'printf "partial work"; sleep 30',
+      process_type: 'SYNC',
+      cwd: process.cwd(),
+      timeout_seconds: 1,
+    })
+    const text = JSON.stringify(result)
+    expect(text).toContain('partial work')
+    expect(text).toContain('timed out after 1 seconds')
   })
 
   test('names a missing working directory instead of the shell', async () => {
@@ -370,40 +406,47 @@ describe('terminal command process diagnostics', () => {
     const controller = new AbortController()
     const pid = 987_654_321
     const signals: NodeJS.Signals[] = []
-    const run = runTerminalCommand({
-      command: `printf 'never exits'`,
-      process_type: 'SYNC',
-      cwd: process.cwd(),
-      timeout_seconds: -1,
-      signal: controller.signal,
-      terminalCommandBroker: {
-        start: () => ({
-          pid,
-          stdout,
-          stderr,
-          completion: new Promise(() => {}),
-          kill: (signal) => signals.push(signal),
-          isAlive: () => true,
-        }),
-      },
-    })
+    // The SIGKILL grace and the post-kill observation window are timers
+    // (1.5 s each); a fake clock runs them without the 3 s of wall time.
+    jest.useFakeTimers()
+    try {
+      const run = runTerminalCommand({
+        command: `printf 'never exits'`,
+        process_type: 'SYNC',
+        cwd: process.cwd(),
+        timeout_seconds: -1,
+        signal: controller.signal,
+        terminalCommandBroker: {
+          start: () => ({
+            pid,
+            stdout,
+            stderr,
+            completion: new Promise(() => {}),
+            kill: (signal) => signals.push(signal),
+            isAlive: () => true,
+          }),
+        },
+      })
 
-    controller.abort()
-    await run
-    expect(
-      getActiveTerminalCommandProcesses().some((child) => child.pid === pid),
-    ).toBe(true)
-    expect(
-      await waitFor(
-        () =>
-          !getActiveTerminalCommandProcesses().some(
-            (child) => child.pid === pid,
-          ),
-        4_000,
-      ),
-    ).toBe(true)
-    expect(signals).toEqual(['SIGTERM', 'SIGKILL'])
-  }, 6_000)
+      controller.abort()
+      await run
+      expect(
+        getActiveTerminalCommandProcesses().some((child) => child.pid === pid),
+      ).toBe(true)
+      expect(
+        await waitForOnFakeClock(
+          () =>
+            !getActiveTerminalCommandProcesses().some(
+              (child) => child.pid === pid,
+            ),
+          4_000,
+        ),
+      ).toBe(true)
+      expect(signals).toEqual(['SIGTERM', 'SIGKILL'])
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 
   test('cancelled-process observation does not keep the host alive', () => {
     const fixture = join(
@@ -758,5 +801,76 @@ describe('managed background commands', () => {
         timeout_seconds: 1,
       }),
     ).rejects.toThrow()
+  })
+})
+
+describe('terminal command timing', () => {
+  test('a timed-out command reports once, not again when it exits', async () => {
+    const timings: TerminalCommandTiming[] = []
+    let finishCompletion: (code: number) => void = () => {}
+    const result = await runTerminalCommand({
+        command: 'sleep 5',
+        process_type: 'SYNC',
+        cwd: process.cwd(),
+        timeout_seconds: 0,
+        terminalCommandBroker: {
+          start: () => ({
+            pid: 999_998,
+            stdout: new PassThrough(),
+            stderr: new PassThrough(),
+            completion: new Promise<number>((resolve) => {
+              finishCompletion = resolve
+            }),
+            kill: () => {},
+            isAlive: () => false,
+          }),
+        },
+        onTiming: (timing) => timings.push(timing),
+      })
+    expect(JSON.stringify(result)).toContain('timed out')
+
+    finishCompletion(0)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(timings.map((timing) => timing.outcome)).toEqual(['timeout'])
+  })
+
+  test('a throwing reporter never changes the result', async () => {
+    const [{ value }] = await runTerminalCommand({
+      command: 'printf ok',
+      process_type: 'SYNC',
+      cwd: process.cwd(),
+      timeout_seconds: 5,
+      onTiming: () => {
+        throw new Error('reporter broke')
+      },
+    })
+    expect('stdout' in value ? value.stdout : '').toBe('ok')
+  })
+
+  test('the logged record survives the Axiom allowlist with no command text', () => {
+    const logged: unknown[] = []
+    const report = logTerminalCommandTiming({
+      info: (data: unknown) => logged.push(data),
+    } as never)!
+    const timing: TerminalCommandTiming = {
+      platform: 'win32',
+      shell: 'git_bash',
+      broker: true,
+      process_type: 'SYNC',
+      outcome: 'exit',
+      exit_code: 1,
+      prep_ms: 12,
+      start_ms: 3,
+      first_output_ms: 140,
+      total_ms: 410,
+    }
+    report(timing)
+
+    const event = getAxiomOnlyLogEvent({
+      ...(logged[0] as object),
+      command: 'cat ~/.ssh/id_rsa',
+    })
+    expect(event?.event).toBe(TERMINAL_COMMAND_TIMING_EVENT)
+    expect(event?.data).toEqual(timing)
   })
 })

@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test'
 import {
   CLOUD_RESOURCE_MESSAGE,
-  CLOUD_RESOURCE_FILES_WHERE,
   CLOUD_RESOURCE_PENDING,
   CLOUD_RESOURCE_RESTART_MESSAGE,
   CLOUD_RESOURCE_RESTART_WHERE,
@@ -16,10 +15,10 @@ import {
 
 test('the explanation names the limit, says whether the files are safe, and what to clean up', () => {
   expect(cloudResourceExplanation('disk', true)).toBe(
-    "Cloud stopped this turn because the project's disk is almost full (under 2 GB free). Your files are saved. Build output and large folders such as node_modules usually take the space; remove what you no longer need before running this project in Cloud again.",
+    "Cloud stopped this turn because the project's disk is almost full (under 2 GB free). Your files are saved. Cloud gives the project a larger disk from its next turn where it can. Build output and large folders such as node_modules usually take the space; remove what you no longer need.",
   )
   expect(cloudResourceExplanation('memory', false)).toContain(
-    'used up its memory. Your files are being saved for recovery; this can take a few minutes. A dev server',
+    'ran out of memory. Your files are being saved for recovery; this can take a few minutes. A dev server',
   )
   for (const kind of [
     'disk',
@@ -39,34 +38,36 @@ test('the explanation names the limit, says whether the files are safe, and what
   expect(isCloudResourceMessage(CLOUD_RESOURCE_PENDING)).toBe(true)
 })
 
-test('a web run is told where its saved files are, and that a new chat will not have them', () => {
+test('a web run is told where its saved files are and that it continues in Cloud from them', () => {
   // Desktop moves the chat locally right away; its note is unchanged.
   expect(cloudResourceExplanation('processes', true, true)).toBe(
     cloudResourceExplanation('processes', true),
   )
   expect(cloudResourceExplanation('processes', true)).not.toContain(
-    CLOUD_RESOURCE_FILES_WHERE,
+    CLOUD_RESOURCE_RESTART_WHERE,
   )
   // Web: "Your files are saved" alone sent users to a new chat, which starts
-  // from the project's source and was empty.
+  // from the project's source and was empty. A full disk kept the chat out of
+  // Cloud for good until 12-01; its next run now grows the disk.
   const web = cloudResourceExplanation('disk', true, false)
   expect(web).toBe(
-    "Cloud stopped this turn because the project's disk is almost full (under 2 GB free). Your files are saved. They stay with this chat, and the Freebuff Desktop app can continue from them on your computer (open the chat there and choose Local). A new chat starts from your project, not from these files, and deleting this chat deletes them. Build output and large folders such as node_modules usually take the space; remove what you no longer need before running this project in Cloud again.",
+    `Cloud stopped this turn because the project's disk is almost full (under 2 GB free). Your files are saved. ${CLOUD_RESOURCE_RESTART_WHERE} Cloud gives the project a larger disk from its next turn where it can. Build output and large folders such as node_modules usually take the space; remove what you no longer need.`,
   )
-  expect(cloudResourceExplanation('cpu', false, false)).toContain(
-    `this can take a few minutes. ${CLOUD_RESOURCE_FILES_WHERE}`,
+  expect(cloudResourceExplanation('disk', false, false)).toContain(
+    `this can take a few minutes. ${CLOUD_RESOURCE_RESTART_WHERE}`,
   )
   expect(isCloudResourceMessage(web)).toBe(false)
 })
 
-test('a process-level trip restarts in Cloud from its saved copy; disk and CPU still do not', () => {
-  expect((['files', 'processes', 'memory'] as const).every(cloudResourceRestarts)).toBe(true)
-  expect((['disk', 'cpu', 'time', 'archive', 'local_handoff', undefined] as const).some(cloudResourceRestarts)).toBe(false)
+test('every resource trip restarts in Cloud from its saved copy; an eviction does not', () => {
+  expect((['files', 'processes', 'memory', 'cpu', 'disk', 'time'] as const).every(cloudResourceRestarts)).toBe(true)
+  expect((['archive', 'local_handoff', undefined] as const).some(cloudResourceRestarts)).toBe(false)
+  // A build that kept the CPU busy stopped web chats for good (11-25, Agent 37 at one CPU).
+  expect(cloudResourceExplanation('cpu', true, false)).toContain(CLOUD_RESOURCE_RESTART_WHERE)
   // Web: the dead end "open this chat in Desktop" was all a browser user heard (Lescence, Brendan).
   expect(cloudResourceExplanation('files', true, false)).toBe(
     `Cloud stopped this turn because a process has too many files open. Your files are saved. ${CLOUD_RESOURCE_RESTART_WHERE} A file watcher over a huge folder is the usual cause; stop it before running this project in Cloud again.`,
   )
-  expect(cloudResourceExplanation('files', true, false)).not.toContain(CLOUD_RESOURCE_FILES_WHERE)
   // Desktop moves locally as before, and the run error is not the sentence it acts on.
   expect(cloudResourceExplanation('files', true, true)).not.toContain(CLOUD_RESOURCE_RESTART_WHERE)
   expect(isCloudResourceMessage(CLOUD_RESOURCE_RESTART_MESSAGE)).toBe(false)
@@ -76,6 +77,10 @@ test('the note says how much of the limit was in use, when the runner read it', 
   const gb = 1024 ** 3
   expect(cloudResourceExplanation('processes', true, true, { projectPids: 1020, projectPidLimit: 1024, pids: 900, pidLimit: 2048 })).toContain(
     'too many processes. Its limit is 1,024 processes and threads, and 1,020 were running at the last check. Your files are saved.',
+  )
+  // A chat at its own cap (a quarter of its project's) names that cap, not the project's (11-29).
+  expect(cloudResourceUsage('processes', { projectPids: 256, projectPidLimit: 1024, pids: 256, pidLimit: 256 })).toBe(
+    'Its limit is 256 processes and threads, and 256 were running at the last check.',
   )
   // Without a project limit, the chat's own.
   expect(cloudResourceUsage('processes', { pids: 10, pidLimit: 512 })).toBe('Its limit is 512 processes and threads.')

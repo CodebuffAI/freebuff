@@ -1,8 +1,8 @@
 /** Stable IDs for doc blocks, including repeated paragraphs with identical source. */
 
-import { docBlockHash, docBodyLayout } from './doc-blocks'
+import { docBlockHash, docBodyLayout, type DocBlockRange } from './doc-blocks'
 import type { DocBlockEdit } from './doc-tabs'
-import { splitDocSuggestions, type DocBlockIdRecord, type DocSuggestionRecord } from './doc-suggestions'
+import { joinDocSuggestions, splitDocSuggestions, type DocBlockIdRecord, type DocSuggestionRecord } from './doc-suggestions'
 
 /** Which blocks the kept records actually claim, without assigning new derived ids. */
 function keptIds(hashes: string[], records: readonly DocSuggestionRecord[]): Map<number, string> {
@@ -34,8 +34,15 @@ function keptIds(hashes: string[], records: readonly DocSuggestionRecord[]): Map
 }
 
 /** The id of each block of `content`, in order. Legacy hash-only records claim matches in order. */
-export function docBlockIds(content: string, records: readonly DocSuggestionRecord[]): string[] {
-  const hashes = docBodyLayout(content).map((block) => docBlockHash(block.source))
+export function docBlockIds(
+  content: string,
+  records: readonly DocSuggestionRecord[],
+  layout: readonly DocBlockRange[] = docBodyLayout(content),
+): string[] {
+  return blockIdsForHashes(layout.map((block) => docBlockHash(block.source)), records)
+}
+
+function blockIdsForHashes(hashes: string[], records: readonly DocSuggestionRecord[]): string[] {
   const assigned = keptIds(hashes, records)
   // Reserve even an invalid claim, so its id cannot silently become a derived id elsewhere.
   const used = new Set(records.filter((record) => record.kind === 'id').map((record) => record.id))
@@ -65,11 +72,12 @@ export function carryDocBlockIds(
   next: string,
   keepId?: string,
 ): DocSuggestionRecord[] | null {
-  const before = docBlockIds(content, records)
+  const layout = docBodyLayout(content)
+  const before = docBlockIds(content, records, layout)
   const kept = new Set(records.filter((record) => record.kind === 'id').map((record) => record.id))
   const span = edit.span ?? 1
   const desired: Array<string | undefined> = [...before]
-  const expectedSources = docBodyLayout(content).map((block) => block.source)
+  const expectedSources = layout.map((block) => block.source)
   if (edit.moveTo !== undefined) {
     const moving = desired.splice(edit.index, span)
     const movingSources = expectedSources.splice(edit.index, span)
@@ -88,16 +96,15 @@ export function carryDocBlockIds(
   const blocks = docBodyLayout(next)
   if (blocks.length !== desired.length || blocks.some((block, index) => block.source !== expectedSources[index])) return null
   const reserved = new Set(desired.filter((id): id is string => id !== undefined))
-  const natural = docBlockIds(next, [])
+  const hashes = blocks.map((block) => docBlockHash(block.source))
+  const natural = blockIdsForHashes(hashes, [])
   const totals = new Map<string, number>()
-  for (const block of blocks) {
-    const hash = docBlockHash(block.source)
+  for (const hash of hashes) {
     totals.set(hash, (totals.get(hash) ?? 0) + 1)
   }
   const occurrences = new Map<string, number>()
   const updated: DocSuggestionRecord[] = records.filter((record) => record.kind !== 'id')
-  blocks.forEach((block, index) => {
-    const hash = docBlockHash(block.source)
+  hashes.forEach((hash, index) => {
     const occurrence = occurrences.get(hash) ?? 0
     occurrences.set(hash, occurrence + 1)
     let id = desired[index]
@@ -175,8 +182,63 @@ export function docBlockIdWriteRefusal(stored: string, next: string): string | n
     const beforeCount = beforeBlocks.filter((block) => docBlockHash(block.source) === hash).length
     const afterCount = afterBlocks.filter((block) => docBlockHash(block.source) === hash).length
     if (Math.max(beforeCount, afterCount) > 1 &&
-      (beforeCount !== afterCount || previous !== current || beforeBlocks[previous].source !== afterBlocks[current].source))
-      return 'A full replacement cannot identify duplicate paragraphs safely. Use guarded block patch operations for this change.'
+      (beforeCount !== afterCount || previous !== current || beforeBlocks[previous].source !== afterBlocks[current].source)) {
+      const shown = afterBlocks[current].source.replace(/\s+/g, ' ').trim().slice(0, 80)
+      return `A full replacement cannot identify duplicate paragraphs safely ("${shown}"). Use guarded block patch operations for this change.`
+    }
   }
   return null
+}
+
+const PATCH_INSTEAD =
+  'Use field patch, not body or json. One block: {"op":"replaceBlock","block":0,"hash":"<hash from the outline>","markdown":"…"}. One tab: {"op":"setTab","tab":"tab-1","markdown":"…"}. Do not send the full body or this same replacement again.'
+
+/**
+ * Put a kept id back on a paragraph whose text is still unique, when a full
+ * rewrite dropped the sidecar. Duplicate paragraphs are left alone: a raw
+ * rewrite cannot say which copy an id belonged to.
+ */
+function reattachUniqueDocBlockIds(stored: string, next: string): string | null {
+  const before = splitDocSuggestions(stored)
+  const after = splitDocSuggestions(next)
+  const kept = before.suggestions.filter((record): record is DocBlockIdRecord => record.kind === 'id')
+  if (kept.length === 0) return null
+  const counts = (blocks: { source: string }[]) => {
+    const map = new Map<string, number>()
+    for (const block of blocks) {
+      const hash = docBlockHash(block.source)
+      map.set(hash, (map.get(hash) ?? 0) + 1)
+    }
+    return map
+  }
+  const beforeCounts = counts(docBodyLayout(before.content))
+  const afterCounts = counts(docBodyLayout(after.content))
+  const already = new Set(after.suggestions.filter((record) => record.kind === 'id').map((record) => record.id))
+  const added: DocBlockIdRecord[] = []
+  for (const record of kept) {
+    if (already.has(record.id)) continue
+    const beforeCount = beforeCounts.get(record.hash) ?? 0
+    const afterCount = afterCounts.get(record.hash) ?? 0
+    if (beforeCount !== 1 || afterCount !== 1) continue
+    added.push(record)
+    already.add(record.id)
+  }
+  if (added.length === 0) return null
+  return joinDocSuggestions(after.content, [...after.suggestions, ...added])
+}
+
+/**
+ * A doc body or find/replace the agent sent. Unchanged when the write is already
+ * safe. A rewrite that only dropped sidecar ids for paragraphs that are still
+ * unique gets those ids back. Anything else is refused, naming the patch to send.
+ */
+export function settleDocAgentWrite(
+  stored: string,
+  next: string,
+): { ok: true; body: string } | { ok: false; error: string } {
+  if (!docBlockIdWriteRefusal(stored, next)) return { ok: true, body: next }
+  const repaired = reattachUniqueDocBlockIds(stored, next)
+  if (repaired && !docBlockIdWriteRefusal(stored, repaired)) return { ok: true, body: repaired }
+  const reason = docBlockIdWriteRefusal(stored, next)!
+  return { ok: false, error: `block_id_refusal: ${reason} ${PATCH_INSTEAD}` }
 }

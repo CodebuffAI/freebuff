@@ -26,14 +26,19 @@ export const isCloudResourceMessage = (message: string | null | undefined) =>
   message === CLOUD_RESOURCE_MESSAGE || message === CLOUD_RESOURCE_PENDING
 
 /**
- * Limits a running process hits, not the project itself: a watcher holding too
- * many files open, a burst of processes or threads, a memory spike. The chat's
- * saved copy restores without the processes that tripped it, so the chat may
- * run in Cloud again. A full disk (the files themselves are the problem) and
- * sustained CPU (the shape of mining) still keep a chat out of Cloud.
- * Web-only users had no way back from these at all (Lescence, Brendan, 11-04).
+ * Every resource stop: the chat's saved copy restores without the processes that
+ * tripped it, so the chat may run in Cloud again, at most
+ * CLOUD_RESOURCE_RESTARTS_PER_DAY times a day. Web-only users had no way back
+ * from a stop at all (Lescence, Brendan, 11-04). CPU joined on 11-26: Agent 37 VM
+ * chats were held to one CPU (#12044), so ordinary builds stopped about 550 chats
+ * for good on 11-25; the daily cap still bounds a miner. A full disk and a step
+ * past its time limit joined on 12-01: a disk stop records the disk the project
+ * needs and its next run grows it (Agent 37 doubles it within its shape; Freestyle
+ * goes Large), so the files are no longer the problem; and a restore that ran out
+ * of time may finish on the next try. Each had kept a web chat out of Cloud for
+ * good, 549 disk stops a week.
  */
-export const CLOUD_RESTARTABLE_RESOURCES: readonly CloudResourceKind[] = ['files', 'processes', 'memory']
+export const CLOUD_RESTARTABLE_RESOURCES: readonly CloudResourceKind[] = ['files', 'processes', 'memory', 'cpu', 'disk', 'time']
 export const cloudResourceRestarts = (kind: string | null | undefined) =>
   (CLOUD_RESTARTABLE_RESOURCES as readonly string[]).includes(kind ?? '')
 /** Restarts after a restartable trip, per chat per rolling day; past it the chat waits or goes to Desktop. */
@@ -55,17 +60,17 @@ const RESOURCE_EXPLANATIONS: Record<
   disk: {
     what: "Cloud stopped this turn because the project's disk is almost full (under 2 GB free).",
     advice:
-      'Build output and large folders such as node_modules usually take the space; remove what you no longer need before running this project in Cloud again.',
+      'Cloud gives the project a larger disk from its next turn where it can. Build output and large folders such as node_modules usually take the space; remove what you no longer need.',
   },
   memory: {
-    what: 'Cloud stopped this turn because the project used up its memory.',
+    what: 'Cloud stopped this turn because its computer ran out of memory.',
     advice:
       'A dev server, build or test run that keeps growing is the usual cause; stop it, or split the task into smaller steps, before running this project in Cloud again.',
   },
   cpu: {
-    what: 'Cloud stopped this turn because the project kept the CPU fully busy for over 30 seconds.',
+    what: 'Cloud stopped this turn because the project kept the CPU fully busy for 20 minutes without a break.',
     advice:
-      'A runaway build or loop is the usual cause; stop it before running this project in Cloud again.',
+      'A runaway build, loop or background job is the usual cause; stop it before running this project in Cloud again.',
   },
   processes: {
     what: 'Cloud stopped this turn because the project is running too many processes.',
@@ -78,8 +83,8 @@ const RESOURCE_EXPLANATIONS: Record<
       'A file watcher over a huge folder is the usual cause; stop it before running this project in Cloud again.',
   },
   time: {
-    what: 'Cloud stopped this turn because it passed the two-hour limit for one turn.',
-    advice: 'Send the work as smaller steps.',
+    what: 'Cloud stopped this turn because one of its steps ran past its time limit.',
+    advice: 'Long work goes better as smaller steps.',
   },
 }
 
@@ -132,8 +137,13 @@ export function cloudResourceUsage(
       : `Its memory limit is ${gigabytes(limit)}.`
   }
   if (kind === 'processes') {
-    const project = finite(reading.projectPidLimit) && reading.projectPidLimit > 0
-    const limit = project ? reading.projectPidLimit! : reading.pidLimit
+    // The chat and its project each have a cap; name the one nearer its limit,
+    // which is the one that stopped the turn (a chat's own cap is a quarter of
+    // its project's, so naming the project's quoted a limit never reached).
+    const share = (used: number | undefined, limit: number | undefined) =>
+      finite(limit) && limit > 0 ? (finite(used) ? used : 0) / limit : -1
+    const project = share(reading.projectPids, reading.projectPidLimit) >= share(reading.pids, reading.pidLimit)
+    const limit = project ? reading.projectPidLimit : reading.pidLimit
     const used = project ? reading.projectPids : reading.pids
     if (!finite(limit) || limit === 0) return null
     return finite(used) && used >= limit / 2
@@ -151,15 +161,10 @@ export function cloudResourceUsage(
 
 /**
  * Where the files went, for a run whose client cannot move it to this computer
- * (web). Recovery takes the chat's files out of Cloud into a copy only Desktop
- * reads; a new Cloud chat starts from the project's source, not from them, and
- * deleting the chat purges the copy. "Your files are saved" alone sent web users
- * to a new chat that was empty (2026-10-28).
+ * (web): every stop restarts in Cloud from them (`CLOUD_RESTARTABLE_RESOURCES`).
+ * "Your files are saved" alone sent web users to a new chat, which starts from
+ * the project's source and was empty (2026-10-28).
  */
-export const CLOUD_RESOURCE_FILES_WHERE =
-  'They stay with this chat, and the Freebuff Desktop app can continue from them on your computer (open the chat there and choose Local). A new chat starts from your project, not from these files, and deleting this chat deletes them.'
-
-/** Where the files went after a restartable trip (`cloudResourceRestarts`). */
 export const CLOUD_RESOURCE_RESTART_WHERE =
   'Send a message here to continue this chat in Cloud from them; whatever was running is not started again. The Freebuff Desktop app can also continue them on your computer (open the chat there and choose Local).'
 
@@ -183,7 +188,5 @@ export function cloudResourceExplanation(
     ? 'Your files are saved.'
     : 'Your files are being saved for recovery; this can take a few minutes.'
   if (movesLocally) return `${what} ${files} ${advice}`
-  return cloudResourceRestarts(kind)
-    ? `${what} ${files} ${CLOUD_RESOURCE_RESTART_WHERE} ${advice}`
-    : `${what} ${files} ${CLOUD_RESOURCE_FILES_WHERE} ${advice}`
+  return `${what} ${files} ${CLOUD_RESOURCE_RESTART_WHERE} ${advice}`
 }

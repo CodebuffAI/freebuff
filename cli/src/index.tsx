@@ -76,9 +76,11 @@ import { saveRecentProject } from './utils/recent-projects'
 import { startEngagementTracking } from './utils/engagement'
 import {
   CLI_RENDERER_EXIT_SIGNALS,
+  exitAfterTerminalGone,
   exitCliWithFatalError,
   installProcessCleanupHandlers,
 } from './utils/renderer-cleanup'
+import { isTerminalGoneError } from './utils/terminal-gone'
 import { startWindowsMachineProcessCensus } from './utils/helper-process-telemetry'
 import { startTerminalWatchdog } from './utils/terminal-watchdog'
 import { installTerminalProtocolController } from './utils/terminal-protocol-controller'
@@ -629,8 +631,12 @@ async function main(): Promise<void> {
   // Install early error handlers BEFORE renderer creation.
   // If the renderer crashes during init, these ensure the error is visible
   // by exiting the alternate screen buffer before printing the error.
-  const earlyFatalHandler = (error: unknown) =>
+  // A terminal that closes mid-startup (raw mode fails with EIO) is the same
+  // closed window as later on, not a crash.
+  const earlyFatalHandler = (error: unknown) => {
+    if (isTerminalGoneError(error)) return exitAfterTerminalGone()
     exitCliWithFatalError('Fatal error during startup', error)
+  }
   process.on('uncaughtException', earlyFatalHandler)
   process.on('unhandledRejection', earlyFatalHandler)
 
