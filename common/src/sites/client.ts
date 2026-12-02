@@ -183,13 +183,18 @@ export class SitesClient {
       }
       if (!response.ok && !data.operation) {
         const knownErrors: Record<string, string> = {
+          // The server's text for a limit names the plan and, on the free
+          // plan, the upgrade link; these are for an older server.
           sites_usage_limit:
+            data.message ??
             'Your sites have reached a hosting allowance and are paused. Open Sites to view usage and reset dates. Your data is preserved.',
           sites_usage_unavailable:
             'Hosting usage is being checked. Try again shortly.',
           project_limit:
+            data.message ??
             'Your saved Sites limit has been reached. Delete an unused site to create another.',
           published_site_limit:
+            data.message ??
             'Your free hosting allowance includes 20 published sites. Unpublish every published environment of one site to publish another. Your saved sites and data are preserved.',
           binding_limit:
             'Each site environment includes one database and one storage bucket. Reuse the existing binding.',
