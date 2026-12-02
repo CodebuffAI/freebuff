@@ -3,6 +3,8 @@ import { describe, expect, test } from 'bun:test'
 import { mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
 import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } from './artifact-kinds/doc-suggestions'
 import { tabMarker } from './artifact-kinds/doc-tabs'
+import { EMPTY_VIDEO_PROJECT, videoProjectSchema, type VideoProject } from './artifact-kinds/video'
+import { applyVideoEditOps, type VideoEditOp } from './artifact-kinds/video-ops'
 
 import type { ArtifactKind } from './artifacts'
 
@@ -25,6 +27,63 @@ function conflicts(result: ArtifactMergeResult): string[] {
   if (result.ok) throw new Error(`expected conflicts, got ${result.body}`)
   return result.conflicts
 }
+
+test('Video source removal conflicts with a new placement and both resolutions preserve independent edits', () => {
+  const assetRef = '/_asset/12345678-1234-1234-1234-123456789abc'
+  const otherClip = {
+    id: 'photo', kind: 'image' as const, assetRef: '/_asset/22345678-1234-1234-1234-123456789abc',
+    name: 'Still', sourceInFrame: 0, sourceOutFrame: 30, muted: false,
+  }
+  const video = { kind: 'video' as const, assetRef, name: 'Source', sourceDurationFrames: 90 }
+  const audio = { ...video, kind: 'audio' as const }
+  const cue = { id: 'cue', assetRef, text: 'An existing caption', sourceInFrame: 15, sourceOutFrame: 30 }
+  const edit = (project: VideoProject, ...ops: VideoEditOp[]) => {
+    const result = applyVideoEditOps(project, ops)
+    if (!result.ok) throw new Error(result.error)
+    return result.project
+  }
+
+  for (const source of [video, audio]) {
+    const base: VideoProject = { ...EMPTY_VIDEO_PROJECT, media: [source], captions: source.kind === 'video' ? [cue] : [] }
+    const remove = { ...edit(base, { op: 'removeMedia', assetRef }), aspect: 'portrait' as const }
+    const placement: VideoEditOp = source.kind === 'video'
+      ? { op: 'addClip', clip: { ...source, id: 'source-clip', sourceInFrame: 10, sourceOutFrame: 40, muted: false } }
+      : { op: 'setAudioTrack', track: {
+        id: 'music', assetRef, name: source.name, sourceDurationFrames: 90, sourceInFrame: 10,
+        sourceOutFrame: 40, startFrame: 0, volume: 1, fadeInFrames: 0, fadeOutFrames: 0,
+      } }
+    const otherEdit = edit(base, { op: 'addClip', clip: otherClip })
+    const placed = edit(otherEdit, placement)
+    expect(merged(merge('video', base, remove, otherEdit))).toMatchObject({ media: [], clips: [otherClip], aspect: 'portrait' })
+    for (const [mine, theirs] of [[remove, placed], [placed, remove]]) {
+      const collision = merge('video', base, mine, theirs)
+      if (collision.ok) throw new Error('simultaneous source removal and placement must conflict')
+      expect(collision.units).toHaveLength(1)
+      for (const side of ['mine', 'theirs'] as const) {
+        const removed = (side === 'mine' ? mine : theirs) === remove
+        const result = videoProjectSchema.parse(merged(mergeArtifactBodies('video', json(base), json(mine), json(theirs), {
+          resolve: { [collision.units[0]!.key]: side },
+        })))
+        expect(result).toEqual({
+          ...(removed ? remove : placed), clips: removed ? [otherClip] : placed.clips, aspect: 'portrait',
+        })
+      }
+    }
+    if (source.kind === 'video') {
+      const withClip = edit(base, placement)
+      const deleted = edit(withClip, { op: 'removeClip', clipId: 'source-clip' }, { op: 'removeMedia', assetRef })
+      const reordered = edit(withClip, { op: 'addClip', clip: otherClip }, {
+        op: 'moveClip', clipId: 'source-clip', beforeClipId: null,
+      })
+      const collision = merge('video', withClip, deleted, reordered)
+      if (collision.ok) throw new Error('a coalesced removal must conflict with a concurrent reorder')
+      expect(collision.units).toHaveLength(1)
+      expect(merged(mergeArtifactBodies('video', json(withClip), json(deleted), json(reordered), {
+        resolve: { [collision.units[0]!.key]: 'mine' },
+      }))).toMatchObject({ media: [], captions: [], clips: [otherClip] })
+    }
+  }
+})
 
 // ---------------------------------------------------------------------------------------------
 

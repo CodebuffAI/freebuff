@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { VIDEO_SELECTION_INTENT } from './artifact-kinds/video-targets'
 
 import {
   ARTIFACT_VIEW_SLIDE_IDS_MAX,
@@ -16,6 +17,43 @@ const ID = '0190a4f0-0000-7000-8000-000000000009'
 const TOKEN = 'a'.repeat(43)
 
 const base: ArtifactViewContext = { artifactId: ID, kind: 'data', title: 'Revenue', revision: 7, mode: 'viewing', dirty: false }
+
+test('Video ranges and explicit selection intent survive body and header round trips', () => {
+  const context: ArtifactViewContext = {
+    ...base, kind: 'video', title: 'Cut', lastEditedByUserAt: null,
+    selectionIntent: VIDEO_SELECTION_INTENT,
+    selection: { kind: 'video', playheadFrame: 18, range: { startFrame: 18, endFrame: 42 } },
+  }
+  expect(normalizeArtifactViewContext(context)).toEqual(context)
+  expect(decodeArtifactViewContext(encodeArtifactViewContext(context))).toEqual(context)
+  expect(normalizeArtifactViewContext({ ...context, selectionIntent: undefined })?.selection).toEqual(context.selection)
+})
+
+test('a malformed Video range loses the selection but keeps explicit intent for the refusal', () => {
+  const context = {
+    ...base, kind: 'video', selectionIntent: VIDEO_SELECTION_INTENT,
+    selection: { kind: 'video', playheadFrame: 18, range: { startFrame: 19, endFrame: 18 } },
+  }
+  const expected = { kind: 'video', selection: null, selectionIntent: VIDEO_SELECTION_INTENT }
+  expect(normalizeArtifactViewContext(context)).toMatchObject(expected)
+  expect(decodeArtifactViewContext(encodeArtifactViewContext(context))).toMatchObject(expected)
+  expect(normalizeArtifactViewContext({ ...context, selection: { kind: 'video', clipId: '', playheadFrame: 18 } })).toMatchObject(expected)
+})
+
+test('caption occurrence and audio target IDs survive the scoped request transport', () => {
+  const context = { ...base, kind: 'video', selectionIntent: VIDEO_SELECTION_INTENT }
+  for (const selection of [
+    { kind: 'video', captionId: 'cue', captionClipId: 'placement-2', playheadFrame: 45 },
+    { kind: 'video', audioId: 'audio', playheadFrame: 90 },
+  ]) {
+    const scoped = { ...context, selection }
+    expect(normalizeArtifactViewContext(scoped)?.selection).toEqual(selection)
+    expect(decodeArtifactViewContext(encodeArtifactViewContext(scoped))?.selection).toEqual(selection)
+  }
+  expect(normalizeArtifactViewContext({
+    ...context, selection: { kind: 'video', captionClipId: 'orphan', playheadFrame: 45 },
+  })).toMatchObject({ selection: null, selectionIntent: VIDEO_SELECTION_INTENT })
+})
 
 /** Filters far past any request header: 40 keys of 50 long values each. */
 function hugeFilters(): Record<string, string[]> {
@@ -144,4 +182,17 @@ test('round 5: a slides multi-selection and a whiteboard viewport ride the body;
     expect(JSON.stringify(header)).not.toContain('slideIds')
     expect(JSON.stringify(header)).not.toContain('viewport')
   }
+})
+
+test('a PDF selection preserves stable ids and bounds the page list and quote', () => {
+  const value = normalizeArtifactViewContext({
+    ...base, kind: 'pdf', selection: {
+      kind: 'pdf', pageId: 'page-2', pageNumber: 2, markId: 'mark-a',
+      pageIds: Array.from({ length: 100 }, (_, index) => 'page-' + index), quote: 'x'.repeat(501),
+    },
+  })
+  expect(value?.selection).toMatchObject({ kind: 'pdf', pageId: 'page-2', pageNumber: 2, markId: 'mark-a' })
+  expect(value?.selection?.kind === 'pdf' && value.selection.pageIds).toHaveLength(50)
+  expect(value?.selection?.kind === 'pdf' && value.selection.quote).toHaveLength(500)
+  expect(value?.truncated).toEqual(expect.arrayContaining(['selection.lists', 'selection.quote']))
 })

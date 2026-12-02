@@ -720,12 +720,20 @@ export function updateChart(
 
 /** The rect clipped to the block that holds data, so a whole-column select stays cheap. */
 export function clipToUsed(tab: SheetTab, rect: CellRect, engine?: SheetEngine): CellRect {
+  const { top, left, bottom, right } = rect
+  // A stored cell at the bottom-right proves this rectangle is already inside the used extent.
+  // In particular, pasting into a populated rectangle doesn't need to scan every address.
+  if (
+    Number.isInteger(bottom) && bottom >= top && bottom >= 0 && bottom < SHEET_LIMITS.rows &&
+    Number.isInteger(right) && right >= left && right >= 0 && right < SHEET_LIMITS.cols &&
+    Object.hasOwn(tab.cells, toAddress({ row: bottom, col: right }))
+  ) return { top, left, bottom, right }
   const used = usedExtent(tab, engine)
   return {
-    top: rect.top,
-    left: rect.left,
-    bottom: Math.max(rect.top, Math.min(rect.bottom, used.rows - 1)),
-    right: Math.max(rect.left, Math.min(rect.right, used.cols - 1)),
+    top,
+    left,
+    bottom: Math.max(top, Math.min(bottom, used.rows - 1)),
+    right: Math.max(left, Math.min(right, used.cols - 1)),
   }
 }
 

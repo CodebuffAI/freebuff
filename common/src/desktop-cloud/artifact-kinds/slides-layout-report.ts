@@ -110,13 +110,16 @@ function boxOf(slide: Slide, element: SlideElement): Box {
   return { x: Math.min(line.x1, line.x2), y: Math.min(line.y1, line.y2), w: Math.abs(line.x2 - line.x1), h: Math.abs(line.y2 - line.y1) }
 }
 
-export function slidesLayoutReport(deck: Deck): SlideLayoutReport[] {
+export function slidesLayoutReport(deck: Deck, slideId?: string): SlideLayoutReport[] {
   const { width, height } = DESIGN_SIZE[deck.aspect]
-  const overflow = slidesOverflowIssues(deck)
-  const regions = slidesTextRegions(deck)
+  const index = slideId === undefined ? 0 : deck.slides.findIndex((slide) => slide.id === slideId)
+  if (index < 0) return []
+  const focused = slideId === undefined ? deck : { ...deck, slides: [deck.slides[index]!] }
+  const overflow = slidesOverflowIssues(focused)
+  const regions = slidesTextRegions(focused)
   const palettes = tokensFixPalette(deck) ? [{ mode: '', colors: deckPalette(deck, 'light') }] : (['light', 'dark'] as const).map((mode) => ({ mode: ` in ${mode} mode`, colors: deckPalette(deck, mode) }))
-  return deck.slides.map((slide, index) => {
-    const slideNumber = index + 1
+  return focused.slides.map((slide, offset) => {
+    const slideNumber = index + offset + 1
     const issues: LayoutIssue[] = []
     const add = (kind: LayoutIssueKind, message: string, elements?: string[]) =>
       issues.push({ kind, slideId: slide.id, slideNumber, message, ...(elements?.length ? { elements } : {}) })
@@ -244,8 +247,8 @@ export function slidesLayoutReport(deck: Deck): SlideLayoutReport[] {
 }
 
 /** Every finding in the deck, slide by slide (the Checks list). */
-export function slidesLayoutIssues(deck: Deck): LayoutIssue[] {
-  return slidesLayoutReport(deck).flatMap((slide) => slide.issues)
+export function slidesLayoutIssues(deck: Deck, slideId?: string): LayoutIssue[] {
+  return slidesLayoutReport(deck, slideId).flatMap((slide) => slide.issues)
 }
 
 type Fill = Exclude<ElementColor, 'none'>

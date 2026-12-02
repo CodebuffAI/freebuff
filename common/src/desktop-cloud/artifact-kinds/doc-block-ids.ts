@@ -1,6 +1,6 @@
 /** Stable IDs for doc blocks, including repeated paragraphs with identical source. */
 
-import { docBlockHash, docBodyLayout } from './doc-blocks'
+import { docBlockHash, docBodyLayout, type DocBlockRange } from './doc-blocks'
 import type { DocBlockEdit } from './doc-tabs'
 import { joinDocSuggestions, splitDocSuggestions, type DocBlockIdRecord, type DocSuggestionRecord } from './doc-suggestions'
 
@@ -34,8 +34,15 @@ function keptIds(hashes: string[], records: readonly DocSuggestionRecord[]): Map
 }
 
 /** The id of each block of `content`, in order. Legacy hash-only records claim matches in order. */
-export function docBlockIds(content: string, records: readonly DocSuggestionRecord[]): string[] {
-  const hashes = docBodyLayout(content).map((block) => docBlockHash(block.source))
+export function docBlockIds(
+  content: string,
+  records: readonly DocSuggestionRecord[],
+  layout: readonly DocBlockRange[] = docBodyLayout(content),
+): string[] {
+  return blockIdsForHashes(layout.map((block) => docBlockHash(block.source)), records)
+}
+
+function blockIdsForHashes(hashes: string[], records: readonly DocSuggestionRecord[]): string[] {
   const assigned = keptIds(hashes, records)
   // Reserve even an invalid claim, so its id cannot silently become a derived id elsewhere.
   const used = new Set(records.filter((record) => record.kind === 'id').map((record) => record.id))
@@ -65,11 +72,12 @@ export function carryDocBlockIds(
   next: string,
   keepId?: string,
 ): DocSuggestionRecord[] | null {
-  const before = docBlockIds(content, records)
+  const layout = docBodyLayout(content)
+  const before = docBlockIds(content, records, layout)
   const kept = new Set(records.filter((record) => record.kind === 'id').map((record) => record.id))
   const span = edit.span ?? 1
   const desired: Array<string | undefined> = [...before]
-  const expectedSources = docBodyLayout(content).map((block) => block.source)
+  const expectedSources = layout.map((block) => block.source)
   if (edit.moveTo !== undefined) {
     const moving = desired.splice(edit.index, span)
     const movingSources = expectedSources.splice(edit.index, span)
@@ -88,16 +96,15 @@ export function carryDocBlockIds(
   const blocks = docBodyLayout(next)
   if (blocks.length !== desired.length || blocks.some((block, index) => block.source !== expectedSources[index])) return null
   const reserved = new Set(desired.filter((id): id is string => id !== undefined))
-  const natural = docBlockIds(next, [])
+  const hashes = blocks.map((block) => docBlockHash(block.source))
+  const natural = blockIdsForHashes(hashes, [])
   const totals = new Map<string, number>()
-  for (const block of blocks) {
-    const hash = docBlockHash(block.source)
+  for (const hash of hashes) {
     totals.set(hash, (totals.get(hash) ?? 0) + 1)
   }
   const occurrences = new Map<string, number>()
   const updated: DocSuggestionRecord[] = records.filter((record) => record.kind !== 'id')
-  blocks.forEach((block, index) => {
-    const hash = docBlockHash(block.source)
+  hashes.forEach((hash, index) => {
     const occurrence = occurrences.get(hash) ?? 0
     occurrences.set(hash, occurrence + 1)
     let id = desired[index]

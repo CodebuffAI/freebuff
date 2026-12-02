@@ -5,6 +5,7 @@ import { describeRefresh, describeRefreshAll } from './data-recipe'
 import {
   chartData,
   chartFacets,
+  createTableSearch,
   dashboardChecks,
   dashboardReadout,
   datasetFreshness,
@@ -212,6 +213,17 @@ describe('tables', () => {
     expect(totals.has('region')).toBe(false)
     expect(tableTotals(columns, rows, new Set(['revenue'])).has('revenue')).toBe(false)
     expect(searchRows(rows, columns, 'west nov 9').length).toBe(1)
+  })
+
+  test('table search reuses formatting across filters and reads replacement rows', () => {
+    const { columns, rows } = dashboard().datasets[0]
+    const search = createTableSearch(columns, 'USD')
+    expect(search(rows, '  ')).toBe(rows)
+    expect(search(rows, ' WEST  Nov 9 $120.00 ')).toEqual([rows[4]])
+    expect(search([rows[4], rows[0], rows[3]], 'west')).toEqual([rows[4], rows[0]])
+    const refreshed = [{ ...rows[4], revenue: 250 }]
+    expect(search(refreshed, '$120.00')).toEqual([])
+    expect(search(refreshed, '2026-11-09 $250.00')).toEqual(refreshed)
   })
 
   test('TSV flattens tabs and guards formulas', () => {

@@ -28,8 +28,10 @@ import { mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
 import { parseBoard } from './artifact-kinds/whiteboard'
 import { parseDashboard } from './artifact-kinds/data'
 import { validateDesign } from './artifact-kinds/design'
+import { pdfSourceBodySchema } from './artifact-pdf-source'
 import { parseDeck } from './artifact-kinds/slides'
 import { parseWorkbook } from './artifact-kinds/sheet'
+import { videoProjectSchema } from './artifact-kinds/video'
 
 import type { ArtifactKind } from './artifacts'
 
@@ -44,7 +46,9 @@ const VALID: Record<Exclude<ArtifactKind, 'doc'>, (value: unknown) => boolean> =
   whiteboard: (v) => parseBoard(v).ok,
   data: (v) => parseDashboard(v).ok,
   design: (v) => validateDesign(v).ok,
+  pdf: (v) => pdfSourceBodySchema.safeParse(v).success,
   sheet: (v) => parseWorkbook(v).ok,
+  video: (v) => videoProjectSchema.safeParse(v).success,
 }
 
 const json = (value: unknown) => JSON.stringify(value)
