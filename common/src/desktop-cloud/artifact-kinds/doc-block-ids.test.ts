@@ -84,23 +84,29 @@ test('raw writes refuse uncertain retained duplicate identities, while unrelated
   expect(docBlockIdWriteRefusal(tracked, tracked.replace('End', 'Finished'))).toBeNull()
 })
 
-test('an unclosed fence cannot consume a surrounding block and retarget its id', () => {
+test('an unclosed fence is completed to a whole block and does not swallow its neighbours', () => {
   const body = 'Alpha\n\nBeta\n\nEnd\n'
   const edit = { index: 0, before: 'Alpha', after: '```' }
   const next = applyDocBodyEdit(body, edit)!
+  // The raw splice still merges the rest of the doc into the fence, so ids must not follow it.
   expect(carryDocBlockIds(body, [], edit, next)).toBeNull()
-  expect(applyDocOp(body, { op: 'replaceBlock', block: 0, hash: docBlockHash('Alpha'), markdown: '```' }))
-    .toMatchObject({ ok: false, error: expect.stringContaining('guard_mismatch:') })
+  const applied = apply(body, { op: 'replaceBlock', block: 0, hash: docBlockHash('Alpha'), markdown: '```' })
+  expect(docBodyLayout(applied).map((block) => block.source)).toEqual(['```\n```', 'Beta', 'End'])
+  expect(ids(applied)).toContain(`b-${docBlockHash('Beta')}`)
+  expect(ids(applied)).toContain(`b-${docBlockHash('End')}`)
 })
 
-test('a fence edit cannot reassign surrounding identities when the block count stays equal', () => {
-  const body = ['Alpha', '```js\none\n\ntwo\n\nthree\n```', 'End'].join('\n\n')
+test('completing a fence does not reassign the surrounding blocks', () => {
+  const code = '```js\none\n\ntwo\n\nthree\n```'
+  const body = ['Alpha', code, 'End'].join('\n\n')
   const edit = { index: 0, before: 'Alpha', after: '```' }
   const next = applyDocBodyEdit(body, edit)!
   expect(docBodyLayout(next).length).toBe(docBodyLayout(body).length)
   expect(carryDocBlockIds(body, [], edit, next)).toBeNull()
-  expect(applyDocOp(body, { op: 'replaceBlock', block: 0, hash: docBlockHash('Alpha'), markdown: '```' }))
-    .toMatchObject({ ok: false, error: expect.stringContaining('guard_mismatch:') })
+  const applied = apply(body, { op: 'replaceBlock', block: 0, hash: docBlockHash('Alpha'), markdown: '```' })
+  expect(docBodyLayout(applied).map((block) => block.source)).toEqual(['```\n```', code, 'End'])
+  expect(ids(applied)).toContain(`b-${docBlockHash(code)}`)
+  expect(ids(applied)).toContain(`b-${docBlockHash('End')}`)
 })
 
 test('a full markdown rewrite that drops a unique paragraph id is saved with that id restored', () => {

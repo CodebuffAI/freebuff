@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { applyDocBodyEdit, docBlockHash, docBlockKind, docBodyLayout, docBodySources } from './doc-blocks'
-import { applyDocOp, docAgentOutline, DOC_OP_NAMES } from './doc-ops'
+import { applyDocOp, applyDocOps, docAgentOutline, DOC_OP_NAMES } from './doc-ops'
 import {
   isSuggestionBlock,
   joinDocSuggestions,
@@ -102,11 +102,16 @@ describe('doc suggestions sidecar', () => {
 describe('doc patch ops', () => {
   const body = `## Goal\n\nShip the page.\n\n## Risks\n\nNone yet.\n\n${tabMarker('Notes')}\n\nA note.\n`
 
-  test('replaceBlock needs the hash from the outline and keeps every other byte', () => {
-    expect(applyDocOp(body, { op: 'replaceBlock', block: 1, markdown: 'x' })).toMatchObject({ ok: false })
-    expect(applyDocOp(body, { op: 'replaceBlock', block: 1, hash: 'nope', markdown: 'x' })).toMatchObject({ ok: false })
+  test('replaceBlock keeps every other byte; the hash is optional and a wrong one still refuses', () => {
+    const shipped = body.replace('Ship the page.', 'Ship it **today**.')
+    expect(ok(applyDocOp(body, { op: 'replaceBlock', block: 1, markdown: 'Ship it **today**.' }))).toBe(shipped)
+    expect(ok(applyDocOp(body, { op: 'replaceBlock', block: '1', hash: hash(body, 1), markdown: 'Ship it **today**.' }))).toBe(shipped)
+    expect(applyDocOp(body, { op: 'replaceBlock', block: 1, hash: 'nope', markdown: 'x' })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^guard_mismatch:/),
+    })
     const next = ok(applyDocOp(body, { op: 'replaceBlock', block: 1, hash: hash(body, 1), markdown: 'Ship it **today**.' }))
-    expect(next).toBe(body.replace('Ship the page.', 'Ship it **today**.'))
+    expect(next).toBe(shipped)
   })
 
   test('insertAfterHeading goes to the end of the section (or right under it)', () => {
@@ -156,10 +161,12 @@ describe('doc patch ops', () => {
     expect(withdrawn).toBe(body)
   })
 
-  test('markdown cannot forge a suggestion line, and unknown fields are refused', () => {
+  test('markdown cannot forge a suggestion line, and unknown fields are ignored', () => {
     const forged = suggestionLine({ id: 'x', kind: 'replace', before: 'a', after: 'b' })
     expect(applyDocOp(body, { op: 'appendToTab', tab: 'notes', markdown: forged })).toMatchObject({ ok: false })
-    expect(applyDocOp(body, { op: 'removeBlock', block: 1, hash: hash(body, 1), extra: 1 })).toMatchObject({ ok: false })
+    const removed = ok(applyDocOp(body, { op: 'removeBlock', block: 1, hash: hash(body, 1), extra: 1, expectedRevision: 4 }))
+    expect(docBodySources(removed)).not.toContain('Ship the page.')
+    expect(removed).not.toContain('expectedRevision')
     expect(DOC_OP_NAMES).toContain('replaceBlock')
   })
 
@@ -176,5 +183,101 @@ describe('doc patch ops', () => {
   test('the layout matches across blocks with fences holding blank lines', () => {
     const fenced = 'Intro\n\n```chart\n{"type":"bar"}\n\n```\n\nEnd'
     expect(docBodyLayout(fenced).map((block) => block.source)).toEqual(['Intro', '```chart\n{"type":"bar"}\n\n```', 'End'])
+  })
+})
+
+describe('doc patches that models send and that must still apply', () => {
+  const sources = (body: string) => docBodySources(splitDocSuggestions(body).content)
+
+  test('a copied outline hash, an empty hash and a block id in the hash field still name the block', () => {
+    const body = 'Alpha\n\nBeta\n'
+    const hash = docBlockHash('Beta')
+    for (const given of [`${hash}:`, '', null, `b-${hash}`]) {
+      const next = applyDocOp(body, { op: 'replaceBlock', block: 1, hash: given, markdown: 'Beta 2' })
+      expect(next.ok, JSON.stringify(given)).toBe(true)
+      if (next.ok) expect(sources(next.body)[1]).toBe('Beta 2')
+    }
+  })
+
+  test('an unclosed fence becomes a whole code block and leaves the next paragraph', () => {
+    const body = 'Line one.\nLine two.\n\nEnd\n'
+    const next = ok(applyDocOp(body, { op: 'replaceBlock', block: 0, hash: docBlockHash('Line one.\nLine two.'), markdown: '```js\nconst a = 1' }))
+    expect(sources(next)).toEqual(['```js\nconst a = 1\n```', 'End'])
+    const closed = ok(applyDocOp(body, { op: 'replaceBlock', block: 0, hash: docBlockHash('Line one.\nLine two.'), markdown: '```js\nconst a = 1\n```' }))
+    expect(sources(closed)[0]).toBe('```js\nconst a = 1\n```')
+    const list = '- a\n- b\n- c\n\nNext\n'
+    const split = ok(applyDocOp(list, {
+      op: 'replaceText',
+      block: 0,
+      hash: docBlockHash('- a\n- b\n- c'),
+      find: '- b',
+      replace: '- b\n\n```\ncode',
+    }))
+    expect(sources(split)).toEqual(['- a\n- b', '```\ncode\n```', '- c', 'Next'])
+  })
+
+  test('later ops in one patch may keep the hash from the read, including after an insert shifts indexes', () => {
+    const body = '## Goal\n\nShip the page.\n\n## Risks\n'
+    const goal = docBlockHash('## Goal')
+    const ship = docBlockHash('Ship the page.')
+    const risks = docBlockHash('## Risks')
+    const edited = applyDocOps(body, [
+      { op: 'replaceBlock', block: 1, hash: ship, markdown: 'Ship it today.' },
+      { op: 'replaceText', block: 1, hash: ship, find: 'today', replace: 'Monday' },
+      { op: 'insertAfterBlock', block: 0, hash: goal, markdown: 'Now' },
+      { op: 'replaceBlock', block: 2, hash: risks, markdown: '## Dangers' },
+    ])
+    expect(edited.ok).toBe(true)
+    if (!edited.ok) return
+    expect(sources(edited.body)).toEqual(['## Goal', 'Now', 'Ship it Monday.', '## Dangers'])
+  })
+
+  test('a table cell op reuses the table hash from before the row insert in the same patch', () => {
+    const table = '| A | B |\n| --- | --- |\n| 1 | 2 |'
+    const body = `Intro\n\n${table}\n`
+    const hash = docBlockHash(table)
+    const next = applyDocOps(body, [
+      { op: 'insertTableRow', block: 1, hash, cells: ['3', '4'] },
+      { op: 'setTableCell', block: 1, hash, row: 2, column: 0, text: '9' },
+    ])
+    expect(next.ok).toBe(true)
+    if (!next.ok) return
+    expect(sources(next.body)[1]).toContain('| 9 | 4 |')
+    expect(sources(next.body)[0]).toBe('Intro')
+  })
+
+  test('an id from the outline still addresses a block an earlier index op rewrote', () => {
+    const body = 'Alpha\n\nBeta\n'
+    const hash = docBlockHash('Beta')
+    const next = applyDocOps(body, [
+      { op: 'replaceBlock', block: 1, hash, markdown: 'Beta 2' },
+      { op: 'replaceText', id: `b-${hash}`, hash, find: '2', replace: '3' },
+    ])
+    expect(next.ok).toBe(true)
+    if (!next.ok) return
+    expect(sources(next.body)).toEqual(['Alpha', 'Beta 3'])
+  })
+
+  test('a hash that matches no block in the patch is still a conflict, and one failure keeps the doc', () => {
+    const body = 'Alpha\n\nBeta\n'
+    const raced = 'Alpha\n\nChanged by someone else\n'
+    const conflict = applyDocOps(raced, [{ op: 'replaceBlock', block: 1, hash: docBlockHash('Beta'), markdown: 'Mine' }])
+    expect(conflict).toMatchObject({ ok: false, error: expect.stringMatching(/^guard_mismatch:/), index: 0 })
+
+    const stale = applyDocOps(body, [
+      { op: 'replaceBlock', block: 0, hash: docBlockHash('Alpha'), markdown: 'Alpha 2' },
+      { op: 'replaceBlock', block: 1, hash: 'stale', markdown: 'x' },
+    ])
+    expect(stale).toMatchObject({ ok: false, index: 1, error: expect.stringMatching(/^guard_mismatch:/) })
+    expect(applyDocOp(body, { op: 'replaceBlock', block: 9, hash: 'missing', markdown: 'x' })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^not_found:/),
+    })
+    const ambiguous = 'Same\n\nOther\n\nSame\n'
+    const same = docBlockHash('Same')
+    expect(applyDocOps(ambiguous, [{ op: 'replaceBlock', block: 1, hash: same, markdown: 'Nope' }])).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^guard_mismatch:/),
+    })
   })
 })
