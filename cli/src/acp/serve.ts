@@ -95,7 +95,10 @@ export function serveAcp(options: { logger?: Logger } = {}): void {
       acpFreebuffSession.release('shutdown'),
       ACP_SHUTDOWN_RELEASE_TIMEOUT_MS,
       undefined,
-    ).finally(() => process.exit(code))
+    )
+      // A rejected release must not become an unhandled rejection on exit.
+      .catch(() => undefined)
+      .finally(() => process.exit(code))
   }
 
   // The editor owns the lifetime: `closed` settles when the peer closes the

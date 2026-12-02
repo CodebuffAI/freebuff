@@ -117,6 +117,12 @@ describe('freebuff --acp over stdio', () => {
     // promptly with a success code, not leave it waiting for another request.
     let timer: ReturnType<typeof setTimeout> | undefined
     const exitCode = await new Promise<number | null>((resolve) => {
+      // The child may have exited between the last response and this point;
+      // waiting for an `exit` that already fired would burn the full timeout.
+      if (child.exitCode !== null) {
+        resolve(child.exitCode)
+        return
+      }
       timer = setTimeout(() => {
         child.kill('SIGKILL')
         resolve(-1)

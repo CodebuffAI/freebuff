@@ -196,6 +196,68 @@ describe('refused admission reported exactly once', () => {
     expect(JSON.stringify(updates)).not.toContain('"notice"')
   })
 
+  test('a refusal reported as an event and again as the run output is sent once', async () => {
+    const updates: Array<Record<string, unknown>> = []
+    const backend = new FreebuffAcpAgent({
+      runTurn: async (request) => {
+        await request.onEvent({
+          type: 'error',
+          message: 'session limit reached',
+        } as never)
+        throw new AcpSessionError('session limit reached')
+      },
+    })
+    const sessionId = backend.newSession('/tmp/project')
+    const cx = {
+      notify: async (
+        _method: string,
+        params: { update: Record<string, unknown> },
+      ) => {
+        updates.push(params.update)
+      },
+    }
+
+    const stop = await backend.prompt(
+      sessionId,
+      [{ type: 'text', text: 'hello' }] as ContentBlock[],
+      cx as never,
+    )
+
+    expect(stop).toBe('refusal')
+    expect(updates).toHaveLength(1)
+    expect(JSON.stringify(updates[0])).toContain('session limit')
+  })
+
+  test('a gate refusal thrown by the run is a refusal, not a JSON-RPC error', async () => {
+    const updates: Array<Record<string, unknown>> = []
+    const backend = new FreebuffAcpAgent({
+      runTurn: async () => {
+        throw new Error(
+          'third_party_client_warning: free mode only works through the official client',
+        )
+      },
+    })
+    const sessionId = backend.newSession('/tmp/project')
+    const cx = {
+      notify: async (
+        _method: string,
+        params: { update: Record<string, unknown> },
+      ) => {
+        updates.push(params.update)
+      },
+    }
+
+    const stop = await backend.prompt(
+      sessionId,
+      [{ type: 'text', text: 'hello' }] as ContentBlock[],
+      cx as never,
+    )
+
+    expect(stop).toBe('refusal')
+    expect(updates).toHaveLength(1)
+    expect(JSON.stringify(updates[0])).toContain('third-party')
+  })
+
   test('error event is an agent_message_chunk, set apart from streamed text', async () => {
     const texts: string[] = []
     const backend = new FreebuffAcpAgent({
