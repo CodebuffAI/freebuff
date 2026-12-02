@@ -173,7 +173,7 @@ describe('Subagent Streaming', () => {
     // Second call is subagent_finish
     expect(mockWriteToClient).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ type: 'subagent_finish' }),
+      expect.objectContaining({ type: 'subagent_finish', status: 'completed' }),
     )
     return
   })

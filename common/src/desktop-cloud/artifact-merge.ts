@@ -5,6 +5,7 @@ import { SHEET_LIMITS, tabCols, tabRows, type SheetTab, type Workbook } from './
 import { parseAddress, parseRange, toAddress, type CellRect } from './artifact-kinds/sheet-address'
 import { applyRemap, deleteRemap, insertRemap, moveRemap, type Axis, type AxisRemap } from './artifact-kinds/sheet-structure'
 import { protectionRefusal } from './artifact-kinds/sheet-guard'
+import { pdfBodySchema } from './artifact-kinds/pdf'
 
 import type { ArtifactKind } from './artifacts'
 
@@ -1120,22 +1121,56 @@ function mergeSheet(base0: Obj, mine0: Obj, theirs0: Obj, ctx: MergeContext, und
 }
 
 const tokensUnit = unit('tokens', 'design tokens')
+/** What a person calls a slide element: "a text box", "a connector". */
+const SLIDE_ELEMENT_NOUN: Record<string, string> = {
+  text: 'a text box', rect: 'a rectangle', ellipse: 'an ellipse', line: 'a line', arrow: 'an arrow',
+  image: 'an image', icon: 'an icon', link: 'a link card', connector: 'a connector',
+}
+
 const mergeSlides: JsonMerger = (base, mine, theirs, ctx) => {
+  // Labels are for people: a slide by its number and title, an element by its kind, never their
+  // ids (the keys keep the ids). Numbers follow one order for the whole merge: mine, then the
+  // slides only theirs have, then those only the base has, so two added slides never share one.
+  const sides = [mine, theirs, base].map((body) => (isObj(body) && Array.isArray(body.slides) ? body.slides : []))
+  const order: string[] = []
+  const titles = new Map<string, string>()
+  for (const slides of sides)
+    for (const slide of slides) {
+      const id = idOf(slide)
+      if (id === null) continue
+      if (!order.includes(id)) order.push(id)
+      const title = isObj(slide) && typeof slide.title === 'string' ? slide.title.replace(/\s+/g, ' ').trim() : ''
+      if (title && !titles.has(id)) titles.set(id, title.length > 40 ? `${title.slice(0, 39)}…` : title)
+    }
+  const slideName = (id: string) => {
+    const at = order.indexOf(id)
+    if (at === -1) return 'a slide'
+    const title = titles.get(id)
+    return title ? `slide ${at + 1} (${title})` : `slide ${at + 1}`
+  }
+  const elementNoun = (slideId: string, elementId: string) => {
+    for (const slides of sides) {
+      const slide = slides.find((item) => idOf(item) === slideId)
+      const element = isObj(slide) && Array.isArray(slide.elements) ? slide.elements.find((item) => idOf(item) === elementId) : undefined
+      if (isObj(element) && typeof element.type === 'string') return SLIDE_ELEMENT_NOUN[element.type] ?? 'an element'
+    }
+    return 'an element'
+  }
   const deck = mergeFields(base, mine, theirs, ctx, topUnit, {
     // A design-system token set: each colour role, the spacing and the name its own unit.
     tokens: objectField(tokensUnit, { colors: objectField(tokensUnit) }),
     slides: keyedListField({
-      item: (id) => unit(`slides/${id}`, `slide ${quote(id)}`),
+      item: (id) => unit(`slides/${id}`, slideName(id)),
       order: unit('slides:order', 'slide order'),
       whole: unit('slides', 'slides'),
       inner: (id) =>
-        objectInner(unit(`slides/${id}`, `slide ${quote(id)}`), {
+        objectInner(unit(`slides/${id}`, slideName(id)), {
           // Free-position elements: each its own entity, merged key by key; their order is the
           // stacking order (back to front).
           elements: keyedListField({
-            item: (elementId) => unit(`slides/${id}/elements/${elementId}`, `element ${quote(elementId)} on slide ${quote(id)}`),
-            order: unit(`slides/${id}/elements:order`, `element order on slide ${quote(id)}`),
-            whole: unit(`slides/${id}/elements`, `elements of slide ${quote(id)}`),
+            item: (elementId) => unit(`slides/${id}/elements/${elementId}`, `${elementNoun(id, elementId)} on ${slideName(id)}`),
+            order: unit(`slides/${id}/elements:order`, `element order on ${slideName(id)}`),
+            whole: unit(`slides/${id}/elements`, `elements on ${slideName(id)}`),
           }),
         }),
     }),
@@ -1502,12 +1537,107 @@ const mergeDesign: JsonMerger = (base, mine, theirs, ctx) => {
   return { ...top, boards: built }
 }
 
+const mergePdf: JsonMerger = (b, m, t, ctx) => {
+  const markUnit = (id: string) => unit(`marks/${id}`, `PDF mark ${quote(id)}`)
+  const merged = mergeFields(b, m, t, ctx, (key) => unit(key, key), {
+    sources: keyedListField({
+      key: (item) => isObj(item) && typeof item.assetId === 'string' ? item.assetId : null,
+      item: (id) => unit(`sources/${id}`, 'PDF source'),
+      order: unit('sources:order', 'PDF source order'),
+      whole: unit('sources', 'PDF sources'),
+    }),
+    pages: keyedListField({
+      item: (id) => unit(`pages/${id}`, `PDF page ${quote(id)}`),
+      order: unit('pages:order', 'PDF page order'),
+      whole: unit('pages', 'PDF pages'),
+    }),
+    marks: keyedListField({
+      item: markUnit,
+      inner: (id) => (base, mine, theirs, context) => mergeUnit(base, mine, theirs, markUnit(id), context),
+      order: unit('marks:order', 'PDF mark order'),
+      whole: unit('marks', 'PDF marks'),
+    }),
+    fields: recordField((name) => unit(`fields/${name}`, `PDF field ${quote(name)}`)),
+  })
+  if (pdfBodySchema.safeParse(merged).success) return merged
+  // A page removed on one side may have a new mark on the other. Each whole version is valid, but
+  // taking one drops all of the other's edits, so no side choice settles it here: the merge fails,
+  // and the session asks the reader which whole document to keep.
+  ctx.unsettled(unit('pdf:document', 'PDF pages and edits'))
+  return merged
+}
+
+const videoRows = (value: unknown): unknown[] => Array.isArray(value) ? value : []
+const videoAssetOf = (row: unknown): string | null => isObj(row) && typeof row.assetRef === 'string' ? row.assetRef : null
+const videoPlacements = (body: Obj) => [...videoRows(body.clips), body.audio]
+
+/** Reset only the conflicting source on the losing side so the field merge keeps its other edits. */
+function resetVideoSource(side: Obj, original: Obj, assetRef: string): Obj {
+  const reset = { ...side }
+  const matches = (row: unknown) => videoAssetOf(row) === assetRef
+  for (const key of ['media', 'clips', 'captions']) {
+    const before = videoRows(original[key])
+    const now = videoRows(side[key])
+    if (deepEqual(before.filter(matches), now.filter(matches))) continue
+    const rows = now.filter((row) => !matches(row))
+    const keyOf = key === 'media' ? videoAssetOf : idOf
+    // Reinsert before the next surviving original row, keeping unrelated rows in their edited order.
+    for (let index = before.length - 1; index >= 0; index--) {
+      const row = before[index]
+      if (!matches(row)) continue
+      const later = new Set(before.slice(index + 1).map(keyOf))
+      const next = rows.findIndex((item) => later.has(keyOf(item)))
+      rows.splice(next === -1 ? rows.length : next, 0, row)
+    }
+    if (rows.length || has(original, key)) reset[key] = rows
+    else delete reset[key]
+  }
+  if (matches(side.audio) || (matches(original.audio) && !has(side, 'audio'))) {
+    if (has(original, 'audio')) reset.audio = original.audio
+    else delete reset.audio
+  }
+  return reset
+}
+
+function mergeVideo(base: Obj, mine: Obj, theirs: Obj, ctx: MergeContext): Obj {
+  let baseToMerge = base
+  let mineToMerge = mine
+  let theirsToMerge = theirs
+  const sources = new Map<string, string>()
+  for (const row of [...videoPlacements(base), ...videoRows(base.media)]) {
+    const assetRef = videoAssetOf(row)
+    if (assetRef && isObj(row)) sources.set(assetRef, typeof row.name === 'string' ? row.name : 'source')
+  }
+  for (const [assetRef, name] of sources) {
+    const matches = (row: unknown) => videoAssetOf(row) === assetRef
+    const baseUses = videoPlacements(base).filter(matches)
+    const removed = (body: Obj) => !videoRows(body.media).some(matches) && !videoPlacements(body).some(matches)
+    const changedUse = (body: Obj) => {
+      const uses = videoPlacements(body).filter(matches)
+      // A changed timeline can still carry an existing placement with unchanged clip fields.
+      return uses.length > 0 && (!deepEqual(uses, baseUses) ||
+        (videoRows(body.clips).some(matches) && !deepEqual(body.clips, base.clips)))
+    }
+    const mineRemoved = removed(mine)
+    if (!(mineRemoved && changedUse(theirs)) && !(removed(theirs) && changedUse(mine))) continue
+    const winner = ctx.conflict(unit(`video-source:${assetRef}`, `video source ${quote(name)} was removed and used on the timeline`))
+    const removalWon = winner === 'theirs' ? !mineRemoved : mineRemoved
+    const resolvedSource = removalWon ? (mineRemoved ? mine : theirs) : base
+    if (removalWon) baseToMerge = resetVideoSource(baseToMerge, resolvedSource, assetRef)
+    if (winner === 'theirs') mineToMerge = resetVideoSource(mineToMerge, resolvedSource, assetRef)
+    else theirsToMerge = resetVideoSource(theirsToMerge, resolvedSource, assetRef)
+  }
+  return mergeFields(baseToMerge, mineToMerge, theirsToMerge, ctx, (key) => unit(key, `video ${key}`))
+}
+
 const JSON_MERGERS: Record<Exclude<ArtifactKind, 'doc'>, JsonMerger> = {
   sheet: (b, m, t, ctx) => mergeSheet(b, m, t, ctx).merged,
   slides: mergeSlides,
   whiteboard: mergeWhiteboard,
   data: mergeData,
   design: mergeDesign,
+  pdf: mergePdf,
+  video: mergeVideo,
 }
 
 // ---------------------------------------------------------------------------------------------

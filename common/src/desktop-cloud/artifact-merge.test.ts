@@ -3,6 +3,8 @@ import { describe, expect, test } from 'bun:test'
 import { mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
 import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } from './artifact-kinds/doc-suggestions'
 import { tabMarker } from './artifact-kinds/doc-tabs'
+import { EMPTY_VIDEO_PROJECT, videoProjectSchema, type VideoProject } from './artifact-kinds/video'
+import { applyVideoEditOps, type VideoEditOp } from './artifact-kinds/video-ops'
 
 import type { ArtifactKind } from './artifacts'
 
@@ -25,6 +27,63 @@ function conflicts(result: ArtifactMergeResult): string[] {
   if (result.ok) throw new Error(`expected conflicts, got ${result.body}`)
   return result.conflicts
 }
+
+test('Video source removal conflicts with a new placement and both resolutions preserve independent edits', () => {
+  const assetRef = '/_asset/12345678-1234-1234-1234-123456789abc'
+  const otherClip = {
+    id: 'photo', kind: 'image' as const, assetRef: '/_asset/22345678-1234-1234-1234-123456789abc',
+    name: 'Still', sourceInFrame: 0, sourceOutFrame: 30, muted: false,
+  }
+  const video = { kind: 'video' as const, assetRef, name: 'Source', sourceDurationFrames: 90 }
+  const audio = { ...video, kind: 'audio' as const }
+  const cue = { id: 'cue', assetRef, text: 'An existing caption', sourceInFrame: 15, sourceOutFrame: 30 }
+  const edit = (project: VideoProject, ...ops: VideoEditOp[]) => {
+    const result = applyVideoEditOps(project, ops)
+    if (!result.ok) throw new Error(result.error)
+    return result.project
+  }
+
+  for (const source of [video, audio]) {
+    const base: VideoProject = { ...EMPTY_VIDEO_PROJECT, media: [source], captions: source.kind === 'video' ? [cue] : [] }
+    const remove = { ...edit(base, { op: 'removeMedia', assetRef }), aspect: 'portrait' as const }
+    const placement: VideoEditOp = source.kind === 'video'
+      ? { op: 'addClip', clip: { ...source, id: 'source-clip', sourceInFrame: 10, sourceOutFrame: 40, muted: false } }
+      : { op: 'setAudioTrack', track: {
+        id: 'music', assetRef, name: source.name, sourceDurationFrames: 90, sourceInFrame: 10,
+        sourceOutFrame: 40, startFrame: 0, volume: 1, fadeInFrames: 0, fadeOutFrames: 0,
+      } }
+    const otherEdit = edit(base, { op: 'addClip', clip: otherClip })
+    const placed = edit(otherEdit, placement)
+    expect(merged(merge('video', base, remove, otherEdit))).toMatchObject({ media: [], clips: [otherClip], aspect: 'portrait' })
+    for (const [mine, theirs] of [[remove, placed], [placed, remove]]) {
+      const collision = merge('video', base, mine, theirs)
+      if (collision.ok) throw new Error('simultaneous source removal and placement must conflict')
+      expect(collision.units).toHaveLength(1)
+      for (const side of ['mine', 'theirs'] as const) {
+        const removed = (side === 'mine' ? mine : theirs) === remove
+        const result = videoProjectSchema.parse(merged(mergeArtifactBodies('video', json(base), json(mine), json(theirs), {
+          resolve: { [collision.units[0]!.key]: side },
+        })))
+        expect(result).toEqual({
+          ...(removed ? remove : placed), clips: removed ? [otherClip] : placed.clips, aspect: 'portrait',
+        })
+      }
+    }
+    if (source.kind === 'video') {
+      const withClip = edit(base, placement)
+      const deleted = edit(withClip, { op: 'removeClip', clipId: 'source-clip' }, { op: 'removeMedia', assetRef })
+      const reordered = edit(withClip, { op: 'addClip', clip: otherClip }, {
+        op: 'moveClip', clipId: 'source-clip', beforeClipId: null,
+      })
+      const collision = merge('video', withClip, deleted, reordered)
+      if (collision.ok) throw new Error('a coalesced removal must conflict with a concurrent reorder')
+      expect(collision.units).toHaveLength(1)
+      expect(merged(mergeArtifactBodies('video', json(withClip), json(deleted), json(reordered), {
+        resolve: { [collision.units[0]!.key]: 'mine' },
+      }))).toMatchObject({ media: [], captions: [], clips: [otherClip] })
+    }
+  }
+})
 
 // ---------------------------------------------------------------------------------------------
 
@@ -140,7 +199,7 @@ describe('slides', () => {
 
     const clash = clone(base)
     clash.slides[0].title = 'Hey'
-    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['slide "intro"'])
+    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['slide 1 (Hi)'])
   })
 
   test('a slide deleted on one side and edited on the other conflicts; deleted untouched is fine', () => {
@@ -149,7 +208,7 @@ describe('slides', () => {
     mine.slides[1].body = 'More points'
     const theirs = clone(base)
     theirs.slides.splice(1, 1)
-    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide "body"'])
+    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide 2'])
 
     const untouched = clone(base)
     untouched.slides[0].title = 'Hi'
@@ -175,7 +234,13 @@ describe('slides', () => {
     mine.slides.push({ id: 'new', layout: 'title', title: 'A' })
     const theirs = clone(base)
     theirs.slides.push({ id: 'new', layout: 'title', title: 'B' })
-    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide "new"'])
+    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide 4 (A)'])
+    // Labels number one order for the whole merge (mine, then theirs-only): no two share one.
+    const mine2 = clone(base)
+    mine2.slides.push({ id: 'n1', layout: 'title', title: 'Mine' }, { id: 'new', layout: 'title', title: 'A' })
+    const theirs2 = clone(base)
+    theirs2.slides.push({ id: 'n2', layout: 'title', title: 'Theirs' }, { id: 'new', layout: 'title', title: 'B' })
+    expect(conflicts(merge('slides', base, mine2, theirs2))).toEqual(['slide 5 (A)'])
   })
 })
 
@@ -954,7 +1019,7 @@ describe('round-4 fields merge by their own rules', () => {
     expect(out.slides[1].elements[0]).toMatchObject({ x: 50, text: 'B' })
     const clash = clone(base)
     clash.slides[1].elements[0].x = 70
-    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['element "e1" on slide "body"'])
+    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['a text box on slide 2'])
   })
 
   test('dot votes cast on both sides add up', () => {
@@ -1064,7 +1129,7 @@ describe('round 5 regressions', () => {
     const theirs = deck('their A', 'their B')
     const result = merge('slides', base, mine, theirs)
     if (result.ok) throw new Error('expected conflicts')
-    expect(result.units.map((u) => u.label)).toEqual(['slide "a"', 'slide "b"'])
+    expect(result.units.map((u) => u.label)).toEqual(['slide 1 (mine A)', 'slide 2 (mine B)'])
     const [a, b] = result.units.map((u) => u.key)
     const settled = mergeArtifactBodies('slides', json(base), json(mine), json(theirs), { resolve: { [a!]: 'mine', [b!]: 'theirs' } })
     expect(settled.ok && JSON.parse(settled.body).slides.map((s: { title: string }) => s.title)).toEqual(['mine A', 'their B'])
@@ -1079,7 +1144,7 @@ describe('round 5 regressions', () => {
     const deleted = deck([{ id: 'b', title: 'B' }])
     const edited = deck([{ id: 'a', title: 'A2' }, { id: 'b', title: 'B' }])
     const titles = (r: ArtifactMergeResult) => (r.ok ? JSON.parse(r.body).slides.map((s: { title: string }) => s.title) : r.conflicts)
-    expect(conflicts(merge('slides', base, deleted, edited))).toEqual(['slide "a"'])
+    expect(conflicts(merge('slides', base, deleted, edited))).toEqual(['slide 2 (A2)'])
     // Mine deleted it: Keep mine deletes it; theirs wins: their edit stays.
     expect(titles(mergeArtifactBodies('slides', json(base), json(deleted), json(edited), { preferMine: true }))).toEqual(['B'])
     expect(titles(mergeArtifactBodies('slides', json(base), json(deleted), json(edited), { resolve: 'theirs' }))).toEqual(['A2', 'B'])

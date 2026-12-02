@@ -6,6 +6,7 @@ import {
   communityLeagueWeek,
   communityVerifiedPlan,
   formatCommunityCount,
+  fullSizeCommunityThumbnail,
 } from '../contract'
 
 describe('community plan rules', () => {
@@ -72,5 +73,20 @@ describe('COMMUNITY_HANDLE_PATTERN', () => {
       expect(COMMUNITY_HANDLE_PATTERN.test(ok)).toBe(true)
     for (const bad of ['ab', 'Mara', 'has space', 'a'.repeat(21), 'dash-ed'])
       expect(COMMUNITY_HANDLE_PATTERN.test(bad)).toBe(false)
+  })
+})
+
+describe('fullSizeCommunityThumbnail', () => {
+  // Stored addresses of every age must keep resolving: a wrong answer is a
+  // broken picture on every post's page and in every shared link.
+  it("finds a card copy's JPEG beside it, and leaves any other picture as it is", () => {
+    const shots = 'https://pub-1.r2.dev/community/thumbs/01a22ddd-1d43-7c0b-ae04-f73aa00ccbf1'
+    expect(fullSizeCommunityThumbnail(`${shots}/1796066280091.webp`)).toBe(`${shots}/1796066280091.jpg`)
+    for (const kept of [
+      `${shots}/1796066280091.jpg`,
+      'https://pub-1.r2.dev/community/7807f493-70bc-4c25-92cf-64ed553b18ca.webp',
+      'https://pub-2.r2.dev/previews/chess-cb7e23863fae.jpg',
+    ])
+      expect(fullSizeCommunityThumbnail(kept)).toBe(kept)
   })
 })

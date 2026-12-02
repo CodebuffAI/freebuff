@@ -47,6 +47,16 @@ export type ToolContentBlock = {
   isCollapsed?: boolean
   userOpened?: boolean
 }
+/** A tool call the model is still writing: its argument text so far. Display
+ *  only, never run; removed when the call finishes, and its `tool` block
+ *  follows. Not a `tool` block, so nothing that reads calls ever sees it. */
+export type ToolInputContentBlock = {
+  type: 'tool-input'
+  inputId: string
+  toolName: string
+  text: string
+  agentId?: string
+}
 export type AgentContentBlock = {
   type: 'agent'
   agentId: string
@@ -224,6 +234,7 @@ export type ContentBlock =
   | SponsoredProposalContentBlock
   | TextContentBlock
   | ToolContentBlock
+  | ToolInputContentBlock
   | PlanContentBlock
 
 export type AgentMessage = {

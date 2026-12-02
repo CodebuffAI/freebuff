@@ -19,6 +19,7 @@ import {
   nextInstallInvocation,
   nextPreparationEnvironment,
   prepareNextSite,
+  stopPreparation,
 } from '../next-prepare'
 
 const roots: string[] = []
@@ -434,3 +435,88 @@ test('cache files stay private even if a manifest attempts to use the private ca
     'Invalid deploy manifest',
   )
 })
+
+test('a stopped preparation on Windows kills the whole tree first, then node itself', () => {
+  const calls: string[] = []
+  stopPreparation(4242, 'win32', {
+    kill: () => calls.push('kill'),
+    taskkill: (pid, done) => {
+      calls.push(`taskkill ${pid}`)
+      done()
+    },
+    killRoot: () => calls.push('killRoot'),
+  })
+  expect(calls).toEqual(['taskkill 4242', 'killRoot'])
+})
+
+test('elsewhere a stopped preparation ends its process group', () => {
+  const calls: unknown[][] = []
+  stopPreparation(4242, 'linux', {
+    kill: (...args) => calls.push(args),
+    taskkill: () => calls.push(['taskkill']),
+    killRoot: () => calls.push(['killRoot']),
+  })
+  expect(calls).toEqual([[-4242, 'SIGTERM']])
+  // A preparation that already exited is not an error.
+  expect(() =>
+    stopPreparation(4242, 'darwin', {
+      kill: () => {
+        throw Object.assign(new Error('gone'), { code: 'ESRCH' })
+      },
+      taskkill: () => {},
+      killRoot: () => {},
+    }),
+  ).not.toThrow()
+})
+
+test.skipIf(process.platform === 'win32')(
+  'cancelling a preparation answers at once and ends the build it started',
+  async () => {
+    const root = await fixture()
+    await writeFile(
+      join(root, 'node_modules/@opennextjs/cloudflare/dist/cli/index.js'),
+      `
+      import {spawn} from 'node:child_process';
+      import {writeFile} from 'node:fs/promises';
+      const build=spawn(process.execPath,['-e','setTimeout(()=>{},60000)'],{stdio:'ignore'});
+      await writeFile('build.pid',String(build.pid));
+      await new Promise(()=>{});
+    `,
+    )
+    const controller = new AbortController()
+    const preparing = prepareNextSite(root, '.', controller.signal)
+    const caught = preparing.catch((error: Error) => error)
+    let pid = 0
+    try {
+      for (let i = 0; i < 200 && !pid; i++) {
+        pid = Number(await readFile(join(root, 'build.pid'), 'utf8').catch(() => '0'))
+        if (!pid) await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      expect(pid).toBeGreaterThan(0)
+      const started = Date.now()
+      controller.abort()
+      const error = await caught
+      expect(Date.now() - started).toBeLessThan(2_000)
+      expect((error as Error).message).toContain('cancelled or exceeded its 15-minute limit')
+      const alive = () => {
+        try {
+          process.kill(pid, 0)
+          return true
+        } catch {
+          return false
+        }
+      }
+      for (let i = 0; i < 60 && alive(); i++)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(alive()).toBe(false)
+    } finally {
+      if (pid) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          /* Already ended. */
+        }
+      }
+    }
+  },
+)

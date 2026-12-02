@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { carryDocBlockIds, docBlockIds, docBlockIdWriteRefusal, pruneBlockIds } from './doc-block-ids'
+import { carryDocBlockIds, docBlockIds, docBlockIdWriteRefusal, pruneBlockIds, settleDocAgentWrite } from './doc-block-ids'
 import { applyDocBodyEdit, docBlockHash, docBodyLayout } from './doc-blocks'
 import { mergeArtifactBodies } from '../artifact-merge'
 import { applyDocOp } from './doc-ops'
@@ -101,6 +101,33 @@ test('a fence edit cannot reassign surrounding identities when the block count s
   expect(carryDocBlockIds(body, [], edit, next)).toBeNull()
   expect(applyDocOp(body, { op: 'replaceBlock', block: 0, hash: docBlockHash('Alpha'), markdown: '```' }))
     .toMatchObject({ ok: false, error: expect.stringContaining('guard_mismatch:') })
+})
+
+test('a full markdown rewrite that drops a unique paragraph id is saved with that id restored', () => {
+  const hash = docBlockHash('Tracked.')
+  const stored = joinDocSuggestions('Intro.\n\nTracked.\n', [{ id: `b-${hash}`, kind: 'id', hash }])
+  const settled = settleDocAgentWrite(stored, 'Introduction.\n\nTracked.\n')
+  expect(settled.ok).toBe(true)
+  if (!settled.ok) return
+  expect(splitDocSuggestions(settled.body).content).toBe('Introduction.\n\nTracked.\n')
+  expect(ids(settled.body)).toContain(`b-${hash}`)
+  expect(docBlockIdWriteRefusal(stored, splitDocSuggestions(stored).content)).toContain('reuse a paragraph identity')
+})
+
+test('a full rewrite of a duplicated paragraph is refused and names the patch', () => {
+  const hash = docBlockHash('Alpha')
+  const stored = joinDocSuggestions('Alpha\n\nAlpha\n', [
+    { id: `b-${hash}`, kind: 'id', hash },
+    { id: `b-${hash}.1`, kind: 'id', hash, occurrence: 1 },
+  ])
+  const settled = settleDocAgentWrite(stored, 'Alpha\n\nChanged\n')
+  expect(settled.ok).toBe(false)
+  if (settled.ok) return
+  expect(settled.error.startsWith('block_id_refusal:')).toBe(true)
+  expect(settled.error).toContain('replaceBlock')
+  expect(settled.error).toContain('setTab')
+  expect(settled.error).toContain('not body or json')
+  expect(settled.error).toContain('Do not send the full body')
 })
 
 // Removing a moved duplicate's records must not reassign its ID to the other copy.

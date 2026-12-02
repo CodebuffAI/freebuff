@@ -21,6 +21,7 @@ import { getProjectRoot } from '../project-files'
 import { useChatStore } from '../state/chat-store'
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import { trackEvent } from '../utils/analytics'
+import { recentKills } from '../utils/background-wake'
 import { hasSelectedByokConnection, isByokSetupOpen } from '../utils/byok'
 import {
   buildBashHistoryMessages,
@@ -81,7 +82,7 @@ export function runBashCommand(command: string) {
     setMessages((prev) => [...prev, assistantMessage])
   }
 
-  runTerminalCommand({
+  const running = runTerminalCommand({
     command,
     process_type: 'SYNC',
     cwd: commandCwd,
@@ -89,6 +90,9 @@ export function runBashCommand(command: string) {
     env: getSystemProcessEnv(),
     terminalCommandBroker,
   })
+  const ended = recentKills.track(command)
+  running.then(ended, ended)
+  running
     .then(([{ value }]) => {
       const stdout = 'stdout' in value ? value.stdout || '' : ''
       const stderr = 'stderr' in value ? value.stderr || '' : ''

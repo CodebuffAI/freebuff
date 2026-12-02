@@ -117,6 +117,16 @@ const TURN_ENDING_NOTE_MODELS = [
   FREEBUFF_SOLAR_MINI_4_MODEL_ID,
 ]
 
+/** The root's routing. A subagent that inherits its prompt sends the same, so it reaches the
+ *  endpoint holding the root's prompt cache, under the same data policy. */
+export function base3ProviderOptions(
+  model: string,
+): NonNullable<SecretAgentDefinition['providerOptions']> {
+  return model.startsWith('anthropic/')
+    ? { only: ['amazon-bedrock'], data_collection: 'deny' }
+    : { data_collection: 'deny' }
+}
+
 export function createBase3(
   model: SecretAgentDefinition['model'] = OPUS_MODEL,
   options: {
@@ -160,9 +170,7 @@ export function createBase3(
   return {
     publisher,
     model,
-    providerOptions: model.startsWith('anthropic/')
-      ? { only: ['amazon-bedrock'], data_collection: 'deny' }
-      : { data_collection: 'deny' },
+    providerOptions: base3ProviderOptions(model),
     displayName: 'Buffy',
     spawnerPrompt:
       'Single-loop coding agent that explores, edits, and verifies directly with its own tools',
@@ -220,7 +228,7 @@ Current date: ${PLACEHOLDER.CURRENT_DATE}.
 - Verify the final edited files: after a repair, rerun the affected checks; earlier passing results do not cover later changes. When filtering test or build output through a pipeline, preserve the tested command's exit status (for example, Bash pipefail or explicit status capture), and inspect the failure output.
 - Take screenshots or drive a browser for visual inspection only when the user explicitly asks for a screenshot or a visual check.
 - Fix the cause of a failing check. Do not skip tests, weaken assertions, swallow errors, or add type/lint suppressions just to make verification pass. If such a change is required by the requested behavior, explain why and verify that behavior. Report checks that failed or could not run as limitations, never as passes.
-- ${options.supportsBackgroundCommands === false ? 'Terminal commands support only SYNC on this host. Use the host-managed preview controls for persistent services; do not request BACKGROUND or use shell backgrounding. Split other long jobs into bounded commands.' : 'Use BACKGROUND for persistent services or long jobs, inspect their logs and readiness, and verify they are still running when required. Do not assume shell backgrounding inside a SYNC command survives tool cleanup. Nothing wakes you when a BACKGROUND command finishes: to report on long work, wait for it in this turn with a SYNC command that exits when it does; otherwise tell the user plainly that you will not be notified and how to check.'}
+- ${options.supportsBackgroundCommands === false ? 'Terminal commands support only SYNC on this host. Use the host-managed preview controls for persistent services; do not request BACKGROUND or use shell backgrounding. Split other long jobs into bounded commands.' : 'Use BACKGROUND for persistent services or long jobs, inspect their logs and readiness, and verify they are still running when required. Do not assume shell backgrounding inside a SYNC command survives tool cleanup. Only the result of a BACKGROUND command tells you whether this host messages or wakes you when it ends, so start it before you say anything about that. If its result does not say so, nothing does: to report on long work, wait for it in this turn with a SYNC command that exits when it does; otherwise tell the user plainly that you will not be notified and how to check.'}
 ${options.workspace ? '' : '- Use write_todos only for work with several distinct steps, and list only the steps the request needs, never extras you might add. The user watches the list as your live progress: each time you finish an item, call write_todos again with it marked completed before you start the next one, rather than marking everything done at the end.\n'}- When the work is done, finish every tool call first${options.workspace ? '' : ' (including marking your last to-do completed)'}, then end with a self-contained final message. Do not point back to earlier messages ("as above"); the user may see only this one.
 - ${TURN_ENDING_RULE}
 - Don't run destructive or hard-to-undo commands (git push, resets, deploys) unless the user asks for them.

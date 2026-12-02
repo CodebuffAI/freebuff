@@ -15,7 +15,7 @@ Note: Codecane will run commands in your terminal as it deems necessary to fulfi
 To install Codecane (staging), run:
 
 ```bash
-npm install -g codecane@beta
+npm install -g codecane
 ```
 
 (Use `sudo` if you get a permission error.)
@@ -25,10 +25,12 @@ npm install -g codecane@beta
 After installation, you can start Codecane by running:
 
 ```bash
-codecane [project-directory]
+codecane
+codecane --cwd <directory>
+codecane "describe the change you want"
 ```
 
-If no project directory is specified, Codecane will use the current directory.
+Run it from the project directory, or pass `--cwd` to choose one. Started from your home directory or a folder above it, Codecane asks you to pick a project first. Text after the command name (other than `login`, `publish` or `doctor`) is sent as your first message; it is not read as a path.
 
 Once running, simply chat with Codecane to say what coding task you want done.
 
@@ -53,7 +55,7 @@ Some have said every change should be paired with a unit test. In 2024, every ch
 
 1. Type '/help' or just '/' to see available commands.
 2. Create a `knowledge.md` file and collect specific points of advice. The assistant will use this knowledge to improve its responses.
-3. Type `undo` or `redo` to revert or reapply file changes from the conversation.
+3. There is no `undo` or `redo` command.
 4. Press `Esc` or `Ctrl+C` while Codecane is generating a response to stop it.
 
 ## Troubleshooting
@@ -61,7 +63,7 @@ Some have said every change should be paired with a unit test. In 2024, every ch
 If you are getting permission errors during installation, try using sudo:
 
 ```
-sudo npm install -g codecane@beta
+sudo npm install -g codecane
 ```
 
 If you still have errors, it's a good idea to [reinstall Node](https://nodejs.org/en/download).

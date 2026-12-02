@@ -49,7 +49,7 @@
     "remark-parse": "^11.0.0",
     "string-width": "^7.2.0",
     "systeminformation": "^5.30.7",
-    "ts-pattern": "^5.9.0",
+    "ts-pattern": "^5.9.2",
     "unified": "^11.0.0",
     "wsl-utils": "^0.1.0",
     "zod": "^4.2.1",
@@ -57,7 +57,6 @@
   },
   "devDependencies": {
     "@types/react": "19.2.14",
-    "@types/react-reconciler": "^0.32.0",
     "react-dom": "^19.0.0",
     "strip-ansi": "^7.1.2"
   }

@@ -4,8 +4,10 @@ import {
   normalizeAgentIdForLookup,
   parseAgentId,
 } from '@codebuff/common/util/agent-id-parsing'
+import { DEFAULT_ORG_PREFIX } from '@codebuff/common/util/agent-name-normalization'
 import { dropUnansweredToolCalls } from '@codebuff/common/util/messages'
 import { generateCompactId } from '@codebuff/common/util/string'
+import { isAbortError } from '@codebuff/common/util/error'
 
 import {
   UNTRACKED_RUN_ID_PREFIX,
@@ -26,7 +28,10 @@ import type {
   OptionalFields,
 } from '@codebuff/common/types/function-params'
 import type { Message } from '@codebuff/common/types/messages/codebuff-message'
-import type { PrintModeEvent } from '@codebuff/common/types/print-mode'
+import type {
+  PrintModeEvent,
+  PrintModeSubagentFinish,
+} from '@codebuff/common/types/print-mode'
 import type {
   AgentState,
   AgentTemplateType,
@@ -55,6 +60,9 @@ export type SubagentContextParams = AgentRuntimeDeps &
      *  parent's callback (the eval harness prices runs from them). */
     onAgentUsageReceived?: (usage: AgentUsageData) => void
     onAgentUsageIncomplete?: () => void
+    /** Only the run's root agent may spawn (see rootOnlySpawnRefusal). It is
+     *  carried to every subagent, which is what makes it hold at any depth. */
+    rootOnlySpawning?: boolean
   }
 
 /**
@@ -112,7 +120,54 @@ export function extractSubagentContextParams(
     userId: params.userId,
     onAgentUsageReceived: params.onAgentUsageReceived,
     onAgentUsageIncomplete: params.onAgentUsageIncomplete,
+    rootOnlySpawning: params.rootOnlySpawning,
   }
+}
+
+export const ROOT_ONLY_SPAWN_REFUSAL =
+  'Only the main agent can start subagents. Send what you need to the main agent instead.'
+
+/**
+ * The one check behind a run's `rootOnlySpawning` option: an agent that has a
+ * parent may not spawn. Returns the refusal to give the agent, or null when
+ * the spawn may go ahead. Runs without the option always get null, so nested
+ * spawning is unchanged for them.
+ *
+ * The context pruner run inline is not a subagent in the sense meant here:
+ * it is how an agent compacts its own history (a `handleSteps` generator
+ * yields `spawn_agent_inline` for `context-pruner` before each step), so a
+ * child keeps it. Only the repo's own pruner is exempt: the bare id those
+ * generators yield, or the same id under our publisher (what the registry
+ * resolves a bare id to), at any version. Another publisher's agent of the
+ * same name is an ordinary subagent and is refused.
+ */
+export function rootOnlySpawnRefusal(params: {
+  rootOnlySpawning: boolean | undefined
+  agentState: Pick<AgentState, 'parentId'>
+  toolName: string
+  /** The `agent_type` an inline spawn asks for. */
+  inlineAgentType?: unknown
+}): string | null {
+  const { rootOnlySpawning, agentState, toolName, inlineAgentType } = params
+  if (!rootOnlySpawning || !agentState.parentId) return null
+  if (
+    toolName === 'spawn_agent_inline' &&
+    typeof inlineAgentType === 'string' &&
+    isOwnContextPruner(inlineAgentType)
+  ) {
+    return null
+  }
+  return ROOT_ONLY_SPAWN_REFUSAL
+}
+
+function isOwnContextPruner(agentType: string): boolean {
+  const { publisherId, agentId } = parseAgentId(
+    normalizeAgentIdForLookup(agentType),
+  )
+  return (
+    agentId === 'context-pruner' &&
+    (publisherId === undefined || `${publisherId}/` === DEFAULT_ORG_PREFIX)
+  )
 }
 
 /**
@@ -337,41 +392,6 @@ export function createAgentState(
 }
 
 /**
- * Logs agent spawn information
- */
-export function logAgentSpawn(params: {
-  agentTemplate: AgentTemplate
-  agentType: string
-  agentId: string
-  parentId: string | undefined
-  prompt?: string
-  spawnParams?: any
-  inline?: boolean
-  logger: Logger
-}): void {
-  const {
-    agentTemplate,
-    agentType,
-    agentId,
-    parentId,
-    prompt,
-    spawnParams,
-    inline = false,
-    logger,
-  } = params
-  logger.debug(
-    {
-      agentTemplate,
-      prompt,
-      params: spawnParams,
-      agentId,
-      parentId,
-    },
-    `Spawning agent${inline ? ' inline' : ''} — ${agentType} (${agentId})`,
-  )
-}
-
-/**
  * Executes a subagent using loopAgentSteps
  */
 export async function executeSubagent(
@@ -383,6 +403,8 @@ export async function executeSubagent(
       onResponseChunk: (chunk: string | PrintModeEvent) => void
       isOnlyChild?: boolean
       ancestorRunIds: string[]
+      /** The spawner's 1-2 word name for this agent's piece of work, shown in place of its displayName. */
+      name?: string
     } & ParamsExcluding<typeof loopAgentSteps, 'agentType' | 'ancestorRunIds'>,
     'isOnlyChild' | 'clearUserPromptMessagesAfterResponse'
   >,
@@ -401,50 +423,90 @@ export async function executeSubagent(
     prompt,
     spawnParams,
   } = withDefaults
+  const name = withDefaults.name?.trim().split(/\s+/).slice(0, 3).join(' ').slice(0, 32) || undefined
 
   const startEvent = {
     type: 'subagent_start' as const,
     agentId: withDefaults.agentState.agentId,
     agentType: agentTemplate.id,
     displayName: agentTemplate.displayName,
+    ...(name ? { name } : {}),
     onlyChild: isOnlyChild,
     parentAgentId: parentAgentState.agentId,
     prompt,
     params: spawnParams,
   }
-  onResponseChunk(startEvent)
+  await onResponseChunk(startEvent)
 
-  const result = await loopAgentSteps({
-    ...withDefaults,
-    // Don't propagate parent's image content to subagents.
-    // If subagents need to see images, they get them through includeMessageHistory,
-    // not by creating new image-containing messages for their prompts.
-    content: undefined,
-    // A subagent's prompt is its parent's request, never the host's resume.
-    promptIsContinuation: false,
-    ancestorRunIds: [...ancestorRunIds, parentAgentState.runId ?? ''],
-    agentType: agentTemplate.id,
-  })
+  let status: NonNullable<PrintModeSubagentFinish['status']> = 'failed'
+  let executionThrew = false
+  try {
+    const result = await loopAgentSteps({
+      ...withDefaults,
+      // Don't propagate parent's image content to subagents.
+      // If subagents need to see images, they get them through includeMessageHistory,
+      // not by creating new image-containing messages for their prompts.
+      content: undefined,
+      // A subagent's prompt is its parent's request, never the host's resume.
+      promptIsContinuation: false,
+      ancestorRunIds: [...ancestorRunIds, parentAgentState.runId ?? ''],
+      agentType: agentTemplate.id,
+    })
+    // loopAgentSteps returns an error result for cancellation as well as
+    // failures. It can catch an AbortError even before the shared signal fires.
+    status =
+      withDefaults.signal.aborted ||
+      (result.output.type === 'error' &&
+        result.output.message === 'Run cancelled by user')
+        ? 'interrupted'
+        : result.output.type === 'error'
+          ? 'failed'
+          : 'completed'
 
-  onResponseChunk({
-    type: 'subagent_finish',
-    agentId: result.agentState.agentId,
-    agentType: agentTemplate.id,
-    displayName: agentTemplate.displayName,
-    onlyChild: isOnlyChild,
-    parentAgentId: parentAgentState.agentId,
-    prompt,
-    params: spawnParams,
-  })
+    // Untracked runs (context-pruner) have no ledger row, so their ids must not
+    // be reported as children on the parent's tracked steps.
+    if (
+      result.agentState.runId &&
+      !result.agentState.runId.startsWith(UNTRACKED_RUN_ID_PREFIX)
+    ) {
+      parentAgentState.childRunIds.push(result.agentState.runId)
+    }
 
-  // Untracked runs (context-pruner) have no ledger row, so their ids must not
-  // be reported as children on the parent's tracked steps.
-  if (
-    result.agentState.runId &&
-    !result.agentState.runId.startsWith(UNTRACKED_RUN_ID_PREFIX)
-  ) {
-    parentAgentState.childRunIds.push(result.agentState.runId)
+    return result
+  } catch (error) {
+    executionThrew = true
+    status =
+      withDefaults.signal.aborted || isAbortError(error)
+        ? 'interrupted'
+        : 'failed'
+    throw error
+  } finally {
+    // Both spawn paths use this boundary. Every started child gets exactly
+    // one terminal event, including a thrown failure, without leaking its
+    // exception message or provider response into a status summary.
+    try {
+      await onResponseChunk({
+        type: 'subagent_finish',
+        agentId: withDefaults.agentState.agentId,
+        agentType: agentTemplate.id,
+        displayName: agentTemplate.displayName,
+        ...(name ? { name } : {}),
+        onlyChild: isOnlyChild,
+        parentAgentId: parentAgentState.agentId,
+        prompt,
+        params: spawnParams,
+        status,
+        ...(status === 'failed'
+          ? { detail: 'The agent could not complete this task.' }
+          : status === 'interrupted'
+            ? { detail: 'The agent stopped before completing this task.' }
+            : {}),
+      })
+    } catch (error) {
+      // A failed transport must not replace the execution error (including
+      // AbortError) that the parent needs to handle. A successful execution
+      // still propagates its transport failure rather than silently losing it.
+      if (!executionThrew) throw error
+    }
   }
-
-  return result
 }
