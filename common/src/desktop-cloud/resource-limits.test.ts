@@ -19,7 +19,7 @@ test('the explanation names the limit, says whether the files are safe, and what
     "Cloud stopped this turn because the project's disk is almost full (under 2 GB free). Your files are saved. Build output and large folders such as node_modules usually take the space; remove what you no longer need before running this project in Cloud again.",
   )
   expect(cloudResourceExplanation('memory', false)).toContain(
-    'used up its memory. Your files are being saved for recovery; this can take a few minutes. A dev server',
+    'ran out of memory. Your files are being saved for recovery; this can take a few minutes. A dev server',
   )
   for (const kind of [
     'disk',

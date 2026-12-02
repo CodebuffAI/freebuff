@@ -61,14 +61,14 @@ const RESOURCE_EXPLANATIONS: Record<
       'Build output and large folders such as node_modules usually take the space; remove what you no longer need before running this project in Cloud again.',
   },
   memory: {
-    what: 'Cloud stopped this turn because the project used up its memory.',
+    what: 'Cloud stopped this turn because its computer ran out of memory.',
     advice:
       'A dev server, build or test run that keeps growing is the usual cause; stop it, or split the task into smaller steps, before running this project in Cloud again.',
   },
   cpu: {
-    what: 'Cloud stopped this turn because the project kept the CPU fully busy for over 30 seconds.',
+    what: 'Cloud stopped this turn because the project kept the CPU fully busy for 20 minutes without a break.',
     advice:
-      'A runaway build or loop is the usual cause; stop it before running this project in Cloud again.',
+      'A runaway build, loop or background job is the usual cause; stop it before running this project in Cloud again.',
   },
   processes: {
     what: 'Cloud stopped this turn because the project is running too many processes.',
