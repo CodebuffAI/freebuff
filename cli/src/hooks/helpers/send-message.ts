@@ -19,12 +19,15 @@ import {
   getFreebuffGateErrorKind,
   getFreebuffRateLimitErrorMessage,
   getFreebuffSupersededReason,
+  getWakeFailureMessage,
   isOutOfCreditsError,
   isFreebuffProviderUsageError,
   isFreeModeUnavailableError,
   FREEBUFF_MODEL_UNAVAILABLE_MESSAGE,
   FREEBUFF_REFUNDED_START_HINT,
   OUT_OF_CREDITS_MESSAGE,
+  WAKE_SESSION_ENDED_MESSAGE,
+  WAKE_TURN_FAILED_MESSAGE,
 } from '../../utils/error-handling'
 import { formatElapsedTime } from '../../utils/format-elapsed-time'
 import { processImagesForMessage } from '../../utils/image-processor'
@@ -352,6 +355,8 @@ export const handleRunCompletion = (params: {
    *  rejection with no content means the prompt was consumed unprocessed —
    *  surfaced as an inline error instead of silently looking sent. */
   hasReceivedContent?: boolean
+  /** An event turn: its errors never ask the user to resend anything. */
+  isWake?: boolean
   setStreamStatus: (status: StreamStatus) => void
   setCanProcessQueue: (can: boolean) => void
   updateChainInProgress: (value: boolean) => void
@@ -439,6 +444,7 @@ export const handleRunCompletion = (params: {
     if (!isByokRun && gateKind) {
       handleFreebuffGateError(gateKind, updater, {
         messageWasDropped: params.hasReceivedContent === false,
+        isWake: params.isWake,
         serverMessage: output.message,
       })
       finalizeAfterError()
@@ -448,8 +454,15 @@ export const handleRunCompletion = (params: {
     const freebuffRateLimitMessage = IS_FREEBUFF && !isByokRun
       ? getFreebuffRateLimitErrorMessage(output)
       : null
-    if (freebuffRateLimitMessage) {
+    if (freebuffRateLimitMessage && !params.isWake) {
       updater.setError(freebuffRateLimitMessage)
+      finalizeAfterError()
+      return
+    }
+
+    if (params.isWake) {
+      logger.warn({ output }, 'Background wake turn failed')
+      updater.setError(getWakeFailureMessage(output))
       finalizeAfterError()
       return
     }
@@ -504,6 +517,8 @@ export const handleRunError = (params: {
   hasReceivedContent?: boolean
   /** Immutable inference source captured when this run started. */
   isByokRun?: boolean
+  /** See handleRunCompletion. */
+  isWake?: boolean
 }) => {
   const {
     error,
@@ -564,8 +579,14 @@ export const handleRunError = (params: {
   if (!isByokRun && gateKind) {
     handleFreebuffGateError(gateKind, updater, {
       messageWasDropped: hasReceivedContent === false,
+      isWake: params.isWake,
       serverMessage: errorInfo.message,
     })
+    return
+  }
+
+  if (params.isWake) {
+    updater.setError(getWakeFailureMessage(error))
     return
   }
 
@@ -590,7 +611,11 @@ export const handleRunError = (params: {
 function handleFreebuffGateError(
   kind: FreebuffGateErrorKind,
   updater: BatchedMessageUpdater,
-  opts: { messageWasDropped?: boolean; serverMessage?: string } = {},
+  opts: {
+    messageWasDropped?: boolean
+    serverMessage?: string
+    isWake?: boolean
+  } = {},
 ) {
   switch (kind) {
     case 'session_expired':
@@ -608,7 +633,9 @@ function handleFreebuffGateError(
       // next send's admission prompt reads as the CLI refusing it. A prompt
       // rejected before producing anything is not re-queued, so say that too.
       updater.setError(
-        opts.messageWasDropped
+        opts.isWake
+          ? WAKE_SESSION_ENDED_MESSAGE
+          : opts.messageWasDropped
           ? 'Your free session ended before this message was processed. Send it again after starting a new session.'
           : 'Your free session ended, so the agent stopped here. Send a message to start a new session and continue.',
       )
@@ -621,7 +648,9 @@ function handleFreebuffGateError(
       // Legacy error code: sessions are admitted immediately now, so this is
       // only reachable in a transient race with a concurrent session request.
       updater.setError(
-        'Your free session is still being set up. Try again in a moment.',
+        opts.isWake
+          ? WAKE_TURN_FAILED_MESSAGE
+          : 'Your free session is still being set up. Try again in a moment.',
       )
       // Re-sync without resetting chat — this is a "we'll wait", not a
       // "let's start fresh".
@@ -638,7 +667,9 @@ function handleFreebuffGateError(
         updater.markComplete()
         const serverMessage = (opts.serverMessage ?? '').trim()
         updater.setError(
-          reason === 'refunded_start'
+          opts.isWake
+            ? WAKE_SESSION_ENDED_MESSAGE
+            : reason === 'refunded_start'
             ? `${serverMessage} ${FREEBUFF_REFUNDED_START_HINT}`
             : serverMessage,
         )
@@ -659,14 +690,18 @@ function handleFreebuffGateError(
       // nor re-admit — that is the re-admission loop the code exists to avoid.
       // The server's message names the replacement model.
       updater.setError(
-        opts.serverMessage?.trim() || FREEBUFF_MODEL_UNAVAILABLE_MESSAGE,
+        opts.isWake
+          ? WAKE_TURN_FAILED_MESSAGE
+          : opts.serverMessage?.trim() || FREEBUFF_MODEL_UNAVAILABLE_MESSAGE,
       )
       return
     default: {
       // A new gate code must get its own case, never a silent no-op.
       const unhandled: never = kind
       updater.setError(
-        opts.serverMessage?.trim() ||
+        opts.isWake
+          ? WAKE_TURN_FAILED_MESSAGE
+          : opts.serverMessage?.trim() ||
           'Freebuff could not run this turn on your free session.',
       )
       logger.warn({ kind: unhandled }, 'Unhandled freebuff gate error kind')

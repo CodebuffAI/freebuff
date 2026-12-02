@@ -7,6 +7,8 @@ import { NEXT_ADAPTER_VERSION, NEXT_WRANGLER_VERSION } from './versions'
 
 /** Keep this adapter/Wrangler pair together: the generated cache format is versioned. */
 export { NEXT_ADAPTER_VERSION, NEXT_WRANGLER_VERSION } from './versions'
+/** How long one preparation may run: install, Next.js build, OpenNext, Wrangler's dry run. */
+export const NEXT_PREPARE_MS = 15 * 60 * 1000
 export const NEXT_RESULT_PREFIX = 'FREEBUFF_NEXT_RESULT:'
 export const NEXT_ERROR_PREFIX = 'FREEBUFF_NEXT_ERROR:'
 export type NextPreparationResult = {
@@ -116,29 +118,43 @@ export async function prepareNextSite(
 ): Promise<NextPreparationResult> {
   // This program comes from stdin, not a file to bundle. Keep the native
   // import at runtime so Turbopack does not trace Node's flags as file paths.
-  const { spawn } = await import(
+  const { spawn, execFile } = await import(
     /* webpackIgnore: true */ /* turbopackIgnore: true */ 'node:child_process'
   )
   const stdout = await new Promise<string>((resolve, reject) => {
     const buildSignal = AbortSignal.any([
-      AbortSignal.timeout(15 * 60 * 1000),
+      AbortSignal.timeout(NEXT_PREPARE_MS),
       ...(signal ? [signal] : []),
     ])
+    const cancelled = () =>
+      new SitesClientError(
+        400,
+        'next_prepare_failed',
+        'Next.js preparation was cancelled or exceeded its 15-minute limit.',
+      )
+    if (buildSignal.aborted) return reject(cancelled())
+    // No `signal` option: on abort Node would end only `node` itself, before
+    // stopPreparation could find the install and build it started (below).
     const child = spawn('node', ['--input-type=module', '-'], {
       cwd,
-      signal: buildSignal,
       detached: process.platform !== 'win32',
       env: nextPreparationEnvironment(process.env),
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     const stop = () => {
-      if (process.platform !== 'win32' && child.pid) {
-        try {
-          process.kill(-child.pid, 'SIGTERM')
-        } catch {
-          /* Already exited. */
-        }
-      }
+      if (child.pid)
+        stopPreparation(child.pid, process.platform, {
+          kill: process.kill.bind(process),
+          taskkill: (pid, done) =>
+            execFile(
+              'taskkill',
+              ['/PID', String(pid), '/T', '/F'],
+              { windowsHide: true, timeout: 5_000 },
+              () => done(),
+            ),
+          killRoot: () => child.kill(),
+        })
+      reject(cancelled())
     }
     buildSignal.addEventListener('abort', stop, { once: true })
     let output = ''
@@ -151,17 +167,18 @@ export async function prepareNextSite(
     })
     child.once('error', () =>
       reject(
-        new SitesClientError(
-          400,
-          'next_prepare_failed',
-          buildSignal.aborted
-            ? 'Next.js preparation was cancelled or exceeded its 15-minute limit.'
-            : 'Next.js preparation needs Node.js 20.19 or newer in the workspace PATH.',
-        ),
+        buildSignal.aborted
+          ? cancelled()
+          : new SitesClientError(
+              400,
+              'next_prepare_failed',
+              'Next.js preparation needs Node.js 20.19 or newer in the workspace PATH.',
+            ),
       ),
     )
     child.once('close', (code) => {
       buildSignal.removeEventListener('abort', stop)
+      if (buildSignal.aborted) return reject(cancelled())
       code === 0
         ? resolve(output)
         : reject(
@@ -189,6 +206,33 @@ export async function prepareNextSite(
     child.stdin.end(nextPreparationScript({ projectDirectory, ...options }))
   })
   return parseNextPreparationOutput(stdout)
+}
+
+/**
+ * Ends a preparation and everything it started. On Windows `child.kill()` ends
+ * only `node`; the package install and `next build` under it kept running,
+ * holding the project's files when the build was tried again, so the tree is
+ * killed while its root still exists (`taskkill /T`), and `node` itself only
+ * after. Elsewhere the preparation leads its own process group.
+ */
+export function stopPreparation(
+  pid: number,
+  platform: NodeJS.Platform,
+  deps: {
+    kill: (pid: number, signal: NodeJS.Signals) => void
+    taskkill: (pid: number, done: () => void) => void
+    killRoot: () => void
+  },
+) {
+  if (platform === 'win32') {
+    deps.taskkill(pid, deps.killRoot)
+    return
+  }
+  try {
+    deps.kill(-pid, 'SIGTERM')
+  } catch {
+    /* Already exited. */
+  }
 }
 
 /** Build children must not inherit the signed-in platform's credentials. */

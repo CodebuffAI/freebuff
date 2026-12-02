@@ -206,6 +206,40 @@ describe('an exit from outside the app keeps the hour for the next launch', () =
     expect(relaunch()).toBeUndefined()
   })
 
+  // A quit exits a second after sending its DELETE. When that DELETE never
+  // landed, the record was already gone and the hour still held on the
+  // server, so the next launch bought another (2026-11-27).
+  test.each(['still in flight when the process exits', 'failed'] as const)(
+    'an in-app quit whose end is %s leaves the hour for the next launch',
+    async (outcome) => {
+      let exit = () => {}
+      fetchSpy.mockImplementation((() =>
+        outcome === 'failed'
+          ? Promise.reject(new Error('network down'))
+          : new Promise((_, reject) => {
+              exit = () => reject(new Error('process exited'))
+            })) as unknown as typeof fetch)
+      const released = useFreebuffSessionStore
+        .getState()
+        .releaseSlot()
+        .catch(() => {})
+      try {
+        for (let i = 0; i < 100 && fetchSpy.mock.calls.length === 0; i++)
+          await Bun.sleep(1)
+        await Bun.sleep(5)
+        expect(fetchSpy).toHaveBeenCalledTimes(1)
+        expect(fetchSpy.mock.calls[0]![1].method).toBe('DELETE')
+        expect(relaunch()).toEqual({
+          instanceId: 'cli:closed-terminal',
+          model: 'mimo/mimo-v2.5',
+        })
+      } finally {
+        exit()
+        await released
+      }
+    },
+  )
+
   test('only an active hour is kept; anything else is released as before', async () => {
     useFreebuffSessionStore
       .getState()

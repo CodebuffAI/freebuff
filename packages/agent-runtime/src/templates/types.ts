@@ -1,12 +1,8 @@
-import { AgentTemplateTypes } from '@codebuff/common/types/session-state'
-
-import type { ToolName } from '@codebuff/common/tools/constants'
 import type {
   AgentTemplate,
   StepGenerator,
   StepHandler,
 } from '@codebuff/common/types/agent-template'
-import type { AgentTemplateType } from '@codebuff/common/types/session-state'
 
 // Re-export for backward compatibility
 export type { AgentTemplate, StepGenerator, StepHandler }
@@ -37,25 +33,3 @@ export const PLACEHOLDER = Object.fromEntries(
 export type PlaceholderValue = (typeof PLACEHOLDER)[keyof typeof PLACEHOLDER]
 
 export const placeholderValues = Object.values(PLACEHOLDER)
-
-export const baseAgentToolNames: ToolName[] = [
-  'create_plan',
-  'run_terminal_command',
-  'str_replace',
-  'write_file',
-  'spawn_agents',
-  'add_subgoal',
-  'browser_logs',
-  'code_search',
-  'end_turn',
-  'read_files',
-  'think_deeply',
-  'update_subgoal',
-] as const
-
-export const baseAgentSubagents: AgentTemplateType[] = [
-  AgentTemplateTypes.file_picker,
-  AgentTemplateTypes.researcher,
-  AgentTemplateTypes.thinker,
-  AgentTemplateTypes.reviewer,
-] as const

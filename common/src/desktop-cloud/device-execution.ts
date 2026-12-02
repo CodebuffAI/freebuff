@@ -17,6 +17,9 @@ export const DEVICE_READ_BYTES = 64 * 1024
 export const DEVICE_DIRECTORY_ENTRIES = 100
 export const DEVICE_OPERATION_MS = 25_000
 export const DEVICE_HEARTBEAT_MS = 10_000
+/** The longest ago a wake's command may be told to have ended; Desktop tells an older one as this old.
+ * Well inside the two days of Stops Cloud compares it with. */
+export const DEVICE_WAKE_AGE_MAX_MS = 24 * 60 * 60_000
 /**
  * How long a folder's enrollment outlives its last heartbeat (server only: Desktop does not read
  * it). Until then a turn reads it `reconnecting` and waits 45 s for it, not 15 s, and its stream
@@ -42,6 +45,20 @@ export const DEVICE_ELEVATION_COMMAND_MS = 5 * 60_000
  */
 export const DEVICE_ELEVATION_MS =
   DEVICE_ELEVATION_APPROVAL_MS + DEVICE_ELEVATION_COMMAND_MS + 60_000
+/**
+ * A `sites_prepare_next` operation's deadline: the Next.js preparation's own limit
+ * (NEXT_PREPARE_MS, sites/next-prepare.ts) plus a minute for delivery and the answer. It installs
+ * the OpenNext adapter and Wrangler, builds Next.js and bundles the Worker; at DEVICE_EXEC_MS a
+ * first build on Windows was cut off part way (in the week to 2026-12-01, 68 device runs ended
+ * at exactly 300 s, 65 of them on Windows), and the agent's retry started the build over.
+ */
+export const DEVICE_NEXT_PREPARE_MS = 16 * 60_000
+/** The longest deadline `deviceOperationMs` gives: what a lane's index and the ledger outlive. */
+export const DEVICE_LONGEST_OPERATION_MS = Math.max(
+  DEVICE_EXEC_MS,
+  DEVICE_ELEVATION_MS,
+  DEVICE_NEXT_PREPARE_MS,
+)
 export const deviceExecutionTarget = z
   .object({
     sessionId: z.string().uuid(),
@@ -189,7 +206,7 @@ export const deviceToolRequest = z
     scope: deviceToolScope,
     name: z.string().min(1).max(200),
     callId: z.string().min(1).max(200).optional(),
-    input: z.unknown(),
+    input: z.unknown().optional(),
   })
   .strict()
 export const deviceManifestRequest = z
@@ -281,7 +298,7 @@ export const deviceProgress = z
   .object({
     id: deviceIdSchema,
     sequence: z.number().int().positive(),
-    value: z.unknown(),
+    value: z.unknown().optional(),
   })
   .strict()
 export const deviceReceiptRequest = z
@@ -402,7 +419,7 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
       method: z.literal('harness_answer'),
       scope: deviceToolScope,
       questionId: deviceIdSchema,
-      answer: z.unknown(),
+      answer: z.unknown().optional(),
     })
     .strict(),
   z
@@ -555,7 +572,7 @@ export function deviceHarnessUnnamedFailure(harness: DeviceHarness): string {
 export const deviceValueResult = z
   .object({
     kind: z.literal('value'),
-    value: z.unknown(),
+    value: z.unknown().optional(),
     changes: z.array(z.unknown()).max(2000).optional(),
   })
   .strict()
@@ -587,9 +604,10 @@ export type DeviceResult = z.infer<typeof deviceResult>
  * is shorter (DEVICE_OPERATION_MS or the caller's `answerMs`).
  */
 export function deviceOperationMs(request: DeviceRequest): number {
-  return request.method === 'tool' && request.name === 'request_elevation'
-    ? DEVICE_ELEVATION_MS
-    : DEVICE_EXEC_MS
+  if (request.method !== 'tool') return DEVICE_EXEC_MS
+  if (request.name === 'request_elevation' || request.name === 'propose_hook') return DEVICE_ELEVATION_MS
+  if (request.name === 'sites_prepare_next') return DEVICE_NEXT_PREPARE_MS
+  return DEVICE_EXEC_MS
 }
 export const deviceRegistration = z
   .object({
@@ -659,6 +677,12 @@ export const deviceCapabilities = z
     githubConnect: z.literal(true).optional(),
     localMcp: z.literal(true).optional(),
     previousDevices: z.literal(true).optional(),
+    /** Accepts a wake with a payload (`{workspaceId, source, dedupeKey, body}`). */
+    wakePayloads: z.literal(true).optional(),
+    /** Accepts such a wake's `ageMs`. */
+    wakeAge: z.literal(true).optional(),
+    /** Its prompt classifier reads a CI wake's body. Desktop offers `watch_pr_checks` only to such a server. */
+    ciWakes: z.literal(true).optional(),
     /** Accepts `origin: 'scratch'` on a project Desktop creates or binds. */
     projectOrigin: z.literal(true).optional(),
   })

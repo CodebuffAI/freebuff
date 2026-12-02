@@ -140,7 +140,7 @@ describe('slides', () => {
 
     const clash = clone(base)
     clash.slides[0].title = 'Hey'
-    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['slide "intro"'])
+    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['slide 1 (Hi)'])
   })
 
   test('a slide deleted on one side and edited on the other conflicts; deleted untouched is fine', () => {
@@ -149,7 +149,7 @@ describe('slides', () => {
     mine.slides[1].body = 'More points'
     const theirs = clone(base)
     theirs.slides.splice(1, 1)
-    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide "body"'])
+    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide 2'])
 
     const untouched = clone(base)
     untouched.slides[0].title = 'Hi'
@@ -175,7 +175,13 @@ describe('slides', () => {
     mine.slides.push({ id: 'new', layout: 'title', title: 'A' })
     const theirs = clone(base)
     theirs.slides.push({ id: 'new', layout: 'title', title: 'B' })
-    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide "new"'])
+    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide 4 (A)'])
+    // Labels number one order for the whole merge (mine, then theirs-only): no two share one.
+    const mine2 = clone(base)
+    mine2.slides.push({ id: 'n1', layout: 'title', title: 'Mine' }, { id: 'new', layout: 'title', title: 'A' })
+    const theirs2 = clone(base)
+    theirs2.slides.push({ id: 'n2', layout: 'title', title: 'Theirs' }, { id: 'new', layout: 'title', title: 'B' })
+    expect(conflicts(merge('slides', base, mine2, theirs2))).toEqual(['slide 5 (A)'])
   })
 })
 
@@ -954,7 +960,7 @@ describe('round-4 fields merge by their own rules', () => {
     expect(out.slides[1].elements[0]).toMatchObject({ x: 50, text: 'B' })
     const clash = clone(base)
     clash.slides[1].elements[0].x = 70
-    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['element "e1" on slide "body"'])
+    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['a text box on slide 2'])
   })
 
   test('dot votes cast on both sides add up', () => {
@@ -1064,7 +1070,7 @@ describe('round 5 regressions', () => {
     const theirs = deck('their A', 'their B')
     const result = merge('slides', base, mine, theirs)
     if (result.ok) throw new Error('expected conflicts')
-    expect(result.units.map((u) => u.label)).toEqual(['slide "a"', 'slide "b"'])
+    expect(result.units.map((u) => u.label)).toEqual(['slide 1 (mine A)', 'slide 2 (mine B)'])
     const [a, b] = result.units.map((u) => u.key)
     const settled = mergeArtifactBodies('slides', json(base), json(mine), json(theirs), { resolve: { [a!]: 'mine', [b!]: 'theirs' } })
     expect(settled.ok && JSON.parse(settled.body).slides.map((s: { title: string }) => s.title)).toEqual(['mine A', 'their B'])
@@ -1079,7 +1085,7 @@ describe('round 5 regressions', () => {
     const deleted = deck([{ id: 'b', title: 'B' }])
     const edited = deck([{ id: 'a', title: 'A2' }, { id: 'b', title: 'B' }])
     const titles = (r: ArtifactMergeResult) => (r.ok ? JSON.parse(r.body).slides.map((s: { title: string }) => s.title) : r.conflicts)
-    expect(conflicts(merge('slides', base, deleted, edited))).toEqual(['slide "a"'])
+    expect(conflicts(merge('slides', base, deleted, edited))).toEqual(['slide 2 (A2)'])
     // Mine deleted it: Keep mine deletes it; theirs wins: their edit stays.
     expect(titles(mergeArtifactBodies('slides', json(base), json(deleted), json(edited), { preferMine: true }))).toEqual(['B'])
     expect(titles(mergeArtifactBodies('slides', json(base), json(deleted), json(edited), { resolve: 'theirs' }))).toEqual(['A2', 'B'])

@@ -48,7 +48,29 @@ const PS_AND_OR = /The token '(&&|\|\|)' is not a valid statement separator/
 
 const PS = 'Hint: this terminal is Windows PowerShell 5.1;'
 
+// `$env:NAME` is PowerShell only: bash expands `$env` to nothing and leaves
+// `:NAME`, so the command fails somewhere unrelated.
+const POWERSHELL_ENV = /\$env:[A-Za-z_]/
+
+// A heredoc that never ends: bash ran the partial script, so the error blames
+// the script. Either the closing line is indented or has trailing spaces (it
+// must be exactly the delimiter), or the command was cut off.
+const UNTERMINATED_HEREDOC =
+  /here-document at line \d+ delimited by end-of-file \(wanted [`'"]([^`'"]+)[`'"]\)/
+
+function bashHeredoc(command: string, output: string): string | undefined {
+  const delimiter = UNTERMINATED_HEREDOC.exec(output)?.[1]
+  if (!delimiter)
+    return undefined
+  if (command.split('\n').some((line) => line !== delimiter && line.trim() === delimiter))
+    return `Hint: the heredoc's closing ${delimiter} line has spaces around it, so bash never saw it and ran the rest as script. Put ${delimiter} alone at the start of its line.`
+  return `Hint: the heredoc never reached its closing ${delimiter} line, so bash ran a cut-off script (the command was probably truncated). Write the script to a file, then run that file.`
+}
+
 function bashOnWindows(command: string, output: string): string | undefined {
+  // Single quotes keep it from bash: `powershell -Command '$env:PATH'` is fine.
+  if (POWERSHELL_ENV.test(command.replace(/'[^']*'/g, '')))
+    return 'Hint: this terminal is bash, not PowerShell, so $env:NAME expands to :NAME. Use $NAME, or put the PowerShell in a .ps1 file and run it.'
   for (const [, name] of output.matchAll(BASH_NOT_FOUND)) {
     const replacement = CMD_TO_POSIX[name!.toLowerCase()]
     if (replacement)
@@ -106,6 +128,9 @@ export function shellMismatchHint({
   if (typeof exitCode !== 'number' || exitCode === 0) return undefined
   const output = `${stderr ?? ''}\n${stdout ?? ''}`
   if (shell === 'powershell') return powershellHost(command, output)
+  // A cut-off heredoc is bash on every platform: Termux and macOS hit it too.
+  const heredoc = bashHeredoc(command, output)
+  if (heredoc) return heredoc
   if (platform === 'win32') return bashOnWindows(command, output)
   return undefined
 }

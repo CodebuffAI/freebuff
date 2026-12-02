@@ -236,12 +236,23 @@ describe('agent readout', () => {
     const d = dashboard()
     const text = dashboardReadout(d, NOW)
     const lines = text.split('\n')
-    expect(lines[0]).toStartWith('Checks: dataset sales is stale')
-    expect(text).toContain('sales fetched 2026-11-14T18:00:00Z STALE, recipe (stale after 24h)')
-    expect(text).toContain('kpi rev = $340 (raw 340), 6 rows')
-    expect(text).toContain('chart by-region (bar) 3 points: Revenue: total $340')
-    expect(text).toContain('table rows: 6 rows')
+    // Names as the editor shows them, ids after for ops, times in the editor's form (DA-103).
+    expect(lines[0]).toStartWith('Checks: dataset "Sales by region" (sales) is stale')
+    expect(text).toContain('"Sales by region" (sales) fetched Nov 14, 2026, 10:00 AM PT (2 days ago) STALE, recipe (stale after 24h)')
+    expect(text).not.toContain('2026-11-14T18:00:00Z')
+    expect(text).toMatch(/KPI "[^"]+" \(rev\) = \$340 \(raw 340\), 6 rows/)
+    expect(text).toMatch(/chart "[^"]+" \(by-region\) \(bar\) 3 points: Revenue: total \$340/)
+    expect(text).toMatch(/table "[^"]+" \(rows\): 6 rows/)
     expect(dashboardReadout(d, NOW, 80).length).toBeLessThanOrEqual(80)
+  })
+
+  test('a totals row reads as drawn, naming the calculated columns it leaves blank (DA-038)', () => {
+    const d = dashboard()
+    d.blocks[2] = { kind: 'table', id: 'rows', title: 'Rows', datasetId: 'sales', totals: true }
+    d.datasets[0].refresh = undefined
+    const text = dashboardReadout(d, NOW)
+    expect(text).toContain('table "Rows" (rows): 6 rows; totals row shows Revenue $340.00, Users 33; blank for Revenue per user (calculated columns get no total)')
+    expect(text).toContain('no recipe (a static copy: it does not follow its source)')
   })
 
   test('checks catch an empty calculation and a log scale over zero', () => {

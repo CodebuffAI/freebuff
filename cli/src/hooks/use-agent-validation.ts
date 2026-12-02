@@ -1,8 +1,13 @@
+import { createHash } from 'node:crypto'
+
 import { validateAgents } from '@codebuff/sdk'
 import { useCallback, useState } from 'react'
 
 import { getAuthToken } from '../utils/auth'
-import { loadAgentDefinitions } from '../utils/local-agent-registry'
+import {
+  getUserAgentDefinitions,
+  loadAgentDefinitions,
+} from '../utils/local-agent-registry'
 import { hasSelectedByokConnection } from '../utils/byok'
 import { IS_FREEBUFF } from '../utils/constants'
 import { logger } from '../utils/logger'
@@ -24,20 +29,115 @@ export const shouldValidateAgentsRemotely = (
   isFreebuff = IS_FREEBUFF,
 ): boolean => !isFreebuff || !hasSelectedByokConnection()
 
+type AgentValidationResult = Awaited<ReturnType<typeof validateAgents>>
+
+/** Verdicts by content hash, for this process. Transport failures are never kept. */
+const verdictCache = new Map<string, AgentValidationResult>()
+const VERDICT_CACHE_MAX = 32
+
+/** Functions (handleSteps) count by their source; JSON alone would drop them. */
+const contentHash = (value: unknown): string =>
+  createHash('sha256')
+    .update(
+      JSON.stringify(value, (_key, v) =>
+        typeof v === 'function' ? `fn:${String(v)}` : v,
+      ),
+    )
+    .digest('hex')
+
+const cachedValidation = async (
+  key: unknown,
+  run: () => Promise<AgentValidationResult>,
+): Promise<AgentValidationResult> => {
+  const hash = contentHash(key)
+  const cached = verdictCache.get(hash)
+  if (cached) return cached
+  const result = await run()
+  if (!result.validationErrors.some((error) => error.id === 'network_error')) {
+    if (verdictCache.size >= VERDICT_CACHE_MAX) {
+      const oldest = verdictCache.keys().next().value
+      if (oldest !== undefined) verdictCache.delete(oldest)
+    }
+    verdictCache.set(hash, result)
+  }
+  return result
+}
+
+export const __resetAgentValidationCacheForTests = (): void => {
+  verdictCache.clear()
+}
+
+const mergeResults = (
+  results: AgentValidationResult[],
+): AgentValidationResult => {
+  const validationErrors = results.flatMap((result) => result.validationErrors)
+  return {
+    success: validationErrors.length === 0,
+    validationErrors,
+    errorCount: validationErrors.length,
+  }
+}
+
 /**
- * Invoke SDK validation using the inference source selected when a send starts.
+ * Validate the definitions a send will run, using the inference source
+ * selected when the send starts.
+ *
+ * Bundled definitions (with the user's mcp.json servers and agent ids merged
+ * into the base agents) are checked locally against the shared schemas: they
+ * shipped with this CLI, so only the user's own `.agents` definitions need the
+ * hosted check, which resolves registry agents they spawn. With no user
+ * agents, a send makes no request at all. The hosted check gets every local
+ * id so references to bundled agents resolve without their definitions.
+ *
  * The auth token rides along so a logged-in CLI behind a shared NAT is
  * admitted on its own per-user budget once the endpoint's per-IP budget is
  * spent; the endpoint itself stays anonymous.
  */
-export const validateSelectedAgentDefinitions = (
+export const validateSelectedAgentDefinitions = async (
   agentDefinitions: AgentDefinition[],
-  options?: { isFreebuff?: boolean },
-) =>
-  validateAgents(agentDefinitions, {
-    remote: shouldValidateAgentsRemotely(options?.isFreebuff),
-    apiKey: getAuthToken(),
-  })
+  options?: {
+    isFreebuff?: boolean
+    userAgentDefinitions?: AgentDefinition[]
+  },
+): Promise<AgentValidationResult> => {
+  const userAgentDefinitions =
+    options?.userAgentDefinitions ?? getUserAgentDefinitions()
+  const remote =
+    userAgentDefinitions.length > 0 &&
+    shouldValidateAgentsRemotely(options?.isFreebuff)
+
+  if (!remote) {
+    return cachedValidation({ local: agentDefinitions }, () =>
+      validateAgents(agentDefinitions),
+    )
+  }
+
+  const userAgentIds = new Set(userAgentDefinitions.map((def) => def.id))
+  const userDefinitions = agentDefinitions.filter((def) =>
+    userAgentIds.has(def.id),
+  )
+  const bundledDefinitions = agentDefinitions.filter(
+    (def) => !userAgentIds.has(def.id),
+  )
+  const allLocalAgentIds = agentDefinitions.map((def) => def.id)
+
+  return mergeResults(
+    await Promise.all([
+      cachedValidation({ local: bundledDefinitions }, () =>
+        validateAgents(bundledDefinitions),
+      ),
+      cachedValidation(
+        { remote: userDefinitions, allLocalAgentIds },
+        () =>
+          validateAgents(userDefinitions, {
+            remote: true,
+            apiKey: getAuthToken(),
+            allLocalAgentIds,
+          }),
+      ),
+    ]),
+  )
+}
 
 type UseAgentValidationResult = {
   validationErrors: ValidationError[]

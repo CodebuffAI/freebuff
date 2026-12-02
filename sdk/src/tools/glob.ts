@@ -1,12 +1,16 @@
-import {
-  DEFAULT_MAX_FILES,
-  flattenTree,
-  getProjectFileTree,
-} from '@codebuff/common/project-file-tree'
 import micromatch from 'micromatch'
+
+import { listProjectFiles } from './list-project-files'
 
 import type { CodebuffToolOutput } from '@codebuff/common/tools/list'
 import type { CodebuffFileSystem } from '@codebuff/common/types/filesystem'
+
+/**
+ * The paths returned when the call sets no `max_results`: about what the
+ * 10,000-file walk could ever return. ripgrep lists far more, and a result
+ * past a host's transport limit (24 MB on Desktop) fails the whole call.
+ */
+const DEFAULT_MAX_RESULTS = 10_000
 
 export async function glob(params: {
   pattern: string
@@ -14,38 +18,45 @@ export async function glob(params: {
   cwd?: string
   maxResults?: number
   fs: CodebuffFileSystem
+  /**
+   * List the project with the bundled ripgrep, which reads the disk directly
+   * and has no file cap. Only for `fs` that is the real local disk: a host's
+   * injected or fenced filesystem leaves this off and gets the capped walk.
+   */
+  useRipgrep?: boolean
+  /** Cancels the ripgrep listing, such as on a user interrupt. */
+  signal?: AbortSignal
 }): Promise<CodebuffToolOutput<'glob'>> {
-  const { pattern, projectPath, cwd, maxResults, fs } = params
+  const {
+    pattern,
+    projectPath,
+    cwd,
+    maxResults = DEFAULT_MAX_RESULTS,
+    fs,
+    useRipgrep,
+    signal,
+  } = params
 
   try {
-    const fileTree = await getProjectFileTree({ projectRoot: projectPath, fs })
-    const flattenedNodes = flattenTree(fileTree)
-    let allFilePaths = flattenedNodes
-      .filter((node) => node.type === 'file')
-      .map((node) => node.filePath)
-
-    if (cwd) {
+    const inCwd = (filePath: string) => {
+      if (!cwd) return true
       const cwdPrefix = cwd.endsWith('/') ? cwd : `${cwd}/`
-      allFilePaths = allFilePaths.filter(
-        (filePath) =>
-          filePath === cwd ||
-          filePath.startsWith(cwdPrefix) ||
-          filePath === cwd.replace(/\/$/, ''),
+      return (
+        filePath === cwd ||
+        filePath.startsWith(cwdPrefix) ||
+        filePath === cwd.replace(/\/$/, '')
       )
     }
-
-    const allMatchingFiles = micromatch(allFilePaths, pattern)
-    const matchingFiles =
-      maxResults === undefined
-        ? allMatchingFiles
-        : allMatchingFiles.slice(0, maxResults)
+    const listing = await listProjectFiles({
+      projectRoot: projectPath,
+      fs,
+      useRipgrep,
+      signal,
+      select: (files) => micromatch(files.filter(inCwd), pattern),
+    })
+    const allMatchingFiles = listing.files
+    const matchingFiles = allMatchingFiles.slice(0, maxResults)
     const resultsCapped = matchingFiles.length < allMatchingFiles.length
-
-    // The scan behind this stops silently at DEFAULT_MAX_FILES, breadth-first,
-    // so on a large project the deepest directories are never visited and every
-    // pattern below the cut-off answers "0 files". Say the scan was partial
-    // instead of letting the agent read that as proof the files don't exist.
-    const truncated = flattenedNodes.length >= DEFAULT_MAX_FILES
 
     return [
       {
@@ -58,8 +69,9 @@ export async function glob(params: {
             (resultsCapped
               ? `. Showing the first ${matchingFiles.length}; narrow the pattern or set cwd to see the rest.`
               : '') +
-            (truncated
-              ? `. Warning: the project scan hit its ${DEFAULT_MAX_FILES}-file limit, so the deepest directories were not searched and this result may be incomplete. Narrow the search with cwd, or use run_terminal_command (find/dir) to check.`
+            // A partial scan must not read as proof the files don't exist.
+            (listing.scanLimit
+              ? `. Warning: the project scan hit its ${listing.scanLimit}, so some directories were not searched and this result may be incomplete. Narrow the search with cwd, or use run_terminal_command (find/dir) to check.`
               : ''),
         },
       },

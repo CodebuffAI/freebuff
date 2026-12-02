@@ -2,7 +2,6 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "types": ["bun", "node"],
-    "baseUrl": ".",
     "skipLibCheck": true,
     "paths": {
       "@codebuff/sdk": ["../sdk/src/index.ts"],

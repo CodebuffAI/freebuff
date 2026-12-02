@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { afterEach, beforeAll, describe, expect, jest, test } from 'bun:test'
 import { createTestRenderer } from '@opentui/core/testing'
 import { createRoot, flushSync } from '@opentui/react'
 import React from 'react'
@@ -28,6 +28,24 @@ import {
 beforeAll(() => {
   initializeThemeStore()
 })
+
+afterEach(() => {
+  jest.useRealTimers()
+})
+
+/**
+ * The dwell, the release window and the polls that measure them are all
+ * timers on `performance.now()`, so the impression tests run them on a fake
+ * clock instead of sitting out real seconds. Turn it on after the renderer is
+ * created and before the card mounts, so the card's polls are fake too.
+ */
+async function advance(ms: number) {
+  for (let elapsed = 0; elapsed < ms; elapsed += 50) {
+    jest.advanceTimersByTime(Math.min(50, ms - elapsed))
+    // `setImmediate` is not faked: let React and the polls settle.
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
 
 describe('requested waiting-room ads', () => {
   test('mount order follows the canonical request and excludes duplicates/unrequested ads', () => {
@@ -462,6 +480,7 @@ describe('inline transcript card impression', () => {
     expect(getAdTerminalFocus()).toBeUndefined()
     const presented: string[] = []
     const setup = await createTestRenderer({ width: 60, height: 4 })
+    jest.useFakeTimers()
     const root = createRoot(setup.renderer)
     flushSync(() => {
       root.render(
@@ -475,9 +494,9 @@ describe('inline transcript card impression', () => {
     })
     await setup.renderOnce()
     expect(presented).toEqual([])
-    await new Promise((r) => setTimeout(r, 400))
+    await advance(400)
     expect(presented).toEqual([])
-    await new Promise((r) => setTimeout(r, 1_000))
+    await advance(1_000)
     expect(presented).toEqual(['imp-inline-1'])
     flushSync(() => root.unmount())
     setup.renderer.destroy()
@@ -490,6 +509,7 @@ describe('inline transcript card impression', () => {
     const unregister = registerAdTranscriptViewport(() => viewport)
     const presented: string[] = []
     const setup = await createTestRenderer({ width: 60, height: 4 })
+    jest.useFakeTimers()
     const root = createRoot(setup.renderer)
     try {
       flushSync(() => {
@@ -504,17 +524,17 @@ describe('inline transcript card impression', () => {
       })
       await setup.renderOnce()
       // In view for 500 ms, then scrolled away before the dwell elapsed.
-      await new Promise((r) => setTimeout(r, 500))
+      await advance(500)
       viewport = scrolledAway
-      await new Promise((r) => setTimeout(r, 1_100))
+      await advance(1_100)
       expect(presented).toEqual([])
       // Back in view: not before a full dwell, then exactly once.
       viewport = inView
-      await new Promise((r) => setTimeout(r, 600))
+      await advance(600)
       expect(presented).toEqual([])
-      await new Promise((r) => setTimeout(r, 900))
+      await advance(900)
       expect(presented).toEqual(['imp-inline-dwell'])
-      await new Promise((r) => setTimeout(r, 600))
+      await advance(600)
       expect(presented).toEqual(['imp-inline-dwell'])
     } finally {
       flushSync(() => root.unmount())
@@ -522,7 +542,7 @@ describe('inline transcript card impression', () => {
       unregister()
       resetAdSignalsForTests()
     }
-  }, 10_000)
+  })
 
   test('a click before the dwell fires the impression first', async () => {
     const presented: string[] = []
@@ -564,13 +584,14 @@ describe('one ad on screen at a time: the inline card reports where it is', () =
     let viewport = { top: 0, bottom: 4 }
     const unregister = registerAdTranscriptViewport(() => viewport)
     const setup = await createTestRenderer({ width: 60, height: 4 })
+    jest.useFakeTimers()
     const root = createRoot(setup.renderer)
     try {
       flushSync(() => {
         root.render(<AdCard ad={card} width={60} variant="inline" />)
       })
       await setup.renderOnce()
-      await new Promise((r) => setTimeout(r, 50))
+      await advance(50)
       expect(useAdScreenStore.getState().inlineCard).toEqual({
         impUrl: 'imp-screen-1',
         provider: 'gravity',
@@ -579,15 +600,15 @@ describe('one ad on screen at a time: the inline card reports where it is', () =
         'imp-screen-1',
       )
       viewport = { top: 100, bottom: 120 }
-      await new Promise((r) => setTimeout(r, 600))
+      await advance(600)
       // still within the release window
       expect(useAdScreenStore.getState().inlineCard?.impUrl).toBe(
         'imp-screen-1',
       )
-      await new Promise((r) => setTimeout(r, 1_100))
+      await advance(1_100)
       expect(useAdScreenStore.getState().inlineCard).toBeNull()
       viewport = { top: 0, bottom: 4 }
-      await new Promise((r) => setTimeout(r, 300))
+      await advance(300)
       expect(useAdScreenStore.getState().inlineCard?.impUrl).toBe(
         'imp-screen-1',
       )
@@ -600,18 +621,19 @@ describe('one ad on screen at a time: the inline card reports where it is', () =
       resetAdSignalsForTests()
       resetAdScreenForTests()
     }
-  }, 10_000)
+  })
 
   test('with no measurable viewport the card is drawn but never takes the screen', async () => {
     resetAdScreenForTests()
     const setup = await createTestRenderer({ width: 60, height: 4 })
+    jest.useFakeTimers()
     const root = createRoot(setup.renderer)
     try {
       flushSync(() => {
         root.render(<AdCard ad={card} width={60} variant="inline" />)
       })
       await setup.renderOnce()
-      await new Promise((r) => setTimeout(r, 1_300))
+      await advance(1_300)
       expect(useAdScreenStore.getState().inlineCard).toBeNull()
       expect(useAdScreenStore.getState().inlineCardDrawn?.impUrl).toBe(
         'imp-screen-1',
@@ -621,7 +643,7 @@ describe('one ad on screen at a time: the inline card reports where it is', () =
       setup.renderer.destroy()
       resetAdScreenForTests()
     }
-  }, 10_000)
+  })
 
   test('the dock card does not report itself as the inline card', async () => {
     resetAdScreenForTests()

@@ -15,6 +15,8 @@
  *    Unless the agent recorded a fresh pull with it (a new `provenance`), the dataset is stamped
  *    `edited` (by the person, or "Buffy") at `now`: "edited by Maya, no longer matches its source".
  *  - A certification counts only while its `rowsHash` matches the rows (`certification`).
+ *  - A restore (`restore`) brings an earlier version back as it was stored, its `edited`,
+ *    `lastChange`, `provenance` and `lastRun` with it: these rules stamped them when it was written.
  *  - A dataset carrying the owner's recipe or certification is removed (or renamed away) only by
  *    the owner, and a certified one only by the owner in person: removing it would strip their word.
  */
@@ -46,6 +48,13 @@ export type DataWriter = {
    * datasets the write leaves out are not removed from anything.
    */
   copy?: boolean
+  /**
+   * `next` is an earlier version of this artifact coming back (`ArtifactStore.restoreRevision`).
+   * Its stamps and records (`edited`, `lastChange`, `provenance`, `lastRun`) were set by these
+   * rules when it was written and describe its own rows, so they come back with it: a version from
+   * before a hand edit is not "edited" again. The owner-only rules still apply.
+   */
+  restore?: boolean
 }
 
 export type DataWriteResult = { ok: true; dashboard: Dashboard } | { ok: false; refusal: string }
@@ -188,6 +197,7 @@ export function normaliseDataWrite(stored: Dashboard | null, next: Dashboard, wr
   const person = cleanName(writer.by) ?? 'an editor'
   // Who may record a pull: the owner's agent, or the server's refresh of the approved recipe.
   const recordsPull = writer.pull === true || (writer.agent && writer.owner)
+  const restore = writer.restore === true
   if (!writer.copy) {
     const kept = new Set(next.datasets.map((d) => d.id))
     for (const [id, old] of before) {
@@ -225,18 +235,22 @@ export function normaliseDataWrite(stored: Dashboard | null, next: Dashboard, wr
     out = withField(out, 'refresh', normaliseRecipeApproval(old?.refresh, dataset.refresh, writer, person))
     // The pull's record is the owner's agent's or a server refresh's: anyone else's write keeps the
     // stored one, whatever it sent (an editor's agent cannot launder rows as a "fresh pull").
-    if (!recordsPull) {
+    if (!recordsPull && !restore) {
       out = withField(out, 'provenance', old?.provenance)
       out = withField(out, 'lastRun', old?.lastRun)
     }
-    // Stamps are this function's alone: start from the stored ones.
-    out = withField(out, 'edited', old?.edited)
-    out = withField(out, 'lastChange', old?.lastChange)
+    // Stamps are this function's alone: start from the stored ones (a restored version's own).
+    if (!restore) {
+      out = withField(out, 'edited', old?.edited)
+      out = withField(out, 'lastChange', old?.lastChange)
+    }
     if (rowsDiffer(old, dataset)) {
-      out = withField(out, 'lastChange', diffRows(old, dataset, writer.now))
-      const freshPull = recordsPull && dataset.provenance !== undefined && !isDeepStrictEqual(dataset.provenance, old?.provenance)
-      // A new dataset is what it is (an import, a paste): only a change to stored rows is an edit.
-      if (old) out = withField(out, 'edited', freshPull ? undefined : { by: writer.agent ? AGENT_NAME : person, at: writer.now })
+      if (!restore) {
+        out = withField(out, 'lastChange', diffRows(old, dataset, writer.now))
+        const freshPull = recordsPull && dataset.provenance !== undefined && !isDeepStrictEqual(dataset.provenance, old?.provenance)
+        // A new dataset is what it is (an import, a paste): only a change to stored rows is an edit.
+        if (old) out = withField(out, 'edited', freshPull ? undefined : { by: writer.agent ? AGENT_NAME : person, at: writer.now })
+      }
       // The rows a certification vouched for are gone: void it for good (not by hash alone).
       if (out.certified && isDeepStrictEqual(dataset.certified, old?.certified)) out = withField(out, 'certified', { ...out.certified, rowsHash: 'changed' })
     }
@@ -276,7 +290,9 @@ export function normaliseDataBody(
   const storedDashboard = stored && Array.isArray(stored.datasets) ? (stored as unknown as Dashboard) : null
   try {
     const result = normaliseDataWrite(storedDashboard, next as unknown as Dashboard, writer)
-    return result.ok ? { ok: true, body: JSON.stringify(result.dashboard) } : result
+    if (!result.ok) return result
+    // Nothing to stamp: the body goes in as sent, so a restore stores the old version byte for byte.
+    return { ok: true, body: isDeepStrictEqual(result.dashboard, next) ? nextBody : JSON.stringify(result.dashboard) }
   } catch {
     // The store validates `next` before this runs, so a throw means the rules could not be applied
     // (a stored body they cannot read): refuse rather than store stamps and records unchecked.

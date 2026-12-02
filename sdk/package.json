@@ -61,8 +61,6 @@
     "url": "https://github.com/CodebuffAI/codebuff/issues"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "2.0.50",
-    "@jitl/quickjs-wasmfile-release-sync": "0.31.0",
     "@vscode/tree-sitter-wasm": "0.1.4",
     "ai": "^7.0.59",
     "diff": "8.0.3",
@@ -70,17 +68,22 @@
     "ignore": "7.0.5",
     "ipaddr.js": "^1.9.1",
     "micromatch": "^4.0.8",
-    "undici": "^7.28.0",
+    "undici": "^7.30.1",
     "web-tree-sitter": "0.25.10",
     "ws": "^8.18.0",
     "zod": "^4.2.1"
   },
   "devDependencies": {
     "@types/diff": "8.0.0",
+    "@types/json-schema": "^7.0.15",
+    "@types/lodash": "^4.17.28",
     "@types/micromatch": "^4.0.9",
-    "adm-zip": "^0.5.12",
+    "@types/node": "^22.20.7",
+    "adm-zip": "0.6.1",
+    "bun-types": "1.3.14",
     "dts-bundle-generator": "^9.5.1",
-    "node-fetch": "^3.3.2"
+    "node-fetch": "^3.3.2",
+    "typescript": "5.5.4"
   },
   "author": ""
 }

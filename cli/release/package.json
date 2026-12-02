@@ -1,7 +1,7 @@
 {
   "name": "codebuff",
-  "version": "1.0.688",
-  "description": "AI coding agent",
+  "version": "1.0.689",
+  "description": "Codebuff has shut down and has been replaced by Freebuff: npm install -g freebuff",
   "license": "MIT",
   "bin": {
     "codebuff": "index.js",
@@ -36,7 +36,7 @@
     "type": "git",
     "url": "https://github.com/CodebuffAI/codebuff.git"
   },
-  "homepage": "https://codebuff.com",
+  "homepage": "https://freebuff.com",
   "publishConfig": {
     "access": "public"
   }

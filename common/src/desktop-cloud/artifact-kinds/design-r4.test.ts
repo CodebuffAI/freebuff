@@ -334,4 +334,9 @@ describe('guide', () => {
       expect(DESIGN_GUIDE).toContain(word)
     }
   })
+
+  test('each request sets its own board scope and names what a token change reaches (DA-046)', () => {
+    expect(DESIGN_GUIDE).toContain('the board an earlier request named does not carry over')
+    expect(DESIGN_GUIDE).toContain('A token change restyles every node that uses it')
+  })
 })

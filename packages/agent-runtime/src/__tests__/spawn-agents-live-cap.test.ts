@@ -381,4 +381,95 @@ describe('the live subagent caps', () => {
     ).toBe(6)
     expect(liveCappedAgentCountForTests()).toBe(0)
   })
+
+  it('runs only the children the host admits, and releases each with its outcome', async () => {
+    const signals: AbortSignal[] = []
+    spyOn(runAgentStep, 'loopAgentSteps').mockImplementation(
+      async (options) => {
+        signals.push(options.signal)
+        return {
+          agentState: options.agentState,
+          output:
+            signals.length === 1
+              ? { type: 'lastMessage', value: [assistantMessage('done')] }
+              : { type: 'error', message: 'broke' },
+        }
+      },
+    )
+    const root = template('root', [FREEBUFF_PROJECTS_SUBAGENT_ID])
+    const state = getInitialSessionState(mockFileContext).mainAgentState
+    state.runId = 'host-slots'
+    const released: string[] = []
+    const slotAbort = new AbortController()
+    const acquireSubagentSlots = mock(
+      async (requests: readonly { agentId: string; agentType: string }[]) =>
+        requests.map((request, index) =>
+          index === 2
+            ? { admitted: false as const, message: 'the account is full' }
+            : {
+                admitted: true as const,
+                signal: slotAbort.signal,
+                release: async (outcome: string) => {
+                  released.push(outcome)
+                },
+              },
+        ),
+    )
+    const params = {
+      ...TEST_AGENT_RUNTIME_IMPL,
+      ancestorRunIds: state.ancestorRunIds,
+      clientSessionId: 'session',
+      fileContext: mockFileContext,
+      fingerprintId: 'fp',
+      previousToolCallFinished: Promise.resolve(),
+      repoId: undefined,
+      repoUrl: undefined,
+      sendSubagentChunk: () => {},
+      signal: new AbortController().signal,
+      system: 'system',
+      userId: TEST_USER_ID,
+      userInputId: 'input',
+      writeToClient: () => {},
+      agentState: state,
+      agentTemplate: root,
+      localAgentTemplates: {
+        [FREEBUFF_PROJECTS_SUBAGENT_ID]: template(FREEBUFF_PROJECTS_SUBAGENT_ID),
+      },
+      toolCall: {
+        toolName: 'spawn_agents' as const,
+        toolCallId: 'host-slots',
+        input: {
+          agents: [
+            { agent_type: FREEBUFF_PROJECTS_SUBAGENT_ID, prompt: 'one' },
+            { agent_type: 'not-spawnable', prompt: 'invalid' },
+            { agent_type: FREEBUFF_PROJECTS_SUBAGENT_ID, prompt: 'two' },
+            { agent_type: FREEBUFF_PROJECTS_SUBAGENT_ID, prompt: 'three' },
+          ],
+        },
+      },
+    }
+    const { output } = await handleSpawnAgents({ ...params, acquireSubagentSlots })
+    // One ask, for the valid children only.
+    expect(acquireSubagentSlots).toHaveBeenCalledTimes(1)
+    expect(
+      acquireSubagentSlots.mock.calls[0][0].map((r) => r.agentType),
+    ).toEqual(Array(3).fill(FREEBUFF_PROJECTS_SUBAGENT_ID))
+    expect(signals).toHaveLength(2)
+    expect(released.sort()).toEqual(['completed', 'failed'])
+    expect(JSON.stringify(output)).toContain('the account is full')
+    // Losing the slot stops the child, not the run.
+    slotAbort.abort()
+    expect(signals[0].aborted).toBe(true)
+    expect(params.signal.aborted).toBe(false)
+
+    // A host that cannot answer runs none of them.
+    await handleSpawnAgents({
+      ...params,
+      acquireSubagentSlots: async () => {
+        throw new Error('host down')
+      },
+    })
+    expect(signals).toHaveLength(2)
+    expect(liveCappedAgentCountForTests()).toBe(0)
+  })
 })

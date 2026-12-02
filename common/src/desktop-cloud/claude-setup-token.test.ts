@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 
+import { isSetupTokenCode, setupTokenCodeFrom } from './agents'
 import {
-  isSetupTokenCode,
   plainTerminalText,
   setupTokenFrom,
   setupTokenOutputTail,
@@ -19,11 +19,18 @@ test('the sign-in link is read once it is complete, through escape sequences', (
   expect(setupTokenSignInUrl('Opening browser to sign in…')).toBeNull()
 })
 
-test('only a code-shaped value is passed to the CLI', () => {
+test('only a whole code-shaped value is passed to the CLI', () => {
   expect(isSetupTokenCode('abcDEF123_-xyz#state_1234')).toBe(true)
-  expect(isSetupTokenCode('abcDEF123_-xyz')).toBe(true)
+  // Either half alone is what Claude Code refuses as "Invalid code" (a double-click selects one).
+  expect(isSetupTokenCode('abcDEF123_-xyz')).toBe(false)
+  expect(isSetupTokenCode('#state_1234')).toBe(false)
+  expect(isSetupTokenCode('abcDEF123_-xyz#')).toBe(false)
   expect(isSetupTokenCode("abc'; rm -rf /")).toBe(false)
   expect(isSetupTokenCode('short')).toBe(false)
+})
+
+test('a code copied across a wrapped line is read whole', () => {
+  expect(setupTokenCodeFrom(' abcDEF123_-x\nyz#state_\r\n1234 ')).toBe('abcDEF123_-xyz#state_1234')
 })
 
 test('an error tail drops script’s banner and any line holding the secret', () => {

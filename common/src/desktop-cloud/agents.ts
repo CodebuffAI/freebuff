@@ -78,6 +78,69 @@ export function cloudCliModels(agent: CloudCliAgent): readonly CloudCliModel[] {
   return agent === 'claude-code' ? CLOUD_CLAUDE_MODELS : CLOUD_CODEX_MODELS
 }
 
+/** Claude's model families, most capable first. */
+const CLAUDE_FAMILIES = ['fable', 'opus', 'sonnet', 'haiku'] as const
+type ClaudeFamily = (typeof CLAUDE_FAMILIES)[number]
+/** `claude-opus-5-5`, `claude-sonnet-5`, `claude-haiku-4-5-20251001`: family, major, minor, date. */
+const CLAUDE_MODEL_ID = /^claude-(fable|opus|sonnet|haiku)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/
+
+function claudeModelVersion(id: string) {
+  const match = id.match(CLAUDE_MODEL_ID)
+  if (!match) return null
+  const family = match[1] as ClaudeFamily
+  const major = Number(match[2])
+  const minor = match[3] === undefined ? 0 : Number(match[3])
+  const name = family[0]!.toUpperCase() + family.slice(1)
+  return {
+    family,
+    rank: major * 100 + minor,
+    label: `${name} ${major}${match[3] === undefined ? '' : `.${minor}`}`,
+  }
+}
+
+/** A Claude model's name with its version (`claude-opus-5-5` is "Opus 5.5"); null for another id. */
+export function claudeModelName(id: string): string | null {
+  return claudeModelVersion(id)?.label ?? null
+}
+
+/**
+ * Claude Code's models as a picker lists them: the newest of each family, most capable first,
+ * each named with its version. Claude Code names its own rows by family alone ("Opus"), and
+ * Desktop lists every version until the CLI has answered, so showing either list as it came made
+ * the picker change under the reader. `keep` (the model a chat is on) stays listed after its
+ * family's newest. A row that is not a versioned Claude id keeps its name and comes last.
+ */
+export function claudePickerModels<T extends { id: string; label: string }>(
+  models: readonly T[],
+  keep?: string | null,
+): T[] {
+  const newest = new Map<ClaudeFamily, { row: T; rank: number }>()
+  const others: T[] = []
+  for (const row of models) {
+    const version = claudeModelVersion(row.id)
+    if (!version) {
+      others.push(row)
+      continue
+    }
+    const named = { ...row, label: version.label }
+    const current = newest.get(version.family)
+    if (!current || version.rank > current.rank)
+      newest.set(version.family, { row: named, rank: version.rank })
+  }
+  const kept = keep ? models.find((row) => row.id === keep) : undefined
+  const keptVersion = kept ? claudeModelVersion(kept.id) : null
+  return [
+    ...CLAUDE_FAMILIES.flatMap((family) => {
+      const head = newest.get(family)?.row
+      if (!head) return []
+      return kept && keptVersion?.family === family && head.id !== kept.id
+        ? [head, { ...kept, label: keptVersion.label }]
+        : [head]
+    }),
+    ...others,
+  ]
+}
+
 export function isCloudCliModel(agent: CloudCliAgent, model: string): boolean {
   return cloudCliModels(agent).some((entry) => entry.id === model)
 }
@@ -110,6 +173,20 @@ export type ClaudeCredentialKind = (typeof CLAUDE_CREDENTIAL_KINDS)[number]
 export function claudeCredentialKind(value: string): ClaudeCredentialKind | null {
   if (!/^sk-ant-[A-Za-z0-9_-]{20,400}$/.test(value)) return null
   return value.startsWith('sk-ant-oat') ? 'oauth_token' : 'api_key'
+}
+
+/**
+ * The code Claude's sign-in page shows to paste back into `claude setup-token`: `<code>#<state>`.
+ * Claude Code refuses either half alone ("Invalid code. Please make sure the full code was
+ * copied"), and double-clicking the code selects only one half.
+ */
+export function isSetupTokenCode(value: string): boolean {
+  return /^[A-Za-z0-9_-]{8,512}#[A-Za-z0-9_-]{8,512}$/.test(value)
+}
+
+/** A pasted sign-in code without the spaces and line breaks a copy of a wrapped line brings. */
+export function setupTokenCodeFrom(pasted: string): string {
+  return pasted.replace(/\s+/g, '')
 }
 
 export const claudeCredentialInputSchema = z

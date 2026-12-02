@@ -59,6 +59,16 @@ export const FILE_WRITE_GUARD_EVENT = 'file_write_guard' as const
  *  or an invented tool name run as the real tool (`tool_renamed`, with the alias). Names only,
  *  never the arguments. */
 export const TOOL_CALL_REPAIR_EVENT = 'tool_call_repair' as const
+/** A native tool call that followed the model's text, timed from its last text
+ *  delta to the finished call (packages/agent-runtime/src/tools/tool-input-stream.ts):
+ *  the stretch the transcript stood still before tool arguments were painted
+ *  as they streamed (COD-1820). Sizes and times only, never the arguments. */
+export const TOOL_CALL_WRITE_EVENT = 'tool_call_write' as const
+/** One `run_terminal_command` call, split into phases
+ *  (sdk/src/tools/run-terminal-command.ts): the SDK's own work before the
+ *  shell starts, the start call, and the whole call. Content-free: never the
+ *  command, its cwd or its output. */
+export const TERMINAL_COMMAND_TIMING_EVENT = 'terminal_command_timing' as const
 /** A compaction the mechanical pass did not apply: it threw (the live request
  *  alone over budget), could not shrink the history, or would have left the
  *  run back at the threshold that triggered it. Content-free: a fixed
@@ -402,6 +412,41 @@ const TOOL_CALL_REPAIR_FIELDS = {
   repair: 'string',
   alias: 'string',
   model: 'string',
+} as const satisfies AxiomOnlyFieldSchema
+
+const TOOL_CALL_WRITE_FIELDS = {
+  model: 'string',
+  agent_id: 'string',
+  tool_name: 'string',
+  /** Last text delta to the finished tool call. */
+  gap_ms: 'number',
+  /** First streamed argument delta to the finished call; absent when the
+   *  provider sent the call whole. */
+  write_ms: 'number',
+  arg_chars: 'number',
+  /** Estimated (three characters a token), not the provider's count. */
+  arg_tokens: 'number',
+  /** Whether the arguments arrived as deltas the clients can paint. */
+  streamed: 'boolean',
+} as const satisfies AxiomOnlyFieldSchema
+
+const TERMINAL_COMMAND_TIMING_FIELDS = {
+  platform: 'string',
+  /** `bash`, `git_bash` (Windows) or `broker_shell` (a broker that picks its own). */
+  shell: 'string',
+  broker: 'boolean',
+  process_type: 'string',
+  /** `exit`, `started` (BACKGROUND), `timeout`, `abort`, `start_error` or `error`. */
+  outcome: 'string',
+  exit_code: 'number',
+  /** Entry to just before the shell is started: env merge, scrub, shell lookup. */
+  prep_ms: 'number',
+  /** The synchronous start call (spawn or broker.start). */
+  start_ms: 'number',
+  /** Shell started to its first stdout/stderr byte. Absent when it printed nothing. */
+  first_output_ms: 'number',
+  /** Entry to the result. */
+  total_ms: 'number',
 } as const satisfies AxiomOnlyFieldSchema
 
 const MECHANICAL_COMPACTION_SKIPPED_FIELDS = {
@@ -930,6 +975,12 @@ const ADS_FETCH_COMPLETED_FIELDS = {
   new_user_ramp_keep_bps: 'number',
   new_user_signup_day: 'string',
   /**
+   * The zero-ads holdout (`zero_ads_holdout_2026_12`,
+   * `ad-serving/zero-ads-holdout.ts`): `control` or `no_ads`. Present only
+   * for an assigned account while the experiment is running.
+   */
+  zero_ads_arm: 'string',
+  /**
    * Why a response carried zero ads (COD-760; COD-453 introduced it for
    * `break_capped` alone). Set on EVERY response with zero ads, on both
    * rails, naming the PAID stage that decided it -- never the house floor.
@@ -939,7 +990,8 @@ const ADS_FETCH_COMPLETED_FIELDS = {
    *   drives `exclusion_reasons: 'break_capped:1'`), `setup_invitation`,
    *   `invitation_recheck`, `partner_slot_empty`, `billboard_slot_empty`,
    *   `no_visible_slot`, `global_load`, `no_placements`, `new_user_ramp`
-   *   (COD-904: the new-user ad ramp withheld this request);
+   *   (COD-904: the new-user ad ramp withheld this request),
+   *   `zero_ads_holdout` (COD-1680: the zero-ads holdout withheld it);
    * - Gravity, when it was the last paid stage asked:
    *   `gravity_passed_to_us` (a 205), `gravity_kept_slot_empty` (a 204),
    *   `gravity_timeout`, `gravity_error`, `gravity_no_api_key`,
@@ -1496,6 +1548,8 @@ export type AxiomOnlyLogEvent = {
     | typeof STREAM_RECOVERY_EVENT
     | typeof FILE_WRITE_GUARD_EVENT
     | typeof TOOL_CALL_REPAIR_EVENT
+    | typeof TOOL_CALL_WRITE_EVENT
+    | typeof TERMINAL_COMMAND_TIMING_EVENT
     | typeof MECHANICAL_COMPACTION_SKIPPED_EVENT
     | typeof CONTEXT_COMPACTION_COMPLETED_EVENT
     | typeof COMPACTION_FOLLOWUP_EVENT
@@ -1590,6 +1644,18 @@ export function getAxiomOnlyLogEvent(
     return {
       event: eventName,
       data: sanitizeAllowlistedFields(record, TOOL_CALL_REPAIR_FIELDS),
+    }
+  }
+  if (eventName === TOOL_CALL_WRITE_EVENT) {
+    return {
+      event: eventName,
+      data: sanitizeAllowlistedFields(record, TOOL_CALL_WRITE_FIELDS),
+    }
+  }
+  if (eventName === TERMINAL_COMMAND_TIMING_EVENT) {
+    return {
+      event: eventName,
+      data: sanitizeAllowlistedFields(record, TERMINAL_COMMAND_TIMING_FIELDS),
     }
   }
   if (eventName === MECHANICAL_COMPACTION_SKIPPED_EVENT) {

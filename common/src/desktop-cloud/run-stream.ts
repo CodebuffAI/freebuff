@@ -7,6 +7,8 @@ export type CloudStreamPage = {
   events: CloudStreamEvent[]
   questions?: unknown[]
   preview?: CloudPreview
+  /** The server is about to close this connection at its cap; see CLOUD_STREAM_ROTATE_MIN_AGE_MS. */
+  rotate?: boolean
 }
 export const CLOUD_RUN_STREAM_VERSION = 1
 export const CLOUD_STREAM_MAX_FRAME_BYTES = 8 * 1024 * 1024
@@ -92,6 +94,15 @@ export const CLOUD_STREAM_ID_HEADER = 'x-freebuff-stream-id'
  */
 export const CLOUD_STREAM_IDLE_MS = 30_000
 
+/**
+ * The server closes every connection at a fixed cap (web/src/server/desktop-cloud/run-stream.ts
+ * MAX_CONNECTION_MS, 120 s), first sending a frame marked `rotate` that carries the preview shown.
+ * A reader whose connection is at least this old reopens at once on that close, keeping its
+ * preview; any other end of a stream falls back to polling with a cooldown, so a server that
+ * closes at once cannot make its readers reconnect in a loop.
+ */
+export const CLOUD_STREAM_ROTATE_MIN_AGE_MS = 100_000
+
 /** A connection the reader abandoned because it went silent. */
 export type CloudStreamStall = {
   /** `open`: no response headers yet; `stream`: headers arrived, then the bytes stopped. */
@@ -115,6 +126,7 @@ export class CloudRunReader {
   private frames = 0
   private bytes = 0
   private streamId: string | null = null
+  private rotating = false
   streaming = false
   constructor(
     private options: {
@@ -203,7 +215,15 @@ export class CloudRunReader {
         const result = await this.iterator.next()
         if (!result.done) {
           this.frames++
+          this.rotating =
+            result.value.rotate === true &&
+            Date.now() - this.openedAt >= CLOUD_STREAM_ROTATE_MIN_AGE_MS
           return result.value
+        }
+        if (this.rotating) {
+          // The server's planned close: reopen now, and leave the preview for the new stream.
+          await this.close()
+          return this.next(after)
         }
       } catch {
         this.options.signal.throwIfAborted()
@@ -232,6 +252,7 @@ export class CloudRunReader {
     this.connection?.abort()
     await this.iterator?.return(undefined).catch(() => {})
     this.iterator = undefined
+    this.rotating = false
     this.streaming = false
   }
 }
