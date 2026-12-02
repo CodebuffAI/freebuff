@@ -96,6 +96,31 @@ import type { SkillsMap } from '@codebuff/common/types/skill'
 import type { Source } from '@codebuff/common/types/source'
 import type { CodebuffSpawn } from '@codebuff/common/types/spawn'
 
+/** The answer to a `ToolApprovalHandler`. */
+export type ToolApprovalDecision = 'allow' | 'deny'
+
+/** What a host needs to decide whether a tool may run. */
+export type ToolApprovalRequest = {
+  toolName: string
+  input: unknown
+  /** The tool call this decision belongs to, when the runtime has one. */
+  toolCallId?: string
+  signal?: AbortSignal
+  /** True when an MCP server will run the tool. Such tools are not part of
+   *  the compiled tool set, so a host cannot know their effects by name. */
+  mcp?: boolean
+}
+
+/**
+ * Ask the host before a tool runs. `deny` makes the tool return a refusal
+ * result the model can react to. The seam is fail-closed: a handler that
+ * throws, or returns anything but `allow`, leaves the tool unexecuted, so a
+ * host bug can never run a tool without consent.
+ */
+export type ToolApprovalHandler = (
+  request: ToolApprovalRequest,
+) => Promise<ToolApprovalDecision> | ToolApprovalDecision
+
 /**
  * Client-side replacements for the tools the SDK would otherwise execute
  * itself, keyed by tool name. `read_files` is EXCLUDED from the mapped half
@@ -248,6 +273,11 @@ export type CodebuffClientOptions = {
   fileFilter?: FileFilter
 
   overrideTools?: OverrideToolHandlers
+  /** Default handler for runs on this client; a run's own `toolApproval`
+   *  overrides it. Fail-closed: a handler that throws or does not return
+   *  `allow` leaves the tool unexecuted. Omitted: tools run unchecked, which
+   *  is the CLI TUI's behaviour today. */
+  toolApproval?: ToolApprovalHandler
   customToolDefinitions?: CustomToolDefinition[]
 
   fsSource?: Source<CodebuffFileSystem>
@@ -313,6 +343,9 @@ export type RunOptions = {
    *  Used by hosts (e.g. the CLI) to forward client-scoped identifiers like
    *  `freebuff_instance_id`, sent with the request. */
   extraCodebuffMetadata?: Record<string, string>
+  /** Ask the host before each tool runs in this run, overriding the client's
+   *  default handler. Fail-closed: only an explicit `allow` runs the tool. */
+  toolApproval?: ToolApprovalHandler
   /** Optional checkpoint hook. Called once when the run starts and then
    * periodically while it is in flight, with a RunState snapshot that
    * preserves all progress so far (the user's prompt plus any completed
@@ -696,6 +729,7 @@ async function runOnce({
 
   fileFilter,
   overrideTools,
+  toolApproval,
   customToolDefinitions,
 
   fsSource = () => require('fs').promises,
@@ -968,6 +1002,7 @@ async function runOnce({
           mcpConfig,
         },
         overrides: overrideTools ?? {},
+        toolApproval,
         readPage: async ({ url, max_chars, objective, live }) => {
           // A direct BYOK run has no hosted service allowance. Keep its local,
           // DNS-pinned reader and never send its provider key to the web API.
@@ -1466,6 +1501,7 @@ async function dropMatchesOutsideProject(
 async function handleToolCall({
   action,
   overrides,
+  toolApproval,
   readPage,
   customToolDefinitions,
   cwd,
@@ -1478,6 +1514,7 @@ async function handleToolCall({
 }: {
   action: ServerAction<'tool-call-request'>
   overrides: NonNullable<CodebuffClientOptions['overrideTools']>
+  toolApproval?: ToolApprovalHandler
   readPage: (input: CodebuffToolCall<'read_url'>['input']) => Promise<ToolResultOutput[]>
   customToolDefinitions: Record<string, CustomToolDefinition>
   cwd?: string
@@ -1511,6 +1548,29 @@ async function handleToolCall({
           },
         },
       ],
+    }
+  }
+
+  if (toolApproval) {
+    // Fail closed: only an explicit `allow` runs the tool, so a handler that
+    // throws or returns nothing can never execute it without consent.
+    let refusal: string | undefined
+    try {
+      const decision = await toolApproval({
+        toolName,
+        input,
+        toolCallId: action.toolCallId,
+        signal,
+        mcp: Boolean(action.mcpConfig),
+      })
+      if (decision !== 'allow') {
+        refusal = `The user denied permission to run ${toolName}. Do not retry this tool; ask the user how to proceed.`
+      }
+    } catch {
+      refusal = `Permission for ${toolName} could not be confirmed, so the tool was not run. Do not retry this tool; ask the user how to proceed.`
+    }
+    if (refusal !== undefined) {
+      return { output: [{ type: 'json', value: { errorMessage: refusal } }] }
     }
   }
 

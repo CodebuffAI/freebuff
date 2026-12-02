@@ -94,6 +94,64 @@ test('a host override stays authoritative and can deny hosted extraction', async
   ])
 })
 
+test('a denied tool never runs and returns a refusal the model can read', async () => {
+  const fetch = mock(async () => {
+    throw new Error('network must be unreachable')
+  })
+  globalThis.fetch = fetch as unknown as typeof globalThis.fetch
+  const seen: string[] = []
+  const client = new CodebuffClient({
+    apiKey: 'test-user-credential',
+    toolApproval: ({ toolName }) => {
+      seen.push(toolName)
+      return 'deny'
+    },
+  })
+
+  const { output } = await readPage(
+    client,
+    'https://docs.example.org/reference',
+  )
+
+  expect(seen).toEqual(['read_url'])
+  expect(fetch).not.toHaveBeenCalled()
+  expect(output).toEqual([
+    {
+      type: 'json',
+      value: { errorMessage: expect.stringContaining('denied permission') },
+    },
+  ])
+})
+
+test('a host that cannot answer is treated as a denial', async () => {
+  const fetch = mock(async () => {
+    throw new Error('network must be unreachable')
+  })
+  globalThis.fetch = fetch as unknown as typeof globalThis.fetch
+  let asked = 0
+  const client = new CodebuffClient({
+    apiKey: 'test-user-credential',
+    toolApproval: () => {
+      asked += 1
+      throw new Error('client gone')
+    },
+  })
+
+  const { output } = await readPage(
+    client,
+    'https://docs.example.org/reference',
+  )
+
+  expect(asked).toBe(1)
+  expect(fetch).not.toHaveBeenCalled()
+  expect(output).toEqual([
+    {
+      type: 'json',
+      value: { errorMessage: expect.stringContaining('could not be confirmed') },
+    },
+  ])
+})
+
 test('a direct BYOK run keeps its local URL policy and makes no hosted request', async () => {
   const fetch = mock(async () => {
     throw new Error('unexpected hosted call')
