@@ -381,6 +381,12 @@ export type RunOptions = {
   /** The review's instruction, e.g. `turnReviewPrompt(recentPrompts)`; TURN_REVIEW_PROMPT when absent. */
   turnReviewPrompt?: string
   /**
+   * The plain model id the agent's `model` stands for when that is a Freebuff
+   * catalog handle, which the logs rewrite to "catalog". The review's log
+   * (`turn_review`) names it as `resolved_model`. Never pass the handle itself.
+   */
+  resolvedModel?: string
+  /**
    * The shell this run's terminal commands actually execute in, when the host's
    * broker picks one other than the default (the sponsored Windows floor runs
    * Windows PowerShell 5.1). Reported to the model as `systemInfo.shell`, so it
@@ -791,6 +797,7 @@ async function runOnce({
   onCompactionSummary,
   onTurnReview,
   turnReviewPrompt,
+  resolvedModel,
   terminalShell,
   hostPlatform,
   projectKey,
@@ -1374,6 +1381,7 @@ async function runOnce({
     onCompactionSummary: report(onCompactionSummary),
     onTurnReview: report(onTurnReview),
     turnReviewPrompt,
+    resolvedModel,
   }).catch((error) => {
     // A caller's own deadline (`AbortSignal.timeout`) rejects with a
     // `TimeoutError`, the same name Bun's 5-minute fetch idle timeout uses, so
