@@ -654,10 +654,17 @@ export function freebuffCancelEndsImmediately(subscription: {
 export const FREEBUFF_IMMEDIATE_CANCEL_PHRASE =
   'I understand my plan ends immediately'
 
-/** Case-insensitive, ignoring surrounding and repeated whitespace. */
+/**
+ * Case-insensitive, ignoring surrounding and repeated whitespace, quotation
+ * marks around the sentence, and a trailing `.`, `!` or `…` (phone keyboards
+ * add a full stop on a double space). The words must still match in order.
+ */
 export function freebuffImmediateCancelPhraseMatches(typed: string): boolean {
   const normalize = (value: string) =>
-    value.trim().replace(/\s+/g, ' ').toLowerCase()
+    value
+      .replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».!…]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase()
   return normalize(typed) === normalize(FREEBUFF_IMMEDIATE_CANCEL_PHRASE)
 }
 
