@@ -600,7 +600,7 @@ try {
         const path = join(folder, entry.name);
         if (entry.isDirectory()) { await walk(path, depth + 1); continue; }
         if (!entry.isFile()) continue;
-        if (++count > 1000) throw safeError('A site may contain at most 1,000 files.');
+        if (++count > 20000) throw safeError('A site may contain at most 20,000 files.');
         const destination = join(target, relative(source, path));
         await mkdir(dirname(destination), { recursive: true });
         await copyFile(path, destination);

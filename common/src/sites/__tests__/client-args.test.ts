@@ -286,6 +286,7 @@ describe('a rejected argument says which one', () => {
       },
       files: {
         bundle: async () => z.object({}).parse(undefined) as never,
+        read: async () => [],
         secret: async () => z.string().max(1).parse('too long'),
       },
     })

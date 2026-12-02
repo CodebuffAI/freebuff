@@ -445,13 +445,13 @@ try {
   await walk(join(project,'.open-next/assets'), async (path,name) => {
     if (name.endsWith('.map')) return;
     if (name.split('/').some((part) => part.startsWith('.') || part === 'node_modules' || /\.(pem|key|p12|pfx)$/i.test(part))) throw safeError('Next.js static output contains a private or hidden file. Remove it from public/ before publishing.');
-    if (assets.length >= 1000) throw safeError('A site may contain at most 1,000 static assets.');
+    if (assets.length >= 20000) throw safeError('A site may contain at most 20,000 files.');
     await mkdir(dirname(join(publicDir,name)),{recursive:true});
     await copyFile(path,join(publicDir,name));
     assets.push('/' + name);
   });
   if (!assets.includes('/_headers')) {
-    if (assets.length >= 1000) throw safeError('A site may contain at most 1,000 static assets, including its asset headers configuration.');
+    if (assets.length >= 20000) throw safeError('A site may contain at most 20,000 files, including its asset headers configuration.');
     await writeFile(join(publicDir,'_headers'),'/_next/static/*\n  Cache-Control: public,max-age=31536000,immutable\n');
     assets.push('/_headers');
   }
