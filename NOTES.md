@@ -41,14 +41,14 @@ Adds `freebuff --acp`: ACP v1 over stdio via `@agentclientprotocol/sdk`. Reuses 
 ## 4. Conflict resolution
 
 1. **Admission:** exactly one path — `acpFreebuffSession.ensure` → `ensureNow` inside `defaultRunTurn`. Delete Nic’s `ensureFreebuffSession`.
-2. **Refusal:** catch `AcpSessionError` in `prompt()` → one notice + `stopReason: "refusal"`. Never also throw. Transient timeout / hard failures after poll become ACP errors (invalid params / notice), not duplicate refusal reports.
+2. **Refusal:** catch `AcpSessionError` (and refusal-class run errors) in `prompt()` → one `agent_message_chunk` + `stopReason: "refusal"`. Never also throw. Transient timeout / hard failures after poll become ACP errors (invalid params / agent message), not duplicate refusal reports.
 
 ## 5. ACP protocol (v1) — relevant surface
 
 - **initialize:** negotiate `protocolVersion`, capabilities, `agentInfo` / `clientInfo`.
 - **session/new:** returns `sessionId` + optional `modes: { currentModeId, availableModes }`.
 - **session/set_mode:** unknown mode → JSON-RPC `-32602` invalid params.
-- **session/prompt:** streams `session/update` (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `notice`); response `stopReason`: `end_turn` | `max_tokens` | `max_turn_requests` | `refusal` | `cancelled`.
+- **session/prompt:** streams `session/update` (`agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `current_mode_update`); ACP v1 also has `notice`, but it is fire-and-forget and only allowed when the client advertises `session.notices`, so errors stay `agent_message_chunk` text; response `stopReason`: `end_turn` | `max_tokens` | `max_turn_requests` | `refusal` | `cancelled`.
 - **session/cancel:** abort in-flight turn → `cancelled` (must not surface as protocol error).
 - Transport: newline-delimited JSON-RPC over stdio; stdout is protocol-only.
 
