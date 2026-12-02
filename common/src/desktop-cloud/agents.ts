@@ -21,24 +21,54 @@ export const CLOUD_CLI_AGENT_LABELS: Record<CloudCliAgent, string> = {
 
 export type CloudCliModel = { id: string; label: string; tagline: string }
 
-/** Same ids as Desktop's local Claude Code picker (freebuff-desktop/src/shared/models.ts). */
+/**
+ * The Claude models Cloud offers, its default (Opus 5.5) first: the newest of each family, with the
+ * ids and descriptions Claude Code gives them on Desktop (freebuff-desktop/src/shared/models.ts).
+ * A new chat, a fresh pick and a newly saved API key's provider rows get these.
+ */
 export const CLOUD_CLAUDE_MODELS: readonly CloudCliModel[] = [
   {
     id: 'claude-opus-5-5',
     label: 'Opus 5.5',
-    tagline: 'Powerful all-round coding model',
+    tagline: 'Best for everyday, complex tasks',
   },
   {
-    id: 'claude-fable-5-1',
-    label: 'Fable 5.1',
-    tagline: "Anthropic's most intelligent model",
+    id: 'claude-fable-5-2',
+    label: 'Fable 5.2',
+    tagline: 'Most capable for your hardest and longest-running tasks',
   },
   {
-    id: 'claude-sonnet-5',
-    label: 'Sonnet 5',
-    tagline: 'Fast, capable everyday model',
+    id: 'claude-sonnet-5-5',
+    label: 'Sonnet 5.5',
+    tagline: 'Efficient for routine tasks',
+  },
+  {
+    id: 'claude-haiku-5-5',
+    label: 'Haiku 5.5',
+    tagline: 'Fastest for quick answers',
   },
 ]
+
+/**
+ * Models Cloud offered before, which chats and saved picks may still name. The API still serves
+ * them, so a chat on one keeps running it and lists it beside its family's newest, but nothing
+ * offers one afresh: a new chat, a harness switch and a new key's rows get the offered list.
+ */
+const CLOUD_CLI_KEPT_MODELS: Record<CloudCliAgent, readonly CloudCliModel[]> = {
+  'claude-code': [
+    {
+      id: 'claude-fable-5-1',
+      label: 'Fable 5.1',
+      tagline: 'Most capable for your hardest and longest-running tasks',
+    },
+    {
+      id: 'claude-sonnet-5',
+      label: 'Sonnet 5',
+      tagline: 'Efficient for routine tasks',
+    },
+  ],
+  codex: [],
+}
 
 /** Same ids as Desktop's Codex fallback list; the ChatGPT plan decides what it may run. */
 export const CLOUD_CODEX_MODELS: readonly CloudCliModel[] = [
@@ -74,8 +104,18 @@ export const CLOUD_CODEX_MODELS: readonly CloudCliModel[] = [
   },
 ]
 
+/** The models a Cloud chat may be started on or switched to, the default first. */
 export function cloudCliModels(agent: CloudCliAgent): readonly CloudCliModel[] {
   return agent === 'claude-code' ? CLOUD_CLAUDE_MODELS : CLOUD_CODEX_MODELS
+}
+
+/** What a chat on `keep` lists: the offered models, then `keep` when it is an older one Cloud still runs. */
+export function cloudCliModelsKeeping(
+  agent: CloudCliAgent,
+  keep: string | null | undefined,
+): readonly CloudCliModel[] {
+  const kept = keep ? CLOUD_CLI_KEPT_MODELS[agent].find((entry) => entry.id === keep) : undefined
+  return kept ? [...cloudCliModels(agent), kept] : cloudCliModels(agent)
 }
 
 /** Claude's model families, most capable first. */
@@ -141,8 +181,9 @@ export function claudePickerModels<T extends { id: string; label: string }>(
   ]
 }
 
+/** A model Cloud runs: one it offers, or an older one a chat or saved pick still names. */
 export function isCloudCliModel(agent: CloudCliAgent, model: string): boolean {
-  return cloudCliModels(agent).some((entry) => entry.id === model)
+  return cloudCliModelsKeeping(agent, model).some((entry) => entry.id === model)
 }
 
 /**
