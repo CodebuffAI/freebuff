@@ -78,7 +78,8 @@ Self-compiled / `bun run cli/src/entry.ts --acp` still gets:
 
 ```text
 third_party_client_warning — Freebuff free mode only works through the official
-Freebuff CLI, Freebuff Desktop and freebuff.com. … recorded as strike 5
+Freebuff CLI, Freebuff Desktop and freebuff.com. … the server refused the request
+and recorded a strike on the account.
 ```
 
 Installed official CLI is `freebuff 0.2.36` and **does not include `--acp`**, so T3 Local ACP cannot use an allowlisted binary yet.

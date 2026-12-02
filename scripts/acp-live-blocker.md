@@ -15,10 +15,11 @@ Admission and ACP framing succeeded (DeepSeek selected). Completions returned **
 ```json
 {
   "error": "third_party_client_warning",
-  "message": "Freebuff free mode only works through the official Freebuff CLI, Freebuff Desktop and freebuff.com. This request came from a third-party client, harness or proxy, so it was refused and recorded as strike 5 on this account. Requests from the official apps are unaffected.",
-  "strikes": 5
+  "message": "Freebuff free mode only works through the official Freebuff CLI, Freebuff Desktop and freebuff.com. This request came from a third-party client, harness or proxy, so it was refused and the account received a strike. Requests from the official apps are unaffected."
 }
 ```
+
+The exact strike count is omitted from this public note.
 
 `formatFreebuffAcpError` surfaced this as an ACP `notice`. No `agent_message_chunk` was streamed.
 
