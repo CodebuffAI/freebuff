@@ -5,6 +5,7 @@ import {
   claudePickerModels,
   cloudCliModels,
   cloudCliModelsKeeping,
+  currentClaudeModel,
   isCloudCliModel,
   parseCloudCliModelValue,
 } from './agents'
@@ -85,4 +86,16 @@ test('a chat or saved pick on an older Claude model keeps running it, but it is 
   expect(isCloudCliModel('claude-code', 'claude-opus-4-8')).toBe(false)
   expect(isCloudCliModel('codex', 'claude-sonnet-5')).toBe(false)
   expect(parseCloudCliModelValue('agent:codex:claude-fable-5-1')).toBeNull()
+})
+
+test('a fresh pick of an older Claude id starts on its family\'s newest', () => {
+  expect(currentClaudeModel('claude-opus-4-5')).toBe('claude-opus-5-5')
+  expect(currentClaudeModel('claude-haiku-4-5-20251001')).toBe('claude-haiku-5-5')
+  expect(currentClaudeModel('claude-sonnet-5')).toBe('claude-sonnet-5-5')
+  // The newest, and a newer one than Freebuff knows, are left as they are.
+  expect(currentClaudeModel('claude-opus-5-5')).toBe('claude-opus-5-5')
+  expect(currentClaudeModel('claude-opus-6')).toBe('claude-opus-6')
+  // Aliases and other ids name no versioned Claude model.
+  expect(currentClaudeModel('opus')).toBeNull()
+  expect(currentClaudeModel('gpt-6-sol')).toBeNull()
 })
