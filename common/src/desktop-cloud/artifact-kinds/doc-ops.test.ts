@@ -280,4 +280,74 @@ describe('doc patches that models send and that must still apply', () => {
       error: expect.stringMatching(/^guard_mismatch:/),
     })
   })
+
+  test('outline tokens, a whole-number float, a block id, and a unique hash edit that block', () => {
+    const body = 'Alpha\n\nBeta\n\nGamma\n'
+    const beta = docBlockHash('Beta')
+    const shapes: Array<Record<string, unknown>> = [
+      { block: '1' },
+      { block: '1:' },
+      { block: '[1]' },
+      { block: '#1' },
+      { block: '1.0' },
+      { block: 1 + 1e-10 },
+      { block: `b-${beta}` },
+      { hash: beta },
+    ]
+    for (const shape of shapes) {
+      const next = applyDocOp(body, { op: 'replaceBlock', ...shape, markdown: 'Beta 2' })
+      expect(next.ok, JSON.stringify(shape)).toBe(true)
+      if (next.ok) expect(sources(next.body)).toEqual(['Alpha', 'Beta 2', 'Gamma'])
+    }
+  })
+
+  test('a block that is not an index still refuses, and a wrong hash on a real block is a guard mismatch', () => {
+    const body = 'Alpha\n\nBeta\n'
+    for (const block of ['second', 1.5, { n: 1 }, null]) {
+      expect(applyDocOp(body, { op: 'replaceBlock', block, markdown: 'x' })).toMatchObject({
+        ok: false,
+        error: expect.stringMatching(/^bad_op:/),
+      })
+    }
+    expect(applyDocOp(body, { op: 'replaceBlock', block: '1:', hash: 'not-this-block', markdown: 'x' })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^guard_mismatch:/),
+    })
+    const same = docBlockHash('Same')
+    expect(applyDocOp('Same\n\nSame\n', { op: 'replaceBlock', hash: same, markdown: 'x' })).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/^guard_mismatch:/),
+    })
+  })
+
+  test('replaceText falls back to one doc-wide match and refuses an ambiguous one', () => {
+    const unique = 'Alpha stays.\n\nShip the page.\n'
+    expect(ok(applyDocOp(unique, { op: 'replaceText', block: 0, find: 'Ship the page.', replace: 'Shipped.' }))).toBe(
+      'Alpha stays.\n\nShipped.\n',
+    )
+    const ambiguous = 'a cat\n\nnope\n\nthe cat\n'
+    const refused = applyDocOp(ambiguous, { op: 'replaceText', block: 1, find: 'cat', replace: 'dog' })
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) expect(refused.error.startsWith('find_ambiguous:')).toBe(true)
+    const widened = applyDocOp('No match here.\n\ncat one\n\ncat two\n', {
+      op: 'replaceText',
+      block: 0,
+      find: 'cat',
+      replace: 'dog',
+      all: true,
+    })
+    expect(widened.ok).toBe(false)
+    if (!widened.ok) expect(widened.error.startsWith('find_ambiguous:')).toBe(true)
+    const missed = applyDocOp('Ship the page tomorrow.\n\nUnrelated notes.\n', {
+      op: 'replaceText',
+      block: 1,
+      find: 'Ship the page tomorow',
+      replace: 'x',
+    })
+    expect(missed.ok).toBe(false)
+    if (!missed.ok) {
+      expect(missed.error.startsWith('find_none:')).toBe(true)
+      expect(missed.error.includes('Nearest block 0: "Ship the page tomorrow."')).toBe(true)
+    }
+  })
 })

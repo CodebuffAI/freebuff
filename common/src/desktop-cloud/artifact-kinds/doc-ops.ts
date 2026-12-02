@@ -128,6 +128,37 @@ const preview = (source: string, max = 60) => {
 }
 
 /**
+ * The block whose text is closest to `find`, scored the same way as the edits path
+ * (a shared opening, then shared words). Zero overlap quotes nothing.
+ */
+function nearestBlock(blocks: readonly { source: string }[], find: string): { index: number; source: string } | null {
+  const needle = find.toLowerCase().replace(/\s+/g, ' ').trim()
+  if (!needle || blocks.length === 0) return null
+  let best = 0
+  let score = 0
+  blocks.forEach((block, index) => {
+    const hay = block.source.toLowerCase().replace(/\s+/g, ' ')
+    const slice = needle.slice(0, 48)
+    let next = slice && hay.includes(slice) ? 100 + slice.length : 0
+    for (const token of needle.split(' ')) {
+      if (token.length > 2 && hay.includes(token)) next += Math.min(token.length, 24)
+    }
+    if (next > score) {
+      score = next
+      best = index
+    }
+  })
+  if (score === 0) return null
+  const source = blocks[best]?.source
+  return source === undefined ? null : { index: best, source }
+}
+
+function nearestNote(ctx: Ctx, find: string): string {
+  const near = nearestBlock(ctx.blocks, find)
+  return near ? ` Nearest block ${near.index}: "${preview(near.source, 120)}".` : ''
+}
+
+/**
  * `keep`: the block's id must follow it through this op's rewrite, because the op named it by id
  * or it already has a kept id. Otherwise an edit leaves no record (the doc gains no sidecar), and
  * the rewritten block simply gets its new `b-<hash>` id, as the result's outline shows.
@@ -167,8 +198,18 @@ function blockTarget(ctx: Ctx, op: Fields, index: number): Target {
  * The block an op names (`block` index or `id`). A hash, when present, must be that block's
  * current hash or one it held earlier in this patch; a stale index still resolves when the
  * hash names exactly one block. Omitting the hash addresses the index or id as given.
+ * Omitting both the index and the id does the same when the hash names exactly one block.
+ * `coerceBlockIndex` has already turned outline tokens, whole-number floats and a block id
+ * sent in `block` into an index or an id.
  */
 function guardedBlock(ctx: Ctx, op: Fields): Target | DocOpResult {
+  const hash = givenHash(op.hash)
+  const named = hash === undefined || hash === '\u0000' ? [] : blocksNamedByHash(ctx, hash)
+  if (op.id === undefined && op.block === undefined) {
+    if (named.length === 1) return blockTarget(ctx, op, named[0])
+    if (named.length > 1) return fail(`hash ${hash} matches ${named.length} blocks; pass the block id`, 'guard_mismatch')
+    return fail('block is a block index from the outline (or pass id)')
+  }
   let index: number
   if (op.id !== undefined) {
     if (op.block !== undefined) return fail('pass block or id, not both')
@@ -183,8 +224,6 @@ function guardedBlock(ctx: Ctx, op: Fields): Target | DocOpResult {
     if (typeof op.block !== 'number' || !Number.isInteger(op.block)) return fail('block is a block index from the outline (or pass id)')
     index = op.block
   }
-  const hash = givenHash(op.hash)
-  const named = hash === undefined ? [] : blocksNamedByHash(ctx, hash)
   if (!ctx.blocks[index]) {
     if (named.length === 1) index = named[0]
     else if (named.length > 1) return fail(`hash ${hash} matches ${named.length} blocks; pass the block id`, 'guard_mismatch')
@@ -441,19 +480,37 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
       const target = guardedBlock(ctx, op)
       if (isResult(target)) return target
       const found = count(target.block.source)
-      if (found === 0) return fail(`find text is not in block ${target.index}`, 'find_none')
-      if (nth !== undefined && nth > found) return fail(`find text is in block ${target.index} only ${found} times`, 'find_none')
-      if (found > 1 && !op.all && nth === undefined)
-        return fail(`find text is in block ${target.index} ${found} times; add surrounding text, nth or all: true`, 'find_ambiguous')
-      const after = swapAt(target.block.source, op.all ? 0 : nth ?? 1)
-      if (suggest) return propose(ctx, op, { kind: 'replace', before: target.block.source, after, hint: target.index })
-      if (!after.trim()) return fail('the block would be empty; use removeBlock')
-      return rewrite(ctx, target, after)
+      if (found > 0) {
+        if (nth !== undefined && nth > found) return fail(`find text is in block ${target.index} only ${found} times`, 'find_none')
+        if (found > 1 && !op.all && nth === undefined)
+          return fail(`find text is in block ${target.index} ${found} times; add surrounding text, nth or all: true`, 'find_ambiguous')
+        const after = swapAt(target.block.source, op.all ? 0 : nth ?? 1)
+        if (suggest) return propose(ctx, op, { kind: 'replace', before: target.block.source, after, hint: target.index })
+        if (!after.trim()) return fail('the block would be empty; use removeBlock')
+        return rewrite(ctx, target, after)
+      }
+      // The named block does not hold `find`. Exactly one match elsewhere still applies.
+      // `all` and `nth` stay on the named block: they do not widen the edit to other blocks.
+      // A suggestion stays on the block it named.
+      if (suggest) return fail(`find text is not in block ${target.index}.${nearestNote(ctx, find)}`, 'find_none')
+      const elsewhere = ctx.blocks.flatMap((block, index) => (count(block.source) ? [{ block, index }] : []))
+      const outside = elsewhere.reduce((sum, hit) => sum + count(hit.block.source), 0)
+      const only = elsewhere[0]
+      if (outside !== 1 || !only) {
+        if (outside === 0)
+          return fail(`find text is not in block ${target.index}, and was not found in any other block (it cannot span two blocks).${nearestNote(ctx, find)}`, 'find_none')
+        return fail(`find text is not in block ${target.index} and appears ${outside} times in other blocks; name the block that holds it`, 'find_ambiguous')
+      }
+      const onlyAfter = swapAt(only.block.source, 1)
+      if (!onlyAfter.trim()) return fail('the block would be empty; use removeBlock')
+      const carried = applyCarried(ctx.content, ctx.records, { index: only.index, before: only.block.source, after: onlyAfter })
+      if (isResult(carried)) return carried
+      return { ok: true, body: joinDocSuggestions(carried.content, pruneBlockIds(carried.content, carried.records)) }
     }
     if (suggest) return fail('suggest with replaceText needs block, the one block it changes')
     const hits = ctx.blocks.flatMap((block, index) => (count(block.source) ? [{ block, index }] : []))
     const total = hits.reduce((sum, hit) => sum + count(hit.block.source), 0)
-    if (total === 0) return fail('find text was not found in any block (it cannot span two blocks)', 'find_none')
+    if (total === 0) return fail(`find text was not found in any block (it cannot span two blocks).${nearestNote(ctx, find)}`, 'find_none')
     if (nth !== undefined && nth > total) return fail(`find text appears only ${total} times`, 'find_none')
     if (total > 1 && !op.all && nth === undefined)
       return fail(`find text appears ${total} times; pass block, more surrounding text, nth or all: true`, 'find_ambiguous')
@@ -762,11 +819,56 @@ function tableOp(change: (table: Table, op: Fields) => string | null) {
   }
 }
 
-/** `"3"` and `"-1"` are block indexes a model sent as strings. Anything else is left to the op. */
+const BLOCK_ID = /^b-[0-9a-z]+(?:\.\d+)?$/i
+/** An outline token: `3`, `3:`, `[3]`, `#3`, with an optional trailing colon. */
+const OUTLINE_INDEX = /^(?:\[(-?\d+)\]|#(-?\d+)|(-?\d+)):?$/
+const WHOLE_FLOAT = /^(-?\d+)\.0+$/
+
+/** A finite number that is a whole block index, including a float a hair off an integer. */
+function wholeBlockIndex(value: number): number | undefined {
+  if (!Number.isFinite(value)) return undefined
+  const rounded = Math.round(value)
+  if (!Number.isSafeInteger(rounded)) return undefined
+  if (Number.isInteger(value)) return value
+  return Math.abs(value - rounded) < 1e-8 ? rounded : undefined
+}
+
+function blockIndexToken(value: string): number | undefined {
+  const token = OUTLINE_INDEX.exec(value)
+  if (token) {
+    const block = Number(token[1] ?? token[2] ?? token[3])
+    return Number.isSafeInteger(block) ? block : undefined
+  }
+  const float = WHOLE_FLOAT.exec(value)
+  if (!float) return undefined
+  const block = Number(float[1])
+  return Number.isSafeInteger(block) ? block : undefined
+}
+
+/**
+ * Block indexes models copy off the outline, and a block id sent in `block`.
+ * `"3"`, `"3:"`, `"[3]"`, `"#3"` and a whole-number float become that index.
+ * `b-…` is read as `id`. Anything else is left to the op.
+ */
 function coerceBlockIndex(op: Fields): Fields {
-  if (typeof op.block !== 'string' || !/^-?\d+$/.test(op.block)) return op
-  const block = Number(op.block)
-  return Number.isSafeInteger(block) ? { ...op, block } : op
+  const block = op.block
+  if (typeof block === 'number') {
+    const index = wholeBlockIndex(block)
+    if (index === undefined || index === block) return op
+    return { ...op, block: index }
+  }
+  if (typeof block !== 'string') return op
+  const trimmed = block.trim()
+  if (BLOCK_ID.test(trimmed)) {
+    const id = `b-${trimmed.slice(2).toLowerCase()}`
+    if (op.id === undefined || (typeof op.id === 'string' && op.id.toLowerCase() === id)) {
+      const { block: _block, ...rest } = op
+      return { ...rest, id }
+    }
+    return op
+  }
+  const index = blockIndexToken(trimmed)
+  return index === undefined ? op : { ...op, block: index }
 }
 
 /** One doc op applied to a body, or why not. `now` stamps a suggestion (ISO). */
