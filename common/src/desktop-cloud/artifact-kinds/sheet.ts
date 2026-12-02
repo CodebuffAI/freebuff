@@ -325,8 +325,8 @@ export const sheetTableSchema = z.strictObject({
 })
 
 const ruleStyle = z.strictObject({
-  bg: z.enum(CELL_FILLS).optional(),
-  color: z.enum(CELL_COLORS).optional(),
+  bg: sheetColorSchema.optional(),
+  color: sheetColorSchema.optional(),
   bold: z.boolean().optional(),
 })
 
@@ -709,7 +709,7 @@ Cell (keys are upper-case A1 addresses inside the tab's rows/cols):
 Tab extras (all optional): "rowMeta": {"12": {"height": 40, "hidden": true}} (1-based row keys, px ${MIN_ROW_HEIGHT}-${MAX_ROW_HEIGHT}); "columns": [{"width": 120, "hidden": true}];
 "merges": ["A1:D1"] (top-left cell holds the content; no overlaps); "tables": [{"id": "t1", "range": "A1:E40", "header"?: true, "banded"?: true, "color"?: fill}] (header band, "banded": zebra-striped rows, a filter button per column);
 "filter": {"range": "A1:E40", "columns"?: {"C": {"values": ["Open"]}}} (a filter row on that block; "columns" is a filter saved for everyone, see setFilter); "validations": [{"kind": "checkbox", "range": "F2:F40"}, {"kind": "list", "range": "C2:C40", "options": [{"value": "Done", "color": "green"}, {"value": "Todo"}]}] (checkbox cells hold TRUE/FALSE; list cells hold one option's text);
-"rules" (conditional formatting, first match wins): [{"id": "r1", "range": "D2:D40", "type": "gt" | "lt" | "between" | "eq" | "contains" | "empty" | "duplicate" | "top" | "bottom" | "scale", "value"?: 100 (or text; N for top/bottom), "value2"?: 200 (between), "style"?: {"bg"?, "color"?, "bold"?}, "scale"?: ["red", "yellow", "green"] (low, mid, high)}].
+"rules" (conditional formatting, first match wins): [{"id": "r1", "range": "D2:D40", "type": "gt" | "lt" | "between" | "eq" | "contains" | "empty" | "duplicate" | "top" | "bottom" | "scale", "value"?: 100 (or text; N for top/bottom), "value2"?: 200 (between), "style"?: {"bg"?, "color"? (palette or #RRGGBB, same as a cell), "bold"?}, "scale"?: ["red", "yellow", "green"] (low, mid, high)}].
 Ranges inside a tab never carry a "Tab!" prefix.
 
 Formulas (Excel-style): references A1, $A$1, ranges A1:B5, whole columns A:A, other tabs Budget!B2 or 'Q4 plan'!B2:B9 (by tab NAME). Operators: = <> < > <= >=, & (join), + -, * /, ^, unary -, postfix %.
