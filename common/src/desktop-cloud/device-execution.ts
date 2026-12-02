@@ -77,6 +77,8 @@ export const deviceExecutionContext = z
     concurrentHarnesses: z.literal(true).optional(),
     /** Answers `move_export`: another of the account's computers can take over this folder's chats. */
     deviceMove: z.literal(true).optional(),
+    /** Answers `connect_chat`: Cloud may ask this project folder to connect one of its chats' own folders. */
+    connectChat: z.literal(true).optional(),
     /** Answers `agentic_offer_facts`: Cloud may ask the agentic offer route after this folder's turns. */
     agenticOffers: z.literal(true).optional(),
     /** Answers `sponsored_exec`: Cloud's sponsored agent may run its commands here, contained. */
@@ -234,6 +236,20 @@ export const deviceMoveExport = z
   .strict()
 export type DeviceMoveExport = z.infer<typeof deviceMoveExport>
 export type DeviceMoveExportRequest = z.infer<typeof deviceMoveExportRequest>
+/**
+ * Asks a project's connected folder to connect a chat's own folder (its Desktop worktree or
+ * per-chat directory) that Desktop has not connected since it started, as opening the chat would:
+ * Buffy's send to an idle chat (web buffy/run.ts `reconnect`). Desktop connects only the folder the
+ * chat is already bound to, under the project folder's saved approval, and answers its target
+ * (`deviceExecutionTarget`).
+ */
+export const deviceConnectChatRequest = z
+  .object({
+    method: z.literal('connect_chat'),
+    workspaceId: z.string().min(1).max(200),
+  })
+  .strict()
+export type DeviceConnectChatRequest = z.infer<typeof deviceConnectChatRequest>
 /**
  * The folder's agentic offer facts, as Desktop sent them with its own offer request (capability,
  * fit facts, OS); its value is read with `deviceAgenticOfferFactsSchema`. Read-only, never journaled.
@@ -584,6 +600,7 @@ export const deviceRequest = z.union([
   deviceHarnessRequest,
   deviceReceiptRequest,
   deviceMoveExportRequest,
+  deviceConnectChatRequest,
   deviceAgenticOfferFactsRequest,
   deviceSponsoredExecRequest,
   deviceGitHubRequest,
@@ -669,6 +686,7 @@ export const deviceCapabilities = z
     tasksPanel: z.literal(true).optional(),
     concurrentHarnesses: z.literal(true).optional(),
     deviceMove: z.literal(true).optional(),
+    connectChat: z.literal(true).optional(),
     agenticOffers: z.literal(true).optional(),
     sponsoredExec: z.literal(true).optional(),
     readOnlyOpener: z.literal(true).optional(),
