@@ -144,6 +144,19 @@ export function claudeModelName(id: string): string | null {
 }
 
 /**
+ * The model a fresh pick of `id` starts on: the offered newest of its family when `id` is an older
+ * version of it (`claude-opus-4-5` starts on `claude-opus-5-5`), else `id` as it is. Null when `id`
+ * is not a versioned Claude id, which names no model a pick can be checked against.
+ */
+export function currentClaudeModel(id: string): string | null {
+  const asked = claudeModelVersion(id)
+  if (!asked) return null
+  const newest = CLOUD_CLAUDE_MODELS.find((entry) => claudeModelVersion(entry.id)?.family === asked.family)
+  const offered = newest ? claudeModelVersion(newest.id) : null
+  return newest && offered && offered.rank > asked.rank ? newest.id : id
+}
+
+/**
  * Claude Code's models as a picker lists them: the newest of each family, most capable first,
  * each named with its version. Claude Code names its own rows by family alone ("Opus"), and
  * Desktop lists every version until the CLI has answered, so showing either list as it came made
