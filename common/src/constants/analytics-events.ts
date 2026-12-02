@@ -20,6 +20,12 @@ export enum AnalyticsEvent {
   // (PostHog + Axiom, both direct from Convex — see convex/analytics.ts).
   MESSAGE_SENT = 'message_sent',
   PRODUCT_FUNNEL_STEP = 'freebuff.product_funnel_step',
+  // The standard project KPI event (docs/project-kpis.md): one event for every
+  // project in common/src/kpis/projects.ts, so a project adds tracking with no
+  // enum entry. `project`: a project id; `action`: snake_case verb; `result`:
+  // success | failure | null; `surface`: web | desktop | mobile | cli | server;
+  // plus the caller's bounded properties. Never sampled.
+  PROJECT_EVENT = 'project_event',
 
   // Cross-surface — engaged time
   // Emitted once per minute of *active engagement* on each surface (cli / web /
