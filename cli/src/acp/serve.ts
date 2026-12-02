@@ -5,14 +5,24 @@
 import * as acp from '@agentclientprotocol/sdk'
 import { Readable, Writable } from 'node:stream'
 
+import { withTimeoutOr } from '@codebuff/common/util/promise'
+
 import { logger } from '../utils/logger'
 import { loadPackageVersion } from '../cli-args'
 import { FreebuffAcpAgent } from './acp-agent'
 import { acpFreebuffSession } from './freebuff-session'
+import { redirectConsoleToStderr } from './stdout-guard'
 
 import type { Logger } from '@codebuff/common/types/contracts/logger'
 
 export const ACP_PROTOCOL_VERSION = acp.PROTOCOL_VERSION
+
+/**
+ * How long shutdown waits for the free hour's DELETE before exiting anyway.
+ * An editor that closed the pipe expects the process to be gone; a stalled
+ * network call must cost the tail of an hour, never the editor's session.
+ */
+const ACP_SHUTDOWN_RELEASE_TIMEOUT_MS = 2_000
 
 export function serveAcp(options: { logger?: Logger } = {}): void {
   const log: Logger = options.logger ?? logger
@@ -36,6 +46,10 @@ export function serveAcp(options: { logger?: Logger } = {}): void {
       },
     }))
     .onRequest(acp.methods.agent.session.new, ({ params }) => {
+      // `params.mcpServers` is deliberately ignored: Freebuff is not an MCP
+      // client of the host's servers. It loads its own `mcp.json` from the
+      // trusted `.agents` directories. There is no capability to advertise for
+      // that, so a host-configured MCP server simply never starts here.
       const sessionId = backend.newSession(params.cwd)
       return {
         sessionId,
@@ -68,21 +82,20 @@ export function serveAcp(options: { logger?: Logger } = {}): void {
     Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>,
   )
 
-  // Anything written to stdout becomes protocol traffic. The CLI logger writes
-  // to its log file, never stdout, and the protocol itself owns
-  // `process.stdout`, so the realistic stray writer is `console`. Send those to
-  // stderr rather than patching `process.stdout.write`, which the transport
-  // itself uses.
-  const toStderr = (...args: unknown[]) => console.error(...args)
-  console.log = toStderr
-  console.info = toStderr
-  console.debug = toStderr
+  // Also installed at the top of the `--acp` branch in index.tsx, before
+  // startup work can log. Repeated here so `serveAcp` is safe when called
+  // directly (tests, embedding).
+  redirectConsoleToStderr()
 
   let shuttingDown = false
   const shutdown = (code: number) => {
     if (shuttingDown) return
     shuttingDown = true
-    void acpFreebuffSession.release('shutdown').finally(() => process.exit(code))
+    void withTimeoutOr(
+      acpFreebuffSession.release('shutdown'),
+      ACP_SHUTDOWN_RELEASE_TIMEOUT_MS,
+      undefined,
+    ).finally(() => process.exit(code))
   }
 
   // The editor owns the lifetime: `closed` settles when the peer closes the

@@ -28,6 +28,7 @@ import {
 import { cyan, green, red, yellow } from 'picocolors'
 import React from 'react'
 
+import { redirectConsoleToStderr } from './acp/stdout-guard'
 import { App } from './app'
 import { loadPackageVersion, parseArgs } from './cli-args'
 import { handlePublish } from './commands/publish'
@@ -308,6 +309,9 @@ async function main(): Promise<void> {
     (arg) => arg === '--acp' || arg.endsWith('--acp'),
   )
   if (serveAcpEarly) {
+    // First, before auth, analytics, direnv or config work can log: stdout
+    // carries JSON-RPC only from here on.
+    redirectConsoleToStderr()
     tightenConfigDirMode()
     await loadStoredAuthToken()
     const { cwd: acpCwd } = parseArgs()

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 
@@ -9,6 +9,17 @@ import path from 'node:path'
  */
 const repoRoot = path.resolve(import.meta.dir, '../../../..')
 
+/** A test that fails before closing stdin must not leave the CLI running: its
+ *  pipes would keep this test file open. */
+let runningChild: ReturnType<typeof spawn> | null = null
+
+afterEach(() => {
+  if (runningChild && runningChild.exitCode === null) {
+    runningChild.kill('SIGKILL')
+  }
+  runningChild = null
+})
+
 type JsonRpcMessage = {
   id?: number
   method?: string
@@ -18,7 +29,7 @@ type JsonRpcMessage = {
 
 describe('freebuff --acp over stdio', () => {
   test(
-    'a client can initialize and create a session',
+    'a client can initialize, create a session, and stdin EOF exits cleanly',
     async () => {
     const child = spawn(
       'bun',
@@ -41,6 +52,8 @@ describe('freebuff --acp over stdio', () => {
         stdio: ['pipe', 'pipe', 'pipe'],
       },
     )
+
+    runningChild = child
 
     const lines: string[] = []
     let buffer = ''
@@ -89,7 +102,6 @@ describe('freebuff --acp over stdio', () => {
       if (readResponses().some((message) => message.id === 2)) break
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
-    child.kill()
 
     const responses = readResponses()
 
@@ -100,6 +112,20 @@ describe('freebuff --acp over stdio', () => {
     expect(session?.error).toBeUndefined()
     expect(typeof session?.result?.sessionId).toBe('string')
     expect(session?.result?.modes).toBeDefined()
+
+    // Closing stdin is how an editor stops the agent. It must end the process
+    // promptly with a success code, not leave it waiting for another request.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const exitCode = await new Promise<number | null>((resolve) => {
+      timer = setTimeout(() => {
+        child.kill('SIGKILL')
+        resolve(-1)
+      }, 10_000)
+      child.once('exit', (code) => resolve(code))
+      child.stdin.end()
+    })
+    if (timer) clearTimeout(timer)
+    expect(exitCode).toBe(0)
   },
     35_000,
   )
