@@ -106,6 +106,19 @@ describe('loadSkills', () => {
     )
   })
 
+  test('discovers skills nested under grouping directories, including invalid skill-name groups', async () => {
+    const skillsRoot = path.join(projectDir, '.agents', 'skills')
+    const nestedSkillsRoot = path.join(skillsRoot, 'Language Tools')
+    writeSkill({ skillsRoot: nestedSkillsRoot, skillDirName: 'release-notes' })
+
+    const skills = await loadSkills({ cwd: projectDir })
+
+    expect(Object.keys(skills)).toEqual(['release-notes'])
+    expect(skills['release-notes']?.filePath).toBe(
+      path.join(nestedSkillsRoot, 'release-notes', 'SKILL.md'),
+    )
+  })
+
   test('discovers skills from all four roots when home skills are opted in', async () => {
     writeSkillInEveryRoot()
 

@@ -42,52 +42,66 @@ function loadSkillFromFile(
 }
 
 /**
- * Discovers skills from a skills directory.
- * Looks for <skillsDir>/<skill-name>/SKILL.md files.
+ * Discovers skills from a skills directory, including under grouping folders.
+ * A directory containing SKILL.md is a skill leaf; other directories are
+ * searched for nested skills.
  */
 function discoverSkillsFromDirectory(
   skillsDir: string,
   verbose: boolean,
 ): SkillsMap {
   const skills: SkillsMap = {}
+  const directories = [skillsDir]
+  const visitedDirectories = new Set<string>()
 
-  let entries: string[]
-  try {
-    entries = fs.readdirSync(skillsDir)
-  } catch {
-    return skills
-  }
-
-  for (const entry of entries) {
-    const skillDir = path.join(skillsDir, entry)
-
-    // Skip non-directories and invalid skill names
+  // Breadth-first traversal preserves shallow-skill precedence when the same
+  // skill is also present under a grouping directory.
+  for (let index = 0; index < directories.length; index++) {
+    const currentDir = directories[index]
+    let realPath: string
+    let entries: string[]
     try {
-      const stat = fs.statSync(skillDir)
-      if (!stat.isDirectory()) continue
+      realPath = fs.realpathSync(currentDir)
+      if (visitedDirectories.has(realPath)) continue
+      visitedDirectories.add(realPath)
+      entries = fs.readdirSync(currentDir).sort()
     } catch {
       continue
     }
 
-    if (!isValidSkillName(entry)) {
-      if (verbose) {
-        console.warn(`Skipping invalid skill directory name: ${entry}`)
+    for (const entry of entries) {
+      const skillDir = path.join(currentDir, entry)
+      try {
+        if (!fs.statSync(skillDir).isDirectory()) continue
+      } catch {
+        continue
       }
-      continue
-    }
 
-    const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
+      const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
+      let hasSkillFile = false
+      try {
+        fs.statSync(skillFilePath)
+        hasSkillFile = true
+      } catch {
+        // A directory without SKILL.md may be a grouping directory.
+      }
 
-    // Check if SKILL.md exists
-    try {
-      fs.statSync(skillFilePath)
-    } catch {
-      continue
-    }
+      if (!hasSkillFile) {
+        directories.push(skillDir)
+        continue
+      }
 
-    const skill = loadSkillFromFile(skillDir, skillFilePath, verbose)
-    if (skill) {
-      skills[skill.name] = skill
+      if (!isValidSkillName(entry)) {
+        if (verbose) {
+          console.warn(`Skipping invalid skill directory name: ${entry}`)
+        }
+        continue
+      }
+
+      const skill = loadSkillFromFile(skillDir, skillFilePath, verbose)
+      if (skill && !Object.hasOwn(skills, skill.name)) {
+        skills[skill.name] = skill
+      }
     }
   }
 
