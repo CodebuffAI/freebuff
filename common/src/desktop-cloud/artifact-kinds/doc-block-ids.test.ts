@@ -125,6 +125,8 @@ test('a full rewrite of a duplicated paragraph is refused and names the patch', 
   if (settled.ok) return
   expect(settled.error.startsWith('block_id_refusal:')).toBe(true)
   expect(settled.error).toContain('replaceBlock')
+  expect(settled.error).toContain('setTab')
+  expect(settled.error).toContain('not body or json')
   expect(settled.error).toContain('Do not send the full body')
 })
 

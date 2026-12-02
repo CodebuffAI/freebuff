@@ -184,7 +184,7 @@ export function docBlockIdWriteRefusal(stored: string, next: string): string | n
 }
 
 const PATCH_INSTEAD =
-  'Use replaceBlock or replaceText on one block, with its id and hash from the outline. Do not send the full body or this same replacement again.'
+  'Use field patch, not body or json. One block: {"op":"replaceBlock","block":0,"hash":"<hash from the outline>","markdown":"…"}. One tab: {"op":"setTab","tab":"tab-1","markdown":"…"}. Do not send the full body or this same replacement again.'
 
 /**
  * Put a kept id back on a paragraph whose text is still unique, when a full
