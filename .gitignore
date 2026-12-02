@@ -129,5 +129,3 @@ ad-creatives/*/node_modules/
 
 # ACP stdio harness local transcripts (may include account notices / PII)
 scripts/acp-harness-*.jsonl
-!scripts/acp-harness-live.redacted.jsonl
-
