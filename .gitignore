@@ -41,6 +41,7 @@ docs/specs/
 
 # Infisical config (user-specific)
 .infisical.json
+.infisical.yaml
 .gstack/
 
 # Buffbench DEBUG_ERROR dumps
