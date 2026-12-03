@@ -102,6 +102,17 @@ describe('doc suggestions sidecar', () => {
 describe('doc patch ops', () => {
   const body = `## Goal\n\nShip the page.\n\n## Risks\n\nNone yet.\n\n${tabMarker('Notes')}\n\nA note.\n`
 
+  test('replace_block and type replaceBlock are the same edit', () => {
+    const shipped = body.replace('Ship the page.', 'Ship it today.')
+    const snake = applyDocOps(body, [{ op: 'replace_block', block: 1, markdown: 'Ship it today.' }])
+    const typed = applyDocOps(body, [{ type: 'replaceBlock', block: 1, markdown: 'Ship it today.' }])
+    if (!snake.ok) throw new Error(snake.error)
+    if (!typed.ok) throw new Error(typed.error)
+    expect(snake.body).toBe(shipped)
+    expect(typed.body).toBe(shipped)
+    expect(applyDocOps(body, [{ op: 'explodeBlock', block: 1, markdown: 'x' }]).ok).toBe(false)
+  })
+
   test('replaceBlock keeps every other byte; the hash is optional and a wrong one still refuses', () => {
     const shipped = body.replace('Ship the page.', 'Ship it **today**.')
     expect(ok(applyDocOp(body, { op: 'replaceBlock', block: 1, markdown: 'Ship it **today**.' }))).toBe(shipped)

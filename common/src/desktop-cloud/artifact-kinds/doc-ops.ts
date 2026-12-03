@@ -10,6 +10,8 @@
  * proposes the change instead (doc-suggestions.ts), for the reader to accept or reject.
  */
 
+import { canonicalizePatchOp } from '../artifact-patch-op'
+import { docBlockIds, hasKeptBlockId, carryDocBlockIds, pruneBlockIds } from './doc-block-ids'
 import {
   applyDocBodyEdit,
   docBlockHash,
@@ -17,7 +19,6 @@ import {
   docBodyLayout,
   type DocBlockRange,
 } from './doc-blocks'
-import { docBlockIds, hasKeptBlockId, carryDocBlockIds, pruneBlockIds } from './doc-block-ids'
 import {
   DOC_SUGGESTION_LIMITS,
   freshSuggestionId,
@@ -964,8 +965,10 @@ function realign(before: readonly string[], after: readonly string[], tracks: re
 export function applyDocOps(body: string, ops: readonly Fields[], now = new Date().toISOString()): DocOpResult & { index?: number } {
   const split = splitDocSuggestions(body)
   const batch: Batch = { tracks: initialTracks(contentSources(body), docBlockIds(split.content, split.suggestions)) }
+  const names = Object.keys(OPS)
   let doc = body
-  for (const [index, op] of ops.entries()) {
+  for (const [index, raw] of ops.entries()) {
+    const op = canonicalizePatchOp(raw, names)
     const result = applyDocOp(doc, op, now, batch)
     if (!result.ok) return { ...result, index }
     if (result.body !== doc) {
