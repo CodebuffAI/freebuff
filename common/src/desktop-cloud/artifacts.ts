@@ -260,12 +260,16 @@ export type ArtifactTemplateResponse = { template: boolean; templateDescription:
  * `GET artifacts/:id/head?linkToken=`: the cheap poll an open tab makes every few seconds
  * (the body is read only when `revision` moved). `lastAuthorKind`/`lastSavedAt` describe the
  * newest revision, so a tab can show "Buffy is editing…" while an agent's writes arrive.
+ * `role` is the reader's own role right now: a tab whose role changed with no body change
+ * (an editor made a viewer, or back) turns its editing off or on from it. Additive: a server
+ * before it omits it (keep the role you have), and a client before it ignores it.
  */
 export type ArtifactHeadResponse = {
   revision: number
   updatedAt: string
   lastAuthorKind: ArtifactAuthorKind | null
   lastSavedAt: string | null
+  role?: ArtifactRole
 }
 
 export const artifactListQuerySchema = z
