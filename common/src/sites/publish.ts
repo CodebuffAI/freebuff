@@ -231,7 +231,13 @@ type Operation = {
   result?: {
     url?: string
     error?: string
-    provider?: { codes?: number[]; stage?: string; status?: number }
+    provider?: {
+      codes?: number[]
+      stage?: string
+      status?: number
+      /** A refused startup's fixed label (web cloudflare.ts), never Cloudflare's text. */
+      startup?: { cause?: string; nodeBuiltin?: string }
+    }
   } | null
 }
 type SiteEnvironment = {
@@ -290,6 +296,44 @@ export function preparationFailureCode(
   return 'precheck_failed'
 }
 
+const STARTUP_FIX: Record<string, string> = {
+  missing_module:
+    'it imports a module that is not in the bundle. Install the missing dependency or fix the import path, then publish again.',
+  syntax_error:
+    'its JavaScript has a syntax error. Fix the server code (or the build step that produced it), then publish again.',
+  reference_error:
+    'code that runs at startup uses something Workers do not have, often `window`, `document` or a Node.js global. Move it inside a request handler or guard it, then publish again.',
+  type_error:
+    'code that runs at startup threw a TypeError. Fix the code that runs when the server module is imported, then publish again.',
+  global_scope_io:
+    'it makes a request, sets a timer or generates random values at the top level, which Workers allow only inside a request handler. Move that code into a handler, then publish again.',
+  startup_cpu:
+    'it takes too much CPU to start. Do less work when the server module is imported, or make the bundle smaller, then publish again.',
+  startup_memory:
+    'it uses too much memory to start. Do less work when the server module is imported, or make the bundle smaller, then publish again.',
+  uncaught_other:
+    'code that runs at startup threw an error. Fix the code that runs when the server module is imported, then publish again.',
+}
+
+/** A refused Worker startup (10021), from its fixed label alone. */
+function workerStartupMessage(startup?: {
+  cause?: string
+  nodeBuiltin?: string
+}): string {
+  const prefix = 'Cloudflare could not start the built Worker: '
+  // The web side names only Node's own builtins; check the shape anyway.
+  const builtin = startup?.nodeBuiltin
+  if (
+    startup?.cause === 'missing_module' &&
+    builtin &&
+    /^[a-z_]+(\/[a-z_]+)?$/.test(builtin)
+  )
+    return `${prefix}it imports the Node.js module "${builtin}", which Workers cannot load. Remove that import (or the package that pulls it in) from the server code, then publish again.`
+  const fix = startup?.cause ? STARTUP_FIX[startup.cause] : undefined
+  if (fix) return prefix + fix
+  return `${prefix}it failed startup validation. This usually means code that cannot run on Workers, such as a Node.js-only module.`
+}
+
 /** Receipts keep only codes; say what each means without vendor prose. */
 export function operationFailureMessage(operation: Operation): string {
   const result = operation.result
@@ -306,7 +350,7 @@ export function operationFailureMessage(operation: Operation): string {
     return 'The deployment ran out of time and was stopped before it went live. Publish again.'
   const provider = result?.provider
   if (provider?.stage === 'worker_upload' && provider.codes?.includes(10021))
-    return 'Cloudflare could not start the built Worker: it failed startup validation. This usually means code that cannot run on Workers, such as a Node.js-only module.'
+    return workerStartupMessage(provider.startup)
   if (provider?.status === 429)
     return 'Cloudflare is rate limiting deployments. Try again in a minute.'
   if (result?.error === 'opennext_manifest_required')

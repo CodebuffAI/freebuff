@@ -294,6 +294,35 @@ test('failure messages come from receipt codes, never vendor prose', () => {
     ).toContain('Publish again')
 })
 
+test('a refused Worker startup says what to fix, from its label alone', () => {
+  const startup = (label?: { cause?: string; nodeBuiltin?: string }) =>
+    operationFailureMessage({
+      id: 'a',
+      state: 'failed',
+      result: {
+        error: 'cloudflare_rejected',
+        provider: { status: 400, codes: [10021], stage: 'worker_upload', startup: label },
+      },
+    })
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'fs' })).toContain(
+    'imports the Node.js module "fs"',
+  )
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'fs/promises' })).toContain('"fs/promises"')
+  expect(startup({ cause: 'missing_module' })).toContain('not in the bundle')
+  expect(startup({ cause: 'syntax_error' })).toContain('syntax error')
+  expect(startup({ cause: 'reference_error' })).toContain('request handler')
+  expect(startup({ cause: 'global_scope_io' })).toContain('top level')
+  expect(startup({ cause: 'startup_cpu' })).toContain('too much CPU')
+  // Receipts from before the label, and labels this side doesn't know.
+  const generic = 'it failed startup validation'
+  expect(startup()).toContain(generic)
+  expect(startup({ cause: 'unrecognized' })).toContain(generic)
+  // Only a builtin-shaped name is ever quoted back.
+  expect(startup({ cause: 'missing_module', nodeBuiltin: '"; rm -rf /' })).not.toContain('rm -rf')
+  for (const label of ['missing_module', 'syntax_error', 'type_error', 'uncaught_other', 'startup_memory'])
+    expect(startup({ cause: label })).toMatch(/^Cloudflare could not start the built Worker: .*publish again\.$/)
+})
+
 test('Windows package shims use only fixed words', () => {
   for (const action of ['install', 'build', 'wrangler'] as const) {
     const windows = packageInvocation('pnpm', action, 'win32')
