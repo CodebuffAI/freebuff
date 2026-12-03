@@ -87,6 +87,26 @@ export const CLIENT_EVENT_PROP_SCHEMAS = {
       .optional(),
     outcome: z.enum(['succeeded', 'failed']).optional(),
   },
+  /**
+   * The standard project KPI event (docs/project-kpis.md), from the apps. The
+   * server sends it to PostHog as `project_event` with `surface: 'mobile'`.
+   * `project` and `action` are required (an event without both is dropped);
+   * the other keys are the bounded properties projects use so far. Add a key
+   * here, never a free-form one.
+   */
+  'mobile.project_event': {
+    /** A project id from common/src/kpis/projects.ts. */
+    project: z.string().min(1).max(48).regex(/^[a-z][a-z0-9_]*$/),
+    /** snake_case verb: `permission_state`, `created`. */
+    action: z.string().min(1).max(48).regex(/^[a-z][a-z0-9_]*$/),
+    result: z.enum(['success', 'failure']).optional(),
+    duration_ms: z.number().finite().nonnegative().optional(),
+    /** A bounded state, e.g. notifications' `allowed | denied | not_asked`. */
+    state: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
+    kind: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
+    trigger: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
+    channel: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
+  },
   'mobile.crash_report': {
     kind: z.enum(['crash', 'hang', 'exception']),
     /** Class name only (`NullPointerException`), never the message. */
