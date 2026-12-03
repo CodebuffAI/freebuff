@@ -1,7 +1,8 @@
 import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } from './artifact-kinds/doc-suggestions'
 import { docBlockHash, docBodyLayout } from './artifact-kinds/doc-blocks'
 import { docTabs, splitBlocks, tabOfBlock } from './artifact-kinds/doc-tabs'
-import { docBlockIds } from './artifact-kinds/doc-block-ids'
+import { docBlockIds, keepBlockId } from './artifact-kinds/doc-block-ids'
+import { mergeText } from './artifact-merge-text'
 import { SHEET_LIMITS, tabCols, tabRows, type SheetTab, type Workbook } from './artifact-kinds/sheet'
 import { parseAddress, parseRange, toAddress, type CellRect } from './artifact-kinds/sheet-address'
 import { applyRemap, deleteRemap, insertRemap, moveRemap, type Axis, type AxisRemap } from './artifact-kinds/sheet-structure'
@@ -37,6 +38,14 @@ import type { ArtifactKind } from './artifacts'
  * rules…) narrow it, and the other side changing a cell or a setting where it is still open is a
  * conflict rather than a guess; so is the other side changing a line a one-line move displaced.
  * A sheet's protections settle by who saves the merge (`mineIsOwner`), as the store checks it.
+ *
+ * A doc block both sides rewrote is merged on its text (artifact-merge-text.ts) and keeps its id;
+ * a video's clips, titles, captions and media are each keyed by id.
+ *
+ * Two entry points: `mergeArtifactBodies` (labels and keys, as the web clients use it) and
+ * `mergeArtifact` (per conflict its class and each side's value, whole-body conflicts with their
+ * reason, a resolver deciding per class, sheet anchor steps, a budget). The shared vectors in
+ * fixtures/artifact-merge-vectors/ are the contract for both and for the native ports.
  *
  * Pure and total: it never throws. The merged body is NOT schema-validated here; the caller
  * validates it like any other save. A whiteboard never keeps an arrow bound to an element the
@@ -75,13 +84,140 @@ export type ArtifactMergeResult =
   /** `conflicts`: the unsettled units' labels (for a notice); `units`: the same with their keys. */
   | { ok: false; conflicts: string[]; units: ArtifactMergeUnit[] }
 
+// ---- The detailed merge (`mergeArtifact`): what the server merge (MP 09) and client sync call.
+
+/**
+ * What kind of clash a conflicted unit is, so a caller can settle each class by its own rule.
+ * `disjoint` never appears on a conflict: it names a unit both sides changed that merged with
+ * both changes kept (in `merged`).
+ * - `competing_replacement`: both sides replaced the same value, range or order differently
+ *   (including both adding different things at one place).
+ * - `delete_vs_edit`: one side deleted the unit, the other changed it.
+ * - `reorder_vs_edit`: one side moved the unit (a doc block moved, sheet rows or columns
+ *   inserted, deleted or moved), the other changed it where it was.
+ * - `whole_body`: the merge could not be cut into units (see `ArtifactMergeWholeReason`).
+ */
+export type ArtifactMergeConflictClass = 'disjoint' | 'competing_replacement' | 'delete_vs_edit' | 'reorder_vs_edit' | 'whole_body'
+
+export const ARTIFACT_MERGE_CONFLICT_CLASSES: readonly ArtifactMergeConflictClass[] = [
+  'disjoint',
+  'competing_replacement',
+  'delete_vs_edit',
+  'reorder_vs_edit',
+  'whole_body',
+]
+
+/**
+ * Why a merge is one whole-body conflict, never a guess:
+ * `unparseable` (a side is not the kind's JSON), `too_large` (a side over
+ * `ARTIFACT_MERGE_MAX_BYTES`, or a doc over `MAX_LCS_CELLS`), `over_budget` (past `budgetMs`),
+ * `unkeyable` (a design tree that cannot be flattened, or doc block identities that cannot be
+ * told apart), `invalid_merge` (the units merged but the result is not a valid body, a PDF page
+ * removed under a new mark), `internal_error` (the merge threw).
+ */
+export type ArtifactMergeWholeReason = 'unparseable' | 'too_large' | 'over_budget' | 'unkeyable' | 'invalid_merge' | 'internal_error'
+
+/** Who made a side's change: a person, or Buffy (the agent). An input the merge echoes, never infers. */
+export type ArtifactMergeAuthorKind = 'person' | 'buffy'
+
+/**
+ * One conflicted unit. `base`, `mine` and `theirs` are that unit's value on each side: the
+ * entity the key names (a slide element, a sheet cell, a clip…, as a JSON value), a sheet tab for
+ * a `:lines` conflict, a list of ids for an `:order` conflict, a design node as
+ * `{ props, kids, parent }` (the node without its children, their ids, its parent), a doc block
+ * run's Markdown. A property left out means the side does not hold the unit (deleted, or never
+ * added). On a whole-body conflict they are the three bodies as given (parsed for a design or
+ * PDF one).
+ */
+export type ArtifactMergeConflict = ArtifactMergeUnit & {
+  class: Exclude<ArtifactMergeConflictClass, 'disjoint'>
+  /** `whole_body`: the merge as a whole failed; `unit`: just this unit. */
+  scope: 'unit' | 'whole_body'
+  reason?: ArtifactMergeWholeReason
+  base?: unknown
+  mine?: unknown
+  theirs?: unknown
+  /** Doc: the stable ids (doc-block-ids.ts) of the blocks the conflict covers, on any side. */
+  blockIds?: string[]
+  /** False when no side choice settles it (the merge must fail or be redone as a whole). */
+  settleable: boolean
+  /** On a settled conflict (`resolved`): the side that settled it. */
+  side?: ArtifactMergeSide
+}
+
+/** A unit both sides changed that merged with both changes kept (class `disjoint`). */
+export type ArtifactMergeMergedUnit = ArtifactMergeUnit & { class: 'disjoint'; blockIds?: string[] }
+
+/**
+ * How `mergeArtifact` settles conflicts: as `ArtifactMergeResolution`, or a function asked once
+ * per conflict (with its class and values) that names a side or leaves it (null). A whole-body
+ * conflict is settled only by a function, or by a map naming its key (`body`), never by a bare
+ * side: a caller choosing "later save wins" per unit must not silently take a whole body.
+ */
+export type ArtifactMergeResolver = ArtifactMergeResolution | ((conflict: ArtifactMergeConflict) => ArtifactMergeSide | null)
+
+export type ArtifactMergeReportOptions = Omit<ArtifactMergeOptions, 'resolve'> & {
+  resolve?: ArtifactMergeResolver
+  /** Who wrote each side, echoed on the report for the caller's Buffy-versus-person rule. */
+  authors?: { mine?: ArtifactMergeAuthorKind; theirs?: ArtifactMergeAuthorKind }
+  /** Wall-clock budget; past it the merge is a whole-body `over_budget` conflict. Default `ARTIFACT_MERGE_BUDGET_MS`. */
+  budgetMs?: number
+}
+
+/**
+ * A sheet line edit a comment anchor must go through to land on the merged body: rows or columns
+ * inserted (`count` new lines before index `at`, 0-based) or deleted (`count` from `at`).
+ */
+export type ArtifactSheetLineStep = { tabId: string; axis: 'row' | 'col'; op: 'insert' | 'delete'; at: number; count: number }
+
+/**
+ * Sheet only: per side, the line edits an anchor (`range` of a comment, a presence range) written
+ * against that side goes through, in order, to point at the same cells of the merged body
+ * (`remapSheetAnchor` in artifact-merge-units.ts). `wholeTabs`: tabs taken whole from one side
+ * (a move or sort the merge could not explain): anchors on the other side's tab stay as they are.
+ */
+export type ArtifactSheetAnchorSteps = {
+  base: ArtifactSheetLineStep[]
+  mine: ArtifactSheetLineStep[]
+  theirs: ArtifactSheetLineStep[]
+  wholeTabs: string[]
+}
+
+export type ArtifactMergeReport =
+  | {
+      ok: true
+      body: string
+      /** Every conflict met, each settled by `resolve` (with its `side`). */
+      resolved: ArtifactMergeConflict[]
+      merged: ArtifactMergeMergedUnit[]
+      anchors?: ArtifactSheetAnchorSteps
+      authors?: ArtifactMergeReportOptions['authors']
+    }
+  | {
+      ok: false
+      /** True when the conflict is the whole body (one `whole_body` conflict), not units. */
+      whole: boolean
+      /** The unsettled conflicts. */
+      conflicts: ArtifactMergeConflict[]
+      /** Conflicts `resolve` did settle on the way. */
+      resolved: ArtifactMergeConflict[]
+      merged: ArtifactMergeMergedUnit[]
+      authors?: ArtifactMergeReportOptions['authors']
+    }
+
+/** No side may exceed this (UTF-8 bytes); twice the store's body cap, so every stored body merges. */
+export const ARTIFACT_MERGE_MAX_BYTES = 2 * 1024 * 1024
+/** `mergeArtifact`'s default wall-clock budget (two 1 MiB bodies measure well under it; see the PR). */
+export const ARTIFACT_MERGE_BUDGET_MS = 1500
+
 const WHOLE_BODY = 'the whole body'
 const BODY: ArtifactMergeUnit = { key: 'body', label: WHOLE_BODY }
 
 /**
  * Keep mine (`resolve: 'mine'` or `preferMine`): every unit changed on both sides takes mine, and
  * everything the other side changed elsewhere is kept. Delete against edit takes the chosen
- * side's version: its deletion, or its edit.
+ * side's version: its deletion, or its edit. A bare side also settles a whole-body conflict here
+ * (the reader chose a whole version); `mergeArtifact` does not.
  */
 export function mergeArtifactBodies(
   kind: ArtifactKind,
@@ -90,37 +226,106 @@ export function mergeArtifactBodies(
   theirs: string,
   options: ArtifactMergeOptions = {},
 ): ArtifactMergeResult {
+  const report = runMerge(kind, base, mine, theirs, options, false)
+  const plain = (u: ArtifactMergeUnit): ArtifactMergeUnit => ({ key: u.key, label: u.label })
+  if (!report.ok) return { ok: false, conflicts: report.conflicts.map((u) => u.label), units: report.conflicts.map(plain) }
+  return report.resolved.length > 0 ? { ok: true, body: report.body, resolved: report.resolved.map(plain) } : { ok: true, body: report.body }
+}
+
+/**
+ * The detailed three-way merge: per conflicted unit its key, label, class and each side's value;
+ * whether the failure is whole-body; the units merged with both sides kept; and, for a sheet,
+ * how comment anchors follow the merge. With `resolve` it settles the named units (or every unit
+ * a resolver function decides) and returns the merged body and what it settled, in one call.
+ *
+ * Never a silent whole-body fallback: an unparseable side, a side over the size cap, a design
+ * tree that cannot be flattened, a doc too large to align, a merge past its budget or one that
+ * throws all return `{ ok: false, whole: true }` with one `whole_body` conflict and its reason.
+ */
+export function mergeArtifact(
+  kind: ArtifactKind,
+  base: string,
+  mine: string,
+  theirs: string,
+  options: ArtifactMergeReportOptions = {},
+): ArtifactMergeReport {
+  return runMerge(kind, base, mine, theirs, options, true)
+}
+
+class OverBudget extends Error {}
+
+function runMerge(
+  kind: ArtifactKind,
+  base: string,
+  mine: string,
+  theirs: string,
+  options: ArtifactMergeReportOptions,
+  strict: boolean,
+): ArtifactMergeReport {
   const resolution = options.resolve ?? (options.preferMine ? 'mine' : undefined)
-  const ctx = new MergeContext(resolution)
+  const deadline = strict ? now() + (options.budgetMs ?? ARTIFACT_MERGE_BUDGET_MS) : Infinity
+  const make = () => new MergeContext(resolution, strict, deadline)
+  const authors = options.authors ? { authors: options.authors } : {}
+  const whole = (c: MergeContext, reason: ArtifactMergeWholeReason) =>
+    finish(c, pickSide(c.conflict(BODY, { base, mine, theirs, cls: 'whole_body', reason }), mine, theirs), authors)
+  const ctx = make()
   try {
-    if (kind === 'doc') return finish(ctx, mergeDoc(base, mine, theirs, ctx))
+    if ([base, mine, theirs].some(overCap)) return whole(ctx, 'too_large')
+    if (kind === 'doc') return finish(ctx, mergeDoc(base, mine, theirs, ctx), authors)
     const parsed = [base, mine, theirs].map(parseObject)
     const [b, m, t] = parsed
-    if (!b || !m || !t) return finish(ctx, pickSide(ctx.conflict(BODY), mine, theirs))
+    if (!b || !m || !t) return whole(ctx, 'unparseable')
+    // A sheet taken whole from one side still reports how each side's anchors move: theirs'
+    // inserted row moves mine's A2 to A3 even when mine changed nothing.
+    const sheetAnchors = () =>
+      kind === 'sheet' ? { anchors: mergeSheetBodies(b, m, t, make, options.mineIsOwner === true).anchors } : {}
+    const clean = (body: string) => finish(ctx, body, { ...authors, ...sheetAnchors() })
     // Raw-string short cuts after the parse, so an unparseable side never slips through; they
     // keep the untouched side byte-for-byte (a re-stringify would not).
-    if (mine === base || mine === theirs) return { ok: true, body: theirs }
-    if (theirs === base) return { ok: true, body: mine }
+    if (mine === base || mine === theirs) return clean(theirs)
+    if (theirs === base) return clean(mine)
     // A side differing from base only in spacing or key order changed nothing.
-    if (deepEqual(b, m)) return { ok: true, body: theirs }
-    if (deepEqual(b, t)) return { ok: true, body: mine }
-    if (deepEqual(m, t)) return { ok: true, body: mine }
+    if (deepEqual(b, m)) return clean(theirs)
+    if (deepEqual(b, t)) return clean(mine)
+    if (deepEqual(m, t)) return clean(mine)
     if (kind === 'sheet') {
-      const settled = mergeSheetBodies(b, m, t, resolution, options.mineIsOwner === true)
-      return finish(settled.ctx, JSON.stringify(settled.workbook))
+      const settled = mergeSheetBodies(b, m, t, make, options.mineIsOwner === true)
+      return finish(settled.ctx, JSON.stringify(settled.workbook), { ...authors, anchors: settled.anchors })
     }
-    return finish(ctx, JSON.stringify(JSON_MERGERS[kind](b, m, t, ctx)))
-  } catch {
-    const fresh = new MergeContext(resolution)
-    return finish(fresh, pickSide(fresh.conflict(BODY), mine, theirs))
+    return finish(ctx, JSON.stringify(JSON_MERGERS[kind](b, m, t, ctx)), authors)
+  } catch (error) {
+    return whole(make(), error instanceof OverBudget ? 'over_budget' : 'internal_error')
   }
 }
 
-function finish(ctx: MergeContext, body: string): ArtifactMergeResult {
+const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
+
+/** Over `ARTIFACT_MERGE_MAX_BYTES` of UTF-8, counted only when the length leaves it in doubt. */
+function overCap(text: string): boolean {
+  if (text.length * 3 <= ARTIFACT_MERGE_MAX_BYTES) return false
+  if (text.length > ARTIFACT_MERGE_MAX_BYTES) return true
+  return new TextEncoder().encode(text).length > ARTIFACT_MERGE_MAX_BYTES
+}
+
+function finish(
+  ctx: MergeContext,
+  body: string,
+  extra: { authors?: ArtifactMergeReportOptions['authors']; anchors?: ArtifactSheetAnchorSteps } = {},
+): ArtifactMergeReport {
+  const resolved = ctx.units.filter((u) => u.side !== undefined)
+  const merged = [...ctx.merged]
   if (ctx.unresolved.length > 0) {
-    return { ok: false, conflicts: ctx.unresolved.map((u) => u.label), units: [...ctx.unresolved] }
+    const conflicts = [...ctx.unresolved]
+    return {
+      ok: false,
+      whole: conflicts.some((u) => u.scope === 'whole_body'),
+      conflicts,
+      resolved,
+      merged,
+      ...(extra.authors ? { authors: extra.authors } : {}),
+    }
   }
-  return ctx.units.length > 0 ? { ok: true, body, resolved: [...ctx.units] } : { ok: true, body }
+  return { ok: true, body, resolved, merged, ...extra }
 }
 
 /** The chosen side's value; mine stands in while a conflict is unsettled (the merge fails anyway). */
@@ -141,39 +346,110 @@ const unit = (key: string, label: string): Unit => ({ key, label })
 const ABSENT = Symbol('absent')
 type Maybe<T = unknown> = T | typeof ABSENT
 
+type ConflictClass = ArtifactMergeConflict['class']
+
+/** What a conflict call knows about the clash: each side's value (`ABSENT` or left out: the side lacks it), its class. */
+type ConflictDetail = {
+  base?: unknown
+  mine?: unknown
+  theirs?: unknown
+  cls?: ConflictClass
+  reason?: ArtifactMergeWholeReason
+  blockIds?: string[]
+}
+
+/** The class a clash of three values is, by which sides hold the unit. */
+function classOf(detail: ConflictDetail): ConflictClass {
+  const held = (key: 'base' | 'mine' | 'theirs') => Object.prototype.hasOwnProperty.call(detail, key) && detail[key] !== ABSENT
+  if (held('base') && (!held('mine') || !held('theirs')) && (held('mine') || held('theirs'))) return 'delete_vs_edit'
+  return 'competing_replacement'
+}
+
 class MergeContext {
   /** Every conflict met, settled or not, in the order met. */
-  readonly units: Unit[] = []
+  readonly units: ArtifactMergeConflict[] = []
   /** The ones no resolution settled. */
-  readonly unresolved: Unit[] = []
+  readonly unresolved: ArtifactMergeConflict[] = []
+  /** Units both sides changed that merged with both changes (`disjoint`); tracked only for `mergeArtifact`. */
+  readonly merged: ArtifactMergeMergedUnit[] = []
   private readonly seen = new Map<string, ArtifactMergeSide | null>()
+  private ticks = 0
+  /** Entities merged on all three sides so far (`mergeEntity`), to tell a leaf from a container. */
+  entities = 0
+  /** The entities being merged inside (innermost last): a conflict on one of their fields is valued as the entity. */
+  readonly within: Array<{ key: string; base: unknown; mine: unknown; theirs: unknown }> = []
 
-  constructor(private readonly resolution?: ArtifactMergeResolution) {}
+  constructor(
+    private readonly resolution?: ArtifactMergeResolver,
+    /** `mergeArtifact`: a bare side does not settle a whole-body conflict; `merged` is tracked. */
+    readonly strict = false,
+    private readonly deadline = Infinity,
+  ) {}
 
   /** Records a conflict on `u` (once per key) and says which side settles it, or null. */
-  conflict(u: Unit): ArtifactMergeSide | null {
+  conflict(u: Unit, detail: ConflictDetail = {}): ArtifactMergeSide | null {
     if (this.seen.has(u.key)) return this.seen.get(u.key) ?? null
+    // A field of an entity both sides hold (its unit's key): the unit's value is the entity.
+    const entity = this.within.findLast((frame) => frame.key === u.key)
+    if (entity) detail = { ...detail, base: entity.base, mine: entity.mine, theirs: entity.theirs, cls: detail.cls ?? 'competing_replacement' }
+    const record = this.record(u, detail, true)
     const r = this.resolution
-    const side = r === undefined ? null : typeof r === 'string' ? r : Object.prototype.hasOwnProperty.call(r, u.key) ? (r[u.key] ?? null) : null
+    const side =
+      r === undefined
+        ? null
+        : typeof r === 'function'
+          ? r({ ...record })
+          : typeof r === 'string'
+            ? this.strict && record.class === 'whole_body' ? null : r
+            : Object.prototype.hasOwnProperty.call(r, u.key) ? (r[u.key] ?? null) : null
     this.seen.set(u.key, side)
-    this.units.push(u)
-    if (side === null) this.unresolved.push(u)
+    if (side !== null) record.side = side
+    this.units.push(record)
+    if (side === null) this.unresolved.push(record)
     return side
   }
 
+  private record(u: Unit, detail: ConflictDetail, settleable: boolean): ArtifactMergeConflict {
+    const cls = detail.cls ?? classOf(detail)
+    const record: ArtifactMergeConflict = { key: u.key, label: u.label, class: cls, scope: cls === 'whole_body' ? 'whole_body' : 'unit', settleable }
+    if (detail.reason) record.reason = detail.reason
+    for (const side of ['base', 'mine', 'theirs'] as const)
+      if (Object.prototype.hasOwnProperty.call(detail, side) && detail[side] !== ABSENT && detail[side] !== undefined) record[side] = detail[side]
+    if (detail.blockIds?.length) record.blockIds = detail.blockIds
+    return record
+  }
+
   /** A conflict no side choice can settle (two moves that nest two frames in each other). */
-  unsettled(u: Unit) {
+  unsettled(u: Unit, detail: ConflictDetail = {}) {
     if (this.unresolved.some((other) => other.key === u.key)) return
-    if (!this.seen.has(u.key)) {
+    const existing = this.units.find((other) => other.key === u.key)
+    const record = existing ?? this.record(u, detail, false)
+    record.settleable = false
+    delete record.side
+    if (!existing) {
       this.seen.set(u.key, null)
-      this.units.push(u)
+      this.units.push(record)
     }
-    this.unresolved.push(u)
+    this.unresolved.push(record)
   }
 
   /** How a conflict on `key` was settled: a side, null (unsettled), or undefined (no conflict). */
   decided(key: string): ArtifactMergeSide | null | undefined {
     return this.seen.get(key)
+  }
+
+  /** A unit both sides changed that merged cleanly. */
+  disjoint(u: Unit, blockIds?: string[]) {
+    if (!this.strict || this.merged.some((other) => other.key === u.key)) return
+    this.merged.push({ key: u.key, label: u.label, class: 'disjoint', ...(blockIds?.length ? { blockIds } : {}) })
+  }
+
+  /** Counts work; past the deadline the merge stops (a whole-body `over_budget` conflict). */
+  tick(weight = 1) {
+    this.ticks += weight
+    if (this.ticks < 4096) return
+    this.ticks = 0
+    if (this.deadline !== Infinity && now() > this.deadline) throw new OverBudget()
   }
 }
 
@@ -198,10 +474,14 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   }
   if (isObj(a)) {
     if (!isObj(b)) return false
-    const keys = Object.keys(a).filter((k) => a[k] !== undefined)
-    const other = Object.keys(b).filter((k) => b[k] !== undefined)
-    if (keys.length !== other.length) return false
-    return keys.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]))
+    let count = 0
+    for (const k of Object.keys(a)) {
+      if (a[k] === undefined) continue
+      count += 1
+      if (!Object.prototype.hasOwnProperty.call(b, k) || !deepEqual(a[k], b[k])) return false
+    }
+    for (const k of Object.keys(b)) if (b[k] !== undefined) count -= 1
+    return count === 0
   }
   return false
 }
@@ -213,7 +493,7 @@ function mergeUnit(base: Maybe, mine: Maybe, theirs: Maybe, u: Unit, ctx: MergeC
   if (same(mine, theirs)) return mine
   if (same(base, mine)) return theirs
   if (same(base, theirs)) return mine
-  return pickSide(ctx.conflict(u), mine, theirs)
+  return pickSide(ctx.conflict(u, { base, mine, theirs }), mine, theirs)
 }
 
 type Inner = (base: unknown, mine: unknown, theirs: unknown, ctx: MergeContext) => unknown
@@ -232,19 +512,33 @@ function mergeEntity(
   inner: Inner,
   changed: (base: unknown, side: unknown) => boolean = (b, s) => !deepEqual(b, s),
 ): Maybe {
+  ctx.tick()
   if (base === ABSENT) {
     if (mine === ABSENT) return theirs
     if (theirs === ABSENT) return mine
     if (deepEqual(mine, theirs)) return mine
-    return pickSide(ctx.conflict(u), mine, theirs)
+    return pickSide(ctx.conflict(u, { mine, theirs }), mine, theirs)
   }
   if (mine === ABSENT || theirs === ABSENT) {
     const kept = mine === ABSENT ? theirs : mine
     if (kept === ABSENT || !changed(base, kept)) return ABSENT
-    const side = ctx.conflict(u)
+    const side = ctx.conflict(u, { base, mine, theirs, cls: 'delete_vs_edit' })
     return side === 'theirs' ? theirs : side === 'mine' ? mine : kept
   }
-  return inner(base, mine, theirs, ctx)
+  if (!ctx.strict) return inner(base, mine, theirs, ctx)
+  const [units, entities] = [ctx.units.length, ++ctx.entities]
+  ctx.within.push({ key: u.key, base, mine, theirs })
+  let out: Maybe
+  try {
+    out = inner(base, mine, theirs, ctx)
+  } finally {
+    ctx.within.pop()
+  }
+  // A leaf entity (one holding no entities of its own: a cell, an element, a node) both sides
+  // changed, differently, that merged with nothing to settle: disjoint. A container's own check
+  // would compare it whole; its entities report for it.
+  if (ctx.entities === entities && ctx.units.length === units && changed(base, mine) && changed(base, theirs) && changed(mine, theirs)) ctx.disjoint(u)
+  return out
 }
 
 type FieldMerger = (base: Maybe, mine: Maybe, theirs: Maybe, ctx: MergeContext) => Maybe
@@ -270,6 +564,7 @@ function mergeFields(
   const keys = [...new Set([...Object.keys(theirs), ...Object.keys(mine), ...Object.keys(base)])]
   const groupResults = new Map<readonly string[], Maybe>()
   for (const key of keys) {
+    ctx.tick()
     const get = (o: Obj): Maybe => (has(o, key) ? o[key] : ABSENT)
     const group = groups.find((g) => g.includes(key))
     if (group) {
@@ -449,7 +744,8 @@ function mergeOrder(
   let primaryMine = prefer ? prefer === 'mine' : mineMoved && !theirsMoved
   if (mineMoved && theirsMoved) {
     const common = new Set(base.filter((id) => mineSet.has(id) && theirSet.has(id)))
-    if (!arraysEqual(restrict(mine, common), restrict(theirs, common))) primaryMine = ctx.conflict(u) !== 'theirs'
+    if (!arraysEqual(restrict(mine, common), restrict(theirs, common)))
+      primaryMine = ctx.conflict(u, { base, mine, theirs, cls: 'competing_replacement' }) !== 'theirs'
   }
   const [primary, secondary] = primaryMine ? [mine, theirs] : [theirs, mine]
   const out = primary.filter((id) => keep.has(id))
@@ -552,7 +848,7 @@ const lineGroupsField = (u: Unit): FieldMerger => {
     if (!Array.isArray(value)) return value
     const spans = value.map((g) => [edgeIndex((g as Obj).from), edgeIndex((g as Obj).to)] as [number, number])
     if (spans.some(([from, to], i) => spans.some(([f2, t2], j) => j !== i && f2 <= to && from <= t2))) {
-      const side = ctx.conflict(u)
+      const side = ctx.conflict(u, { base: b, mine: m, theirs: t, cls: 'competing_replacement' })
       if (side) return side === 'mine' ? m : t
     }
     return value
@@ -905,7 +1201,19 @@ type Rebased = {
   whole: Map<string, ArtifactMergeSide | null>
   /** Tabs whose lines mine's edit moved in the result (theirs was rebased onto it, or mine's tab taken whole). */
   mineShifted: Set<string>
+  /** The line edits each side's anchors go through (`ArtifactSheetAnchorSteps`). */
+  anchors: ArtifactSheetAnchorSteps
 }
+
+const noAnchorSteps = (): ArtifactSheetAnchorSteps => ({ base: [], mine: [], theirs: [], wholeTabs: [] })
+
+const lineStep = (tabId: string, edit: LineEdit, invert = false): ArtifactSheetLineStep => ({
+  tabId,
+  axis: edit.axis,
+  op: (edit.kind === 'insert') !== invert ? 'insert' : 'delete',
+  at: edit.at,
+  count: edit.count,
+})
 
 /**
  * Rows or columns inserted or deleted on one side: base and the other side are put through the
@@ -923,11 +1231,13 @@ type Rebased = {
 function rebaseSheet(base: Obj, mine: Obj, theirs: Obj, ctx: MergeContext, undoMine: ReadonlySet<string> = new Set()): Rebased {
   const whole = new Map<string, ArtifactMergeSide | null>()
   const mineShifted = new Set<string>()
-  const out: Rebased = { base, mine, theirs, whole, mineShifted }
+  const anchors = noAnchorSteps()
+  const out: Rebased = { base, mine, theirs, whole, mineShifted, anchors }
   const lists = [base.tabs, mine.tabs, theirs.tabs]
   if (!lists.every((list) => Array.isArray(list) && list.every((tab) => isObj(tab) && typeof tab.id === 'string' && isObj(tab.cells)))) return out
   const [bm, mm, tm] = (lists as Obj[][]).map((list) => new Map(list.map((tab) => [tab.id as string, tab])))
   const reverts: Array<{ side: ArtifactMergeSide; tabId: string; edit: LineEdit }> = []
+  const unexplained: string[] = []
   const rebases: Array<{ tabId: string; edit: LineEdit; onto: ArtifactMergeSide[] }> = []
   for (const [tabId, baseTab] of bm) {
     const mineTab = mm.get(tabId)
@@ -947,10 +1257,12 @@ function rebaseSheet(base: Obj, mine: Obj, theirs: Obj, ctx: MergeContext, undoM
       // A shift the rebase cannot explain: the tab is one unit unless the other side left it alone.
       const other = em === 'unknown' ? theirTab : mineTab
       if ((et !== 'none' && em !== 'none') || !deepEqual(cellsOf(baseTab), cellsOf(other)) || settingsChanged(baseTab, other)) {
-        const side = undo && em !== 'none' ? 'theirs' : ctx.conflict(lines)
+        const cls = em !== 'none' && et !== 'none' ? 'competing_replacement' : 'reorder_vs_edit'
+        const side = undo && em !== 'none' ? 'theirs' : ctx.conflict(lines, { base: baseTab, mine: mineTab, theirs: theirTab, cls })
         whole.set(tabId, side)
         if (side === 'mine' && em !== 'none') mineShifted.add(tabId)
       } else if (em === 'unknown') mineShifted.add(tabId)
+      unexplained.push(tabId)
       continue
     }
     if (em !== 'none' && et !== 'none') {
@@ -958,7 +1270,7 @@ function rebaseSheet(base: Obj, mine: Obj, theirs: Obj, ctx: MergeContext, undoM
         rebases.push({ tabId, edit: em, onto: [] })
         continue
       }
-      const side = undo ? 'theirs' : ctx.conflict(lines)
+      const side = undo ? 'theirs' : ctx.conflict(lines, { base: baseTab, mine: mineTab, theirs: theirTab, cls: 'competing_replacement' })
       if (side === null) {
         whole.set(tabId, null)
         continue
@@ -976,7 +1288,7 @@ function rebaseSheet(base: Obj, mine: Obj, theirs: Obj, ctx: MergeContext, undoM
       continue
     }
     if (touchesBand(tabId, baseTab, otherTab, edit)) {
-      const side = ctx.conflict(lines)
+      const side = ctx.conflict(lines, { base: baseTab, mine: mineTab, theirs: theirTab, cls: 'reorder_vs_edit' })
       if (side === null) {
         whole.set(tabId, null)
         continue
@@ -989,18 +1301,23 @@ function rebaseSheet(base: Obj, mine: Obj, theirs: Obj, ctx: MergeContext, undoM
     rebases.push({ tabId, edit, onto: [other] })
     if (structural === 'mine') mineShifted.add(tabId)
   }
+  anchors.wholeTabs = [...new Set([...whole.keys(), ...unexplained])]
   if (reverts.length === 0 && rebases.length === 0) return out
   let [b, m, t] = [base, mine, theirs]
   for (const { side, tabId, edit } of reverts) {
     if (side === 'mine') m = revertLineEdit(base, m, tabId, edit)
     else t = revertLineEdit(base, t, tabId, edit)
+    // An anchor on the side whose line edit was undone goes back to base's lines.
+    anchors[side].push(lineStep(tabId, edit, true))
   }
   for (const { tabId, edit, onto } of rebases) {
     b = applyRemap(b as Workbook, tabId, edit.remap) as unknown as Obj
     if (onto.includes('mine')) m = applyRemap(m as Workbook, tabId, edit.remap) as unknown as Obj
     if (onto.includes('theirs')) t = applyRemap(t as Workbook, tabId, edit.remap) as unknown as Obj
+    anchors.base.push(lineStep(tabId, edit))
+    for (const side of onto) anchors[side].push(lineStep(tabId, edit))
   }
-  return { base: b, mine: m, theirs: t, whole, mineShifted }
+  return { base: b, mine: m, theirs: t, whole, mineShifted, anchors }
 }
 
 /**
@@ -1057,10 +1374,10 @@ function touchesMoved(tabId: string, baseTab: Obj, mover: Obj, other: Obj): bool
   })
 }
 
-type SheetMerge = { merged: Obj; mineShifted: Set<string> }
+type SheetMerge = { merged: Obj; mineShifted: Set<string>; anchors: ArtifactSheetAnchorSteps }
 
 function mergeSheet(base0: Obj, mine0: Obj, theirs0: Obj, ctx: MergeContext, undoMine: ReadonlySet<string> = new Set()): SheetMerge {
-  const { base, mine, theirs, whole, mineShifted } = rebaseSheet(base0, mine0, theirs0, ctx, undoMine)
+  const { base, mine, theirs, whole, mineShifted, anchors } = rebaseSheet(base0, mine0, theirs0, ctx, undoMine)
   const merged = mergeFields(base, mine, theirs, ctx, topUnit, {
     revision: maxField,
     deletedTabs: deletedTabsField,
@@ -1078,15 +1395,25 @@ function mergeSheet(base0: Obj, mine0: Obj, theirs0: Obj, ctx: MergeContext, und
         // side changed something there. Settings count too: a row height lands on a row as a
         // value does.
         const bc = cellsOf(b)
-        const changed = (side: unknown) => !deepEqual(bc, cellsOf(side)) || settingsChanged(b, side)
+        const cellsChanged = new Map<unknown, boolean>([m, t].map((side) => [side, !deepEqual(bc, cellsOf(side))]))
+        const changed = (side: unknown) => cellsChanged.get(side)! || settingsChanged(b, side)
         const moved = (side: Obj, other: Obj) =>
-          !deepEqual(bc, cellsOf(side)) && changed(other) && (looksShifted(bc, cellsOf(side)) || (isObj(b) && touchesMoved(id, b, side, other)))
+          cellsChanged.get(side)! && changed(other) && (looksShifted(bc, cellsOf(side)) || (isObj(b) && touchesMoved(id, b, side, other)))
         const mineMoved = isObj(m) && isObj(t) && moved(m, t)
         const theirsMoved = isObj(m) && isObj(t) && moved(t, m)
         if (mineMoved || theirsMoved) {
           // Mine's move cannot stand on this tab (see `rebaseSheet`'s `undoMine`): theirs' tab.
-          if (mineMoved && undoMine.has(id)) return t
-          const side = c.conflict(unit(`tabs/${id}:lines`, `rows or columns of tab ${quote(tabName)}`))
+          if (mineMoved && undoMine.has(id)) {
+            anchors.wholeTabs.push(id)
+            return t
+          }
+          anchors.wholeTabs.push(id)
+          const side = c.conflict(unit(`tabs/${id}:lines`, `rows or columns of tab ${quote(tabName)}`), {
+            base: b,
+            mine: m,
+            theirs: t,
+            cls: mineMoved && theirsMoved ? 'competing_replacement' : 'reorder_vs_edit',
+          })
           if (side === 'mine' && mineMoved) mineShifted.add(id)
           return pickSide(side, m, t)
         }
@@ -1118,7 +1445,7 @@ function mergeSheet(base0: Obj, mine0: Obj, theirs0: Obj, ctx: MergeContext, und
       },
     }),
   })
-  return { merged, mineShifted }
+  return { merged, mineShifted, anchors }
 }
 
 const tokensUnit = unit('tokens', 'design tokens')
@@ -1133,30 +1460,30 @@ const mergeSlides: JsonMerger = (base, mine, theirs, ctx) => {
   // ids (the keys keep the ids). Numbers follow one order for the whole merge: mine, then the
   // slides only theirs have, then those only the base has, so two added slides never share one.
   const sides = [mine, theirs, base].map((body) => (isObj(body) && Array.isArray(body.slides) ? body.slides : []))
-  const order: string[] = []
+  const position = new Map<string, number>()
   const titles = new Map<string, string>()
+  // An element's noun by slide and element id, from the first side that holds it.
+  const nouns = new Map<string, string>()
   for (const slides of sides)
     for (const slide of slides) {
       const id = idOf(slide)
       if (id === null) continue
-      if (!order.includes(id)) order.push(id)
+      if (!position.has(id)) position.set(id, position.size)
       const title = isObj(slide) && typeof slide.title === 'string' ? slide.title.replace(/\s+/g, ' ').trim() : ''
       if (title && !titles.has(id)) titles.set(id, title.length > 40 ? `${title.slice(0, 39)}…` : title)
+      for (const element of isObj(slide) && Array.isArray(slide.elements) ? slide.elements : []) {
+        const elementId = idOf(element)
+        const key = `${id}/${elementId}`
+        if (elementId !== null && !nouns.has(key) && isObj(element) && typeof element.type === 'string') nouns.set(key, SLIDE_ELEMENT_NOUN[element.type] ?? 'an element')
+      }
     }
   const slideName = (id: string) => {
-    const at = order.indexOf(id)
-    if (at === -1) return 'a slide'
+    const at = position.get(id)
+    if (at === undefined) return 'a slide'
     const title = titles.get(id)
     return title ? `slide ${at + 1} (${title})` : `slide ${at + 1}`
   }
-  const elementNoun = (slideId: string, elementId: string) => {
-    for (const slides of sides) {
-      const slide = slides.find((item) => idOf(item) === slideId)
-      const element = isObj(slide) && Array.isArray(slide.elements) ? slide.elements.find((item) => idOf(item) === elementId) : undefined
-      if (isObj(element) && typeof element.type === 'string') return SLIDE_ELEMENT_NOUN[element.type] ?? 'an element'
-    }
-    return 'an element'
-  }
+  const elementNoun = (slideId: string, elementId: string) => nouns.get(`${slideId}/${elementId}`) ?? 'an element'
   const deck = mergeFields(base, mine, theirs, ctx, topUnit, {
     // A design-system token set: each colour role, the spacing and the name its own unit.
     tokens: objectField(tokensUnit, { colors: objectField(tokensUnit) }),
@@ -1352,7 +1679,7 @@ const mergeDesign: JsonMerger = (base, mine, theirs, ctx) => {
     flat = [base, mine, theirs].map(flattenDesign)
   } catch (error) {
     if (!(error instanceof NotFlat)) throw error
-    return pickSide(ctx.conflict(BODY), mine, theirs)
+    return pickSide(ctx.conflict(BODY, { base, mine, theirs, cls: 'whole_body', reason: 'unkeyable' }), mine, theirs)
   }
   const [fb, fm, ft] = flat
   const boardTitle = (id: string) => {
@@ -1430,7 +1757,7 @@ const mergeDesign: JsonMerger = (base, mine, theirs, ctx) => {
       // (children added on either side are kept wherever the order comes from).
       const [bk, mk, tk] = [bn.kids, mn.kids, tn.kids]
       if (bk && mk && tk && !arraysEqual(bk, mk) && !arraysEqual(bk, tk) && !arraysEqual(mk, tk)) {
-        orderSide.set(id, c.conflict(unit(`nodes/${id}:children`, `children of ${u.label}`)))
+        orderSide.set(id, c.conflict(unit(`nodes/${id}:children`, `children of ${u.label}`), { base: bk, mine: mk, theirs: tk, cls: 'competing_replacement' }))
       }
       return { props, kids: bk !== null || mk !== null || tk !== null ? [] : null, parent }
     }
@@ -1523,7 +1850,13 @@ const mergeDesign: JsonMerger = (base, mine, theirs, ctx) => {
       nodes.delete(id)
       continue
     }
-    const side = ctx.conflict(unit(`nodes/${id}:parent`, `${nodeLabel(id)} is no longer on any board`))
+    const parentOf = (f: FlatDesign) => f.nodes.get(id)?.parent ?? ABSENT
+    const side = ctx.conflict(unit(`nodes/${id}:parent`, `${nodeLabel(id)} is no longer on any board`), {
+      base: parentOf(fb),
+      mine: parentOf(fm),
+      theirs: parentOf(ft),
+      cls: 'competing_replacement',
+    })
     const placedOn = side && (side === 'mine' ? fm : ft).nodes.get(id)
     if (placedOn) {
       nodes.get(id)!.parent = placedOn.parent
@@ -1564,13 +1897,16 @@ const mergePdf: JsonMerger = (b, m, t, ctx) => {
   // A page removed on one side may have a new mark on the other. Each whole version is valid, but
   // taking one drops all of the other's edits, so no side choice settles it here: the merge fails,
   // and the session asks the reader which whole document to keep.
-  ctx.unsettled(unit('pdf:document', 'PDF pages and edits'))
+  ctx.unsettled(unit('pdf:document', 'PDF pages and edits'), { base: b, mine: m, theirs: t, cls: 'whole_body', reason: 'invalid_merge' })
   return merged
 }
 
 const videoRows = (value: unknown): unknown[] => Array.isArray(value) ? value : []
 const videoAssetOf = (row: unknown): string | null => isObj(row) && typeof row.assetRef === 'string' ? row.assetRef : null
 const videoPlacements = (body: Obj) => [...videoRows(body.clips), body.audio]
+/** Every row of a body that uses one source (media, clips, captions, audio): a source conflict's value. */
+const sourceRows = (body: Obj, assetRef: string) =>
+  [...videoRows(body.media), ...videoPlacements(body), ...videoRows(body.captions)].filter((row) => videoAssetOf(row) === assetRef)
 
 /** Reset only the conflicting source on the losing side so the field merge keeps its other edits. */
 function resetVideoSource(side: Obj, original: Obj, assetRef: string): Obj {
@@ -1621,14 +1957,41 @@ function mergeVideo(base: Obj, mine: Obj, theirs: Obj, ctx: MergeContext): Obj {
     }
     const mineRemoved = removed(mine)
     if (!(mineRemoved && changedUse(theirs)) && !(removed(theirs) && changedUse(mine))) continue
-    const winner = ctx.conflict(unit(`video-source:${assetRef}`, `video source ${quote(name)} was removed and used on the timeline`))
+    const winner = ctx.conflict(unit(`video-source:${assetRef}`, `video source ${quote(name)} was removed and used on the timeline`), {
+      base: sourceRows(base, assetRef),
+      ...(mineRemoved ? {} : { mine: sourceRows(mine, assetRef) }),
+      ...(mineRemoved ? { theirs: sourceRows(theirs, assetRef) } : {}),
+      cls: 'delete_vs_edit',
+    })
     const removalWon = winner === 'theirs' ? !mineRemoved : mineRemoved
     const resolvedSource = removalWon ? (mineRemoved ? mine : theirs) : base
     if (removalWon) baseToMerge = resetVideoSource(baseToMerge, resolvedSource, assetRef)
     if (winner === 'theirs') mineToMerge = resetVideoSource(mineToMerge, resolvedSource, assetRef)
     else theirsToMerge = resetVideoSource(theirsToMerge, resolvedSource, assetRef)
   }
-  return mergeFields(baseToMerge, mineToMerge, theirsToMerge, ctx, (key) => unit(key, `video ${key}`))
+  // Clips (whose order is the timeline), titles, captions and media are each keyed by id (media
+  // by its asset), each item merged key by key: a trim on one clip and a new title elsewhere, or
+  // two people editing two captions, both land.
+  const titleText = (id: string) => {
+    for (const side of [theirsToMerge, mineToMerge, baseToMerge]) {
+      const row = videoRows(side.titles).find((item) => idOf(item) === id)
+      if (isObj(row) && typeof row.text === 'string' && row.text.trim()) return quote(row.text.trim().slice(0, 40))
+    }
+    return quote(id)
+  }
+  const rows = (field: string, noun: (id: string) => string, key?: (item: unknown) => string | null) =>
+    keyedListField({
+      ...(key ? { key } : {}),
+      item: (id) => unit(`${field}/${id}`, noun(id)),
+      order: unit(`${field}:order`, `video ${field} order`),
+      whole: unit(field, `video ${field}`),
+    })
+  return mergeFields(baseToMerge, mineToMerge, theirsToMerge, ctx, (key) => unit(key, `video ${key}`), {
+    clips: rows('clips', (id) => `clip ${quote(id)}`),
+    titles: rows('titles', (id) => `title ${titleText(id)}`),
+    captions: rows('captions', (id) => `caption ${quote(id)}`),
+    media: rows('media', (id) => `media ${quote(id)}`, videoAssetOf),
+  })
 }
 
 const JSON_MERGERS: Record<Exclude<ArtifactKind, 'doc'>, JsonMerger> = {
@@ -1645,14 +2008,20 @@ const JSON_MERGERS: Record<Exclude<ArtifactKind, 'doc'>, JsonMerger> = {
 // Doc (Markdown)
 // ---------------------------------------------------------------------------------------------
 
-/** Above this many cells of the LCS table the doc is merged as one unit. */
+/**
+ * Above this many cells of one block-alignment table the doc is one whole-body conflict. A longer
+ * doc is first anchored on blocks found once on each side (`uniqueAnchors`), and only the gaps
+ * between anchors need a table each.
+ */
 const MAX_LCS_CELLS = 4_000_000
 
 /**
  * A doc's top-level blocks (`splitBlocks`: blank lines, fences kept whole) merged diff3-style.
  * Each side's changes are hunks over base's blocks; hunks that touch different base blocks
  * merge, overlapping hunks (or two insertions at one spot) conflict unless identical, one
- * conflict per run of overlapping hunks, settled by taking one side's hunks for that run. The
+ * conflict per run of overlapping hunks, settled by taking one side's hunks for that run. A run
+ * where both sides only rewrote blocks in place is merged inside each block's text first
+ * (`mergeInBlocks`): only overlapping words conflict, and the block keeps its id. The
  * merge is rejoined with one blank line between blocks, as the doc view's block edits join them,
  * and keeps the trailing newline and CRLF line endings `theirs` had.
  *
@@ -1664,12 +2033,18 @@ const MAX_LCS_CELLS = 4_000_000
 function mergeDoc(base: string, mine: string, theirs: string, ctx: MergeContext): string {
   if (mine === base || mine === theirs) return theirs
   if (theirs === base) return mine
-  const [b, m, t] = [base, mine, theirs].map(splitDocSuggestions)
-  if (!b.suggestions.length && !m.suggestions.length && !t.suggestions.length) return mergeDocBlocks(base, mine, theirs, ctx)
+  const sides = [base, mine, theirs].map(splitDocSuggestions)
+  const [b, m, t] = sides
+  const ids = docAllIds(sides)
+  if (!b.suggestions.length && !m.suggestions.length && !t.suggestions.length) {
+    const merged = mergeDocBlocks(base, mine, theirs, ctx, undefined, ids)
+    return keepInBlockIds(merged, [], ids, ctx, base, mine, theirs)
+  }
   // The suggestions sidecar (doc-suggestions.ts) is not a block of the doc: the text merges by
   // block, the suggestions by id, and the one sidecar is re-attached at the end, so a merge
   // never duplicates or drops it, nor reports its raw lines as a clashing block.
-  const content = mergeDocBlocks(b.content, m.content, t.content, ctx, docBlockKeys([b, m, t]))
+  const merged = mergeDocBlocks(b.content, m.content, t.content, ctx, docBlockKeys(sides), ids)
+  const content = merged.body
   const hashes = docBodyLayout(content).map((block) => docBlockHash(block.source))
   const records = mergeSuggestions(b.suggestions, m.suggestions, t.suggestions, ctx, new Set(hashes))
   const rebased = records.map((record) => {
@@ -1691,9 +2066,55 @@ function mergeDoc(base: string, mine: string, theirs: string, ctx: MergeContext)
     const { occurrence: _occurrence, ...unique } = record
     return unique
   })
-  if (rebased.some((record) => record === null))
-    return pickSide(ctx.conflict(unit('block-identities', 'paragraph identities after duplicate edits')), mine, theirs)
-  return joinDocSuggestions(content, rebased.filter((record): record is DocSuggestionRecord => record !== undefined && record !== null))
+  if (rebased.some((record) => record === null)) return identityConflict(ctx, base, mine, theirs)
+  const kept = rebased.filter((record): record is DocSuggestionRecord => record !== undefined && record !== null)
+  return keepInBlockIds(merged, kept, ids, ctx, base, mine, theirs, true)
+}
+
+const identityConflict = (ctx: MergeContext, base: string, mine: string, theirs: string) =>
+  pickSide(
+    ctx.conflict(unit('block-identities', 'paragraph identities after duplicate edits'), { base, mine, theirs, cls: 'whole_body', reason: 'unkeyable' }),
+    mine,
+    theirs,
+  )
+
+/** Every block's id on each side (doc-block-ids.ts), or undefined when the id read and the block split disagree. */
+function docAllIds(sides: Array<{ content: string; suggestions: DocSuggestionRecord[] }>): DocBlockKeys | undefined {
+  const ids = sides.map((side) => docBlockIds(side.content, side.suggestions))
+  if (ids.some((list, i) => list.length !== splitBlocks(sides[i]!.content).length)) return undefined
+  return ids as DocBlockKeys
+}
+
+/**
+ * A block both sides edited and the merge joined inside (`mergeText`) keeps the id it had: its
+ * new text derives another, so an id record binds the id to the merged text. If the records
+ * cannot say that without moving another block's id, the merge is a whole-body conflict.
+ */
+function keepInBlockIds(
+  merged: DocBlocksMerge,
+  records: DocSuggestionRecord[],
+  ids: DocBlockKeys | undefined,
+  ctx: MergeContext,
+  base: string,
+  mine: string,
+  theirs: string,
+  sidecar = false,
+): string {
+  const join = (next: DocSuggestionRecord[]) => (sidecar || next.length ? joinDocSuggestions(merged.body, next) : merged.body)
+  if (!merged.inBlock.length || !ids) return join(records)
+  const layout = docBodyLayout(merged.body)
+  const before = docBlockIds(merged.body, records, layout)
+  if (before.length !== layout.length) return identityConflict(ctx, base, mine, theirs)
+  let next = records
+  for (const { out, baseIndex } of merged.inBlock) {
+    const want = ids[0][baseIndex]
+    if (want && before[out] !== want && layout[out]) next = keepBlockId(next, want, layout[out].source, merged.body, out)
+  }
+  const after = docBlockIds(merged.body, next, layout)
+  const outs = new Set(merged.inBlock.map((entry) => entry.out))
+  const kept =
+    merged.inBlock.every(({ out, baseIndex }) => after[out] === ids[0][baseIndex]) && after.every((id, i) => outs.has(i) || id === before[i])
+  return kept ? join(next) : identityConflict(ctx, base, mine, theirs)
 }
 
 /**
@@ -1740,7 +2161,10 @@ function mergeSuggestions(
       const settled = merged && isIdRecord(m.get(id), t.get(id)) ? settledId(m.get(id), t.get(id), merged) : false
       // Otherwise: changed differently on both sides, or changed on one and resolved on the other.
       if (settled !== false) chosen = settled ?? undefined
-      else chosen = pickSide(ctx.conflict(unit(`suggestions/${id}`, `suggestion ${quote(id)}`)), m.get(id), t.get(id))
+      else {
+        const value = (map: Map<string, DocSuggestionRecord>) => map.get(id) ?? ABSENT
+        chosen = pickSide(ctx.conflict(unit(`suggestions/${id}`, `suggestion ${quote(id)}`), { base: value(b), mine: value(m), theirs: value(t) }), m.get(id), t.get(id))
+      }
     }
     if (chosen) records.push(chosen)
   }
@@ -1767,20 +2191,27 @@ function settledId(
 
 type SidedHunk = Hunk & { side: ArtifactMergeSide }
 
-function mergeDocBlocks(base: string, mine: string, theirs: string, ctx: MergeContext, keys?: DocBlockKeys): string {
-  if (mine === base || mine === theirs) return theirs
-  if (theirs === base) return mine
+/** A doc's merged blocks, and the blocks both sides edited that were joined inside (by output and base index). */
+type DocBlocksMerge = { body: string; inBlock: Array<{ out: number; baseIndex: number }> }
+
+function mergeDocBlocks(base: string, mine: string, theirs: string, ctx: MergeContext, keys?: DocBlockKeys, ids?: DocBlockKeys): DocBlocksMerge {
+  const plain = (body: string): DocBlocksMerge => ({ body, inBlock: [] })
+  if (mine === base || mine === theirs) return plain(theirs)
+  if (theirs === base) return plain(mine)
   const b = splitBlocks(base)
   const m = splitBlocks(mine)
   const t = splitBlocks(theirs)
   // Only blank-line differences on a side: that side changed no block.
-  if (arraysEqual(b, m) || arraysEqual(m, t)) return theirs
-  if (arraysEqual(b, t)) return mine
+  if (arraysEqual(b, m) || arraysEqual(m, t)) return plain(theirs)
+  if (arraysEqual(b, t)) return plain(mine)
   // Keys only when they line up with the blocks split here; otherwise by text.
-  const [bk, mk, tk] = keys && keys[0].length === b.length && keys[1].length === m.length && keys[2].length === t.length ? keys : []
-  const mineHunks = hunks(b, m, bk, mk)
-  const theirHunks = hunks(b, t, bk, tk)
-  if (!mineHunks || !theirHunks) return pickSide(ctx.conflict(BODY), mine, theirs)
+  const lined = (list?: DocBlockKeys) =>
+    list && list[0].length === b.length && list[1].length === m.length && list[2].length === t.length ? list : undefined
+  const [bk, mk, tk] = lined(keys) ?? []
+  const allIds = lined(ids)
+  const mineHunks = hunks(b, m, bk, mk, ctx)
+  const theirHunks = hunks(b, t, bk, tk, ctx)
+  if (!mineHunks || !theirHunks) return plain(pickSide(ctx.conflict(BODY, { base, mine, theirs, cls: 'whole_body', reason: 'too_large' }), mine, theirs))
 
   // Runs of hunks that overlap (transitively); a run with both sides' hunks is one conflict.
   const all: SidedHunk[] = [...mineHunks.map((h) => ({ ...h, side: 'mine' as const })), ...theirHunks.map((h) => ({ ...h, side: 'theirs' as const }))]
@@ -1803,19 +2234,30 @@ function mergeDocBlocks(base: string, mine: string, theirs: string, ctx: MergeCo
       chosen.push(...mineRun)
       continue
     }
-    // Named after its first hunk (mine's on a tie, as the run is sorted).
     const start = Math.min(...run.map((h) => h.start))
     const end = Math.max(...run.map((h) => h.end))
-    const side = ctx.conflict(unit(`blocks/${start}-${end}`, hunkLabel(b, run[0])))
+    // Both sides rewrote the same blocks in place: merged inside each block's text when their
+    // changes there do not overlap (the block keeps its id, `keepInBlockIds`).
+    const inside = mergeInBlocks(b, start, end, mineRun, theirRun)
+    if (inside) {
+      for (const h of inside) if (h.inBlock) ctx.disjoint(unit(`blocks/${h.start}-${h.end}`, hunkLabel(b, h)), allIds ? [allIds[0][h.start]!] : undefined)
+      chosen.push(...inside)
+      continue
+    }
+    // Named after its first hunk (mine's on a tie, as the run is sorted).
+    const side = ctx.conflict(unit(`blocks/${start}-${end}`, hunkLabel(b, run[0])), docRunDetail(b, m, t, start, end, mineRun, theirRun, allIds))
     chosen.push(...(side === 'theirs' ? theirRun : mineRun))
   }
 
   // Insertions before replacements that start at the same block.
   chosen.sort((x, y) => x.start - y.start || (x.end - x.start) - (y.end - y.start))
   const out: string[] = []
+  const inBlock: DocBlocksMerge['inBlock'] = []
   let pos = 0
   for (const h of chosen) {
-    out.push(...b.slice(pos, h.start), ...h.blocks)
+    out.push(...b.slice(pos, h.start))
+    if (h.inBlock) inBlock.push({ out: out.length, baseIndex: h.start })
+    out.push(...h.blocks)
     pos = Math.max(pos, h.end)
   }
   out.push(...b.slice(pos))
@@ -1823,11 +2265,79 @@ function mergeDocBlocks(base: string, mine: string, theirs: string, ctx: MergeCo
   const trailing = /\n*$/.exec(normalized)?.[0] ?? ''
   let body = out.join('\n\n') + (out.length > 0 ? trailing : '')
   if (theirs.includes('\r\n')) body = body.replace(/\n/g, '\r\n')
-  return body
+  return { body, inBlock }
 }
 
-/** Base blocks `start`..`end` replaced by `blocks` (an insertion when start === end). */
-type Hunk = { start: number; end: number; blocks: string[] }
+/**
+ * A clashing run where every hunk of both sides rewrites blocks one for one (no block added or
+ * removed): each base block both sides rewrote is merged on its text (`mergeText`), the others
+ * take the side that rewrote them. Null when the run is not like that, or a block's text clashes
+ * (or would merge into more than one block).
+ */
+function mergeInBlocks(b: string[], start: number, end: number, mineRun: Hunk[], theirRun: Hunk[]): Hunk[] | null {
+  const oneForOne = (h: Hunk) => h.end > h.start && h.end - h.start === h.blocks.length
+  if (start === end || ![...mineRun, ...theirRun].every(oneForOne)) return null
+  // Base block `i` on one side: its text and its index in that side's blocks (`Hunk.at`).
+  const at = (run: Hunk[], i: number) => {
+    const h = run.find((x) => x.start <= i && i < x.end)
+    return h ? { text: h.blocks[i - h.start]!, pos: h.at + (i - h.start) } : undefined
+  }
+  const out: Hunk[] = []
+  for (let i = start; i < end; i += 1) {
+    const [mine, theirs] = [at(mineRun, i), at(theirRun, i)]
+    if (mine === undefined && theirs === undefined) continue
+    if (mine === undefined || theirs === undefined || mine.text === theirs.text) {
+      const one = (mine ?? theirs)!
+      out.push({ start: i, end: i + 1, blocks: [one.text], at: one.pos })
+      continue
+    }
+    const merged = mergeText(b[i]!, mine.text, theirs.text)
+    if (!merged?.ok || splitBlocks(merged.text).length !== 1) return null
+    out.push({ start: i, end: i + 1, blocks: [merged.text], at: mine.pos, inBlock: true })
+  }
+  return out
+}
+
+/** A clashing run's values (the run's Markdown on each side), class and block ids. */
+function docRunDetail(b: string[], m: string[], t: string[], start: number, end: number, mineRun: Hunk[], theirRun: Hunk[], ids?: DocBlockKeys): ConflictDetail {
+  const apply = (run: Hunk[]) => {
+    const out: string[] = []
+    let pos = start
+    for (const h of [...run].sort((x, y) => x.start - y.start || x.end - x.start - (y.end - y.start))) {
+      out.push(...b.slice(pos, h.start), ...h.blocks)
+      pos = Math.max(pos, h.end)
+    }
+    out.push(...b.slice(pos, end))
+    return out
+  }
+  const [mineBlocks, theirBlocks] = [apply(mineRun), apply(theirRun)]
+  const text = (blocks: string[]) => (blocks.length ? blocks.join('\n\n') : ABSENT)
+  const detail: ConflictDetail = { base: start < end ? b.slice(start, end).join('\n\n') : ABSENT, mine: text(mineBlocks), theirs: text(theirBlocks) }
+  const blockIds = new Set<string>()
+  if (ids) {
+    for (let i = start; i < end; i += 1) blockIds.add(ids[0][i]!)
+    for (const [run, sideIds] of [[mineRun, ids[1]], [theirRun, ids[2]]] as const)
+      for (const h of run) for (let j = 0; j < h.blocks.length; j += 1) if (sideIds[h.at + j]) blockIds.add(sideIds[h.at + j]!)
+  }
+  if (blockIds.size) detail.blockIds = [...blockIds]
+  // One side removed the run's blocks, the other changed them: a move if the remover still holds
+  // one of them elsewhere (by id, or by its unchanged text).
+  if (start < end && (mineBlocks.length === 0) !== (theirBlocks.length === 0)) {
+    const remover = mineBlocks.length === 0 ? 'mine' : 'theirs'
+    const removerIds = ids ? (remover === 'mine' ? ids[1] : ids[2]) : undefined
+    const removerBlocks = remover === 'mine' ? m : t
+    let moved = false
+    for (let i = start; i < end && !moved; i += 1) {
+      if (ids && removerIds) moved = removerIds.includes(ids[0][i]!)
+      else moved = removerBlocks.includes(b[i]!)
+    }
+    detail.cls = moved ? 'reorder_vs_edit' : 'delete_vs_edit'
+  }
+  return detail
+}
+
+/** Base blocks `start`..`end` replaced by `blocks` (an insertion when start === end); `at`: where `blocks` start on the side. */
+type Hunk = { start: number; end: number; blocks: string[]; at: number; inBlock?: boolean }
 
 const sameHunk = (a: Hunk, b: Hunk) => a.start === b.start && a.end === b.end && arraysEqual(a.blocks, b.blocks)
 
@@ -1857,7 +2367,78 @@ function hunkLabel(base: string[], h: Hunk): string {
  * that block rewritten is a one-block hunk of its own. Blocks match by text unless both carry
  * recorded ids that differ; a side whose writer dropped the sidecar still matches by text.
  */
-function hunks(base: string[], side: string[], baseIds?: string[], sideIds?: string[]): Hunk[] | null {
+/**
+ * The heaviest common subsequence of base rows `i0`..`i1` and side columns `j0`..`j1` (`w`: 2 for
+ * one recorded id, 1 for one text), as matched pairs; null past `MAX_LCS_CELLS`.
+ */
+function alignBlocks(w: (i: number, j: number) => number, i0: number, i1: number, j0: number, j1: number, ctx?: MergeContext): Array<[number, number]> | null {
+  const rows = i1 - i0
+  const cols = j1 - j0
+  if (rows === 0 || cols === 0) return []
+  if ((rows + 1) * (cols + 1) > MAX_LCS_CELLS) return null
+  // lcs[i][j]: the heaviest common subsequence of the rows from i and the columns from j.
+  const width = cols + 1
+  const lcs = new Uint32Array((rows + 1) * width)
+  for (let i = rows - 1; i >= 0; i -= 1) {
+    ctx?.tick(cols)
+    for (let j = cols - 1; j >= 0; j -= 1) {
+      const skip = Math.max(lcs[(i + 1) * width + j]!, lcs[i * width + j + 1]!)
+      const take = w(i0 + i, j0 + j)
+      lcs[i * width + j] = take ? Math.max(skip, lcs[(i + 1) * width + j + 1]! + take) : skip
+    }
+  }
+  const pairs: Array<[number, number]> = []
+  let i = 0
+  let j = 0
+  while (i < rows && j < cols) {
+    const take = w(i0 + i, j0 + j)
+    if (take && lcs[i * width + j] === lcs[(i + 1) * width + j + 1]! + take) {
+      pairs.push([i0 + i, j0 + j])
+      i += 1
+      j += 1
+    } else if (lcs[(i + 1) * width + j]! >= lcs[i * width + j + 1]!) i += 1
+    else j += 1
+  }
+  return pairs
+}
+
+/** Pairs of positions whose key occurs exactly once on each side, in their longest common order (patience diff's anchors). */
+function uniqueAnchors(rows: number, cols: number, baseKey: (i: number) => string, sideKey: (j: number) => string, ctx?: MergeContext): Array<[number, number]> {
+  const seen = new Map<string, { i: number; j: number; nb: number; ns: number }>()
+  for (let i = 0; i < rows; i += 1) {
+    const k = baseKey(i)
+    const entry = seen.get(k)
+    if (entry) entry.nb += 1
+    else seen.set(k, { i, j: -1, nb: 1, ns: 0 })
+  }
+  for (let j = 0; j < cols; j += 1) {
+    const entry = seen.get(sideKey(j))
+    if (!entry) continue
+    entry.ns += 1
+    entry.j = j
+  }
+  ctx?.tick(rows + cols)
+  const candidates = [...seen.values()].filter((e) => e.nb === 1 && e.ns === 1).sort((a, b) => a.i - b.i)
+  // Longest increasing subsequence of the side positions.
+  const tails: number[] = []
+  const prev = new Int32Array(candidates.length).fill(-1)
+  candidates.forEach((candidate, index) => {
+    let lo = 0
+    let hi = tails.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (candidates[tails[mid]!]!.j < candidate.j) lo = mid + 1
+      else hi = mid
+    }
+    if (lo > 0) prev[index] = tails[lo - 1]!
+    tails[lo] = index
+  })
+  const out: Array<[number, number]> = []
+  for (let at = tails.length ? tails[tails.length - 1]! : -1; at >= 0; at = prev[at]!) out.push([candidates[at]!.i, candidates[at]!.j])
+  return out.reverse()
+}
+
+function hunks(base: string[], side: string[], baseIds?: string[], sideIds?: string[], ctx?: MergeContext): Hunk[] | null {
   // 2: the same block by id; 1: the same text; 0: no match.
   const weight = (i: number, j: number) => {
     const [x, y] = [baseIds?.[i] ?? '', sideIds?.[j] ?? '']
@@ -1873,38 +2454,37 @@ function hunks(base: string[], side: string[], baseIds?: string[], sideIds?: str
     suffix += 1
   const rows = base.length - suffix - prefix
   const cols = side.length - suffix - prefix
-  if ((rows + 1) * (cols + 1) > MAX_LCS_CELLS) return null
-  // lcs[i][j]: the heaviest common subsequence of base[prefix + i..] and side[prefix + j..].
-  const width = cols + 1
-  const lcs = new Uint32Array((rows + 1) * width)
   const w = (i: number, j: number) => weight(prefix + i, prefix + j)
-  for (let i = rows - 1; i >= 0; i -= 1) {
-    for (let j = cols - 1; j >= 0; j -= 1) {
-      const skip = Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1])
-      const take = w(i, j)
-      lcs[i * width + j] = take ? Math.max(skip, lcs[(i + 1) * width + j + 1] + take) : skip
+  let pairs: Array<[number, number]> | null
+  if ((rows + 1) * (cols + 1) <= MAX_LCS_CELLS) pairs = alignBlocks(w, 0, rows, 0, cols, ctx)
+  else {
+    // Too large to align in one table (a long doc edited all over): blocks found exactly once on
+    // each side (by recorded id, else by text) anchor the alignment in their longest common order
+    // (patience), and only the gaps between anchors are aligned by table. A gap past the cap
+    // still makes the doc one whole-body conflict.
+    const key = (ids: string[] | undefined, list: string[], at: number) => {
+      const id = ids?.[prefix + at] ?? ''
+      return id ? `id:${id}` : `text:${list[prefix + at]}`
+    }
+    pairs = []
+    let [pi, pj] = [0, 0]
+    for (const [ai, aj] of [...uniqueAnchors(rows, cols, (i) => key(baseIds, base, i), (j) => key(sideIds, side, j), ctx), [rows, cols] as [number, number]]) {
+      const gap = alignBlocks(w, pi, ai, pj, aj, ctx)
+      if (!gap) return null
+      pairs.push(...gap)
+      if (ai < rows) pairs.push([ai, aj])
+      ;[pi, pj] = [ai + 1, aj + 1]
     }
   }
-  const pairs: Array<[number, number]> = []
-  let i = 0
-  let j = 0
-  while (i < rows && j < cols) {
-    const take = w(i, j)
-    if (take && lcs[i * width + j] === lcs[(i + 1) * width + j + 1] + take) {
-      pairs.push([i, j])
-      i += 1
-      j += 1
-    } else if (lcs[(i + 1) * width + j] >= lcs[i * width + j + 1]) i += 1
-    else j += 1
-  }
+  if (!pairs) return null
   pairs.push([rows, cols])
   const out: Hunk[] = []
   let pi = 0
   let pj = 0
   for (const [bi, si] of pairs) {
-    if (bi > pi || si > pj) out.push({ start: prefix + pi, end: prefix + bi, blocks: side.slice(prefix + pj, prefix + si) })
+    if (bi > pi || si > pj) out.push({ start: prefix + pi, end: prefix + bi, blocks: side.slice(prefix + pj, prefix + si), at: prefix + pj })
     if (bi < rows && base[prefix + bi] !== side[prefix + si])
-      out.push({ start: prefix + bi, end: prefix + bi + 1, blocks: [side[prefix + si]!] })
+      out.push({ start: prefix + bi, end: prefix + bi + 1, blocks: [side[prefix + si]!], at: prefix + si })
     pi = bi + 1
     pj = si + 1
   }
@@ -1921,21 +2501,34 @@ const OWNER_PROTECTION: ArtifactMergeUnit = { key: 'protection', label: 'a prote
  * A sheet's merge, then its protections. The store checks the save of this merge against what
  * it holds (theirs): as the owner's when `mineIsOwner`, else as a non-owner's.
  */
-function mergeSheetBodies(b: Obj, m: Obj, t: Obj, resolution: ArtifactMergeResolution | undefined, mineIsOwner: boolean): { ctx: MergeContext; workbook: Workbook } {
+function mergeSheetBodies(
+  b: Obj,
+  m: Obj,
+  t: Obj,
+  make: () => MergeContext,
+  mineIsOwner: boolean,
+): { ctx: MergeContext; workbook: Workbook; anchors: ArtifactSheetAnchorSteps } {
   const [base, mine, theirs] = [b, m, t] as unknown as Workbook[]
-  const ctx = new MergeContext(resolution)
+  const ctx = make()
   const first = mergeSheet(b, m, t, ctx)
   const merged = first.merged as unknown as Workbook
-  if (mineIsOwner) return { ctx, workbook: ownerProtection(theirs, merged, ctx) }
-  if (!theirs.tabs.some((tab) => tab.protected?.length)) return { ctx, workbook: merged }
+  const anchors = first.anchors
+  // Theirs' body taken whole: theirs' anchors stand, base's and mine's follow theirs' own line
+  // edits, which the merge did not record; they stay as they are.
+  const theirsWhole = (): ArtifactSheetAnchorSteps => ({ ...noAnchorSteps(), wholeTabs: theirs.tabs.map((tab) => tab.id) })
+  if (mineIsOwner) {
+    const workbook = ownerProtection(theirs, merged, ctx)
+    return { ctx, workbook, anchors: workbook === theirs ? theirsWhole() : anchors }
+  }
+  if (!theirs.tabs.some((tab) => tab.protected?.length)) return { ctx, workbook: merged, anchors }
   const result = withTheirProtection(base, mine, theirs, merged)
   const ownerChanged = theirs.tabs.some((tab) => protectionKey(tab) !== protectionKey(base.tabs.find((other) => other.id === tab.id)))
   // The plain merge already respects theirs' protections: nothing of mine is overwritten.
-  if (!ownerChanged || protectionRefusal(theirs, merged, { owner: false }) === null) return { ctx, workbook: result }
+  if (!ownerChanged || protectionRefusal(theirs, merged, { owner: false }) === null) return { ctx, workbook: result, anchors }
   // These edits reach into (or shift) a range the owner protected meanwhile: never settled
   // silently. Theirs: their body. Mine: the merge with the protected cells as the owner left them.
-  const side = ctx.conflict(PROTECTION)
-  if (side !== 'mine') return { ctx, workbook: side === 'theirs' ? theirs : result }
+  const side = ctx.conflict(PROTECTION, protectionValues(base, mine, theirs))
+  if (side !== 'mine') return side === 'theirs' ? { ctx, workbook: theirs, anchors: theirsWhole() } : { ctx, workbook: result, anchors }
   // Mine's rows or columns moved on a tab the owner protects: theirs' protected cells would land
   // on shifted lines (a row lost, another doubled). A non-owner cannot move a protection, so the
   // shift goes there (mine's other edits stay) and the merge runs again with it undone.
@@ -1946,14 +2539,23 @@ function mergeSheetBodies(b: Obj, m: Obj, t: Obj, resolution: ArtifactMergeResol
       return Boolean(held?.protected?.length) && protectionKey(held) !== protectionKey(merged.tabs.find((tab) => tab.id === id))
     }),
   )
-  if (!undo.size) return { ctx, workbook: result }
-  const again = new MergeContext(resolution)
-  const second = mergeSheet(b, m, t, again, undo).merged as unknown as Workbook
-  again.conflict(PROTECTION)
-  return { ctx: again, workbook: withTheirProtection(base, mine, theirs, second) }
+  if (!undo.size) return { ctx, workbook: result, anchors }
+  const again = make()
+  const second = mergeSheet(b, m, t, again, undo)
+  again.conflict(PROTECTION, protectionValues(base, mine, theirs))
+  return { ctx: again, workbook: withTheirProtection(base, mine, theirs, second.merged as unknown as Workbook), anchors: second.anchors }
 }
 
 const protectionKey = (tab: SheetTab | undefined) => JSON.stringify(tab?.protected ?? [])
+
+/** A protection conflict's values: each side's protected ranges by tab id. */
+const protections = (workbook: Workbook) => Object.fromEntries(workbook.tabs.map((tab) => [tab.id, tab.protected ?? []]))
+const protectionValues = (base: Workbook, mine: Workbook, theirs: Workbook): ConflictDetail => ({
+  base: protections(base),
+  mine: protections(mine),
+  theirs: protections(theirs),
+  cls: 'competing_replacement',
+})
 
 /** The filled addresses of `rect` in any of `maps` (a whole-tab protection is millions of addresses; the maps are sparse). */
 function filledIn(rect: CellRect, ...maps: Array<Record<string, unknown>>): string[] {
@@ -1987,7 +2589,7 @@ function heldCells(tab: SheetTab, held: SheetTab, rects: CellRect[]): SheetTab['
  */
 function ownerProtection(theirs: Workbook, merged: Workbook, ctx: MergeContext): Workbook {
   if (protectionRefusal(theirs, merged, { owner: true }) === null) return merged
-  const side = ctx.conflict(OWNER_PROTECTION)
+  const side = ctx.conflict(OWNER_PROTECTION, { mine: protections(merged), theirs: protections(theirs), cls: 'competing_replacement' })
   if (side !== 'mine') return side === 'theirs' ? theirs : merged
   return {
     ...merged,

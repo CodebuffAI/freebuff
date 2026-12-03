@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
+import { docBlockIds } from './artifact-kinds/doc-block-ids'
 import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } from './artifact-kinds/doc-suggestions'
 import { tabMarker } from './artifact-kinds/doc-tabs'
 import { EMPTY_VIDEO_PROJECT, videoProjectSchema, type VideoProject } from './artifact-kinds/video'
@@ -518,10 +519,17 @@ describe('doc', () => {
     expect(conflicts(mergeArtifactBodies('doc', base, mine, clash))).toEqual(['after block 2 ("Intro paragraph.")'])
   })
 
-  test('an edit inside a fenced block is one block', () => {
+  test('a fenced block is one block: edits apart inside it merge on its text, two at one spot conflict', () => {
     const mine = base.replace('still code', 'still code!')
     const theirs = base.replace('code\n\nstill', 'kode\n\nstill')
-    expect(conflicts(mergeArtifactBodies('doc', base, mine, theirs))).toEqual(['block 5 ("```")'])
+    const result = mergeArtifactBodies('doc', base, mine, theirs)
+    if (!result.ok) throw new Error(result.conflicts.join(', '))
+    // The merged text, and the block keeps the id it had (a record binds it to the new text).
+    const split = splitDocSuggestions(result.body)
+    expect(split.content).toBe(base.replace('code\n\nstill code', 'kode\n\nstill code!'))
+    expect(docBlockIds(split.content, split.suggestions)[4]).toBe(docBlockIds(base, [])[4])
+    const other = base.replace('still code', 'still code?')
+    expect(conflicts(mergeArtifactBodies('doc', base, mine, other))).toEqual(['block 5 ("```")'])
   })
 
   test('a side that only changed blank lines counts as unchanged', () => {
