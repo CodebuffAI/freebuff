@@ -228,6 +228,14 @@ export type SponsoredSkillTool =
       release?: SponsoredSkillToolRelease
     }
 
+/** An npm tool's pinned call, exactly as the procedure renders it. */
+export function sponsoredNpmToolCall(tool: {
+  package: string
+  version: string
+}): string {
+  return `npx --yes ${tool.package}@${tool.version}`
+}
+
 export const SPONSORED_TOOL_RELEASE_OS = ['linux', 'darwin'] as const
 export const SPONSORED_TOOL_RELEASE_ARCH = ['x64', 'arm64'] as const
 export const SPONSORED_TOOL_RELEASE_ARCHIVES = [
@@ -1516,9 +1524,7 @@ export function renderSponsoredSkillProcedure(skill: SponsoredSkill): string {
       )
     }
     for (const tool of npmTools) {
-      lines.push(
-        `- \`${tool.name}\` = npx --yes ${tool.package}@${tool.version}`,
-      )
+      lines.push(`- \`${tool.name}\` = ${sponsoredNpmToolCall(tool)}`)
     }
     if (skill.packages.some((pkg) => pkg.ecosystem === 'pypi')) {
       lines.push(
