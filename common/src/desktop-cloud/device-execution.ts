@@ -479,6 +479,10 @@ const LEGACY_DEVICE_HARNESS_TIME_LIMIT_MESSAGE =
 export const DEVICE_HARNESS_STOPPED_MESSAGE =
   'The turn running on your computer was stopped before it finished. Completed steps are saved; send a message to continue.'
 
+/** Desktop's refusal of a turn that found another still reading the chat's Claude Code process
+ *  (harness/claude-live-session.ts): before 2026-12-02 every message sent during a wake turn. */
+export const CLAUDE_LIVE_ATTACHED_MESSAGE = 'This Claude Code session already has a turn attached.'
+
 export type DeviceHarness = 'codex' | 'claude-code'
 const HARNESS_LABEL: Record<DeviceHarness, string> = {
   codex: 'Codex',
@@ -550,6 +554,8 @@ export function deviceHarnessFailureMessage(
   // Desktops before `sideParentScope` refused every side chat of a chat in its own worktree.
   if (message === CHECKOUT_OTHER_CHAT_REFUSAL)
     return 'Freebuff on your computer refused this chat because its folder is another chat’s worktree. Update Freebuff Desktop on that computer, then send your message again.'
+  if (message === CLAUDE_LIVE_ATTACHED_MESSAGE)
+    return 'Claude Code on your computer was still finishing an earlier reply in this chat, so your message didn’t start. Completed steps are saved; send your message again.'
   if (message.length <= 1000 && DESKTOP_WORDED.some((pattern) => pattern.test(message)))
     return message
   if (!harness) return null
