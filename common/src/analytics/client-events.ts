@@ -77,6 +77,8 @@ export const CLIENT_EVENT_PROP_SCHEMAS = {
       'sites_publish',
       'artifact_opened',
       'artifact_edited',
+      // The app threw unsaved artifact edits away after a failed save (`failEdits`, COD-2069).
+      'artifact_rollback',
     ]),
     /** An artifact kind (`doc`, `sheet`, ...), never an artifact id. */
     kind: z

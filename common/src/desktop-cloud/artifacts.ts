@@ -206,6 +206,25 @@ export const artifactSaveRequestSchema = z
   .strict()
 export type ArtifactSaveRequest = z.infer<typeof artifactSaveRequestSchema>
 
+/**
+ * Which logical save a body save belongs to, for the save log only (COD-2069): `<saveId>.<attempt>`,
+ * where `saveId` is the editor's random id for one set of edits and `attempt` counts its sends
+ * (a 409, a merge, then the same edits again is attempt 2). A header, not a body field: the save
+ * body is strict, and an API from before this would refuse the save. Never authorization.
+ */
+export const ARTIFACT_SAVE_ATTEMPT_HEADER = 'x-freebuff-artifact-save'
+const SAVE_ATTEMPT = /^([A-Za-z0-9_-]{8,40})\.([1-9][0-9]?)$/
+
+export function formatArtifactSaveAttempt(saveId: string, attempt: number): string {
+  return `${saveId}.${Math.min(99, Math.max(1, Math.round(attempt)))}`
+}
+
+/** The header's save id and attempt, or null when it is absent or malformed. */
+export function parseArtifactSaveAttempt(value: string | null | undefined): { saveId: string; attempt: number } | null {
+  const match = value ? SAVE_ATTEMPT.exec(value) : null
+  return match ? { saveId: match[1]!, attempt: Number(match[2]) } : null
+}
+
 export const artifactRenameRequestSchema = z
   .object({ title, linkToken })
   .strict()
