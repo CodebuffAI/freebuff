@@ -1,6 +1,7 @@
 import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } from './artifact-kinds/doc-suggestions'
 import { docBlockHash, docBodyLayout } from './artifact-kinds/doc-blocks'
 import { docTabs, splitBlocks, tabOfBlock } from './artifact-kinds/doc-tabs'
+import { docBlockIds } from './artifact-kinds/doc-block-ids'
 import { SHEET_LIMITS, tabCols, tabRows, type SheetTab, type Workbook } from './artifact-kinds/sheet'
 import { parseAddress, parseRange, toAddress, type CellRect } from './artifact-kinds/sheet-address'
 import { applyRemap, deleteRemap, insertRemap, moveRemap, type Axis, type AxisRemap } from './artifact-kinds/sheet-structure'
@@ -1654,6 +1655,11 @@ const MAX_LCS_CELLS = 4_000_000
  * conflict per run of overlapping hunks, settled by taking one side's hunks for that run. The
  * merge is rejoined with one blank line between blocks, as the doc view's block edits join them,
  * and keeps the trailing newline and CRLF line endings `theirs` had.
+ *
+ * Blocks are matched by their stable id first (doc-block-ids.ts), wherever a side's sidecar
+ * records one, so a paragraph whose text one side rewrote is still that paragraph (a one-block
+ * hunk), and of two identical paragraphs the right one is meant; blocks no side records an id
+ * for, and bodies without a sidecar, are matched by text. Conflict keys stay base positions.
  */
 function mergeDoc(base: string, mine: string, theirs: string, ctx: MergeContext): string {
   if (mine === base || mine === theirs) return theirs
@@ -1663,13 +1669,15 @@ function mergeDoc(base: string, mine: string, theirs: string, ctx: MergeContext)
   // The suggestions sidecar (doc-suggestions.ts) is not a block of the doc: the text merges by
   // block, the suggestions by id, and the one sidecar is re-attached at the end, so a merge
   // never duplicates or drops it, nor reports its raw lines as a clashing block.
-  const content = mergeDocBlocks(b.content, m.content, t.content, ctx)
-  const records = mergeSuggestions(b.suggestions, m.suggestions, t.suggestions, ctx)
+  const content = mergeDocBlocks(b.content, m.content, t.content, ctx, docBlockKeys([b, m, t]))
   const hashes = docBodyLayout(content).map((block) => docBlockHash(block.source))
+  const records = mergeSuggestions(b.suggestions, m.suggestions, t.suggestions, ctx, new Set(hashes))
   const rebased = records.map((record) => {
     if (record.kind !== 'id') return record
     const matches = hashes.filter((hash) => hash === record.hash).length
-    if (matches === 0) return null
+    // Its block's text did not make it into the merge (the other side's won, or it went): the
+    // record names nothing, so it goes rather than fail the merge.
+    if (matches === 0) return undefined
     // A changed duplicate count can shift the recorded occurrence. Keep it only when the
     // selected side already saw that count. Otherwise ask for a side rather than retarget an id.
     const key = JSON.stringify(record)
@@ -1685,8 +1693,28 @@ function mergeDoc(base: string, mine: string, theirs: string, ctx: MergeContext)
   })
   if (rebased.some((record) => record === null))
     return pickSide(ctx.conflict(unit('block-identities', 'paragraph identities after duplicate edits')), mine, theirs)
-  return joinDocSuggestions(content, rebased as DocSuggestionRecord[])
+  return joinDocSuggestions(content, rebased.filter((record): record is DocSuggestionRecord => record !== undefined && record !== null))
 }
+
+/**
+ * Each side's block ids for the block merge to match by (`hunks`): a block's stable id
+ * (doc-block-ids.ts) when some side's sidecar records it, else '' (matched by text only).
+ * Undefined when no side records an id: the text merge alone, exactly as before ids.
+ */
+function docBlockKeys(sides: Array<{ content: string; suggestions: DocSuggestionRecord[] }>): DocBlockKeys | undefined {
+  const recorded = new Set(sides.flatMap((side) => side.suggestions.filter((record) => record.kind === 'id').map((record) => record.id)))
+  if (recorded.size === 0) return undefined
+  const keys = sides.map((side) => {
+    const sources = splitBlocks(side.content)
+    const ids = docBlockIds(side.content, side.suggestions)
+    // The id read and the block merge split the same way; if they ever disagree, use text.
+    if (ids.length !== sources.length) return sources.map(() => '')
+    return ids.map((id) => (recorded.has(id) ? id : ''))
+  })
+  return keys as DocBlockKeys
+}
+
+type DocBlockKeys = [string[], string[], string[]]
 
 /** Suggestions keyed by id, three-way: added on either side kept, removed on either side gone. */
 function mergeSuggestions(
@@ -1694,6 +1722,7 @@ function mergeSuggestions(
   mine: DocSuggestionRecord[],
   theirs: DocSuggestionRecord[],
   ctx: MergeContext,
+  merged?: ReadonlySet<string>,
 ): DocSuggestionRecord[] {
   const key = (record: DocSuggestionRecord | undefined) => (record ? JSON.stringify(record) : null)
   const byId = (list: DocSuggestionRecord[]) => new Map(list.map((record) => [record.id, record]))
@@ -1706,17 +1735,39 @@ function mergeSuggestions(
     if (mk === tk || mk === bk) chosen = t.get(id)
     else if (tk === bk) chosen = m.get(id)
     else {
-      // Changed differently on both sides, or changed on one and resolved on the other.
-      chosen = pickSide(ctx.conflict(unit(`suggestions/${id}`, `suggestion ${quote(id)}`)), m.get(id), t.get(id))
+      // A block id both sides moved (each edited the paragraph) follows whichever side's text the
+      // block merge kept, so it is never a conflict of its own.
+      const settled = merged && isIdRecord(m.get(id), t.get(id)) ? settledId(m.get(id), t.get(id), merged) : false
+      // Otherwise: changed differently on both sides, or changed on one and resolved on the other.
+      if (settled !== false) chosen = settled ?? undefined
+      else chosen = pickSide(ctx.conflict(unit(`suggestions/${id}`, `suggestion ${quote(id)}`)), m.get(id), t.get(id))
     }
     if (chosen) records.push(chosen)
   }
   return records
 }
 
+/** Whether every present record of an id is a block-id record (absent: the side dropped it). */
+const isIdRecord = (...records: Array<DocSuggestionRecord | undefined>) =>
+  records.every((record) => record === undefined || record.kind === 'id') && records.some((record) => record !== undefined)
+
+/**
+ * Of two versions of a block-id record, the one whose text is in the merge (by hash); null when
+ * neither is (it goes); false when both are, so the merge cannot tell which paragraph it is.
+ */
+function settledId(
+  mine: DocSuggestionRecord | undefined,
+  theirs: DocSuggestionRecord | undefined,
+  merged: ReadonlySet<string>,
+): DocSuggestionRecord | null | false {
+  const present = [mine, theirs].filter((record) => record?.kind === 'id' && merged.has(record.hash))
+  if (present.length === 2) return false
+  return present[0] ?? null
+}
+
 type SidedHunk = Hunk & { side: ArtifactMergeSide }
 
-function mergeDocBlocks(base: string, mine: string, theirs: string, ctx: MergeContext): string {
+function mergeDocBlocks(base: string, mine: string, theirs: string, ctx: MergeContext, keys?: DocBlockKeys): string {
   if (mine === base || mine === theirs) return theirs
   if (theirs === base) return mine
   const b = splitBlocks(base)
@@ -1725,8 +1776,10 @@ function mergeDocBlocks(base: string, mine: string, theirs: string, ctx: MergeCo
   // Only blank-line differences on a side: that side changed no block.
   if (arraysEqual(b, m) || arraysEqual(m, t)) return theirs
   if (arraysEqual(b, t)) return mine
-  const mineHunks = hunks(b, m)
-  const theirHunks = hunks(b, t)
+  // Keys only when they line up with the blocks split here; otherwise by text.
+  const [bk, mk, tk] = keys && keys[0].length === b.length && keys[1].length === m.length && keys[2].length === t.length ? keys : []
+  const mineHunks = hunks(b, m, bk, mk)
+  const theirHunks = hunks(b, t, bk, tk)
   if (!mineHunks || !theirHunks) return pickSide(ctx.conflict(BODY), mine, theirs)
 
   // Runs of hunks that overlap (transitively); a run with both sides' hunks is one conflict.
@@ -1797,45 +1850,61 @@ function hunkLabel(base: string[], h: Hunk): string {
   return `after block ${h.start} (${quote(snippet(base[h.start - 1]))})${where}`
 }
 
-/** The hunks turning `base` into `side`, from a longest-common-subsequence alignment. */
-function hunks(base: string[], side: string[]): Hunk[] | null {
+/**
+ * The hunks turning `base` into `side`, from a longest-common-subsequence alignment. With block
+ * ids (`docBlockKeys`), two blocks with one recorded id are the same block (preferred to a match
+ * by text, so of two identical paragraphs the right one is meant), and when their text differs,
+ * that block rewritten is a one-block hunk of its own. Blocks match by text unless both carry
+ * recorded ids that differ; a side whose writer dropped the sidecar still matches by text.
+ */
+function hunks(base: string[], side: string[], baseIds?: string[], sideIds?: string[]): Hunk[] | null {
+  // 2: the same block by id; 1: the same text; 0: no match.
+  const weight = (i: number, j: number) => {
+    const [x, y] = [baseIds?.[i] ?? '', sideIds?.[j] ?? '']
+    if (x && x === y) return 2
+    return base[i] === side[j] && !(x && y) ? 1 : 0
+  }
+  // Trimmed without the alignment only when the ids agree too (none, or the same one).
+  const same = (i: number, j: number) => base[i] === side[j] && (baseIds?.[i] ?? '') === (sideIds?.[j] ?? '')
   let prefix = 0
-  while (prefix < base.length && prefix < side.length && base[prefix] === side[prefix]) prefix += 1
+  while (prefix < base.length && prefix < side.length && same(prefix, prefix)) prefix += 1
   let suffix = 0
-  while (
-    suffix < base.length - prefix &&
-    suffix < side.length - prefix &&
-    base[base.length - 1 - suffix] === side[side.length - 1 - suffix]
-  )
+  while (suffix < base.length - prefix && suffix < side.length - prefix && same(base.length - 1 - suffix, side.length - 1 - suffix))
     suffix += 1
-  const a = base.slice(prefix, base.length - suffix)
-  const c = side.slice(prefix, side.length - suffix)
-  if ((a.length + 1) * (c.length + 1) > MAX_LCS_CELLS) return null
-  // lcs[i][j]: the LCS length of a[i..] and c[j..].
-  const width = c.length + 1
-  const lcs = new Uint32Array((a.length + 1) * width)
-  for (let i = a.length - 1; i >= 0; i -= 1) {
-    for (let j = c.length - 1; j >= 0; j -= 1) {
-      lcs[i * width + j] = a[i] === c[j] ? lcs[(i + 1) * width + j + 1] + 1 : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1])
+  const rows = base.length - suffix - prefix
+  const cols = side.length - suffix - prefix
+  if ((rows + 1) * (cols + 1) > MAX_LCS_CELLS) return null
+  // lcs[i][j]: the heaviest common subsequence of base[prefix + i..] and side[prefix + j..].
+  const width = cols + 1
+  const lcs = new Uint32Array((rows + 1) * width)
+  const w = (i: number, j: number) => weight(prefix + i, prefix + j)
+  for (let i = rows - 1; i >= 0; i -= 1) {
+    for (let j = cols - 1; j >= 0; j -= 1) {
+      const skip = Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1])
+      const take = w(i, j)
+      lcs[i * width + j] = take ? Math.max(skip, lcs[(i + 1) * width + j + 1] + take) : skip
     }
   }
   const pairs: Array<[number, number]> = []
   let i = 0
   let j = 0
-  while (i < a.length && j < c.length) {
-    if (a[i] === c[j]) {
+  while (i < rows && j < cols) {
+    const take = w(i, j)
+    if (take && lcs[i * width + j] === lcs[(i + 1) * width + j + 1] + take) {
       pairs.push([i, j])
       i += 1
       j += 1
     } else if (lcs[(i + 1) * width + j] >= lcs[i * width + j + 1]) i += 1
     else j += 1
   }
-  pairs.push([a.length, c.length])
+  pairs.push([rows, cols])
   const out: Hunk[] = []
   let pi = 0
   let pj = 0
   for (const [bi, si] of pairs) {
-    if (bi > pi || si > pj) out.push({ start: prefix + pi, end: prefix + bi, blocks: c.slice(pj, si) })
+    if (bi > pi || si > pj) out.push({ start: prefix + pi, end: prefix + bi, blocks: side.slice(prefix + pj, prefix + si) })
+    if (bi < rows && base[prefix + bi] !== side[prefix + si])
+      out.push({ start: prefix + bi, end: prefix + bi + 1, blocks: [side[prefix + si]!] })
     pi = bi + 1
     pj = si + 1
   }

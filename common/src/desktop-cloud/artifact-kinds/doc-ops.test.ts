@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { applyDocBodyEdit, docBlockHash, docBlockKind, docBodyLayout, docBodySources } from './doc-blocks'
+import { docBlockIds } from './doc-block-ids'
 import { applyDocOp, applyDocOps, docAgentOutline, DOC_OP_NAMES } from './doc-ops'
 import {
   isSuggestionBlock,
@@ -15,9 +16,17 @@ import { splitBlocks, tabMarker } from './doc-tabs'
 
 const NOW = '2026-11-16T10:00:00.000Z'
 const hash = (body: string, index: number) => docBlockHash(docBodySources(body)[index])
+/**
+ * The body as a reader sees it: an edit's block-id records (doc-block-ids.ts) are left out, so
+ * these assertions are about the text. The id tests live in doc-block-ids.test.ts.
+ */
+const visible = (body: string) => {
+  const split = splitDocSuggestions(body)
+  return joinDocSuggestions(split.content, split.suggestions.filter((record) => record.kind !== 'id'))
+}
 const ok = (result: ReturnType<typeof applyDocOp>) => {
   if (!result.ok) throw new Error(result.error)
-  return result.body
+  return visible(result.body)
 }
 
 describe('doc body layout', () => {
@@ -81,7 +90,9 @@ describe('doc suggestions sidecar', () => {
   test('accepting applies the change and drops the record in one body; rejecting only drops it', () => {
     const body = joinDocSuggestions('Intro\n\nOld “quoted” line\n\nEnd\n', [record])
     const accepted = resolveDocSuggestions(body, ['sg-1'], 'accept')
-    expect(accepted).toEqual({ body: 'Intro\n\nNew line ✓\n\nEnd\n', applied: ['sg-1'], stale: [] })
+    expect({ ...accepted, body: visible(accepted.body) }).toEqual({ body: 'Intro\n\nNew line ✓\n\nEnd\n', applied: ['sg-1'], stale: [] })
+    // The accepted paragraph is the same paragraph: it keeps its id.
+    expect(docBlockIds(splitDocSuggestions(accepted.body).content, splitDocSuggestions(accepted.body).suggestions)[1]).toBe(`b-${docBlockHash('Old “quoted” line')}`)
     const rejected = resolveDocSuggestions(body, ['sg-1'], 'reject')
     expect(rejected.body).toBe('Intro\n\nOld “quoted” line\n\nEnd\n')
   })
@@ -108,8 +119,8 @@ describe('doc patch ops', () => {
     const typed = applyDocOps(body, [{ type: 'replaceBlock', block: 1, markdown: 'Ship it today.' }])
     if (!snake.ok) throw new Error(snake.error)
     if (!typed.ok) throw new Error(typed.error)
-    expect(snake.body).toBe(shipped)
-    expect(typed.body).toBe(shipped)
+    expect(visible(snake.body)).toBe(shipped)
+    expect(visible(typed.body)).toBe(shipped)
     expect(applyDocOps(body, [{ op: 'explodeBlock', block: 1, markdown: 'x' }]).ok).toBe(false)
   })
 
@@ -167,7 +178,7 @@ describe('doc patch ops', () => {
     const later = ok(applyDocOp(next, { op: 'replaceBlock', block: 1, hash: hash(body, 1), markdown: 'Ship now.' }))
     expect(splitDocSuggestions(later).suggestions).toHaveLength(1)
     const accepted = resolveDocSuggestions(later, [split.suggestions[0].id], 'accept')
-    expect(accepted.body).toBe(body.replace('Ship the page.', 'Ship now.').replace('None yet.', 'Two risks.'))
+    expect(visible(accepted.body)).toBe(body.replace('Ship the page.', 'Ship now.').replace('None yet.', 'Two risks.'))
     const withdrawn = ok(applyDocOp(next, { op: 'withdrawSuggestion', id: split.suggestions[0].id }))
     expect(withdrawn).toBe(body)
   })

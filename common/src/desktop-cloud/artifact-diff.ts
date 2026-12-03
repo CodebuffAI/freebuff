@@ -1,5 +1,5 @@
 import { joinDocSuggestions, splitDocSuggestions } from './artifact-kinds/doc-suggestions'
-import { carryDocBlockIds } from './artifact-kinds/doc-block-ids'
+import { carryDocBlockIds, docBlockIds } from './artifact-kinds/doc-block-ids'
 import { applyDocBodyEdit } from './artifact-kinds/doc-blocks'
 import { docTabs, parseTabMarker, splitBlocks, tabOfBlock, type DocBlockEdit, type DocTab } from './artifact-kinds/doc-tabs'
 import { colName, parseAddress, toAddress } from './artifact-kinds/sheet-address'
@@ -650,7 +650,11 @@ function blockLabel(source: string, index: number): string {
   return `Paragraph ${n}`
 }
 
-function docRestorer(plan: (blocks: readonly string[]) => DocBlockEdit | string): Restorer {
+/**
+ * `keep`: the restored block's id in the version restored from, given back to it when no other
+ * block of the current version holds it, so restoring every change returns the old body exactly.
+ */
+function docRestorer(plan: (blocks: readonly string[]) => DocBlockEdit | string, keep?: string): Restorer {
   return (current) => {
     const { content, suggestions } = splitDocSuggestions(current)
     const edit = plan(splitBlocks(content))
@@ -658,7 +662,9 @@ function docRestorer(plan: (blocks: readonly string[]) => DocBlockEdit | string)
     const next = applyDocBodyEdit(content, edit)
     if (next === null) return fail('The block changed again and cannot be restored')
     if (next === content) return fail('Nothing to restore: the current version already has the old text')
-    const records = carryDocBlockIds(content, suggestions, edit, next)
+    const ids = keep ? docBlockIds(content, suggestions) : []
+    const keepId = keep && (!ids.includes(keep) || ids[edit.index] === keep) ? keep : undefined
+    const records = carryDocBlockIds(content, suggestions, edit, next, keepId)
     if (records === null) return fail('Restoring this block would change the surrounding blocks')
     return { ok: true, body: joinDocSuggestions(next, records) }
   }
@@ -676,7 +682,9 @@ function uniqueBlock(blocks: readonly string[], source: string, what: string): n
 }
 
 function diffDoc(before: string, after: string, c: Collector) {
-  const bb = splitBlocks(splitDocSuggestions(before).content)
+  const beforeSplit = splitDocSuggestions(before)
+  const bb = splitBlocks(beforeSplit.content)
+  const beforeIds = docBlockIds(beforeSplit.content, beforeSplit.suggestions)
   const ab = splitBlocks(splitDocSuggestions(after).content)
   const pairs = lcsPairs(bb, ab, ALIGN_LCS_CELLS)
   if (!pairs) {
@@ -724,7 +732,7 @@ function diffDoc(before: string, after: string, c: Collector) {
       const at = uniqueBlock(blocks, ab[ai], what)
       if (typeof at === 'string') return at
       return { index: at, before: blocks[at], after: bb[bi] }
-    })
+    }, beforeIds[bi])
 
   for (const h of hunksOf(pairs, bb.length, ab.length)) {
     const removed: number[] = []
