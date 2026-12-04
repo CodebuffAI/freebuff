@@ -198,6 +198,15 @@ export type CodebuffClientOptions = {
    * unchanged. See `CodebuffRequestHeadersProvider`.
    */
   requestHeaders?: CodebuffRequestHeadersProvider
+  /**
+   * Gzip the body of every request this client makes to the Codebuff
+   * backend's completions endpoint (`Content-Encoding: gzip`). For a host
+   * whose backend decodes it (web's request-body-encoding.ts); an older one
+   * refuses it as invalid JSON, and the request is resent plain
+   * (`withGzipRequestBody`). Not used by BYOK runs, which go to the user's
+   * own provider. Omitted: bodies go plain.
+   */
+  compressRequestBodies?: boolean
 
   cwd?: string
   /** Optional directory path to load skills from. Skills found here will be available to the `skill` tool. */
@@ -743,6 +752,7 @@ async function runOnce({
   trustedAgentPublishers,
   disableAgentRegistry,
   requestHeaders,
+  compressRequestBodies,
 
   cwd,
   skillsDir,
@@ -1033,6 +1043,7 @@ async function runOnce({
     trustedAgentPublishers,
     disableAgentRegistry,
     requestHeaders,
+    compressRequestBodies,
     handleStepsLogChunk: () => {
       // Does nothing for now
     },
