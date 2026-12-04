@@ -101,12 +101,20 @@ export function bundleInvocation(trailingArgs: string[] = []): {
   }
 
   // Loader case: reuse the loader args that precede the bundle in argv.
-  const bundleIndex = process.argv.findIndex(
-    (a) => a === bundlePath || a === resolveBundlePath(),
-  )
-  // bundleIndex may be -1 if argv used a different spelling; fall back to
-  // scanning for an existing file.
-  let idx = bundleIndex
+  // Find the bundle's position in argv. In the direct-exec case it is
+  // argv[0]; under a loader it is the first non-option file argument.
+  let idx = -1
+  if (
+    typeof process.argv[0] === 'string' &&
+    process.argv[0] &&
+    !isElfLoaderPath(process.argv[0])
+  ) {
+    try {
+      if (statSync(process.argv[0]).isFile()) idx = 0
+    } catch {
+      // fall through
+    }
+  }
   if (idx < 0) {
     let skipNext = false
     for (let i = 1; i < process.argv.length; i++) {
@@ -119,9 +127,15 @@ export function bundleInvocation(trailingArgs: string[] = []): {
         if (VALUE_OPTIONS.has(arg)) skipNext = true
         continue
       }
-      if (arg === bundlePath) {
-        idx = i
-        break
+      if (typeof arg === 'string' && arg && !isElfLoaderPath(arg)) {
+        try {
+          if (statSync(arg).isFile()) {
+            idx = i
+            break
+          }
+        } catch {
+          // fall through
+        }
       }
     }
   }
