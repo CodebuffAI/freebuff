@@ -19,9 +19,17 @@ const version = z.string().regex(DESKTOP_BUNDLE_VERSION_PATTERN)
 /** A Desktop app version: x.y.z, optionally -tag.N (0.0.209, 0.0.209-test.1). */
 export const DESKTOP_APP_VERSION_PATTERN = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/
 
+const installIds = z.array(z.string().min(1).max(128)).max(200).default([])
+const timestamp = z.iso.datetime()
+
 export const desktopBundleFeedSchema = z.object({
   format: z.literal(1),
-  /** The bundle on offer, or null to offer nothing (the revoked list still reaches clients). */
+  /**
+   * The stable bundle, offered to `rolloutPercent` of installs, or null to offer nothing (the
+   * revoked list still reaches clients). Only a promotion of the canary changes which bundle it is:
+   * the daily release (`release` in freebuff-desktop/scripts/orchestrator-bundle-feed.ts), at most
+   * once a day, or a person.
+   */
   current: z
     .object({
       version,
@@ -30,7 +38,7 @@ export const desktopBundleFeedSchema = z.object({
       /** 0-100. Installs are bucketed by `desktopBundleRolloutBucket`, so a ramp only adds installs. */
       rolloutPercent: z.number().min(0).max(100),
       /** Installs offered it whatever the percentage: internal machines first, the staging test. */
-      installIds: z.array(z.string().min(1).max(128)).max(200).default([]),
+      installIds,
       /**
        * The oldest Desktop app the percentage reaches; listed installs get it whatever they run. For
        * a fix that is in the app, not the bundle: applying a bundle on an app without it repeats the
@@ -38,17 +46,62 @@ export const desktopBundleFeedSchema = z.object({
        * Absent: every app version.
        */
       minAppVersion: z.string().max(64).regex(DESKTOP_APP_VERSION_PATTERN).optional(),
+      /** When a promotion made it current. Absent: published straight to current, before canaries. */
+      promotedAt: timestamp.optional(),
+      /** When `rolloutPercent` last changed: the daily release waits between ramp steps from it. */
+      rampedAt: timestamp.optional(),
+      /** A failed health check stopped its ramp. Only a person resumes it: a rollout or a promotion. */
+      halted: z.object({ at: timestamp, reason: z.string().max(500) }).optional(),
       /** manifest.json, base64: the exact bytes the signature covers. */
       manifest: z.string().min(1),
       /** manifest.sig, base64. */
       signature: z.string().min(1),
     })
     .nullable(),
+  /**
+   * The newest bundle, offered to the listed installs (`installIds`, the same list as `current`'s)
+   * whatever the percentage: every publish lands here, auto-publish on each merge to main included,
+   * and the daily release promotes it to `current` once it has run on them. Null until one is.
+   */
+  canary: z
+    .object({
+      version,
+      shellAbi: z.number().int().nonnegative(),
+      installIds,
+      manifest: z.string().min(1),
+      signature: z.string().min(1),
+      publishedAt: timestamp,
+    })
+    .nullable()
+    .default(null),
   /** Versions every client drops and never installs again, offered or not (the kill switch). */
   revoked: z.array(version).max(500).default([]),
 })
 
 export type DesktopBundleFeed = z.infer<typeof desktopBundleFeedSchema>
+
+/**
+ * How the current bundle did since its promotion, on installs outside the listed ones, counted in
+ * installs (scripts/logs/desktop-bundle-health.ts): what the daily release ramps or halts it on.
+ */
+export type BundleHealth = {
+  version: string
+  /** Installs a launch or an idle restart offered it to. */
+  offered: number
+  passed: number
+  /** Installs whose trial dropped it, and those of them for a crash rather than a stall. */
+  dropped: number
+  crashDrops: number
+  /** Installs that applied it by idle restart, and those that saw "Couldn't open Freebuff" within 2 minutes after one. */
+  idleRestarts: number
+  errorScreens: number
+}
+
+/** How the canary did on the listed installs since it was published: what promotes it. */
+export type CanaryHealth = { version: string; passed: number; crashDrops: number }
+
+/** The daily release's input. Null or absent: no bundle to judge there, or no health for it. */
+export type ReleaseHealth = { current?: BundleHealth | null; canary?: CanaryHealth | null }
 
 /**
  * An install's place in [0, 100) for one version. Salted with the version, so each bundle's first
