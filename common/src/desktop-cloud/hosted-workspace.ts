@@ -438,10 +438,15 @@ export type HostedWorkspaceHost = {
    * on shells without a companion; the page must treat it as optional.
    */
   companion?: {
+    /**
+     * This shell defaults companions off in Settings (electron/companion/settings.cjs). Older
+     * shells defaulted them on and omit this flag, so production stays admin-only on them.
+     */
+    defaultOff?: boolean
     report(report: HostedCompanionReport): Promise<void>
     /**
-     * Whether this account may have a companion, as the server answered (admin accounts only,
-     * for now). Desktop runs nothing of it until this says true. Absent on older shells.
+     * Whether this account may have a companion. Desktop runs nothing of it until this says true.
+     * Absent on older shells.
      */
     setAvailable?(available: boolean): Promise<void>
     /**
