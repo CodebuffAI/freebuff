@@ -4,6 +4,7 @@ import {
 } from '@codebuff/common/util/error'
 import { cleanMarkdownCodeBlock } from '@codebuff/common/util/file'
 import { FILE_WRITE_GUARD_EVENT } from '@codebuff/common/util/axiom-only-log'
+import { applyPatch } from 'diff'
 
 import { createBoundedPatch } from './util/bounded-patch'
 import {
@@ -154,6 +155,29 @@ export async function processFileBlock(
     '\n',
     lineEnding,
   )
+
+  // The client applies this patch to the file it just sent us. A file that
+  // mixes CRLF and LF lines gets CRLF context lines its LF lines never match,
+  // and the client answered a bare "Failed to apply patch." to a write that
+  // replaces the whole file anyway: send the whole file instead.
+  if (applyPatch(initialContent, patchOriginalLineEndings) === false) {
+    logger.warn(
+      {
+        axiomEvent: FILE_WRITE_GUARD_EVENT,
+        metric: 'patch_replaced_by_full_write',
+        toolName: 'write_file',
+        mixedLineEndings: /(^|[^\r])\n/.test(initialContent),
+      },
+      'write_file sent the whole file because its patch did not apply to the current content',
+    )
+    return promptSuccess({
+      tool: 'write_file' as const,
+      path,
+      content: updatedContentOriginalLineEndings,
+      patch: undefined,
+      messages: [],
+    })
+  }
 
   return promptSuccess({
     tool: 'write_file' as const,

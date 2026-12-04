@@ -192,5 +192,47 @@ describe('processFileBlockModule', () => {
         )
       }
     })
+
+    // A file whose first 20 lines end in CRLF and the rest in LF.
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`)
+    const mixedContent = lines
+      .map((line, i) => line + (i < 20 ? '\r\n' : '\n'))
+      .join('')
+    const withChangedLine = (index: number) =>
+      lines.map((line, i) => (i === index ? 'changed' : line)).join('\n') +
+      '\n'
+
+    it('sends the whole file when a mixed-line-ending patch would not apply', async () => {
+      const result = await processFileBlock({
+        path: 'mixed.ts',
+        initialContentPromise: Promise.resolve(mixedContent),
+        newContent: withChangedLine(25),
+        logger: agentRuntimeImpl.logger,
+      })
+
+      if (result.aborted || 'error' in result.value) {
+        throw new Error('Expected a write')
+      }
+      expect(result.value.patch).toBeUndefined()
+      expect(result.value.content).toBe(
+        withChangedLine(25).replaceAll('\n', '\r\n'),
+      )
+    })
+
+    it('keeps the patch for a mixed-line-ending file when it applies', async () => {
+      const result = await processFileBlock({
+        path: 'mixed.ts',
+        initialContentPromise: Promise.resolve(mixedContent),
+        newContent: withChangedLine(5),
+        logger: agentRuntimeImpl.logger,
+      })
+
+      if (result.aborted || 'error' in result.value) {
+        throw new Error('Expected a write')
+      }
+      expect(result.value.patch).toBeDefined()
+      const updated = applyPatch(mixedContent, result.value.patch!)
+      expect(updated).toBe(mixedContent.replace('line 5\r\n', 'changed\r\n'))
+    })
   })
 })

@@ -404,6 +404,7 @@ const FILE_WRITE_GUARD_FIELDS = {
   oldLines: 'number',
   newLines: 'number',
   openBrackets: 'number',
+  mixedLineEndings: 'boolean',
 } as const satisfies AxiomOnlyFieldSchema
 
 const TOOL_CALL_REPAIR_FIELDS = {
