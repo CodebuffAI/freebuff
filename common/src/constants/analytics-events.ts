@@ -473,6 +473,9 @@ export enum AnalyticsEvent {
   FREEBUFF_START_IOS_STORE_CLICKED = 'freebuff.start_ios_store_clicked',
   // A phone visitor tapped "Start in your browser" under the store button.
   FREEBUFF_START_BROWSER_CLICKED = 'freebuff.start_browser_clicked',
+  // An Android Facebook/Instagram in-app browser's Google tap tried to open
+  // the sign-in in Chrome; `outcome` is `opened` or `stayed` (signed in here).
+  FREEBUFF_START_CHROME_HANDOFF = 'freebuff.start_chrome_handoff',
 
   // Freebuff - Chat
   // Emitted once per new-thread title generation attempt (server-side). The
