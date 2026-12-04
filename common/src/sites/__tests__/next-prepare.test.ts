@@ -573,3 +573,27 @@ test.skipIf(process.platform === 'win32')(
     }
   },
 )
+
+test('a Next.js build without an .open-next/cache directory succeeds with an empty cache manifest', async () => {
+  const root = await fixture()
+  await writeFile(
+    join(root, 'node_modules/@opennextjs/cloudflare/dist/cli/index.js'),
+    `
+    import {mkdir,writeFile} from 'node:fs/promises';
+    if(process.argv.includes('populateCache')) process.exit(42);
+    for(const path of ['.next','.open-next/assets/_next/static']) await mkdir(path,{recursive:true});
+    await writeFile('.next/BUILD_ID','build-dynamic');
+    await writeFile('.next/prerender-manifest.json',JSON.stringify({preview:{previewModeId:'b'.repeat(32)}}));
+    await writeFile('.open-next/worker.js','export default {fetch:()=>new Response("Next")}; export class DOQueueHandler{}; export class DOShardedTagCache{};');
+    await writeFile('.open-next/assets/_next/static/app.js','console.log("public")');
+  `,
+  )
+  const result = await prepareNextSite(root)
+  expect(result.runtime).toBe('opennext')
+  const manifest = JSON.parse(
+    await readFile(join(root, result.manifestPath), 'utf8'),
+  )
+  expect(manifest.cache).toEqual([])
+  const bundle = await bundleSite(root, result.manifestPath)
+  expect(bundle.cache).toEqual([])
+})

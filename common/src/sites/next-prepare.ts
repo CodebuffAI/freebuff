@@ -520,22 +520,27 @@ try {
   await rm(cacheDir,{recursive:true,force:true});
   await mkdir(cacheDir);
   const cache = [];
-  await walk(join(project,'.open-next/cache'),async (path,name) => {
-    const parts=name.split('/'), isFetch=parts[0]==='__fetch';
-    if(isFetch) parts.shift();
-    const buildId=parts.shift();
-    if(!buildId || !/^[A-Za-z0-9_-]+$/.test(buildId) || !parts.length || (!isFetch && !name.endsWith('.cache'))) throw safeError('OpenNext produced an unsupported cache entry.');
-    const route='/' + parts.join('/').replace(isFetch ? /$^/ : /\.cache$/,'');
-    const hash=createHash('sha256').update(route).digest('hex');
-    const key='incremental-cache/'+buildId+'/'+hash+(isFetch?'.fetch':'.cache');
-    const file=cache.length+'.json';
-    await copyFile(path,join(cacheDir,file));
-    cache.push({key,path:'cache/'+file});
-  });
+  const openNextCacheDir = join(project,'.open-next/cache');
+  if (await exists(openNextCacheDir)) {
+    await walk(openNextCacheDir,async (path,name) => {
+      const parts=name.split('/'), isFetch=parts[0]==='__fetch';
+      if(isFetch) parts.shift();
+      const buildId=parts.shift();
+      if(!buildId || !/^[A-Za-z0-9_-]+$/.test(buildId) || !parts.length || (!isFetch && !name.endsWith('.cache'))) throw safeError('OpenNext produced an unsupported cache entry.');
+      const route='/' + parts.join('/').replace(isFetch ? /$^/ : /\.cache$/,'');
+      const hash=createHash('sha256').update(route).digest('hex');
+      const key='incremental-cache/'+buildId+'/'+hash+(isFetch?'.fetch':'.cache');
+      const file=cache.length+'.json';
+      await copyFile(path,join(cacheDir,file));
+      cache.push({key,path:'cache/'+file});
+    });
+  }
   const manifest={runtime:'opennext',...(realtime?{realtime:true}:{}),entrypoint:'deploy-entry.js',compatibilityDate:localConfig.compatibility_date,compatibilityFlags:hostedFlags,modules,assetsDirectory:'assets',cache,spa:false};
   await writeFile(join(out,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
-  stage = 'seeding the local preview cache';
-  await run(process.execPath,[adapterCli,'populateCache','local','--config','freebuff.wrangler.jsonc']);
+  if (cache.length) {
+    stage = 'seeding the local preview cache';
+    await run(process.execPath,[adapterCli,'populateCache','local','--config','freebuff.wrangler.jsonc']);
+  }
   await log.close(); log=undefined;
   process.stdout.write('FREEBUFF_NEXT_RESULT:'+JSON.stringify({runtime:'opennext',manifestPath:slash(relative(root,join(out,'manifest.json'))),localWranglerConfigPath:slash(relative(root,join(project,'freebuff.wrangler.jsonc'))),...(realtime?{realtimeWranglerConfigPath:slash(relative(root,join(project,'freebuff-realtime/wrangler.jsonc')))}:{}),logPath,nextVersion,adapterVersion:input.adapterVersion})+'\n');
 } catch(error) {
