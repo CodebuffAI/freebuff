@@ -4,6 +4,7 @@ import { AskUserBridge } from '@codebuff/common/utils/ask-user-bridge'
 import { CodebuffClient } from '@codebuff/sdk'
 
 import { getAuthTokenDetails } from './auth'
+import { completionsUserAgentHeader } from './completions-headers'
 import { getCliEnv, getSystemProcessEnv } from './env'
 import { freebuffCatalogCompletionHeaders } from './freebuff-device-key'
 import { loadAgentDefinitions } from './local-agent-registry'
@@ -99,6 +100,7 @@ export async function getCodebuffClient(
         ...(apiKey
           ? {
               requestHeaders: async (request) => ({
+                ...completionsUserAgentHeader(),
                 ...cliVersionHeaders(),
                 ...(await freebuffCatalogCompletionHeaders(apiKey, request)),
               }),
