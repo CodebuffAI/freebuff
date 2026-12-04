@@ -2,6 +2,7 @@ import { execFileSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 
+import { resolveBundlePath } from '@codebuff/common/util/cli-binary-path'
 import { Parser } from 'web-tree-sitter'
 
 const TREE_SITTER_WASM_ENV_VAR = 'CODEBUFF_TREE_SITTER_WASM_PATH'
@@ -37,36 +38,6 @@ const WASM_DOWNLOAD_URLS = [
  * `init-node.ts`, so a local variable here wouldn't be visible to the singleton
  * initialized via the SDK.
  */
-
-function isElfLoaderPath(p: string): boolean {
-  const base = (p.split(/[\/]/).pop() || '').toLowerCase()
-  return base === 'ld.so' || base === 'ld' || base.startsWith('ld-linux') || base.startsWith('ld-musl')
-}
-
-function resolveBundlePathForExec(): string {
-  const first = process.argv[0]
-  if (typeof first === 'string' && first && !isElfLoaderPath(first)) {
-    try {
-      const st = fs.statSync(first)
-      if (st.isFile()) return path.resolve(first)
-    } catch {}
-  }
-  const valueOpts = new Set(['--library-path','-rpath','--rpath','-L'])
-  let skip = false
-  for (let i = 1; i < process.argv.length; i++) {
-    const arg = process.argv[i]
-    if (skip) { skip = false; continue }
-    if (arg.startsWith('-')) { if (valueOpts.has(arg)) skip = true; continue }
-    if (arg && !isElfLoaderPath(arg)) {
-      try {
-        const st = fs.statSync(arg)
-        if (st.isFile()) return path.resolve(arg)
-      } catch {}
-    }
-  }
-  return process.execPath
-}
-
 export function setTreeSitterWasmPath(wasmPath: string): void {
   process.env[TREE_SITTER_WASM_ENV_VAR] = wasmPath
 }
@@ -153,7 +124,7 @@ function resolveTreeSitterWasm(scriptDir: string): string {
   // path later. emscripten calls this locateFile callback during
   // Parser.init's async work, by which time execPath has stabilized.
   try {
-    const siblingDir = path.dirname(resolveBundlePathForExec())
+    const siblingDir = path.dirname(resolveBundlePath())
     const sibling = path.join(siblingDir, 'tree-sitter.wasm')
     if (fs.existsSync(sibling)) {
       return sibling
@@ -184,7 +155,7 @@ function resolveTreeSitterWasm(scriptDir: string): string {
     ? ` (env ${TREE_SITTER_WASM_ENV_VAR}=${override} did not exist)`
     : ''
   throw new Error(
-    `Internal error: tree-sitter.wasm not found (looked at scriptDir=${scriptDir}, resolvedExecDir=${path.dirname(resolveBundlePathForExec())}, dirname(process.execPath)=${path.dirname(process.execPath)}, and via web-tree-sitter package${overrideDiagnostic}). Set ${TREE_SITTER_WASM_ENV_VAR} or ensure the file is included in your deployment bundle.`,
+    `Internal error: tree-sitter.wasm not found (looked at scriptDir=${scriptDir}, resolvedExecDir=${path.dirname(resolveBundlePath())}, dirname(process.execPath)=${path.dirname(process.execPath)}, and via web-tree-sitter package${overrideDiagnostic}). Set ${TREE_SITTER_WASM_ENV_VAR} or ensure the file is included in your deployment bundle.`,
   )
 }
 

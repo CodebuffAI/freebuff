@@ -33,6 +33,21 @@ describe('isElfLoaderPath', () => {
     expect(isElfLoaderPath('/x/ld-musl-x86_64.so.1')).toBe(true)
     expect(isElfLoaderPath('/x/freebuff')).toBe(false)
   })
+
+  test('recognizes versioned and architecture-specific loaders', () => {
+    expect(isElfLoaderPath('/lib/ld-2.31.so')).toBe(true)
+    expect(isElfLoaderPath('/lib64/ld64.so.2')).toBe(true)
+    expect(isElfLoaderPath('/lib/ld.so.1')).toBe(true)
+    expect(isElfLoaderPath('/lib/ld-uClibc.so.0')).toBe(true)
+    expect(isElfLoaderPath('C:\\x\\ld-linux-x86-64.so.2')).toBe(true)
+  })
+
+  test('does not mistake bundles with similar names for loaders', () => {
+    expect(isElfLoaderPath('/x/ld-tool')).toBe(false)
+    expect(isElfLoaderPath('/x/old.so')).toBe(false)
+    expect(isElfLoaderPath('/x/freebuff-ld.so')).toBe(false)
+    expect(isElfLoaderPath('')).toBe(false)
+  })
 })
 
 describe('resolveBundlePath', () => {
