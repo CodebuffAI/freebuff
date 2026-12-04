@@ -3,8 +3,10 @@ import os from 'os'
 import path from 'path'
 
 import {
+  MAX_SKILL_NESTING_DEPTH,
   SKILLS_DIR_NAME,
   SKILL_FILE_NAME,
+  isSkippedSkillDir,
   isValidSkillName,
 } from '@codebuff/common/constants/skills'
 import {
@@ -41,14 +43,29 @@ function loadSkillFromFile(
   })
 }
 
-const SKIPPED_DIR_NAMES = new Set([
-  '.git',
-  'node_modules',
-  '.hg',
-  '.svn',
-])
-
-const MAX_SKILL_NESTING_DEPTH = 6
+/**
+ * Merges nested discoveries into `target`. Entries are walked in sorted order
+ * and the first skill with a name wins, matching the mid-session lookup in
+ * `skill.ts`; a later duplicate is reported when `verbose` and ignored.
+ */
+function mergeSkills(
+  target: SkillsMap,
+  source: SkillsMap,
+  verbose: boolean,
+): void {
+  for (const [name, skill] of Object.entries(source)) {
+    const existing = target[name]
+    if (existing) {
+      if (verbose) {
+        console.warn(
+          `Skipping duplicate skill name '${name}' at ${skill.filePath}; already loaded from ${existing.filePath}`,
+        )
+      }
+      continue
+    }
+    target[name] = skill
+  }
+}
 
 function discoverSkillsFromDirectory(
   skillsDir: string,
@@ -69,7 +86,7 @@ function discoverSkillsFromDirectory(
   entries = [...entries].sort()
 
   for (const entry of entries) {
-    if (entry.startsWith('.') || SKIPPED_DIR_NAMES.has(entry)) continue
+    if (isSkippedSkillDir(entry)) continue
 
     const skillDir = path.join(skillsDir, entry)
 
@@ -99,13 +116,13 @@ function discoverSkillsFromDirectory(
 
       const skill = loadSkillFromFile(skillDir, skillFilePath, verbose)
       if (skill) {
-        skills[skill.name] = skill
+        mergeSkills(skills, { [skill.name]: skill }, verbose)
       }
       continue
     }
 
     const nested = discoverSkillsFromDirectory(skillDir, verbose, depth + 1)
-    Object.assign(skills, nested)
+    mergeSkills(skills, nested, verbose)
   }
 
   return skills
