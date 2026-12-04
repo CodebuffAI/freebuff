@@ -709,8 +709,15 @@ export const deviceCapabilities = z
     ciWakes: z.literal(true).optional(),
     /** Accepts `origin: 'scratch'` on a project Desktop creates or binds. */
     projectOrigin: z.literal(true).optional(),
+    /** Has `POST connect`: register, bind the folder's project and open the event stream in one request. */
+    connect: z.literal(true).optional(),
   })
   .strict()
+
+/** On `POST connect`'s answer: the session it registered, and the project it bound when asked to. */
+export const DEVICE_SESSION_HEADER = 'x-freebuff-device-session'
+export const DEVICE_TOKEN_HEADER = 'x-freebuff-device-token'
+export const DEVICE_PROJECT_HEADER = 'x-freebuff-device-project'
 
 /** Deterministic UUID-shaped identity from a SHA-256 digest; never a credential. */
 export function deviceIdentity(hex: string): string {
