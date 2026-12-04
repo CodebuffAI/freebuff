@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test'
+import { statSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { bundleSite } from '../local-files'
 import {
   operationFailureMessage,
@@ -507,4 +508,70 @@ test('a refusal to replace another chat’s deploy reaches the button with what 
     onEvent({ type: 'error', message: 'Replace?', replace: { chatId: 1 } as never })
   }, new AbortController().signal)
   expect(await readSitePublishStream(malformed)).toEqual({ type: 'error', message: 'Replace?' })
+})
+
+test.skipIf(process.platform === 'win32')(
+  'a Bun project builds locally even when Bun is not on PATH by using bundled FREEBUFF_BUN',
+  async () => {
+  const root = await project({
+    'index.html': '<div id="app"></div>',
+    'bun.lock': '',
+    'node_modules/.keep': '',
+    'package.json': JSON.stringify({
+      name: 'bun-app',
+      devDependencies: { vite: '^6.0.0' },
+      scripts: {
+        build:
+          "node -e \"const f=require('fs');f.mkdirSync('dist',{recursive:true});f.writeFileSync('dist/index.html','bun-built')\" # vite build",
+      },
+    }),
+  })
+  const nodeExe = process.platform === 'win32' ? 'node.exe' : 'node'
+  const nodeDir = resolve(
+    process.env.PATH?.split(delimiter).find((dir) => {
+      try {
+        return dir && statSync(join(dir, nodeExe)).isFile()
+      } catch {
+        return false
+      }
+    }) ?? '/usr/local/bin',
+  )
+  const prevPath = process.env.PATH
+  const prevHome = process.env.HOME
+  const prevUserProfile = process.env.USERPROFILE
+  const prevBunInstall = process.env.BUN_INSTALL
+  process.env.PATH = nodeDir
+  process.env.HOME = root
+  process.env.USERPROFILE = root
+  delete process.env.BUN_INSTALL
+  try {
+    const result = await prepareSiteLocally(root)
+    expect(result).toMatchObject({ kind: 'static', name: 'bun-app' })
+    expect(await readFile(join(root, 'freebuff-sites-build/assets/index.html'), 'utf8')).toBe('bun-built')
+  } finally {
+    process.env.PATH = prevPath
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = prevUserProfile
+    if (prevBunInstall === undefined) delete process.env.BUN_INSTALL
+    else process.env.BUN_INSTALL = prevBunInstall
+  }
+},
+)
+
+test('a failing build records its failure detail in freebuff-sites-build/build.log', async () => {
+  const root = await project({
+    'index.html': '<div id="app"></div>',
+    'node_modules/.keep': '',
+    'package.json': JSON.stringify({
+      name: 'broken-app',
+      devDependencies: { vite: '^6.0.0' },
+      scripts: { build: 'node -e "process.exit(1)" # vite build' },
+    }),
+  })
+  await expect(prepareSiteLocally(root)).rejects.toThrow('running the build script')
+  const log = await readFile(join(root, 'freebuff-sites-build/build.log'), 'utf8')
+  expect(log).toContain('Publishing failed at running the build script')
+  expect(log).toContain('command failed')
 })

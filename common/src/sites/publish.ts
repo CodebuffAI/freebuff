@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { SitesClientError } from './errors'
 import {
   NEXT_WRANGLER_VERSION,
   nextPreparationEnvironment,
+  stopPreparation,
 } from './next-prepare'
 import { SITE_DEPLOY_MANIFEST_FILES } from './project-context'
 import type {
@@ -154,30 +154,46 @@ export async function prepareSiteLocally(
   cwd: string,
   signal?: AbortSignal,
 ): Promise<SitePreparationResult> {
+  // This program comes from stdin, not a file to bundle. Keep the native
+  // import at runtime so Turbopack does not trace Node's flags as file paths.
+  const { execFile, spawn } = await import(
+    /* webpackIgnore: true */ /* turbopackIgnore: true */ 'node:child_process'
+  )
   const stdout = await new Promise<string>((resolve, reject) => {
     const buildSignal = AbortSignal.any([
       AbortSignal.timeout(15 * 60 * 1000),
       ...(signal ? [signal] : []),
     ])
-    const child = spawn(
-      'node',
-      ['--input-type=module', '-e', sitePreparationScript()],
-      {
-        cwd,
-        signal: buildSignal,
-        detached: process.platform !== 'win32',
-        env: nextPreparationEnvironment(process.env),
-        stdio: ['ignore', 'pipe', 'pipe'],
+    const cancelled = () =>
+      preparationFailed(
+        'Publishing was cancelled or the build exceeded its 15-minute limit.',
+      )
+    if (buildSignal.aborted) return reject(cancelled())
+    // Stream the script over stdin (avoids Windows argv limits) and avoid
+    // passing `signal` to spawn so stopPreparation can end the full tree first.
+    const child = spawn('node', ['--input-type=module', '-'], {
+      cwd,
+      detached: process.platform !== 'win32',
+      env: {
+        ...nextPreparationEnvironment(process.env),
+        ...(process.versions.bun ? { FREEBUFF_BUN: process.execPath } : {}),
       },
-    )
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
     const stop = () => {
-      if (process.platform !== 'win32' && child.pid) {
-        try {
-          process.kill(-child.pid, 'SIGTERM')
-        } catch {
-          /* Already exited. */
-        }
-      }
+      if (child.pid)
+        stopPreparation(child.pid, process.platform, {
+          kill: process.kill.bind(process),
+          taskkill: (pid, done) =>
+            execFile(
+              'taskkill',
+              ['/PID', String(pid), '/T', '/F'],
+              { windowsHide: true, timeout: 5_000 },
+              () => done(),
+            ),
+          killRoot: () => child.kill(),
+        })
+      reject(cancelled())
     }
     buildSignal.addEventListener('abort', stop, { once: true })
     let output = ''
@@ -187,18 +203,29 @@ export async function prepareSiteLocally(
     child.stderr.on('data', () => {})
     child.once('error', () =>
       reject(
-        preparationFailed(
-          buildSignal.aborted
-            ? 'Publishing was cancelled or the build exceeded its 15-minute limit.'
-            : 'Publishing needs Node.js 20.19 or newer in the workspace PATH.',
-        ),
+        buildSignal.aborted
+          ? cancelled()
+          : preparationFailed(
+              'Publishing needs Node.js 20.19 or newer in the workspace PATH.',
+            ),
       ),
     )
     child.once('close', (code) => {
       buildSignal.removeEventListener('abort', stop)
+      if (buildSignal.aborted) return reject(cancelled())
       if (code === 0) resolve(output)
       else reject(preparationFailed(parseSitePreparationError(output)))
     })
+    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'EPIPE') return
+      child.kill()
+      reject(
+        preparationFailed(
+          'Could not send the site preparation program to Node.js.',
+        ),
+      )
+    })
+    child.stdin.end(sitePreparationScript())
   })
   try {
     return parseSitePreparationOutput(stdout)
@@ -558,8 +585,8 @@ export async function publishSite(options: {
 // Next.js preparation program's output directory, log and safety rules.
 const SITE_PREPARATION_PROGRAM = String.raw`
 import { readFile, writeFile, mkdir, readdir, realpath, lstat, copyFile, open, rm } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
-import { resolve, relative, join, dirname, basename, isAbsolute, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { resolve, relative, join, dirname, basename, isAbsolute, sep, delimiter } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
@@ -643,9 +670,22 @@ try {
   if (!manager) for (const [lock, name] of [['bun.lock','bun'], ['bun.lockb','bun'], ['pnpm-lock.yaml','pnpm'], ['yarn.lock','yarn'], ['package-lock.json','npm']]) if (await exists(join(project, lock))) { manager = name; break; }
   manager ||= 'npm';
   if (pkg && !['bun','npm','pnpm','yarn'].includes(manager)) throw safeError('Use npm, Bun, pnpm or Yarn to install this project.');
+  let bun = 'bun';
+  if (pkg && manager === 'bun') {
+    const name = process.platform === 'win32' ? 'bun.exe' : 'bun';
+    const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
+    if (!(childEnv.PATH || '').split(delimiter).some((dir) => dir && isFile(join(dir, name)))) {
+      const homes = [process.env.USERPROFILE, process.env.HOME].filter(Boolean).map((home) => join(home, '.bun', 'bin', name));
+      const found = [process.env.BUN_INSTALL && join(process.env.BUN_INSTALL, 'bin', name), ...homes, process.env.FREEBUFF_BUN].find((path) => path && isAbsolute(path) && basename(path).toLowerCase() === name && isFile(path));
+      if (!found) throw safeError('This project installs with Bun, but Bun was not found on PATH or in ~/.bun/bin. Install Bun, then publish again.');
+      bun = found;
+      childEnv.PATH = childEnv.PATH ? childEnv.PATH + delimiter + dirname(found) : dirname(found);
+    }
+  }
   const packageManager = (action) => {
     const invocation = input.commands[process.platform === 'win32' ? 'win32' : 'posix'][manager][action];
-    return run(invocation.command === 'cmd.exe' ? (childEnv.ComSpec || 'cmd.exe') : invocation.command, invocation.args, invocation.windowsVerbatimArguments);
+    const command = invocation.command === 'cmd.exe' ? (childEnv.ComSpec || 'cmd.exe') : invocation.command === 'bun' ? bun : invocation.command;
+    return run(command, invocation.args, invocation.windowsVerbatimArguments);
   };
   if (pkg && !await exists(join(project, 'node_modules'))) { stage = 'installing dependencies'; await packageManager('install'); }
   if (build) { stage = 'running the build script'; await packageManager('build'); }
@@ -693,13 +733,15 @@ try {
   } else {
     stage = 'reading the Wrangler configuration';
     const requireFrom = () => createRequire(pkg ? pkgPath : join(project, 'package.json'));
+    // Walk node_modules directly on disk: calling createRequire().resolve before
+    // Wrangler is installed poisons Node 20/24/26's resolution cache so the lookup
+    // still fails after the install step succeeds.
     const packageRoot = (name) => {
-      let directory = dirname(requireFrom().resolve(name));
-      while (dirname(directory) !== directory) {
-        try { if (JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')).name === name) return directory; } catch {}
-        directory = dirname(directory);
+      for (let directory = project; ; directory = dirname(directory)) {
+        const candidate = join(directory, 'node_modules', name);
+        if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
+        if (dirname(directory) === directory) throw new Error('Package not found: ' + name);
       }
-      throw new Error('Package not found');
     };
     const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
     if (!installed('wrangler')) {
@@ -775,7 +817,7 @@ try {
   }
   }
 } catch (error) {
-  if (log) { await log.write('\nPublishing failed at ' + stage + '\n'); await log.close(); }
+  if (log) { try { await log.write('\nPublishing failed at ' + stage + '\n' + (error?.stack || String(error)) + '\n'); await log.close(); } catch {} }
   const message = (error?.safe ? error.message : 'Publishing failed while ' + stage + '. Inspect ' + logPath + ' for the build error.').slice(0, 4096);
   process.stdout.write('FREEBUFF_SITE_ERROR:' + message + '\n');
   process.exitCode = 1;
