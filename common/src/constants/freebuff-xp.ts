@@ -13,11 +13,16 @@ export const XP_INVITED_BONUS = 1_000
 /** The XP that unlocks custom themes, like a friend or a subscription does. */
 export const XP_THEMES_UNLOCK = 1_000
 
-/** One-time XP, each awarded once per account. */
+/**
+ * One-time XP, each awarded once per account. `desktop` and `mobile` are the
+ * first sign-in to the Desktop app and to either phone app (iOS or Android).
+ */
 export const XP_ONE_TIME = {
   discord: 500,
   site: 500,
   github: 250,
+  desktop: 500,
+  mobile: 500,
 } as const
 export type XpOneTimeKey = keyof typeof XP_ONE_TIME
 
