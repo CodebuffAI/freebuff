@@ -27,12 +27,26 @@ function lookupJsonPointer(root: unknown, pointer: string) {
 function inlineLocalSchemaRefs(schema: unknown): unknown {
   const root = isRecord(schema) && 'jsonSchema' in schema ? schema.jsonSchema : schema
 
-  const visit = (value: unknown, refStack: Set<string>): unknown => {
+  const visit = (
+    value: unknown,
+    refStack: Set<string>,
+    isPropertyMap = false,
+  ): unknown => {
     if (Array.isArray(value)) {
       return value.map((item) => visit(item, refStack))
     }
 
     if (!isRecord(value)) return value
+
+    // Keys inside `properties` are field names, not schema keywords.
+    if (isPropertyMap) {
+      return Object.fromEntries(
+        Object.entries(value).map(([name, child]) => [
+          name,
+          visit(child, refStack),
+        ]),
+      )
+    }
 
     const ref = typeof value.$ref === 'string' ? value.$ref : undefined
     if (ref?.startsWith('#/')) {
@@ -59,7 +73,7 @@ function inlineLocalSchemaRefs(schema: unknown): unknown {
     const result: Record<string, unknown> = {}
     for (const [key, child] of Object.entries(value)) {
       if (key === '$defs' || key === 'definitions') continue
-      result[key] = visit(child, refStack)
+      result[key] = visit(child, refStack, key === 'properties')
     }
     return result
   }
