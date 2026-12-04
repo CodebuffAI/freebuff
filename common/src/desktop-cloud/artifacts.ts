@@ -1,6 +1,7 @@
 import { z } from 'zod/v4'
 
 import { videoCommentAnchorSchema } from './artifact-kinds/video-targets'
+import { artifactSaveMergeRequestSchema } from './artifact-save-merge'
 
 /**
  * Freebuff artifacts: hosted, agent-authored things a user keeps, edits and
@@ -202,6 +203,11 @@ export const artifactSaveRequestSchema = z
     expectedRevision: z.number().int().min(1),
     body: artifactEncodedBodySchema,
     linkToken,
+    /**
+     * Opt-in to the server merge of a stale save (artifact-save-merge.ts). Sent only while the
+     * server advertises it (`saveMerge`); without it a stale save is a 409, as it always was.
+     */
+    merge: artifactSaveMergeRequestSchema.optional(),
   })
   .strict()
 export type ArtifactSaveRequest = z.infer<typeof artifactSaveRequestSchema>

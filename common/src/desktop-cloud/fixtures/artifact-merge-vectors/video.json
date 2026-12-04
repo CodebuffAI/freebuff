@@ -1870,7 +1870,7 @@
       },
       "rule": {
         "live": "mine",
-        "stale": "reject",
+        "stale": "mine",
         "liveBody": {
           "version": 1,
           "title": "Cut",

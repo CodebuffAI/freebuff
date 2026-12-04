@@ -220,7 +220,7 @@
       },
       "rule": {
         "live": "theirs",
-        "stale": "reject",
+        "stale": "theirs",
         "liveBody": "# Plan\n\nThe slow brown fox jumps over the lazy dog.\n\nSecond paragraph stays.\n\nEnd.\n"
       }
     },

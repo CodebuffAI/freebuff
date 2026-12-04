@@ -3,7 +3,6 @@ import { join } from 'node:path'
 
 import { describe, expect, test } from 'bun:test'
 
-import { ruleOutcome, type VectorAuthors } from './__tests__/merge-vector-rule'
 import { ARTIFACT_MERGE_CONFLICT_CLASSES, mergeArtifact, mergeArtifactBodies, type ArtifactMergeReportOptions } from './artifact-merge'
 import { artifactConflictInUnit, remapSheetAnchor, type ArtifactActiveUnit } from './artifact-merge-units'
 
@@ -25,9 +24,10 @@ import type { ArtifactKind } from './artifacts'
  *   `scope`, `settleable`, `reason` (whole-body), `blockIds` (doc), each side's value when it holds the unit (left out on a whole-body
  *   conflict), and `inActiveUnit` when `options.active` is set.
  * - `anchorChecks` (sheet): a comment anchor written against a side and where it lands.
- * - `rule`: the server rule's outcome (`__tests__/merge-vector-rule.ts`) with a live and with a
- *   stale base: `merged`, `reject` (409), a side, or a map of key to side; `liveBody` is the body
- *   the live outcome commits.
+ * - `rule`: the server rule's outcome with a live and with a stale base: `merged`, `reject` (409),
+ *   a side, or a map of key to side; `liveBody` is the body the live outcome commits. The rule is
+ *   the server's (packages/internal/src/freebuff-artifacts/merge-rule.ts), and its test
+ *   (`__tests__/merge-rule.test.ts` there) checks these fields against it.
  */
 
 type Body = unknown
@@ -49,7 +49,7 @@ type Vector = {
   base: Body
   mine: Body
   theirs: Body
-  options?: { resolve?: ArtifactMergeReportOptions['resolve']; authors?: VectorAuthors; mineIsOwner?: boolean; active?: ArtifactActiveUnit }
+  options?: { resolve?: ArtifactMergeReportOptions['resolve']; authors?: ArtifactMergeReportOptions['authors']; mineIsOwner?: boolean; active?: ArtifactActiveUnit }
   expect:
     | { ok: true; body: Body; merged?: string[]; resolved?: Array<{ key: string; class: string; side: string }>; anchors?: unknown }
     | { ok: false; whole: boolean; conflicts: ConflictExpect[] }
@@ -124,19 +124,6 @@ for (const file of files) {
             if (conflict.scope === 'unit') for (const side of ['base', 'mine', 'theirs'] as const) expect(conflict[side]).toEqual(want![side])
             if (options.active) expect(artifactConflictInUnit(conflict, options.active)).toBe(want!.inActiveUnit!)
           })
-        }
-        const conflicts = report.ok ? [] : report.conflicts
-        expect(ruleOutcome(conflicts, 'live', options.authors)).toEqual(vector.rule.live as never)
-        expect(ruleOutcome(conflicts, 'stale', options.authors)).toEqual(vector.rule.stale as never)
-        if (vector.rule.liveBody !== undefined) {
-          const live = vector.rule.live
-          const resolve: Record<string, 'mine' | 'theirs'> = typeof live === 'string' ? Object.fromEntries(conflicts.map((c) => [c.key, live as 'mine' | 'theirs'])) : (live as Record<string, 'mine' | 'theirs'>)
-          const settled = report.ok ? report : mergeArtifact(kind, b, m, t, { resolve, budgetMs: 60_000, ...(options.mineIsOwner ? { mineIsOwner: true } : {}) })
-          expect(settled.ok).toBe(true)
-          if (settled.ok) {
-            if (kind === 'doc') expect(settled.body).toBe(vector.rule.liveBody as string)
-            else expect(value(kind, settled.body)).toEqual(vector.rule.liveBody)
-          }
         }
       })
     }

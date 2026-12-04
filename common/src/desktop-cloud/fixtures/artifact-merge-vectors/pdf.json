@@ -1320,7 +1320,7 @@
       },
       "rule": {
         "live": "theirs",
-        "stale": "reject",
+        "stale": "theirs",
         "liveBody": {
           "version": 1,
           "sources": [
