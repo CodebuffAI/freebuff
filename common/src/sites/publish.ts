@@ -395,8 +395,14 @@ export function operationFailureMessage(operation: Operation): string {
   const provider = result?.provider
   if (provider?.stage === 'worker_upload' && provider.codes?.includes(10021))
     return workerStartupMessage(provider.startup)
+  if (provider?.stage === 'worker_upload' && provider.codes?.includes(100324))
+    return 'Cloudflare rejected the site\'s `_redirects` file (infinite redirect loop, cross-host target, or more than 100 dynamic rules). Fix or remove `_redirects` — for SPA fallback, Freebuff Sites handles it automatically for built apps (or set `assets.not_found_handling` to `"single-page-application"` in Wrangler) instead of `/* /index.html 200` — then publish again.'
+  if (provider?.stage === 'worker_upload' && provider.codes?.includes(10068))
+    return 'Cloudflare rejected the built Worker: its entry module exports no `fetch` handler. Export `default { fetch(request, env, ctx) { ... } }` from the Worker entry, then publish again.'
   if (provider?.status === 429)
     return 'Cloudflare is rate limiting deployments. Try again in a minute.'
+  if (result?.error === 'sites_data_unavailable')
+    return 'Cloudflare usage data was temporarily unavailable while preparing the deployment. Publish again in a minute.'
   if (result?.error === 'opennext_manifest_required')
     return 'This environment hosts a Next.js app. Publish the Next.js project to it.'
   return 'Cloudflare rejected the deployment.'

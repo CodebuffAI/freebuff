@@ -289,10 +289,30 @@ test('failure messages come from receipt codes, never vendor prose', () => {
     'Cloudflare rejected the deployment.',
   )
   // Ours, not Cloudflare's: never reported as a rejection.
-  for (const error of ['request_interrupted', 'operation_deadline'])
+  for (const error of ['request_interrupted', 'operation_deadline', 'sites_data_unavailable'])
     expect(
       operationFailureMessage({ id: 'a', state: 'failed', result: { error } }),
     ).toContain('Publish again')
+  expect(
+    operationFailureMessage({
+      id: 'a',
+      state: 'failed',
+      result: {
+        error: 'cloudflare_rejected',
+        provider: { status: 400, codes: [100324], stage: 'worker_upload' },
+      },
+    }),
+  ).toContain('_redirects')
+  expect(
+    operationFailureMessage({
+      id: 'a',
+      state: 'failed',
+      result: {
+        error: 'cloudflare_rejected',
+        provider: { status: 400, codes: [10068], stage: 'worker_upload' },
+      },
+    }),
+  ).toContain('`fetch` handler')
 })
 
 test('a refused Worker startup says what to fix, from its label alone', () => {
