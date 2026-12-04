@@ -5,6 +5,7 @@ import { getBundledRgPath } from '@codebuff/sdk'
 import { extractRipgrep } from './ripgrep-extraction'
 import { getConfigDir } from '../utils/config-dir'
 import { getCliEnv } from '../utils/env'
+import { resolveBundlePath } from '../utils/cli-binary-path'
 import { logger } from '../utils/logger'
 
 const getRipgrepPath = async (): Promise<string> => {
@@ -15,7 +16,7 @@ const getRipgrepPath = async (): Promise<string> => {
   }
 
   // Compiled mode - self-extract the embedded binary to the same directory as the current binary
-  const binaryDir = path.dirname(process.execPath)
+  const binaryDir = path.dirname(resolveBundlePath())
   const rgFileName = process.platform === 'win32' ? 'rg.exe' : 'rg'
   const outPath = path.join(binaryDir, rgFileName)
 
