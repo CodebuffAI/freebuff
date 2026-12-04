@@ -1,6 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import * as fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
 
 import { createMockFs } from '@codebuff/common/testing/mocks/filesystem'
+import { describe, expect, test } from 'bun:test'
 
 import { applyPatchTool } from '../tools/apply-patch'
 
@@ -392,6 +395,45 @@ describe('applyPatchTool', () => {
 
     const created = await fs.readFile('/repo/src/new.txt', 'utf-8')
     expect(created).toBe('hello\nworld')
+  })
+
+  test('create_file preserves added lines that resemble diff headers', async () => {
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'apply-patch-plus-'))
+    const content = '++counter\n++ counter\n++other\nconsole.log(counter)'
+    const addedLines = content.split('\n').map((line) => `+${line}`)
+
+    try {
+      for (const [name, headers] of [
+        ['bare', []],
+        ['unified', ['--- /dev/null', '+++ b/counter.ts', '@@ -0,0 +1,4 @@']],
+      ] as const) {
+        const file = `${name}.ts`
+        const result = await applyPatchTool({
+          parameters: {
+            operation: {
+              type: 'create_file',
+              path: file,
+              diff: [...headers, ...addedLines].join('\n'),
+            },
+          },
+          cwd,
+          fs,
+        })
+
+        expect(result).toEqual([
+          {
+            type: 'json',
+            value: {
+              message: 'Applied 1 patch operation.',
+              applied: [{ file, action: 'add' }],
+            },
+          },
+        ])
+        expect(await fs.readFile(path.join(cwd, file), 'utf-8')).toBe(content)
+      }
+    } finally {
+      await fs.rm(cwd, { recursive: true, force: true })
+    }
   })
 
   test('create_file errors for non-plus content lines', async () => {
