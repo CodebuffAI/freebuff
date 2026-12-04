@@ -163,6 +163,23 @@ describe('listProjectFilesWithRipgrep', () => {
     expect(await listWithRipgrep(root)).toEqual(walked)
   })
 
+  it('honors agent re-includes of default-ignored directories', async () => {
+    const root = project({
+      '.gitignore': 'ignored.ts\n',
+      '.codebuffignore': '!node_modules\n!node_modules/**\nblocked.ts\n',
+      'node_modules/pkg/index.ts': 'export const dependency = true\n',
+      'node_modules/pkg/blocked.ts': '',
+      'ignored.ts': '',
+      'src/index.ts': '',
+    })
+    const walked = await walkEverything(root)
+    expect(walked).toContain('node_modules/pkg/index.ts')
+    expect(walked).not.toContain('node_modules/pkg/blocked.ts')
+    expect(walked).not.toContain('ignored.ts')
+
+    expect(await listWithRipgrep(root)).toEqual(walked)
+  })
+
   for (const agentDir of ['', 'packages/web/']) {
     it(`re-includes what .gitignore excluded when ${agentDir || 'the root'}'s .codebuffignore says so`, async () => {
       const root = project({
