@@ -236,7 +236,7 @@ type Operation = {
       stage?: string
       status?: number
       /** A refused startup's fixed label (web cloudflare.ts), never Cloudflare's text. */
-      startup?: { cause?: string; nodeBuiltin?: string }
+      startup?: { cause?: string; nodeBuiltin?: string; moduleKind?: string }
     }
   } | null
 }
@@ -315,10 +315,22 @@ const STARTUP_FIX: Record<string, string> = {
     'code that runs at startup threw an error. Fix the code that runs when the server module is imported, then publish again.',
 }
 
+/** A missing module that is not a builtin, by the shape of its name. */
+const MISSING_MODULE_FIX: Record<string, string> = {
+  file: 'it imports a file that was not uploaded with it. Include every file the entry module imports in the deploy (or bundle the server code into one file), then publish again.',
+  package:
+    'it imports a package that was left out of the bundle. Bundle the server code together with its dependencies instead of leaving bare package imports, then publish again.',
+  static_manifest:
+    'it uses Workers Sites (`__STATIC_CONTENT_MANIFEST`, from @cloudflare/kv-asset-handler or a wrangler `[site]` config), which Freebuff Sites does not provide. Serve static files with `env.ASSETS.fetch(request)` instead, then publish again.',
+  cloudflare:
+    'it imports a `cloudflare:` module that this Worker cannot load. Remove that import (or the package that pulls it in), then publish again.',
+}
+
 /** A refused Worker startup (10021), from its fixed label alone. */
 function workerStartupMessage(startup?: {
   cause?: string
   nodeBuiltin?: string
+  moduleKind?: string
 }): string {
   const prefix = 'Cloudflare could not start the built Worker: '
   // The web side names only Node's own builtins; check the shape anyway.
@@ -329,6 +341,11 @@ function workerStartupMessage(startup?: {
     /^[a-z_]+(\/[a-z_]+)?$/.test(builtin)
   )
     return `${prefix}it imports the Node.js module "${builtin}", which Workers cannot load. Remove that import (or the package that pulls it in) from the server code, then publish again.`
+  const moduleFix =
+    startup?.cause === 'missing_module' && startup.moduleKind
+      ? MISSING_MODULE_FIX[startup.moduleKind]
+      : undefined
+  if (moduleFix) return prefix + moduleFix
   const fix = startup?.cause ? STARTUP_FIX[startup.cause] : undefined
   if (fix) return prefix + fix
   return `${prefix}it failed startup validation. This usually means code that cannot run on Workers, such as a Node.js-only module.`

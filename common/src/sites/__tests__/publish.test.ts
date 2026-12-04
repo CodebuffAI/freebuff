@@ -295,7 +295,7 @@ test('failure messages come from receipt codes, never vendor prose', () => {
 })
 
 test('a refused Worker startup says what to fix, from its label alone', () => {
-  const startup = (label?: { cause?: string; nodeBuiltin?: string }) =>
+  const startup = (label?: { cause?: string; nodeBuiltin?: string; moduleKind?: string }) =>
     operationFailureMessage({
       id: 'a',
       state: 'failed',
@@ -309,6 +309,15 @@ test('a refused Worker startup says what to fix, from its label alone', () => {
   )
   expect(startup({ cause: 'missing_module', nodeBuiltin: 'fs/promises' })).toContain('"fs/promises"')
   expect(startup({ cause: 'missing_module' })).toContain('not in the bundle')
+  // A missing non-builtin module gets the fix for its shape.
+  expect(startup({ cause: 'missing_module', moduleKind: 'file' })).toContain('not uploaded with it')
+  expect(startup({ cause: 'missing_module', moduleKind: 'package' })).toContain('left out of the bundle')
+  expect(startup({ cause: 'missing_module', moduleKind: 'static_manifest' })).toContain('env.ASSETS.fetch(request)')
+  expect(startup({ cause: 'missing_module', moduleKind: 'cloudflare' })).toContain('`cloudflare:` module')
+  // A shape this side doesn't know falls back to the general missing-module fix.
+  expect(startup({ cause: 'missing_module', moduleKind: 'later' })).toContain('not in the bundle')
+  for (const moduleKind of ['file', 'package', 'static_manifest', 'cloudflare'])
+    expect(startup({ cause: 'missing_module', moduleKind })).toMatch(/^Cloudflare could not start the built Worker: .*publish again\.$/)
   expect(startup({ cause: 'syntax_error' })).toContain('syntax error')
   expect(startup({ cause: 'reference_error' })).toContain('request handler')
   expect(startup({ cause: 'global_scope_io' })).toContain('top level')
