@@ -20,30 +20,43 @@ import type { CliEnv } from '../types/env'
 const OSC_QUERY_TIMEOUT_MS = 500 // Timeout for individual OSC query
 const GLOBAL_OSC_TIMEOUT_MS = 2000 // Global timeout for entire detection process
 
+const EARLY_EXIT_FLAGS = new Set(['--version', '-v', '--help', '-h'])
+// Options that take a value (see `parseArgs`); that value is never a flag.
+const VALUE_OPTIONS = new Set(['--cwd', '--agent'])
+
+/**
+ * True when the invocation prints and exits (`--version` / `--help`) before
+ * any terminal reply can be read, so an OSC query would leak its answer into
+ * the shell's input buffer.
+ *
+ * Reads argv the way `parseArgs` does (`program.parse(argv)`: user arguments
+ * start at index 2): it skips the value of an option that takes one and stops
+ * at `--`, so a prompt such as `-- fix -h` or `--cwd -v` is not mistaken for
+ * the flag.
+ */
+export function isEarlyExitInvocation(argv: string[] = process.argv): boolean {
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--') return false
+    if (EARLY_EXIT_FLAGS.has(arg)) return true
+    if (VALUE_OPTIONS.has(arg)) {
+      i++
+    } else if (arg === '--continue' && argv[i + 1] && !argv[i + 1].startsWith('-')) {
+      i++ // optional value
+    }
+  }
+  return false
+}
+
 /**
  * Check if the current terminal supports OSC color queries
  */
 export function terminalSupportsOSC(
   env: CliEnv = getCliEnv(),
+  argv: string[] = process.argv,
 ): boolean {
-  // Color is explicitly disabled: never query the terminal (and never risk an
-  // OSC reply leaking into the shell on early exit).
-  if (env.NO_COLOR || process.env.NO_COLOR) {
-    return false
-  }
-
-  // Non-interactive early-exit invocations (version/help) print and exit
-  // before any terminal reply can be read, so an OSC query would leak its
-  // response into the shell's input buffer. Skip the query entirely.
-  if (
-    Array.isArray(process.argv) &&
-    process.argv.some((arg) =>
-      arg === '--version' ||
-      arg === '-v' ||
-      arg === '--help' ||
-      arg === '-h',
-    )
-  ) {
+  // Color is disabled, or this run prints and exits: never query the terminal.
+  if (env.NO_COLOR || isEarlyExitInvocation(argv)) {
     return false
   }
 
