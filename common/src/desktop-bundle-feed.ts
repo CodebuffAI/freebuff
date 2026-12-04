@@ -28,7 +28,7 @@ export const desktopBundleFeedSchema = z.object({
    * The stable bundle, offered to `rolloutPercent` of installs, or null to offer nothing (the
    * revoked list still reaches clients). Only a promotion of the canary changes which bundle it is:
    * the daily release (`release` in freebuff-desktop/scripts/orchestrator-bundle-feed.ts), at most
-   * once a day, or a person.
+   * at most every 12 hours, or a person.
    */
   current: z
     .object({
@@ -59,9 +59,10 @@ export const desktopBundleFeedSchema = z.object({
     })
     .nullable(),
   /**
-   * The newest bundle, offered to the listed installs (`installIds`, the same list as `current`'s)
-   * whatever the percentage: every publish lands here, auto-publish on each merge to main included,
-   * and the daily release promotes it to `current` once it has run on them. Null until one is.
+   * The newest bundle, waiting for its promotion to `current`: every publish lands here, auto-publish
+   * on each merge to main included, so a merge never changes a bundle mid-ramp. The listed installs
+   * (`installIds`, the same list as `current`'s) get it early, but do not gate its promotion. Null
+   * until one is published.
    */
   canary: z
     .object({
@@ -97,11 +98,8 @@ export type BundleHealth = {
   errorScreens: number
 }
 
-/** How the canary did on the listed installs since it was published: what promotes it. */
-export type CanaryHealth = { version: string; passed: number; crashDrops: number }
-
-/** The daily release's input. Null or absent: no bundle to judge there, or no health for it. */
-export type ReleaseHealth = { current?: BundleHealth | null; canary?: CanaryHealth | null }
+/** The daily release's input. Null or absent: no bundle to judge, or no health for it. */
+export type ReleaseHealth = { current?: BundleHealth | null }
 
 /**
  * An install's place in [0, 100) for one version. Salted with the version, so each bundle's first
