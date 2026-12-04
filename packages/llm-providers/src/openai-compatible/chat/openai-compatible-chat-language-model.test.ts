@@ -149,6 +149,43 @@ describe('OpenAICompatibleChatLanguageModel doStream', () => {
     expect(finishPartOf(parts).finishReason).toBe('tool-calls')
   })
 
+  it('accepts functionless continuations of an in-flight tool call', async () => {
+    // The Chat Completions wire type makes function optional on each delta.
+    for (const ref of [{ index: 0 }, { id: 'call_1' }, {}]) {
+      const parts = await streamParts(
+        sseResponse([
+          chunk({
+            tool_calls: [
+              {
+                ...ref,
+                id: 'call_1',
+                function: { name: 'read_files', arguments: '{"paths":' },
+              },
+            ],
+          }),
+          chunk({ tool_calls: [ref] }),
+          chunk({ tool_calls: [{ ...ref, function: null }] }),
+          chunk({
+            tool_calls: [{ ...ref, function: { arguments: '["a.ts"]}' } }],
+          }),
+          chunk({}, { finish_reason: 'tool_calls' }),
+          '[DONE]',
+        ]),
+      )
+
+      expect(parts.some((part) => part.type === 'error')).toBe(false)
+      expect(parts.filter((part) => part.type === 'tool-call')).toEqual([
+        {
+          type: 'tool-call',
+          toolCallId: 'call_1',
+          toolName: 'read_files',
+          input: '{"paths":["a.ts"]}',
+        },
+      ])
+      expect(finishPartOf(parts).finishReason).toBe('tool-calls')
+    }
+  })
+
   it('keeps honoring an explicit index', async () => {
     const parts = await streamParts(
       sseResponse([
