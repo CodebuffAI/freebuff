@@ -26,6 +26,7 @@ export const PROJECTS = [
     owner: 'Victor',
   },
   { id: 'security_abuse', name: 'Security and Abuse', owner: 'Victor' },
+  { id: 'buffy', name: 'Buffy', owner: 'Sam' },
 ] as const satisfies readonly ProjectInfo[]
 
 export type ProjectInfo = {
