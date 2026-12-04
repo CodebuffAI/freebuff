@@ -1,3 +1,5 @@
+import * as path from 'node:path'
+
 import micromatch from 'micromatch'
 
 import { listProjectFiles } from './list-project-files'
@@ -38,13 +40,14 @@ export async function glob(params: {
   } = params
 
   try {
+    // Listing paths are project-relative and use '/' on every platform.
+    const normalizedCwd = cwd
+      ? path.normalize(cwd).split(path.sep).join('/').replace(/\/$/, '')
+      : undefined
     const inCwd = (filePath: string) => {
-      if (!cwd) return true
-      const cwdPrefix = cwd.endsWith('/') ? cwd : `${cwd}/`
+      if (!normalizedCwd || normalizedCwd === '.') return true
       return (
-        filePath === cwd ||
-        filePath.startsWith(cwdPrefix) ||
-        filePath === cwd.replace(/\/$/, '')
+        filePath === normalizedCwd || filePath.startsWith(`${normalizedCwd}/`)
       )
     }
     const listing = await listProjectFiles({
