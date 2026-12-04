@@ -597,3 +597,43 @@ test('a Next.js build without an .open-next/cache directory succeeds with an emp
   const bundle = await bundleSite(root, result.manifestPath)
   expect(bundle.cache).toEqual([])
 })
+
+test('Next.js asset staging ignores OS/repo junk files (.DS_Store, .gitkeep, Thumbs.db) while still refusing .env', async () => {
+  const root = await fixture()
+  await writeFile(
+    join(root, 'node_modules/@opennextjs/cloudflare/dist/cli/index.js'),
+    `
+    import {mkdir,writeFile} from 'node:fs/promises';
+    for(const path of ['.next','.open-next/assets/_next/static','.open-next/assets/images']) await mkdir(path,{recursive:true});
+    await writeFile('.next/BUILD_ID','build-junk');
+    await writeFile('.next/prerender-manifest.json',JSON.stringify({preview:{previewModeId:'c'.repeat(32)}}));
+    await writeFile('.open-next/worker.js','export default {fetch:()=>new Response("Next")}; export class DOQueueHandler{}; export class DOShardedTagCache{};');
+    await writeFile('.open-next/assets/_next/static/app.js','console.log("ok")');
+    await writeFile('.open-next/assets/.DS_Store','finder');
+    await writeFile('.open-next/assets/images/.gitkeep','');
+    await writeFile('.open-next/assets/images/Thumbs.db','win');
+    await writeFile('.open-next/assets/images/logo.png','png');
+  `,
+  )
+  const result = await prepareNextSite(root)
+  const bundle = await bundleSite(root, result.manifestPath)
+  const paths = (bundle.assets ?? []).map((a) => a.path)
+  expect(paths).toContain('/images/logo.png')
+  expect(paths).not.toContain('/.DS_Store')
+  expect(paths).not.toContain('/images/.gitkeep')
+  expect(paths).not.toContain('/images/Thumbs.db')
+
+  // Private dotfiles like .env in public/ must still be refused.
+  await writeFile(
+    join(root, 'node_modules/@opennextjs/cloudflare/dist/cli/index.js'),
+    `
+    import {mkdir,writeFile} from 'node:fs/promises';
+    for(const path of ['.next','.open-next/assets/_next/static']) await mkdir(path,{recursive:true});
+    await writeFile('.next/BUILD_ID','build-secret');
+    await writeFile('.next/prerender-manifest.json',JSON.stringify({preview:{previewModeId:'c'.repeat(32)}}));
+    await writeFile('.open-next/worker.js','export default {fetch:()=>new Response("Next")}; export class DOQueueHandler{}; export class DOShardedTagCache{};');
+    await writeFile('.open-next/assets/.env','SECRET=1');
+  `,
+  )
+  await expect(prepareNextSite(root)).rejects.toThrow('private or hidden file')
+})
