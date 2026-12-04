@@ -54,19 +54,40 @@ async function loadSkillFromDisk(
       : []),
   ]
 
+  // Walk each skills root (including nested category folders) looking for a
+  // directory whose name matches skillName and contains a SKILL.md file.
+  const findSkillFile = (root: string, target: string, depth: number): string | null => {
+    if (depth > 6) return null
+    let entries: string[]
+    try {
+      entries = fs.readdirSync(root)
+    } catch {
+      return null
+    }
+    for (const entry of entries) {
+      if (entry.startsWith('.') ) continue
+      const full = path.join(root, entry)
+      let stat
+      try { stat = fs.statSync(full) } catch { continue }
+      if (!stat.isDirectory()) continue
+      if (entry === target) {
+        const candidate = path.join(full, SKILL_FILE_NAME)
+        try {
+          if (fs.statSync(candidate).isFile()) return candidate
+        } catch { /* fall through */ }
+      }
+      const found = findSkillFile(full, target, depth + 1)
+      if (found) return found
+    }
+    return null
+  }
+
   for (const skillsDir of skillsDirs) {
-    const skillDir = path.join(skillsDir, skillName)
-    const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
+    const skillFilePath = findSkillFile(skillsDir, skillName, 0)
+    if (!skillFilePath) continue
+    const skillDir = path.dirname(skillFilePath)
 
     try {
-      // Check if the skill directory and file exist
-      const stat = fs.statSync(skillDir)
-      if (!stat.isDirectory()) continue
-
-      fs.statSync(skillFilePath) // Will throw if file doesn't exist
-
-      // Same parser as session-start discovery, so a skill created mid-session
-      // is held to the same rules (YAML-only frontmatter, name matches dir).
       const skill = parseSkillFileContent(
         fs.readFileSync(skillFilePath, 'utf8'),
         {
