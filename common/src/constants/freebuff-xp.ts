@@ -21,10 +21,15 @@ export const XP_ONE_TIME = {
   discord: 500,
   site: 500,
   github: 250,
+  /** Proving a work address with an emailed code. */
+  work_email: 500,
   desktop: 500,
   mobile: 500,
 } as const
 export type XpOneTimeKey = keyof typeof XP_ONE_TIME
+
+/** Whether the "Verify work email" quest is offered: `false` hides its row and unregisters its two calls. */
+export const WORK_EMAIL_QUEST = true
 
 /**
  * When every new GitHub connection began writing its own award

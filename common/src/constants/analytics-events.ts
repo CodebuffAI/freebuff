@@ -404,7 +404,7 @@ export enum AnalyticsEvent {
   // An XP level claimed (fn-registry/entries/xp-rewards.ts), server-side, once per
   // claim created. `tier`: full | limited; `reward_key`: the XP_LEVELS key.
   FREEBUFF_XP_CLAIMED = 'freebuff.xp.claimed',
-  // A one-time quest's button on the Rewards page. `quest`: discord | site | github;
+  // A one-time quest's button on the Rewards page. `quest`: discord | site | github | work_email;
   // `surface`: web | desktop.
   FREEBUFF_XP_QUEST_OPENED = 'freebuff.xp.quest_opened',
   // A ban appeal decided (packages/internal/src/ban-appeal.ts), Axiom only: no user

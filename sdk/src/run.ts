@@ -12,6 +12,7 @@ import {
 import { MAX_AGENT_STEPS_DEFAULT } from '@codebuff/common/constants/agents'
 import { BYOK_LOCAL_USER_ID } from '@codebuff/common/constants/byok'
 import { toRepoSnapshot } from '@codebuff/common/util/file'
+import { SEND_GIT_IDENTITY } from '@codebuff/common/util/git-identity'
 import { dropUnansweredToolCalls } from '@codebuff/common/util/messages'
 import {
   FILE_READ_STATUS,
@@ -46,7 +47,11 @@ import {
   resolveProjectKey,
 } from './project-profile'
 import { getUserInfoFromApiKey } from './impl/database'
-import { initialSessionState, applyOverridesToSessionState } from './run-state'
+import {
+  initialSessionState,
+  applyOverridesToSessionState,
+  getGitIdentity,
+} from './run-state'
 import type { ComputedProjectIndex } from './run-state'
 import { changeFile } from './tools/change-file'
 import { applyPatchTool } from './tools/apply-patch'
@@ -824,6 +829,12 @@ async function runOnce({
   } else {
     spawn = require('child_process').spawn as CodebuffSpawn
   }
+  // Started early so the reads are done when the metadata is built (what is
+  // sent: getGitIdentity). Never for BYOK, which reports nothing to Freebuff.
+  const gitIdentityPromise =
+    byok || !cwd || !SEND_GIT_IDENTITY
+      ? undefined
+      : getGitIdentity({ cwd, spawn })
   let activeCustomToolDefinitions = customToolDefinitions ?? []
   // Never hand a provider credential to an agent subprocess. The credential is
   // only closed over by the model implementation below.
@@ -1334,6 +1345,8 @@ async function runOnce({
       : undefined
 
   const repoSnapshot = toRepoSnapshot(sessionState.fileContext?.gitChanges)
+  // Never waited on: a read still in flight goes out with the next run.
+  const gitIdentity = await Promise.race([gitIdentityPromise, undefined])
 
   const resolvedProjectKey = byok
     ? undefined
@@ -1382,6 +1395,7 @@ async function runOnce({
       // (#2138) and reused on later turns. Sent as the allowlisted projection
       // so the legacy patch-content fields can never ride along.
       ...(repoSnapshot && { repo_snapshot: JSON.stringify(repoSnapshot) }),
+      ...(gitIdentity && { git_identity: JSON.stringify(gitIdentity) }),
     },
     signal: signal ?? new AbortController().signal,
     onAgentUsageReceived: report(onUsage),
