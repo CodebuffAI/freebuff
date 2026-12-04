@@ -26,6 +26,27 @@ const GLOBAL_OSC_TIMEOUT_MS = 2000 // Global timeout for entire detection proces
 export function terminalSupportsOSC(
   env: CliEnv = getCliEnv(),
 ): boolean {
+  // Color is explicitly disabled: never query the terminal (and never risk an
+  // OSC reply leaking into the shell on early exit).
+  if (env.NO_COLOR || process.env.NO_COLOR) {
+    return false
+  }
+
+  // Non-interactive early-exit invocations (version/help) print and exit
+  // before any terminal reply can be read, so an OSC query would leak its
+  // response into the shell's input buffer. Skip the query entirely.
+  if (
+    Array.isArray(process.argv) &&
+    process.argv.some((arg) =>
+      arg === '--version' ||
+      arg === '-v' ||
+      arg === '--help' ||
+      arg === '-h',
+    )
+  ) {
+    return false
+  }
+
   const term = env.TERM || ''
   const termProgram = env.TERM_PROGRAM || ''
 

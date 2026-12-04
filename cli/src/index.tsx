@@ -325,8 +325,23 @@ async function main(): Promise<void> {
   // sequence to the tty ('CON' on win32) and toggles stdin raw mode for a
   // reply that cannot come. That branch resolves the same env/fallback
   // evidence the query path fell back to, without touching stdin.
+  // Skip the OSC query for non-interactive early-exit invocations and when
+  // color is disabled: those print and exit before any terminal reply can be
+  // read, which would leak the OSC 11 response into the shell's input buffer.
+  const oscNonInteractive =
+    Boolean(process.env.NO_COLOR) ||
+    (Array.isArray(process.argv) &&
+      process.argv.some(
+        (arg) =>
+          arg === '--version' ||
+          arg === '-v' ||
+          arg === '--help' ||
+          arg === '-h',
+      ))
   const oscQuerySupported =
-    process.stdin.isTTY === true && process.platform !== 'win32'
+    !oscNonInteractive &&
+    process.stdin.isTTY === true &&
+    process.platform !== 'win32'
   const oscThemePromise: Promise<'dark' | 'light' | null> = oscQuerySupported
     ? detectTerminalTheme()
     : Promise.resolve(detectOscEvidenceTheme())
