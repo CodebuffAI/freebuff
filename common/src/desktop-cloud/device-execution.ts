@@ -89,6 +89,8 @@ export const deviceExecutionContext = z
     sideParentScope: z.literal(true).optional(),
     /** Honours `harness_start`'s `cloudTools`: a native turn may call tools Cloud runs (cloud-tools.ts). */
     cloudTools: z.literal(true).optional(),
+    /** Runs `harness_start` with `harness: 'antigravity'` (Google's agy CLI over ACP). */
+    antigravityHarness: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     /** Answers `local_mcp_call` and publishes its local MCP servers (local-mcp.ts). Desktop's
      * account-wide local MCP connection registers with only this; it is no folder's binding. */
@@ -355,7 +357,7 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
     .object({
       method: z.literal('harness_start'),
       scope: deviceToolScope,
-      harness: z.enum(['codex', 'claude-code']),
+      harness: z.enum(['codex', 'claude-code', 'antigravity']),
       prompt: z.string().min(1).max(200_000),
       model: z.string().max(200),
       effort: z
@@ -483,14 +485,21 @@ export const DEVICE_HARNESS_STOPPED_MESSAGE =
  *  (harness/claude-live-session.ts): before 2026-12-02 every message sent during a wake turn. */
 export const CLAUDE_LIVE_ATTACHED_MESSAGE = 'This Claude Code session already has a turn attached.'
 
-export type DeviceHarness = 'codex' | 'claude-code'
+export type DeviceHarness = 'codex' | 'claude-code' | 'antigravity'
 const HARNESS_LABEL: Record<DeviceHarness, string> = {
   codex: 'Codex',
   'claude-code': 'Claude Code',
+  antigravity: 'Antigravity',
 }
 const HARNESS_ACCOUNT: Record<DeviceHarness, string> = {
   codex: 'ChatGPT',
   'claude-code': 'Claude',
+  antigravity: 'Google',
+}
+const HARNESS_COMMAND: Record<DeviceHarness, string> = {
+  codex: 'codex',
+  'claude-code': 'claude',
+  antigravity: 'agy',
 }
 const PICK_FREEBUFF = 'choose a Freebuff model from the model picker to keep going'
 
@@ -500,7 +509,9 @@ const PICK_FREEBUFF = 'choose a Freebuff model from the model picker to keep goi
 export const CHECKOUT_OTHER_CHAT_REFUSAL = 'This checkout belongs to another chat'
 
 const DESKTOP_WORDED = [
-  /^This agent runs your local (Claude Code|Codex CLI), which is signed out\./,
+  /^This agent runs your local (Claude Code|Codex CLI|Antigravity CLI), which is signed out\./,
+  /^Your Google account has no Antigravity plan\./,
+  /^Antigravity CLI is not installed on this computer\./,
   /^Your organization’s Claude Code policy disables autonomous permission mode\b/,
   /^Freebuff stopped this turn after its Claude Code elevation guard failed\./,
   /\. Update it to keep using this agent, or switch to another from the selector\.$/,
@@ -589,7 +600,7 @@ export function deviceHarnessFailureMessage(
 /** A native turn's failure that no class names: which CLI failed and where, never its raw text. */
 export function deviceHarnessUnnamedFailure(harness: DeviceHarness): string {
   const label = HARNESS_LABEL[harness]
-  return `${label} stopped on your computer with an error. Completed steps are saved; send a message to try again. If it keeps happening, run \`${harness === 'codex' ? 'codex' : 'claude'}\` in a terminal on that computer to see why, or ${PICK_FREEBUFF}.`
+  return `${label} stopped on your computer with an error. Completed steps are saved; send a message to try again. If it keeps happening, run \`${HARNESS_COMMAND[harness]}\` in a terminal on that computer to see why, or ${PICK_FREEBUFF}.`
 }
 export const deviceValueResult = z
   .object({
@@ -698,6 +709,7 @@ export const deviceCapabilities = z
     readOnlyOpener: z.literal(true).optional(),
     sideParentScope: z.literal(true).optional(),
     cloudTools: z.literal(true).optional(),
+    antigravityHarness: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     localMcp: z.literal(true).optional(),
     previousDevices: z.literal(true).optional(),

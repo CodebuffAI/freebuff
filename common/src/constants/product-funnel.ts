@@ -339,7 +339,7 @@ export const productFunnelPropertiesSchema = z
     model: modelId.optional(),
     previous_model: modelId.optional(),
     harness: z
-      .enum(['codebuff', 'codex', 'claude-code', 'external', 'unknown'])
+      .enum(['codebuff', 'codex', 'claude-code', 'antigravity', 'external', 'unknown'])
       .optional(),
     project_kind: z
       .enum([

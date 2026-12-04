@@ -52,8 +52,9 @@ export type CloudHistoryRun = {
   chatId: string
   status: string
   model: string | null
-  /** Claude Code or Codex ran this turn (`./agents`); absent for the Freebuff agent and older servers. */
-  agent?: import('./agents').CloudCliAgent | null
+  /** Claude Code, Codex or (on the user's computer only) Antigravity ran this turn (`./agents`);
+   *  absent for the Freebuff agent and older servers. */
+  agent?: import('./agents').NativeCliAgent | null
   agentMode: 'plan' | 'build'
   effort: string | null
   promptPreview: string

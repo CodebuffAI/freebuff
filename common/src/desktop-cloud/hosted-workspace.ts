@@ -303,7 +303,7 @@ export type HostedCompanionAction =
 export type HostedWorkspaceMenuCommand = 'new-tab' | 'close-tab' | 'reopen-tab' | 'open-project' | 'settings' | 'zoom-in' | 'zoom-out' | 'zoom-reset'
 
 export type HostedNativeAgent = {
-  harness: 'claude-code' | 'codex'
+  harness: import('./agents').NativeCliAgent
   installed: boolean
   signedIn?: boolean
   /** Connected to the account in Settings → Model Providers (agent-logins.ts). */
@@ -315,7 +315,7 @@ export type HostedNativeAgent = {
 }
 export type HostedNativeAgentsRequest = {
   operation: 'status' | 'recheck' | 'install'
-  harness?: 'claude-code' | 'codex'
+  harness?: import('./agents').NativeCliAgent
 }
 
 /** A folder Claude Code, Codex or Cursor worked in on this computer, as the page may see it: names
@@ -356,6 +356,12 @@ export type HostedWorkspaceHost = {
     /** What a worktree with no starting branch fetches (`origin/main`); older builds omit it. */
     defaultBranch?: string
   } | null>
+  setupAntigravity?(operation: 'install'): Promise<{ agents: HostedNativeAgent[] }>
+  antigravityLogin?: {
+    start(): Promise<{ handle: string; url: string; expiresAt: number }>
+    complete(handle: string, code: string): Promise<void>
+    cancel(handle: string): Promise<void>
+  }
   nativeAgents?(input: HostedNativeAgentsRequest): Promise<{ agents: HostedNativeAgent[] }>
   /** Answers only a native-issued quit request; never grants a generic IPC capability. */
   quit?: {

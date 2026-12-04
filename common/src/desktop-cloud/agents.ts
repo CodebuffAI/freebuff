@@ -19,6 +19,30 @@ export const CLOUD_CLI_AGENT_LABELS: Record<CloudCliAgent, string> = {
   codex: 'Codex',
 }
 
+/**
+ * The CLI agents a chat can run on the user's own computer (device execution): the Cloud agents,
+ * plus Antigravity (`agy`), Google's CLI driven over the Agent Client Protocol. Antigravity is
+ * native-only: it signs in with the user's own Google account inside its own runtime, which Cloud
+ * must never hold (its terms forbid using that sign-in outside the official runtime), so it is
+ * never a Cloud VM agent and never in CLOUD_CLI_AGENTS.
+ */
+export const NATIVE_CLI_AGENTS = [...CLOUD_CLI_AGENTS, 'antigravity'] as const
+export type NativeCliAgent = (typeof NATIVE_CLI_AGENTS)[number]
+export const nativeCliAgentSchema = z.enum(NATIVE_CLI_AGENTS)
+
+export const NATIVE_CLI_AGENT_LABELS: Record<NativeCliAgent, string> = {
+  ...CLOUD_CLI_AGENT_LABELS,
+  antigravity: 'Antigravity',
+}
+
+export function isCloudCliAgent(agent: string | null | undefined): agent is CloudCliAgent {
+  return (CLOUD_CLI_AGENTS as readonly string[]).includes(agent ?? '')
+}
+
+export function isNativeCliAgent(agent: string | null | undefined): agent is NativeCliAgent {
+  return (NATIVE_CLI_AGENTS as readonly string[]).includes(agent ?? '')
+}
+
 export type CloudCliModel = { id: string; label: string; tagline: string }
 
 /**
@@ -289,8 +313,13 @@ export type CloudAgentAccess =
       expiresAt?: number
     }
 
+/** A picker value for a CLI agent's model on this computer; the same `agent:<agent>:<model>` shape. */
+export function nativeCliModelValue(agent: NativeCliAgent, model: string) {
+  return `agent:${agent}:${model}`
+}
+
 /** Device catalogs come from the installed CLI, independently of the VM allowlist. */
-export function parseNativeCliModelValue(value: string | null | undefined): { agent: CloudCliAgent; model: string } | null {
-  const match = value?.match(/^agent:(claude-code|codex):([a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199})$/)
-  return match ? { agent: match[1] as CloudCliAgent, model: match[2]! } : null
+export function parseNativeCliModelValue(value: string | null | undefined): { agent: NativeCliAgent; model: string } | null {
+  const match = value?.match(/^agent:(claude-code|codex|antigravity):([a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199})$/)
+  return match ? { agent: match[1] as NativeCliAgent, model: match[2]! } : null
 }
