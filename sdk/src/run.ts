@@ -132,6 +132,10 @@ export type ToolApprovalRequest = {
  * result the model can react to. The seam is fail-closed: a handler that
  * throws, or returns anything but `allow`, leaves the tool unexecuted, so a
  * host bug can never run a tool without consent.
+ *
+ * It sees every model tool action, including no-op control tools such as
+ * `end_turn`, and does not gate the client's own context reads
+ * (`requestFiles`, `requestOptionalFile`).
  */
 export type ToolApprovalHandler = (
   request: ToolApprovalRequest,
