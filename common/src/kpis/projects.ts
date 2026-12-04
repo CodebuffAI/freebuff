@@ -9,6 +9,23 @@ export const PROJECTS = [
   { id: 'artifacts', name: 'Artifacts', owner: 'Owen' },
   { id: 'notifications', name: 'Notifications', owner: 'Josh' },
   { id: 'ultra', name: 'Ultra', owner: 'James' },
+  {
+    id: 'infra_costs',
+    name: 'Cost optimizations & Stability on Inference & Infrastructure',
+    owner: 'Victor',
+  },
+  {
+    id: 'sites',
+    name: 'Freebuff Sites / Templates / Community portal',
+    owner: 'Victor',
+  },
+  { id: 'cloud', name: 'Cloud Projects and Sandboxes', owner: 'Victor' },
+  {
+    id: 'reliability',
+    name: 'Reliability, errors, trace successes',
+    owner: 'Victor',
+  },
+  { id: 'security_abuse', name: 'Security and Abuse', owner: 'Victor' },
 ] as const satisfies readonly ProjectInfo[]
 
 export type ProjectInfo = {
