@@ -38,7 +38,7 @@ Freebuff 提供经过筛选的模型目录。常规模型选择器目前包括�
 | --------------------------- | -------------- | ------------------------------------------------ |
 | **DeepSeek V4.1 Flash**     | 完整和受限访问 | 以稳定速度进行快速编程和工具调用，100 万上下文；持有付费套餐时受限访问下的默认模型 |
 | **DeepSeek V4.1 Flash Slow** | 完整和受限访问 | 同一模型，输出速度较慢，消耗的小时更少；无付费套餐时受限访问下的默认模型，也是 Chat 模式下的默认模型 |
-| **Solar Mini 4**            | 完整和受限访问 | Upstage 的快速轻量模型；50 万上下文，仅支持文本 |
+| **Solar Mini 4.5**            | 完整和受限访问 | Upstage 的快速轻量模型；50 万上下文，仅支持文本 |
 | **Solar Pro 4**             | 完整和受限访问 | Upstage 更大、更强的模型；50 万上下文，仅支持文本 |
 | **Beam 1.0**、**Glyph Cluster** 和 **Nemotron 3.5 Lightning** | 完整和受限访问 | 免费的实验性模型，不消耗你的小时额度；25.6 万上下文 |
 | **DeepSeek V4.1 Flash Fast** | 完整和受限访问 | 同一 DeepSeek 模型，全速运行；完整访问下的默认模型 |
@@ -71,7 +71,7 @@ Freebuff 使用专业化智能体，而不是把所有任务都交给同一个�
 
 ## 免费访问
 
-Freebuff 在所有国家和地区均可使用。受支持的地区提供完整访问；其他地区以及使用 VPN 的用户获得受限访问，包括 DeepSeek V4.1 Flash、DeepSeek V4.1 Flash Slow、DeepSeek V4.1 Flash Fast、Solar Mini 4、Solar Pro 4 以及免费的实验性模型（Beam 1.0、Glyph Cluster 和 Nemotron 3.5 Lightning），付费套餐可解锁更多模型。所有模型均按选择器中显示的费率以小时计费：DeepSeek V4.1 Flash Slow 每小时用掉 1 小时额度，三小时模型用掉 3 小时。受限访问的免费额度为每天 5 小时（使用 VPN 或代理时为 4 小时），所有模型都会先使用当天额度；赚取的小时存入钱包，在当天额度用完后使用。（自 2026-10-15 起余额以小时显示；1 小时 = 5 Freebucks。）
+Freebuff 在所有国家和地区均可使用。受支持的地区提供完整访问；其他地区以及使用 VPN 的用户获得受限访问，包括 DeepSeek V4.1 Flash、DeepSeek V4.1 Flash Slow、DeepSeek V4.1 Flash Fast、Solar Mini 4.5、Solar Pro 4 以及免费的实验性模型（Beam 1.0、Glyph Cluster 和 Nemotron 3.5 Lightning），付费套餐可解锁更多模型。所有模型均按选择器中显示的费率以小时计费：DeepSeek V4.1 Flash Slow 每小时用掉 1 小时额度，三小时模型用掉 3 小时。受限访问的免费额度为每天 5 小时（使用 VPN 或代理时为 4 小时），所有模型都会先使用当天额度；赚取的小时存入钱包，在当天额度用完后使用。（自 2026-10-15 起余额以小时显示；1 小时 = 5 Freebucks。）
 
 内置模型由文字广告支持。开始前，Freebuff 会显示适用的会话限制以及模型特定的数据使用提示。
 

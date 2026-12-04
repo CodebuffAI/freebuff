@@ -38,7 +38,7 @@ Freebuff includes a curated model catalog. The regular picker currently offers:
 | --------------------------- | ----------------------- | ----------------------------------------------------------------- |
 | **DeepSeek V4.1 Flash**     | Full and limited access | Fast coding and tool use at a steady speed, 1M context; the default at limited access with a paid plan |
 | **DeepSeek V4.1 Flash Slow** | Full and limited access | The same model streamed more slowly, for fewer hours; the default at limited access without a plan, and in Chat mode |
-| **Solar Mini 4**            | Full and limited access | Upstage's fast, compact model; 500K context, text only |
+| **Solar Mini 4.5**            | Full and limited access | Upstage's fast, compact model; 500K context, text only |
 | **Solar Pro 4**             | Full and limited access | Upstage's larger, stronger model; 500K context, text only |
 | **Beam 1.0**, **Glyph Cluster** and **Nemotron 3.5 Lightning** | Full and limited access | Free experimental models that use none of your hours; 256K context |
 | **DeepSeek V4.1 Flash Fast** | Full and limited access | The same DeepSeek model at full speed; the default at full access |
@@ -71,7 +71,7 @@ Freebuff uses specialized agents instead of sending every task through one model
 
 ## Free access
 
-Freebuff is available in every country. Supported regions receive full access; other regions and VPN users receive limited access to DeepSeek V4.1 Flash, DeepSeek V4.1 Flash Slow, DeepSeek V4.1 Flash Fast, Solar Mini 4, Solar Pro 4 and the free experimental models (Beam 1.0, Glyph Cluster and Nemotron 3.5 Lightning), and a paid plan adds more. Every model is paid for in hours at the rate shown in the picker: an hour of DeepSeek V4.1 Flash Slow uses one hour of balance, a three-hour model uses three. The free limited-access allowance is 5 hours a day, or 4 on a VPN or proxy, spent first on every model; earned hours go into your wallet and are used after it. (Balances read in hours since 2026-10-15; 1 hour = 5 Freebucks.)
+Freebuff is available in every country. Supported regions receive full access; other regions and VPN users receive limited access to DeepSeek V4.1 Flash, DeepSeek V4.1 Flash Slow, DeepSeek V4.1 Flash Fast, Solar Mini 4.5, Solar Pro 4 and the free experimental models (Beam 1.0, Glyph Cluster and Nemotron 3.5 Lightning), and a paid plan adds more. Every model is paid for in hours at the rate shown in the picker: an hour of DeepSeek V4.1 Flash Slow uses one hour of balance, a three-hour model uses three. The free limited-access allowance is 5 hours a day, or 4 on a VPN or proxy, spent first on every model; earned hours go into your wallet and are used after it. (Balances read in hours since 2026-10-15; 1 hour = 5 Freebucks.)
 
 Text ads support the included models. Freebuff shows the applicable session limits and any model-specific data-use notice before you start.
 
