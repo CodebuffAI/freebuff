@@ -31,7 +31,7 @@ async function writeThroughRun(
   client: CodebuffClient,
   cwd: string,
   filePath: string,
-  toolApproval?: ToolApprovalHandler,
+  toolApproval?: ToolApprovalHandler | 'explicit-undefined',
   mcpConfig?: unknown,
 ): Promise<ToolResultOutput[]> {
   let output: ToolResultOutput[] = []
@@ -51,7 +51,11 @@ async function writeThroughRun(
     prompt: 'write the file',
     apiKeyUserId: 'test-user',
     cwd,
-    ...(toolApproval ? { toolApproval } : {}),
+    ...(toolApproval === 'explicit-undefined'
+      ? { toolApproval: undefined }
+      : toolApproval
+        ? { toolApproval }
+        : {}),
   })
   return output
 }
@@ -137,6 +141,25 @@ test('a per-run handler reaches the real write_file path', async () => {
   })
 
   expect(seen).toEqual(['write_file'])
+  expect(fs.existsSync(target)).toBe(false)
+  expect(JSON.stringify(output)).toContain('denied permission')
+})
+
+test('an explicitly undefined per-run handler keeps the client default', async () => {
+  const dir = tempDir()
+  const target = path.join(dir, 'explicit-undefined.txt')
+  const client = new CodebuffClient({
+    apiKey: 'test-user-credential',
+    toolApproval: () => 'deny',
+  })
+
+  const output = await writeThroughRun(
+    client,
+    dir,
+    target,
+    'explicit-undefined',
+  )
+
   expect(fs.existsSync(target)).toBe(false)
   expect(JSON.stringify(output)).toContain('denied permission')
 })

@@ -69,6 +69,9 @@ export class CodebuffClient {
       // An omitted/undefined per-call config inherits the client snapshot.
       // run() enforces the history pin unless the host explicitly authorizes a switch.
       byok: options.byok ?? this.options.byok,
+      // Same rule for approval: a host forwarding an optional value must not
+      // switch off the client-level handler and silently fail open.
+      toolApproval: options.toolApproval ?? this.options.toolApproval,
     })
   }
 
