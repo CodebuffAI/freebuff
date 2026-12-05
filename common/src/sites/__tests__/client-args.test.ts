@@ -332,4 +332,33 @@ describe('a rejected argument says which one', () => {
     })
     expect(unknown.message).toBe('Unknown Sites tool.')
   })
+
+  test('server conflict and limit codes keep their actionable guidance instead of generic 409/429 copy', async () => {
+    for (const [status, error, expected] of [
+      [409, 'opennext_manifest_required', 'sites_prepare_next'],
+      [409, 'opennext_binding_conflict', 'reserved Next.js binding'],
+      [409, 'realtime_binding_conflict', 'reserved realtime binding'],
+      [409, 'auth_binding_conflict', 'reserved auth variable'],
+      [429, 'operation_limit', 'daily Sites mutation limit'],
+      [400, 'asset_config_too_large', '128 KiB'],
+      [503, 'realtime_dispatcher_not_ready', 'Realtime routing'],
+    ] as const) {
+      const serverClient = new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'web',
+        fetcher: async () =>
+          Response.json({ error, message: 'server text' }, { status }),
+      })
+      const result = (await serverClient.runToolWithContext(
+        'sites_list',
+        {},
+        '/workspace',
+        'build',
+      )) as { error?: string; message?: string }
+      expect(result.error).toBe('sites_request_failed')
+      expect(result.message).toContain(expected)
+      expect(result.message).not.toContain('environment is busy')
+    }
+  })
 })

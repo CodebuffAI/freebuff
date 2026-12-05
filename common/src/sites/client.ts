@@ -235,6 +235,52 @@ export class SitesClient {
           site_files_not_inline:
             data.message ?? 'Update Freebuff, then deploy again.',
           sites_busy: 'Sites is busy. Try again shortly.',
+          opennext_manifest_required:
+            'This environment uses Next.js caching. Run sites_prepare_next and deploy the OpenNext manifest it writes.',
+          opennext_binding_conflict:
+            'An existing resource uses a reserved Next.js binding name. Rename it before deploying Next.js.',
+          opennext_cache_missing:
+            'The Next.js cache bucket must be provisioned before deployment.',
+          opennext_serving_not_configured:
+            'Next.js hosting is not configured for this Sites domain.',
+          realtime_binding_conflict:
+            'An existing resource uses the reserved realtime binding. Rename it before deployment.',
+          realtime_serving_not_configured:
+            'Realtime hosting is not configured for this Sites domain.',
+          realtime_dispatcher_not_ready:
+            'Realtime routing is being set up. Try again shortly.',
+          auth_binding_conflict:
+            'A reserved auth variable is already used by a storage or secret binding.',
+          auth_client_disabled:
+            'The auth client is disabled. Re-enable it through auth management before deploying.',
+          auth_issuer_changed:
+            'The saved auth issuer differs from this backend. Restore the original issuer before deploying.',
+          auth_registration_changed:
+            'Auth registration was removed, disabled, or its callback changed. Enable auth again before deploying.',
+          site_auth_disabled: 'This environment does not use Freebuff Auth.',
+          sites_auth_not_configured: 'Sites auth is not configured on this backend.',
+          operation_limit:
+            'This environment reached the daily Sites mutation limit (100 per day). Try again tomorrow.',
+          idempotency_conflict:
+            'This project id or request id was already used with different parameters.',
+          project_id_unavailable: 'Choose a different site id.',
+          production_domain_only:
+            'Custom domains connect to Production. Preview keeps its Freebuff URL.',
+          domain_removing:
+            'Domain removal is already in progress. Retry removal instead.',
+          domain_switching:
+            'Domain configuration is changing. Try again shortly.',
+          domain_provider_changed:
+            'The domain provider registration changed. Contact support@freebuff.com.',
+          asset_config_not_inline:
+            'Send asset headers and redirects inline with the deployment.',
+          asset_config_too_large:
+            'Asset headers and redirects must each be at most 128 KiB.',
+          invalid_asset_config:
+            'Asset headers and redirects must be valid UTF-8 text.',
+          body_too_large: 'Request body exceeds the Sites limit.',
+          account_suspended: 'Your account is suspended.',
+          account_deleting: 'Account deletion is in progress.',
         }
         const messages: Record<number, string> = {
           401: 'Sign in to Freebuff to use Sites.',
