@@ -98,10 +98,11 @@ export async function processStrReplace(params: {
           )
   }
 
-  currentContent = currentContent.replaceAll('\n', lineEnding)
-
-  // If no successful replacements occurred, return error
-  if (initialContent === currentContent) {
+  // Line-ending normalization alone is not a successful replacement.
+  if (
+    normalizeLineEndings({ str: initialContent }) ===
+    normalizeLineEndings({ str: currentContent })
+  ) {
     logger.debug(
       {
         path,
@@ -116,6 +117,8 @@ export async function processStrReplace(params: {
       error: messages.join('\n\n'),
     }
   }
+
+  currentContent = currentContent.replaceAll('\n', lineEnding)
 
   let patch = createBoundedPatch(path, initialContent, currentContent)
   const lines = patch.split('\n')
