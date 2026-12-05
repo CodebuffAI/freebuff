@@ -306,6 +306,14 @@ default 4 checkers (run 46548665223, 2026-11-30; one run each). At 2 checkers,
 with build info, no change took 9.8 s and one-line edits 13-46 s. It replaced
 24 slices on TypeScript 5.9 (315-436 s cold).
 
+The root `bun run typecheck` (`scripts/typecheck-all.ts`, not used by CI)
+schedules for a developer Mac: programs that read no shared declarations,
+packages/internal's own check included, run during internal's ~5 s emit;
+then `freebuff/web` at 3 checkers (its script's `--checkers 1` is overridden by
+an appended flag, so a standalone run stays at 1) beside the small checks; and
+`web` and `scripts` only after `freebuff/web` exits. The file's header
+has the per-program time and memory table it is built from.
+
 Membership lives in that script rather than in `ci.yml` because both obvious
 ways to write it in YAML fail silently:
 
