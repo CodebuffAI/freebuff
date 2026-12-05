@@ -403,8 +403,8 @@ ran every step in sequence for ~250s (COD-1870).
 The opposite case: a suite too slow for one runner gets several lanes, one per
 `shard: i/n`, each naming the same single package. `test-with-guard --shard i/n`
 runs the files `scripts/ci/test-shard.ts` assigns to that shard and guards them
-under the key `<key>#i/n`. Today the unit suites are `freebuff/web` and `web`
-at three shards each and `freebuff-desktop` at two, and the DB integration
+under the key `<key>#i/n`. Today the unit suites are `freebuff/web` at five
+shards, `web` at three and `freebuff-desktop` at two, and the DB integration
 suites are `web` at four, `packages/internal` at three and `freebuff/web` at
 two (`ci.yml`, the `test` and `test-db-integration` matrices). The
 `freebuff/web` unit shards are a job of their own, `test-freebuff-web`, which
@@ -482,7 +482,11 @@ A suite stays at two shards when a third would not shorten the run.
 `freebuff-desktop` is still two. `freebuff/web`'s DB suite is two: one job
 was 181–237s on 2026-11-29, and a third shard would save ~26s of tests for
 another ~72s of setup (`ci.yml`). It went past two where one shard was the
-long pole. `web`'s unit suite is three. Its DB suite is four, so
+long pole. `freebuff/web`'s unit suite is five (2026-12-03): a refreshed
+manifest packs three shards to 171s of tests and four to 129s, and setup
+outside the test step is about 50s, so five (103s of tests) is the count that
+keeps the job under 180s. A sixth saves about 17s of tests. `web`'s unit
+suite is three. Its DB suite is four, so
 `store.integration.test.ts` and the rest of `src/server/desktop-cloud/` each
 have a shard: on 2026-11-28 shard 2/2 spent 319s in the test step (run
 46186419277), and as three shards the directory was the whole of shard 3 at
