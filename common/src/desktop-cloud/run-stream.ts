@@ -28,6 +28,7 @@ export async function* readCloudRunStream(
     throw new Error('Cloud stream unavailable')
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
+  const encoder = new TextEncoder()
   let buffer = ''
   try {
     while (true) {
@@ -42,7 +43,7 @@ export async function* readCloudRunStream(
       while ((boundary = buffer.indexOf('\n\n')) !== -1) {
         const frame = buffer.slice(0, boundary)
         buffer = buffer.slice(boundary + 2)
-        if (frame.length > CLOUD_STREAM_MAX_FRAME_BYTES)
+        if (encoder.encode(frame).byteLength > CLOUD_STREAM_MAX_FRAME_BYTES)
           throw new Error('Cloud stream frame too large')
         const data = frame
           .split('\n')
@@ -70,7 +71,7 @@ export async function* readCloudRunStream(
         }
         yield item as CloudStreamPage
       }
-      if (buffer.length > CLOUD_STREAM_MAX_FRAME_BYTES)
+      if (encoder.encode(buffer).byteLength > CLOUD_STREAM_MAX_FRAME_BYTES)
         throw new Error('Cloud stream frame too large')
     }
   } finally {
