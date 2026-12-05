@@ -103,6 +103,31 @@ const UPLOAD_ATTEMPTS = 4
 const UPLOAD_RETRY_MS = [2_000, 5_000, 15_000]
 /** A rate-limit wait longer than this fails the deploy instead. */
 const MAX_UPLOAD_WAIT_MS = 60_000
+/** Transient upstream statuses safe to retry once on idempotent GET reads. */
+const TRANSIENT_GET_STATUSES = new Set([502, 503, 504])
+const DEFAULT_GET_RETRY_DELAY_MS = 300
+
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    return Promise.resolve()
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason)
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
 const planSchema = z.object({
   missing: z.array(z.string()),
   inline: z.array(z.string()),
@@ -136,6 +161,7 @@ export class SitesClient {
       prepareRealtime?: typeof prepareRealtimeSite
       host: string
       fetcher?: (url: string, init: RequestInit) => Promise<Response>
+      getRetryDelayMs?: number
     },
   ) {}
   async request(
@@ -153,33 +179,97 @@ export class SitesClient {
         'sites_sign_in_required',
         'Sign in to Freebuff to view and deploy sites.',
       )
+    const canRetryGet = method === 'GET'
+    const retryDelayMs =
+      this.options.getRetryDelayMs ?? DEFAULT_GET_RETRY_DELAY_MS
     // All callers construct a relative path from validated ids; no redirects may receive the bearer.
-    try {
-      const response = await (this.options.fetcher ?? fetch)(
-        `${this.options.host}/api/v1/sites${path}`,
-        {
-          method,
-          redirect: 'error',
-          signal: AbortSignal.any([
-            AbortSignal.timeout(timeoutMs),
-            ...(signal ? [signal] : []),
-          ]),
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-            'X-Freebuff-Product-Context': JSON.stringify({
-              originApp: this.options.originApp,
-              ...this.context.getStore(),
-            }),
-            ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+    for (let attempt = 0; ; attempt++) {
+      let response: Response
+      try {
+        response = await (this.options.fetcher ?? fetch)(
+          `${this.options.host}/api/v1/sites${path}`,
+          {
+            method,
+            redirect: 'error',
+            signal: AbortSignal.any([
+              AbortSignal.timeout(timeoutMs),
+              ...(signal ? [signal] : []),
+            ]),
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+              'X-Freebuff-Product-Context': JSON.stringify({
+                originApp: this.options.originApp,
+                ...this.context.getStore(),
+              }),
+              ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+            },
+            body: body === undefined ? undefined : JSON.stringify(body),
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        },
-      )
-      const data = (await response.json()) as {
+        )
+      } catch (error) {
+        const isTimeout = error instanceof Error && error.name === 'TimeoutError'
+        if (canRetryGet && attempt === 0 && !signal?.aborted && !isTimeout) {
+          try {
+            await waitForRetry(retryDelayMs, signal)
+            continue
+          } catch {
+            // Caller aborted while waiting to retry.
+          }
+        }
+        throw new SitesClientError(
+          502,
+          'sites_connection_failed',
+          'Couldn’t reach Sites. Check your connection and try again.',
+        )
+      }
+      if (
+        !response.ok &&
+        canRetryGet &&
+        attempt === 0 &&
+        !signal?.aborted &&
+        TRANSIENT_GET_STATUSES.has(response.status)
+      ) {
+        await response.body?.cancel().catch(() => {})
+        try {
+          await waitForRetry(retryDelayMs, signal)
+          continue
+        } catch {
+          throw new SitesClientError(
+            502,
+            'sites_connection_failed',
+            'Couldn’t reach Sites. Check your connection and try again.',
+          )
+        }
+      }
+      let data: {
         message?: string
         error?: string
         operation?: unknown
+      }
+      try {
+        data = (await response.json()) as {
+          message?: string
+          error?: string
+          operation?: unknown
+        }
+      } catch {
+        if (response.ok) {
+          if (canRetryGet && attempt === 0 && !signal?.aborted) {
+            try {
+              await waitForRetry(retryDelayMs, signal)
+              continue
+            } catch {
+              // Caller aborted while waiting to retry.
+            }
+          }
+          throw new SitesClientError(
+            502,
+            'sites_connection_failed',
+            'Couldn’t reach Sites. Check your connection and try again.',
+          )
+        }
+        data = {}
       }
       if (!response.ok && !data.operation) {
         const knownErrors: Record<string, string> = {
@@ -288,7 +378,9 @@ export class SitesClient {
           404: 'Sites is not enabled on this backend, or this site was not found.',
           409: 'The environment is busy or the request conflicts with an earlier operation.',
           429: 'Sites usage limit reached. Try again later.',
+          502: 'Sites is temporarily unavailable. Try again shortly.',
           503: 'Sites is not configured or is temporarily busy.',
+          504: 'Sites timed out. Try again shortly.',
         }
         const retryAfter = Number(response.headers.get('retry-after'))
         throw new SitesClientError(
@@ -304,13 +396,6 @@ export class SitesClient {
         )
       }
       return data
-    } catch (error) {
-      if (error instanceof SitesClientError) throw error
-      throw new SitesClientError(
-        502,
-        'sites_connection_failed',
-        'Couldn’t reach Sites. Check your connection and try again.',
-      )
     }
   }
   async setSubdomain(siteId: string, env: string, raw: unknown, requestId: string) {

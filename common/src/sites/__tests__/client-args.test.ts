@@ -361,4 +361,81 @@ describe('a rejected argument says which one', () => {
       expect(result.message).not.toContain('environment is busy')
     }
   })
+
+  test('idempotent GET retries once on transient 502/503/504 or transport drop, never on mutations or timeouts', async () => {
+    for (const failure of [
+      () => new Response('<html>502 Bad Gateway</html>', { status: 502 }),
+      () => Response.json({ error: 'sites_busy' }, { status: 503 }),
+      () => new Response('', { status: 504 }),
+      () => Promise.reject(new TypeError('ECONNRESET')),
+    ]) {
+      let calls = 0
+      const retryClient = new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'desktop',
+        getRetryDelayMs: 0,
+        fetcher: async () => {
+          calls++
+          if (calls === 1) return failure()
+          return Response.json({ sites: [] })
+        },
+      })
+      expect(await retryClient.read([])).toEqual({ sites: [] })
+      expect(calls).toBe(2)
+    }
+
+    // Non-JSON gateway errors preserve their HTTP status after retries exhaust.
+    let exhaustedCalls = 0
+    const exhaustedClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => {
+        exhaustedCalls++
+        return new Response('<html>504 Gateway Timeout</html>', { status: 504 })
+      },
+    })
+    await expect(exhaustedClient.read([])).rejects.toMatchObject({
+      status: 504,
+      code: 'sites_request_failed',
+      message: 'Sites timed out. Try again shortly.',
+    })
+    expect(exhaustedCalls).toBe(2)
+
+    // Mutations and per-request timeouts must not retry.
+    let postCalls = 0
+    const postClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => {
+        postCalls++
+        return new Response('<html>502</html>', { status: 502 })
+      },
+    })
+    await expect(
+      postClient.request('/11111111-1111-4111-8111-111111111111', 'DELETE'),
+    ).rejects.toMatchObject({ status: 502, code: 'sites_request_failed' })
+    expect(postCalls).toBe(1)
+
+    let timeoutCalls = 0
+    const timeoutClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => {
+        timeoutCalls++
+        throw new DOMException('timed out', 'TimeoutError')
+      },
+    })
+    await expect(timeoutClient.read([])).rejects.toMatchObject({
+      status: 502,
+      code: 'sites_connection_failed',
+    })
+    expect(timeoutCalls).toBe(1)
+  })
 })
