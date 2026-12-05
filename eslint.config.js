@@ -11,6 +11,7 @@ export default tseslint.config(
       '**/dist/*',
       '**/.next/*',
       '**/.contentlayer/*',
+      '**/.types/*',
       '**/node_modules/*',
       // Vendored Plunk: upstream code, linted upstream.
       'freebuff/plunk/**',

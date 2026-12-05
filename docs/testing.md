@@ -275,13 +275,24 @@ matrix over *lanes* — `freebuff-web` gets its own runner, `rest` takes the oth
 Within a lane the script starts each package's `typecheck` itself, heaviest
 first, as many at once as the runner's CPUs and memory allow (4 GiB per tsc).
 It does not use `bun --filter`, which runs scripts in workspace dependency
-order: every typecheck is `tsc --noEmit` over source imports and needs nothing
-another package produced, yet that order made `web` wait for internal, billing,
-auth and jobs and start ~160s into the lane. `web` has its own lane too, with
+order: the only thing a typecheck needs from another package is the shared
+declarations below, which the lane emits once before any package starts, yet
+that order made `web` wait for internal, billing, auth and jobs and start ~160s
+into the lane. `web` has its own lane too, with
 internal, jobs, auth and billing, which it imports anyway: cold, `rest` was
 ~480s of one-at-a-time tsc work, ~255s of it in those five (COD-1899). Unlike
 `rest`, which runs on any code change, the `web` lane runs only on PRs whose
 files web's imports can reach.
+
+`common` and `packages/internal` are type checked once, by their own
+`typecheck`. Every other program reads them as declarations:
+`scripts/emit-shared-dts.ts` emits their `.d.ts` into `common/.types/` and
+`packages/internal/.types/` without checking (`--noCheck`, a few seconds cold),
+and each consumer's `typecheck` script runs `tsc -p tsconfig.typecheck.json`,
+which extends its `tsconfig.json` and references the two `tsconfig.dts.json`
+projects. Each script runs the emit first; the root `bun run typecheck` and
+`typecheck-lanes.ts` run it once and set `SHARED_DTS_READY=1` so the packages
+skip it. Editors, Next and Bun still use `tsconfig.json` and the source.
 
 Type checking runs on TypeScript 7 (`@typescript/native`, an alias of
 `typescript@7.0.2`), which has no JS API. `typescript` stays at 6.0.3 for
