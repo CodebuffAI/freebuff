@@ -228,6 +228,44 @@ export function isOfficialFreebuffGameUrl(address: string): boolean {
 }
 
 /**
+ * Origins eligible to receive silent Freebuff Game Session JWTs (`fb-game+jwt`).
+ *
+ * Strictly restricted to Freebuff-hosted game domains
+ * (`https://<slug>.freebuff.{site,page,app}`) plus loopback HTTP for local
+ * development. Arbitrary third-party or custom-domain sites must use standard
+ * OIDC consent (`@freebuff/auth`) rather than silent Community token handoff.
+ */
+export function isGameTokenOriginAllowed(address: string): boolean {
+  if (isOfficialFreebuffGameUrl(address)) return true
+  try {
+    const parsed = new URL(address)
+    if (parsed.username || parsed.password) return false
+    return (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' ||
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === '[::1]')
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a Community post may receive silent Freebuff Game Session JWTs.
+ * Only embeddable game posts hosted on an allowed Freebuff Sites origin qualify.
+ */
+export function isGameTokenPostAllowed(
+  post: Pick<CommunityPost, 'kind' | 'url' | 'category' | 'embeddable'>,
+): boolean {
+  return (
+    post.category === 'games' &&
+    isEmbeddableCommunityPost(post) &&
+    isGameTokenOriginAllowed(post.url)
+  )
+}
+
+/**
  * Whether Community may embed this post in an iframe.
  *
  * Member-published Freebuff Sites (`kind === 'site'`) always embed unless the

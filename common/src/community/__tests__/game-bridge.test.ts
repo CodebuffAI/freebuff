@@ -6,6 +6,8 @@ import {
   buildGameIframeUrl,
   buildGamePopoutUrl,
   isEmbeddableCommunityPost,
+  isGameTokenOriginAllowed,
+  isGameTokenPostAllowed,
   mergeGameParamsIntoLocation,
   parseGameBridgeOrigin,
   parseGameToHostMessage,
@@ -137,6 +139,37 @@ describe('game-bridge URL and parameter sanitization', () => {
         category: 'games',
         url: 'https://demo.freebuff.site',
         embeddable: false,
+      }),
+    ).toBe(false)
+  })
+
+  test('isGameTokenOriginAllowed and isGameTokenPostAllowed restrict tokens to Freebuff-hosted games only', () => {
+    expect(isGameTokenOriginAllowed('https://knightfall.freebuff.site')).toBe(true)
+    expect(isGameTokenOriginAllowed('https://buffcraft.freebuff.app')).toBe(true)
+    expect(isGameTokenOriginAllowed('http://127.0.0.1:8787')).toBe(true)
+    expect(isGameTokenOriginAllowed('https://evil.example.com')).toBe(false)
+    expect(isGameTokenOriginAllowed('https://knightfall.freebuff.site.evil.com')).toBe(false)
+    expect(isGameTokenOriginAllowed('https://nested.sub.freebuff.site')).toBe(false)
+
+    expect(
+      isGameTokenPostAllowed({
+        kind: 'site',
+        category: 'games',
+        url: 'https://knightfall.freebuff.site/',
+      }),
+    ).toBe(true)
+    expect(
+      isGameTokenPostAllowed({
+        kind: 'site',
+        category: 'tools',
+        url: 'https://demo.freebuff.site/',
+      }),
+    ).toBe(false)
+    expect(
+      isGameTokenPostAllowed({
+        kind: 'site',
+        category: 'games',
+        url: 'https://custom-domain.example.com/',
       }),
     ).toBe(false)
   })
