@@ -47,14 +47,16 @@ export const handleProposeWriteFile = (async (
     return requestOptionalFile({ ...params, filePath: path })
   }
 
-  const initialContent = await getProposedOrDiskContent()
+  const initialContentPromise = getProposedOrDiskContent()
 
   // Normalize content (remove leading newline if present)
   const newContent = content.startsWith('\n') ? content.slice(1) : content
 
-  // Store the proposed content for future propose calls on the same file (by runId)
+  // Reserve the complete replacement before awaiting its base content, so
+  // later proposals see it while this call prepares its diff.
   setProposedContent(runId, path, Promise.resolve(newContent))
 
+  const initialContent = await initialContentPromise
   await previousToolCallFinished
 
   // Generate unified diff
@@ -83,4 +85,4 @@ export const handleProposeWriteFile = (async (
       },
     ],
   }
-}) as CodebuffToolHandlerFunction<'propose_write_file'>
+}) satisfies CodebuffToolHandlerFunction<'propose_write_file'>
