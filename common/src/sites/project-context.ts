@@ -94,7 +94,9 @@ export function detectSiteCompatibility(input: {
     [build, scripts.dev].some(
       (command) =>
         typeof command === 'string' &&
-        /(?:^|[\s;&])next\s+(?:build|dev)(?:\s|$)/.test(command),
+        /(?:^|[\s;&])(?:next\s+(?:build|dev)|opennextjs-cloudflare\s+build)(?:[\s;&]|$)/.test(
+          command,
+        ),
     )
   )
     return { compatible: true, reason: 'Next.js with automatic OpenNext setup' }

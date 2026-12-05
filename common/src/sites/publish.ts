@@ -621,7 +621,7 @@ try {
   const first = async (names) => { for (const name of names) if (await exists(join(project, name))) return name; return null; };
   const manifestFile = await first(input.manifestFiles);
   const wranglerFile = await first(['wrangler.jsonc', 'wrangler.json', 'wrangler.toml']);
-  const nextApp = !!pkg && has('next') && [build, scripts.dev].some((command) => typeof command === 'string' && /(?:^|[\s;&])next\s+(?:build|dev)(?:\s|$)/.test(command));
+  const nextApp = !!pkg && has('next') && [build, scripts.dev].some((command) => typeof command === 'string' && /(?:^|[\s;&])(?:next\s+(?:build|dev)|opennextjs-cloudflare\s+build)(?:[\s;&]|$)/.test(command));
   const adapter = !!build && ['@opennextjs/cloudflare', '@sveltejs/adapter-cloudflare', '@astrojs/cloudflare', '@cloudflare/vite-plugin'].some(has);
   const viteBuild = has('vite') && /(?:^|\s)vite\s+build(?:\s|$)/.test(build);
   const staticSite = await exists(join(project, 'index.html')) && (!pkg || viteBuild);

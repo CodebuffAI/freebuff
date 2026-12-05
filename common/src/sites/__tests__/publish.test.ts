@@ -492,6 +492,31 @@ test('Next.js is left to sites_prepare_next with its declared storage', async ()
     storage: { d1: ['DB'], r2: ['FILES'] },
   })
   await expect(readFile(join(root, '.gitignore'))).rejects.toThrow()
+
+  const openNextScript = await project({
+    'package.json': JSON.stringify({
+      name: 'n-opennext',
+      dependencies: { next: '16.4.1', '@opennextjs/cloudflare': '^1' },
+      scripts: { build: 'opennextjs-cloudflare build' },
+    }),
+    'wrangler.jsonc': '{"name":"n-opennext","d1_databases":[{"binding":"DB"}]}',
+  })
+  expect(await prepareSiteLocally(openNextScript)).toMatchObject({
+    kind: 'next',
+    storage: { d1: ['DB'], r2: [] },
+  })
+
+  const chainedNextBuild = await project({
+    'package.json': JSON.stringify({
+      name: 'n-chained',
+      dependencies: { next: '16.4.1' },
+      scripts: { build: 'next build&&echo done' },
+    }),
+  })
+  expect(await prepareSiteLocally(chainedNextBuild)).toMatchObject({
+    kind: 'next',
+    storage: { d1: [], r2: [] },
+  })
 })
 
 test('preparation output is validated before it is trusted', () => {
