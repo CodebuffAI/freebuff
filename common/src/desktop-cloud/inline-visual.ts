@@ -20,8 +20,7 @@ import { boardSchema, type WhiteboardBoard, type WhiteboardElement } from './art
 import { geometryContext } from './artifact-kinds/whiteboard-geometry'
 import { tidyElements } from './artifact-kinds/whiteboard-layout'
 
-/** The fence's info string: ```openui */
-export const INLINE_VISUAL_FENCE = 'openui'
+export { INLINE_VISUAL_FENCE } from './inline-visual-fence'
 
 export const INLINE_VISUAL_LIMITS = {
   chartRows: 100,

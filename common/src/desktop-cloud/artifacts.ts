@@ -1,5 +1,8 @@
 import { z } from 'zod/v4'
 
+import { videoCommentAnchorSchema } from './artifact-kinds/video-targets'
+import { artifactSaveMergeRequestSchema } from './artifact-save-merge'
+
 /**
  * Freebuff artifacts: hosted, agent-authored things a user keeps, edits and
  * shares by link (a doc, a deck, a sheet...). The wire contract between the
@@ -54,24 +57,50 @@ import { z } from 'zod/v4'
  * signed-in account, never a link alone.
  */
 
-export const ARTIFACT_KINDS = [
+const EXISTING_ARTIFACT_KINDS = [
   'doc',
   'slides',
   'sheet',
   'data',
   'whiteboard',
   'design',
+  'pdf',
 ] as const
+export const ARTIFACT_KINDS = [...EXISTING_ARTIFACT_KINDS, 'video'] as const
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 export const artifactKindSchema = z.enum(ARTIFACT_KINDS)
 
 /**
- * Artifact kinds offered by the workspace gallery and the agent's creation tool: all six,
- * everywhere. (`publicOrigin` is what callers pass from the days Docs alone was offered outside
- * staging; it no longer changes the answer.)
+ * Artifact kinds offered for creation. PDF needs account access and Video uses the
+ * configured workspace origin.
  */
-export function workspaceArtifactKinds(_publicOrigin?: string): readonly ArtifactKind[] {
-  return ARTIFACT_KINDS
+export function workspaceArtifactKinds(
+  publicOrigin?: string,
+  isAdmin?: boolean | null,
+): readonly ArtifactKind[] {
+  return ARTIFACT_KINDS.filter((kind) => {
+    if (kind === 'pdf') return canCreatePdfArtifact(isAdmin)
+    if (kind === 'video') return canCreateVideoArtifact(publicOrigin)
+    return true
+  })
+}
+
+export function canCreatePdfArtifact(isAdmin: boolean | null | undefined): boolean {
+  return isAdmin === true
+}
+
+/** A developer's own dev server (`bun lab`, `dev:ui`): a loopback origin with a port. */
+const LOCAL_DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/
+
+const VIDEO_ARTIFACT_ORIGINS: readonly string[] = [
+  'https://2.staging.freebuff.com',
+  'https://5.staging.freebuff.com',
+  'https://staging-2-auth.freebuffweb.site',
+]
+
+/** This gate uses the configured workspace origin, never an origin supplied by the caller. */
+export function canCreateVideoArtifact(publicOrigin?: string): boolean {
+  return VIDEO_ARTIFACT_ORIGINS.includes(publicOrigin ?? '') || LOCAL_DEV_ORIGIN.test(publicOrigin ?? '')
 }
 
 /** Design authoring, and its compact canvas, are available wherever artifacts are. */
@@ -99,7 +128,7 @@ export const ARTIFACT_LIST_MAX = 100
 /** Live (not deleted) artifacts one account may own. */
 export const ARTIFACTS_PER_ACCOUNT_MAX = 2000
 /**
- * What one account's live artifacts may hold in all: their current bodies plus their images.
+ * What one account's live artifacts may hold in all: their current bodies plus their assets.
  * Superseded bodies (the history) are not counted; the daily write budget bounds those.
  */
 export const ARTIFACT_ACCOUNT_STORED_BYTES_MAX = 1024 * 1024 * 1024
@@ -160,6 +189,12 @@ export const artifactCreateRequestSchema = z
   .strict()
 export type ArtifactCreateRequest = z.infer<typeof artifactCreateRequestSchema>
 
+export const artifactPdfCreateQuerySchema = z.object({
+  title,
+  chatId: optionalId,
+  projectId: optionalId,
+}).strict()
+
 /** A link's editor saves or renames by presenting the link token. */
 const linkToken = z.string().max(64).optional()
 
@@ -168,9 +203,33 @@ export const artifactSaveRequestSchema = z
     expectedRevision: z.number().int().min(1),
     body: artifactEncodedBodySchema,
     linkToken,
+    /**
+     * Opt-in to the server merge of a stale save (artifact-save-merge.ts). Sent only while the
+     * server advertises it (`saveMerge`); without it a stale save is a 409, as it always was.
+     */
+    merge: artifactSaveMergeRequestSchema.optional(),
   })
   .strict()
 export type ArtifactSaveRequest = z.infer<typeof artifactSaveRequestSchema>
+
+/**
+ * Which logical save a body save belongs to, for the save log only (COD-2069): `<saveId>.<attempt>`,
+ * where `saveId` is the editor's random id for one set of edits and `attempt` counts its sends
+ * (a 409, a merge, then the same edits again is attempt 2). A header, not a body field: the save
+ * body is strict, and an API from before this would refuse the save. Never authorization.
+ */
+export const ARTIFACT_SAVE_ATTEMPT_HEADER = 'x-freebuff-artifact-save'
+const SAVE_ATTEMPT = /^([A-Za-z0-9_-]{8,40})\.([1-9][0-9]?)$/
+
+export function formatArtifactSaveAttempt(saveId: string, attempt: number): string {
+  return `${saveId}.${Math.min(99, Math.max(1, Math.round(attempt)))}`
+}
+
+/** The header's save id and attempt, or null when it is absent or malformed. */
+export function parseArtifactSaveAttempt(value: string | null | undefined): { saveId: string; attempt: number } | null {
+  const match = value ? SAVE_ATTEMPT.exec(value) : null
+  return match ? { saveId: match[1]!, attempt: Number(match[2]) } : null
+}
 
 export const artifactRenameRequestSchema = z
   .object({ title, linkToken })
@@ -226,12 +285,16 @@ export type ArtifactTemplateResponse = { template: boolean; templateDescription:
  * `GET artifacts/:id/head?linkToken=`: the cheap poll an open tab makes every few seconds
  * (the body is read only when `revision` moved). `lastAuthorKind`/`lastSavedAt` describe the
  * newest revision, so a tab can show "Buffy is editing…" while an agent's writes arrive.
+ * `role` is the reader's own role right now: a tab whose role changed with no body change
+ * (an editor made a viewer, or back) turns its editing off or on from it. Additive: a server
+ * before it omits it (keep the role you have), and a client before it ignores it.
  */
 export type ArtifactHeadResponse = {
   revision: number
   updatedAt: string
   lastAuthorKind: ArtifactAuthorKind | null
   lastSavedAt: string | null
+  role?: ArtifactRole
 }
 
 export const artifactListQuerySchema = z
@@ -522,6 +585,17 @@ export const artifactCommentAnchorSchemas = {
   design: z
     .object({ kind: z.literal('design'), boardId: anchorId, nodeId: anchorId.optional() })
     .strict(),
+  pdf: z.object({
+    kind: z.literal('pdf'),
+    pageId: anchorId,
+    rect: z.object({
+      x: coord.nonnegative(),
+      y: coord.nonnegative(),
+      width: coord.positive(),
+      height: coord.positive(),
+    }).strict(),
+  }).strict(),
+  video: videoCommentAnchorSchema,
 } satisfies Record<ArtifactKind, z.ZodType>
 
 export const artifactCommentAnchorSchema = z.union([
@@ -531,6 +605,8 @@ export const artifactCommentAnchorSchema = z.union([
   artifactCommentAnchorSchemas.data,
   artifactCommentAnchorSchemas.whiteboard,
   artifactCommentAnchorSchemas.design,
+  artifactCommentAnchorSchemas.pdf,
+  artifactCommentAnchorSchemas.video,
 ])
 export type ArtifactCommentAnchor = z.infer<typeof artifactCommentAnchorSchema>
 
@@ -729,14 +805,24 @@ export const ARTIFACT_INVITE_OTHER_ACCOUNT_MESSAGE =
  * never SVG, whatever the declared type) and stored content-addressed in the
  * artifact owner's Cloud R2 prefix, so account erasure removes them.
  */
-export const ARTIFACT_ASSET_CONTENT_TYPES = [
+export const ARTIFACT_IMAGE_CONTENT_TYPES = [
   'image/png',
   'image/jpeg',
   'image/webp',
   'image/gif',
 ] as const
+export const ARTIFACT_VIDEO_CONTENT_TYPES = ['video/mp4', 'video/webm'] as const
+export const ARTIFACT_AUDIO_CONTENT_TYPES = ['audio/mpeg', 'audio/wav'] as const
+export const ARTIFACT_ASSET_CONTENT_TYPES = [...ARTIFACT_IMAGE_CONTENT_TYPES, ...ARTIFACT_VIDEO_CONTENT_TYPES, ...ARTIFACT_AUDIO_CONTENT_TYPES, 'application/pdf'] as const
 export type ArtifactAssetContentType = (typeof ARTIFACT_ASSET_CONTENT_TYPES)[number]
+export type ArtifactImageContentType = (typeof ARTIFACT_IMAGE_CONTENT_TYPES)[number]
+export type ArtifactVideoContentType = (typeof ARTIFACT_VIDEO_CONTENT_TYPES)[number]
+export type ArtifactAudioContentType = (typeof ARTIFACT_AUDIO_CONTENT_TYPES)[number]
 export const ARTIFACT_ASSET_MAX_BYTES = 5 * 1024 * 1024
+export const ARTIFACT_PDF_MAX_BYTES = 20 * 1024 * 1024
+export const ARTIFACT_PDF_MAX_PAGES = 500
+export const ARTIFACT_VIDEO_ASSET_MAX_BYTES = 20 * 1024 * 1024
+export const ARTIFACT_AUDIO_ASSET_MAX_BYTES = 20 * 1024 * 1024
 export const ARTIFACT_ASSETS_MAX = 200
 export const ARTIFACT_ASSETS_MAX_TOTAL_BYTES = 100 * 1024 * 1024
 /** New uploads one account may make per hour, across artifacts. */
@@ -821,7 +907,9 @@ export function resolveArtifactAssetSrc(src: string, where: ArtifactAssetSurface
 
 /** The file extension served for a stored type. */
 export function artifactAssetExtension(type: ArtifactAssetContentType): string {
-  return type === 'image/jpeg' ? 'jpg' : type.slice('image/'.length)
+  if (type === 'image/jpeg') return 'jpg'
+  if (type === 'audio/mpeg') return 'mp3'
+  return type.slice(type.indexOf('/') + 1)
 }
 
 /**
@@ -853,4 +941,17 @@ export function artifactAssetHeaders(asset: {
 
 export function isArtifactAssetContentType(value: string): value is ArtifactAssetContentType {
   return (ARTIFACT_ASSET_CONTENT_TYPES as readonly string[]).includes(value)
+}
+
+export function isArtifactVideoAssetContentType(value: string): value is ArtifactVideoContentType {
+  return (ARTIFACT_VIDEO_CONTENT_TYPES as readonly string[]).includes(value)
+}
+
+export function isArtifactAudioAssetContentType(value: string): value is ArtifactAudioContentType {
+  return (ARTIFACT_AUDIO_CONTENT_TYPES as readonly string[]).includes(value)
+}
+
+/** These asset types support a single authorized byte-range read. */
+export function isArtifactSeekableAssetContentType(value: string): boolean {
+  return value === 'application/pdf' || isArtifactVideoAssetContentType(value) || isArtifactAudioAssetContentType(value)
 }

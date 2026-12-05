@@ -10,9 +10,9 @@ const needed = (tier: 'full' | 'limited' | null | undefined) =>
   COMPANION_CHARACTERS.map((character) => companionXpNeeded(character, tier))
 
 describe('companion unlocks', () => {
-  test('limited access needs a tenth; an unknown tier needs the full amount', () => {
+  test('limited access needs a fortieth; an unknown tier needs the full amount', () => {
     expect(needed('full')).toEqual([0, 250, 1_000, 5_000, 10_000])
-    expect(needed('limited')).toEqual([0, 25, 100, 500, 1_000])
+    expect(needed('limited')).toEqual([0, 5, 25, 125, 250])
     expect(needed(null)).toEqual(needed('full'))
     expect(needed(undefined)).toEqual(needed('full'))
   })

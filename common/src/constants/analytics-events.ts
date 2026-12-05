@@ -20,6 +20,12 @@ export enum AnalyticsEvent {
   // (PostHog + Axiom, both direct from Convex — see convex/analytics.ts).
   MESSAGE_SENT = 'message_sent',
   PRODUCT_FUNNEL_STEP = 'freebuff.product_funnel_step',
+  // The standard project KPI event (docs/project-kpis.md): one event for every
+  // project in common/src/kpis/projects.ts, so a project adds tracking with no
+  // enum entry. `project`: a project id; `action`: snake_case verb; `result`:
+  // success | failure | null; `surface`: web | desktop | mobile | cli | server;
+  // plus the caller's bounded properties. Never sampled.
+  PROJECT_EVENT = 'project_event',
 
   // Cross-surface — engaged time
   // Emitted once per minute of *active engagement* on each surface (cli / web /
@@ -388,7 +394,8 @@ export enum AnalyticsEvent {
   // `outcome`: succeeded | failed; `reason` (failed only): rate_limited | unavailable |
   // transcribe_failed | bad_recording | cancelled | error; `duration_bucket`: the recording,
   // lt_5s | 5_15s | 15_30s | 30_60s | gte_60s | unknown; `latency_bucket`: lt_1s | 1_3s |
-  // 3_10s | gte_10s; `surface`: web | desktop | unknown. GPC/DNT: Axiom only, no user.
+  // 3_10s | gte_10s; `surface`: web | desktop | unknown; `provider` (once transcription
+  // starts): openai | cf_whisper, the one answering or last asked. GPC/DNT: Axiom only, no user.
   FREEBUFF_DICTATION_OUTCOME = 'freebuff.dictation.outcome',
   // The bell acted on (notifications/notification-analytics.ts), never per delivery.
   // `action`: opened | tapped | cleared; `unread`: the unread count, capped at 10;
@@ -397,7 +404,7 @@ export enum AnalyticsEvent {
   // An XP level claimed (fn-registry/entries/xp-rewards.ts), server-side, once per
   // claim created. `tier`: full | limited; `reward_key`: the XP_LEVELS key.
   FREEBUFF_XP_CLAIMED = 'freebuff.xp.claimed',
-  // A one-time quest's button on the Rewards page. `quest`: discord | site | github;
+  // A one-time quest's button on the Rewards page. `quest`: discord | site | github | work_email;
   // `surface`: web | desktop.
   FREEBUFF_XP_QUEST_OPENED = 'freebuff.xp.quest_opened',
   // A ban appeal decided (packages/internal/src/ban-appeal.ts), Axiom only: no user
@@ -467,6 +474,9 @@ export enum AnalyticsEvent {
   FREEBUFF_START_IOS_STORE_CLICKED = 'freebuff.start_ios_store_clicked',
   // A phone visitor tapped "Start in your browser" under the store button.
   FREEBUFF_START_BROWSER_CLICKED = 'freebuff.start_browser_clicked',
+  // An Android Facebook/Instagram in-app browser's Google tap tried to open
+  // the sign-in in Chrome; `outcome` is `opened` or `stayed` (signed in here).
+  FREEBUFF_START_CHROME_HANDOFF = 'freebuff.start_chrome_handoff',
 
   // Freebuff - Chat
   // Emitted once per new-thread title generation attempt (server-side). The

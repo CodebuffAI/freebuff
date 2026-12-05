@@ -404,6 +404,7 @@ const FILE_WRITE_GUARD_FIELDS = {
   oldLines: 'number',
   newLines: 'number',
   openBrackets: 'number',
+  mixedLineEndings: 'boolean',
 } as const satisfies AxiomOnlyFieldSchema
 
 const TOOL_CALL_REPAIR_FIELDS = {
@@ -569,7 +570,11 @@ const COMPACTION_SUMMARY_FIELDS = {
 const TURN_REVIEW_FIELDS = {
   ...COMPACTION_CORRELATION_FIELDS,
   agent_run_id: 'string',
+  /** The agent's own model: `catalog` when it ran on a per-session catalog handle. */
   model: 'string',
+  /** The canonical model id a catalog handle resolved to (`fbc/...`), never
+   *  the handle; absent when `model` is already a plain id. */
+  resolved_model: 'string',
   /** `claude-code` or `codex` for a review of a turn on the user's computer; absent for Freebuff's agent. */
   harness: 'string',
   /** `completed`, `empty` (nothing to suggest), `unrecognized` (no review in the reply) or `failed`. */

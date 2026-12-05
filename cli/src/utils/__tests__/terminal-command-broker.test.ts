@@ -13,6 +13,7 @@ import type { writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
 
+import { withTimeout } from '@codebuff/common/util/promise'
 import {
   getActiveTerminalCommandProcesses,
   runTerminalCommand,
@@ -51,6 +52,13 @@ const brokerChildFixture = path.join(
   'fixtures',
   'terminal-command-broker-child.ts',
 )
+// The broker can close before the OS has reaped the processes it killed.
+const PROCESS_REAP_TIMEOUT_MS = 1_000
+const READY_TIMEOUT_MS = 5_000
+const FAST_STOP_TIMEOUT_MS = 4_000
+const STOP_GRACE_LIMIT_MS = 13_000
+// Allow both launches in the survivor test, or one launch, stop and reap.
+const START_READY_TEST_TIMEOUT_MS = 12_000
 
 function isProcessRunning(pid: number): boolean {
   if (process.platform === 'linux') {
@@ -607,14 +615,25 @@ describe('terminal command broker', () => {
   })
 
   /** A command in the broker that says it is ready, then is signalled. */
-  const startReady = async (command: string, stopsOnSignal = true) => {
+  const startReady = async (
+    command: string,
+    {
+      stopsOnSignal = true,
+      brokerArgs = () => [brokerFixture],
+      detached = false,
+    }: {
+      stopsOnSignal?: boolean
+      brokerArgs?: (dir: string) => string[]
+      detached?: boolean
+    } = {},
+  ) => {
     const tempDir = mkdtempSync(path.join(tmpdir(), 'codebuff-broker-stop-'))
     const failures: unknown[] = []
     const started = createTerminalCommandBroker({
       stopsOnSignal: () => stopsOnSignal,
       invocation: () => ({
         executable: process.execPath,
-        args: [brokerFixture],
+        args: brokerArgs(tempDir),
       }),
       reportFailure: (failure) => failures.push(failure),
     }).start({
@@ -629,24 +648,57 @@ describe('terminal command broker', () => {
       (exitCode) => ({ exitCode, error: undefined }),
       (error: Error) => ({ exitCode: undefined, error: error.message }),
     )
-    expect(
-      await waitFor(() => existsSync(path.join(tempDir, 'ready')), 5_000),
-    ).toBe(true)
+    const file = (name: string) => path.join(tempDir, name)
+    const cleanup = ({ verifiedStopped = false } = {}) => {
+      if (!verifiedStopped) {
+        started.kill('SIGKILL')
+        const pid =
+          detached && existsSync(file('pid'))
+            ? Number(readFileSync(file('pid'), 'utf8'))
+            : 0
+        if (Number.isSafeInteger(pid) && pid > 0) {
+          const child = spawnSync(
+            'ps',
+            ['-ww', '-p', String(pid), '-o', 'args='],
+            { encoding: 'utf8' },
+          )
+          // The detached command keeps this fixture's directory in its argv.
+          const args = child.stdout?.trim() ?? ''
+          if (
+            child.status === 0 &&
+            (args.startsWith(`${tempDir} `) || args.endsWith(` ${tempDir}`))
+          ) {
+            try {
+              process.kill(pid, 'SIGKILL')
+            } catch {}
+          }
+        }
+      }
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+    try {
+      expect(
+        await waitFor(() => existsSync(file('ready')), READY_TIMEOUT_MS),
+        'broker command did not report ready',
+      ).toBe(true)
+    } catch (error) {
+      cleanup()
+      throw error
+    }
     return {
       started,
       outcome,
       failures,
       output: () => output,
-      file: (name: string) => path.join(tempDir, name),
-      cleanup: () => {
-        try {
-          process.kill(-started.pid!, 'SIGKILL')
-        } catch {}
-        rmSync(tempDir, { recursive: true, force: true })
-      },
+      file,
+      cleanup,
     }
   }
-  const posixTest = process.platform === 'win32' ? test.skip : test
+  const posixTest = (
+    name: string,
+    fn: () => Promise<void>,
+    options: Parameters<typeof test>[2] = START_READY_TEST_TIMEOUT_MS,
+  ) => (process.platform === 'win32' ? test.skip : test)(name, fn, options)
   const descendants = (root: number): number[] => {
     const rows = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], {
       encoding: 'utf8',
@@ -680,8 +732,12 @@ describe('terminal command broker', () => {
         expect(await run.outcome).toEqual({ exitCode: code, error: undefined })
         // Nothing left to wait for: well inside the grace period.
         expect(Date.now() - at).toBeLessThan(1_500)
-        expect(isProcessRunning(commandPid)).toBe(false)
-        expect(run.started.isAlive()).toBe(false)
+        expect(
+          await waitFor(
+            () => !isProcessRunning(commandPid) && !run.started.isAlive(),
+            PROCESS_REAP_TIMEOUT_MS,
+          ),
+        ).toBe(true)
         expect(run.failures).toEqual([])
       } finally {
         run.cleanup()
@@ -730,8 +786,13 @@ describe('terminal command broker', () => {
       process.kill(run.started.pid!, 'SIGTERM')
       expect(await run.outcome).toEqual({ exitCode: 143, error: undefined })
       expect(Date.now() - at).toBeGreaterThan(9_000)
-      expect(Date.now() - at).toBeLessThan(13_000)
-      expect(isProcessRunning(commandPid)).toBe(false)
+      expect(Date.now() - at).toBeLessThan(STOP_GRACE_LIMIT_MS)
+      expect(
+        await waitFor(
+          () => !isProcessRunning(commandPid),
+          PROCESS_REAP_TIMEOUT_MS,
+        ),
+      ).toBe(true)
     } finally {
       run.cleanup()
     }
@@ -773,7 +834,7 @@ describe('terminal command broker', () => {
     'a shell ending shortly after a group kill still gets one TERM',
     async () => {
       const run = await startReady(
-        `bash -c 'trap "echo term >> terms" TERM; touch ready; i=0; while [ $i -lt 10 ]; do [ -f terms ] && i=$((i+1)); sleep 0.1; done' & trap 'sleep 0.06; exit 9' TERM; wait`,
+        `trap 'sleep 0.06; exit 9' TERM; bash -c 'trap "echo term >> terms" TERM; touch ready; i=0; while [ $i -lt 10 ]; do [ -f terms ] && i=$((i+1)); sleep 0.1; done' & wait`,
       )
       try {
         process.kill(-run.started.pid!, 'SIGTERM')
@@ -783,77 +844,130 @@ describe('terminal command broker', () => {
         run.cleanup()
       }
     },
-    { retry: 3 },
+    { retry: 3, timeout: START_READY_TEST_TIMEOUT_MS },
   )
 
-  const ownGroup = `perl -e 'setpgrp(0, 0); exec @ARGV'`
-  const outsiders: Array<[string, string]> = [
-    ['its own process group', `${ownGroup} sleep 60`],
-    ['its own group in a nested shell', `(${ownGroup} sleep 60; echo x)`],
+  const ownGroup = `perl -e 'setpgrp(0, 0) or die $!; exec @ARGV'`
+  const readySleep = `bash -c 'echo $$ > pid; touch ready; exec -a "$1" sleep 60' fixture "$PWD"`
+  const nestedBrokerArgs = (dir: string) => [
+    '-e',
+    // If the outside child gets TERM first, let the real shell finish before
+    // the broker can signal its group.
+    `
+      import { existsSync } from 'fs'
+      const kill = process.kill.bind(process)
+      let groupTermSent = false
+      process.kill = (pid, signal) => {
+        const result = kill(pid, signal)
+        if (signal === 'SIGTERM' && pid === -process.pid) groupTermSent = true
+        if (signal === 'SIGTERM' && pid > 0 && !groupTermSent) {
+          const deadline = Date.now() + 2_000
+          while (!existsSync(${JSON.stringify(path.join(dir, 'after'))}) && Date.now() < deadline) {
+            Bun.sleepSync(10)
+          }
+        }
+        return result
+      }
+      await import(${JSON.stringify(brokerFixture)})
+    `,
+    '--',
+  ]
+  const outsiders: Array<
+    [name: string, command: string, brokerArgs?: (dir: string) => string[]]
+  > = [
+    ['its own process group', `${ownGroup} ${readySleep}`],
+    [
+      'its own group in a nested shell',
+      `(${ownGroup} ${readySleep}; echo x)`,
+      nestedBrokerArgs,
+    ],
     ...(Bun.which('timeout')
-      ? ([['timeout', 'timeout 60 sleep 59']] as Array<[string, string]>)
+      ? ([['timeout', `timeout 60 ${readySleep}`]] as Array<[string, string]>)
       : []),
     ...(Bun.which('setsid')
-      ? ([['setsid', 'setsid --wait sleep 60']] as Array<[string, string]>)
+      ? ([['setsid', `setsid --wait ${readySleep}`]] as Array<[string, string]>)
       : []),
   ]
-  for (const [name, command] of outsiders)
+  for (const [name, command, brokerArgs] of outsiders)
     posixTest(`a plain kill reaches a command under ${name}`, async () => {
-      const run = await startReady(`touch ready; ${command}; echo after`)
+      const run = await startReady(`${command}; : > after`, {
+        brokerArgs,
+        detached: true,
+      })
+      let verifiedStopped = false
       try {
-        // Its whole tree, seen before the kill.
-        await Bun.sleep(500)
+        const outsidePid = Number(readFileSync(run.file('pid'), 'utf8'))
         const tree = descendants(run.started.pid!)
         expect(tree.length).toBeGreaterThan(1)
+        expect(tree).toContain(outsidePid)
         const at = Date.now()
         process.kill(run.started.pid!, 'SIGTERM')
-        expect(await run.outcome).toEqual({ exitCode: 143, error: undefined })
-        expect(Date.now() - at).toBeLessThan(4_000)
-        expect(tree.filter(isProcessRunning)).toEqual([])
+        expect(await withTimeout(run.outcome, FAST_STOP_TIMEOUT_MS)).toEqual({
+          exitCode: 143,
+          error: undefined,
+        })
+        expect(existsSync(run.file('after'))).toBe(false)
+        expect(Date.now() - at).toBeLessThan(FAST_STOP_TIMEOUT_MS)
+        expect(
+          await waitFor(
+            () => !tree.some(isProcessRunning),
+            PROCESS_REAP_TIMEOUT_MS,
+          ),
+        ).toBe(true)
+        verifiedStopped = true
       } finally {
-        run.cleanup()
+        run.cleanup({ verifiedStopped })
       }
     })
 
   // The 10 s grace again, for a process only its pid reaches.
   posixTest('one in its own group that ignores TERM is killed at the deadline', async () => {
     const run = await startReady(
-      `touch ready; perl -e 'setpgrp(0, 0); $SIG{TERM} = "IGNORE"; sleep 60'; echo after`,
+      `perl -e 'setpgrp(0, 0) or die $!; $SIG{TERM} = "IGNORE"; open my $pid, ">", "pid" or die $!; print $pid $$; close $pid; open my $ready, ">", "ready" or die $!; close $ready; sleep 60' "$PWD"; echo after`,
+      { detached: true },
     )
+    let verifiedStopped = false
     try {
-      await Bun.sleep(500)
+      const outsidePid = Number(readFileSync(run.file('pid'), 'utf8'))
       const tree = descendants(run.started.pid!)
+      expect(tree).toContain(outsidePid)
+      expect(isProcessRunning(outsidePid)).toBe(true)
+      const at = Date.now()
       process.kill(run.started.pid!, 'SIGTERM')
-      expect((await run.outcome).exitCode).toBe(143)
-      expect(tree.filter(isProcessRunning)).toEqual([])
+      const outcome = await withTimeout(run.outcome, STOP_GRACE_LIMIT_MS)
+      expect(outcome.exitCode).toBe(143)
+      expect(Date.now() - at).toBeGreaterThan(9_000)
+      expect(Date.now() - at).toBeLessThan(STOP_GRACE_LIMIT_MS)
+      expect(
+        await waitFor(
+          () => !tree.some(isProcessRunning),
+          PROCESS_REAP_TIMEOUT_MS,
+        ),
+      ).toBe(true)
+      verifiedStopped = true
     } finally {
-      run.cleanup()
+      run.cleanup({ verifiedStopped })
     }
   }, 20_000)
 
   // What only an outside stop may do: these two must keep ending as they did.
   posixTest('a process in its own group outlives a normal exit and an owner stop', async () => {
-    const survivors: number[] = []
-    try {
-      for (const end of ['exit', 'owner'] as const) {
-        const run = await startReady(
-          `${ownGroup} sleep 60 >/dev/null 2>&1 & echo $! > child; sleep 0.5; touch ready; ${end === 'exit' ? 'sleep 0.3' : 'sleep 60'}`,
-        )
-        const child = Number(readFileSync(run.file('child'), 'utf8'))
-        survivors.push(child)
+    for (const end of ['exit', 'owner'] as const) {
+      const run = await startReady(
+        `${ownGroup} ${readySleep} >/dev/null 2>&1 & ${end === 'exit' ? 'while [ ! -f ready ]; do sleep 0.05; done' : 'sleep 60'}`,
+        { detached: true },
+      )
+      try {
+        const child = Number(readFileSync(run.file('pid'), 'utf8'))
         if (end === 'owner') {
           run.started.kill('SIGTERM')
           run.started.kill('SIGKILL')
         }
         await run.outcome
         expect([end, isProcessRunning(child)]).toEqual([end, true])
+      } finally {
         run.cleanup()
       }
-    } finally {
-      for (const pid of survivors)
-        try {
-          process.kill(pid, 'SIGKILL')
-        } catch {}
     }
   })
 
@@ -888,7 +1002,9 @@ describe('terminal command broker', () => {
       run.started.kill('SIGKILL')
       expect((await run.outcome).error).toBeDefined()
       // A killed orphan counts in its group until init reaps it.
-      expect(await waitFor(() => !run.started.isAlive(), 1_000)).toBe(true)
+      expect(
+        await waitFor(() => !run.started.isAlive(), PROCESS_REAP_TIMEOUT_MS),
+      ).toBe(true)
     } finally {
       run.cleanup()
     }
@@ -928,7 +1044,10 @@ describe('terminal command broker', () => {
 
   // As before wakes: what an account without them gets.
   posixTest('without stops, a plain kill takes the broker alone and asks for a restart', async () => {
-    const run = await startReady('echo $$ > pid; trap "touch asked" TERM; touch ready; while :; do sleep 0.05; done', false)
+    const run = await startReady(
+      'echo $$ > pid; trap "touch asked" TERM; touch ready; while :; do sleep 0.05; done',
+      { stopsOnSignal: false },
+    )
     try {
       const commandPid = Number(readFileSync(run.file('pid'), 'utf8'))
       process.kill(run.started.pid!, 'SIGTERM')
@@ -948,7 +1067,7 @@ describe('terminal command broker', () => {
 
   posixTest('without stops, the owner’s signal leaves no marker, and no flag is passed', async () => {
     const before = protocolFilesForThisProcess()
-    const run = await startReady('touch ready; sleep 60', false)
+    const run = await startReady('touch ready; sleep 60', { stopsOnSignal: false })
     try {
       const args = spawnSync('ps', ['-o', 'args=', '-p', String(run.started.pid)], { encoding: 'utf8' }).stdout
       expect(args).toContain('terminal-command-broker-entry')

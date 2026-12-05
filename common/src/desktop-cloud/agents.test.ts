@@ -1,6 +1,14 @@
 import { expect, test } from 'bun:test'
 
-import { claudeModelName, claudePickerModels } from './agents'
+import {
+  claudeModelName,
+  claudePickerModels,
+  cloudCliModels,
+  cloudCliModelsKeeping,
+  currentClaudeModel,
+  isCloudCliModel,
+  parseCloudCliModelValue,
+} from './agents'
 
 const row = (id: string, label = id) => ({ id, label, tagline: '' })
 const labels = (rows: { label: string }[]) => rows.map((item) => item.label)
@@ -52,4 +60,42 @@ test('a model is named by family and version', () => {
   expect(claudeModelName('gpt-6-sol')).toBeNull()
   // A newer minor wins over an older one with the bigger number.
   expect(labels(claudePickerModels([row('claude-opus-5-10'), row('claude-opus-5-9')]))).toEqual(['Opus 5.10'])
+})
+
+test('Cloud offers the newest Claude models with Opus 5.5 still the default', () => {
+  const offered = cloudCliModels('claude-code').map((item) => item.id)
+  expect(offered).toEqual(['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'])
+  for (const id of offered) expect(parseCloudCliModelValue(`agent:claude-code:${id}`)).toEqual({ agent: 'claude-code', model: id })
+})
+
+// Chats, saved picks and shipped iOS/Android/Desktop builds still send these ids.
+test('a chat or saved pick on an older Claude model keeps running it, but it is not offered afresh', () => {
+  for (const id of ['claude-fable-5-1', 'claude-sonnet-5']) {
+    expect(parseCloudCliModelValue(`agent:claude-code:${id}`)).toEqual({ agent: 'claude-code', model: id })
+    expect(cloudCliModels('claude-code').some((item) => item.id === id)).toBe(false)
+  }
+  expect(claudePickerModels(cloudCliModelsKeeping('claude-code', 'claude-sonnet-5'), 'claude-sonnet-5').map((item) => item.id)).toEqual([
+    'claude-fable-5-2',
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+    'claude-sonnet-5',
+    'claude-haiku-5-5',
+  ])
+  expect(cloudCliModelsKeeping('claude-code', 'claude-opus-5-5')).toEqual(cloudCliModels('claude-code'))
+  // Cloud never ran these, so they stay refused.
+  expect(isCloudCliModel('claude-code', 'claude-opus-4-8')).toBe(false)
+  expect(isCloudCliModel('codex', 'claude-sonnet-5')).toBe(false)
+  expect(parseCloudCliModelValue('agent:codex:claude-fable-5-1')).toBeNull()
+})
+
+test('a fresh pick of an older Claude id starts on its family\'s newest', () => {
+  expect(currentClaudeModel('claude-opus-4-5')).toBe('claude-opus-5-5')
+  expect(currentClaudeModel('claude-haiku-4-5-20251001')).toBe('claude-haiku-5-5')
+  expect(currentClaudeModel('claude-sonnet-5')).toBe('claude-sonnet-5-5')
+  // The newest, and a newer one than Freebuff knows, are left as they are.
+  expect(currentClaudeModel('claude-opus-5-5')).toBe('claude-opus-5-5')
+  expect(currentClaudeModel('claude-opus-6')).toBe('claude-opus-6')
+  // Aliases and other ids name no versioned Claude model.
+  expect(currentClaudeModel('opus')).toBeNull()
+  expect(currentClaudeModel('gpt-6-sol')).toBeNull()
 })

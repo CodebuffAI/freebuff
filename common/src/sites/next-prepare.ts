@@ -138,7 +138,12 @@ export async function prepareNextSite(
     const child = spawn('node', ['--input-type=module', '-'], {
       cwd,
       detached: process.platform !== 'win32',
-      env: nextPreparationEnvironment(process.env),
+      env: {
+        ...nextPreparationEnvironment(process.env),
+        // Desktop's orchestrator runs on its bundled Bun (bundled-bun-env.ts gives agent commands
+        // the same path): the last place a Bun project's preparation looks for Bun.
+        ...(process.versions.bun ? { FREEBUFF_BUN: process.execPath } : {}),
+      },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     const stop = () => {
@@ -272,8 +277,8 @@ export function nextPreparationEnvironment(
 // TypeScript loader, dependencies, filesystem or credentials.
 const NEXT_PREPARATION_PROGRAM = String.raw`
 import { readFile, writeFile, mkdir, readdir, realpath, lstat, copyFile, open, rm } from 'node:fs/promises';
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { resolve, relative, join, dirname, extname, isAbsolute, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { resolve, relative, join, dirname, basename, extname, isAbsolute, sep, delimiter } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -348,9 +353,25 @@ try {
   manager ||= 'npm';
   if (!['bun','npm','pnpm','yarn'].includes(manager)) throw safeError('Use npm, Bun, pnpm or Yarn to install this Next.js project.');
   stage = 'installing the OpenNext adapter';
+  // A Bun installed after Desktop started, or whose installer only set BUN_INSTALL, is missing from
+  // the PATH this process inherited, and spawn('bun') was ENOENT with Bun installed. Look where Bun
+  // installs itself, then at the Bun the host runs on, and put its folder on PATH: OpenNext's build
+  // runs "bun run build" by name.
+  let bun = 'bun';
+  if (manager === 'bun') {
+    const name = process.platform === 'win32' ? 'bun.exe' : 'bun';
+    const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
+    if (!(childEnv.PATH || '').split(delimiter).some((dir) => dir && isFile(join(dir, name)))) {
+      const homes = [process.env.USERPROFILE, process.env.HOME].filter(Boolean).map((home) => join(home, '.bun', 'bin', name));
+      const found = [process.env.BUN_INSTALL && join(process.env.BUN_INSTALL, 'bin', name), ...homes, process.env.FREEBUFF_BUN].find((path) => path && isAbsolute(path) && basename(path).toLowerCase() === name && isFile(path));
+      if (!found) throw safeError('This project installs with Bun, but Bun was not found on PATH or in ~/.bun/bin. Install Bun, then prepare the project again.');
+      bun = found;
+      childEnv.PATH = childEnv.PATH ? childEnv.PATH + delimiter + dirname(found) : dirname(found);
+    }
+  }
   if (installed('@opennextjs/cloudflare') !== input.adapterVersion || installed('wrangler') !== input.wranglerVersion || !installed('next')) {
     const invocation=input.installCommands[process.platform==='win32'?'win32':'posix'][manager];
-    const command=invocation.command==='cmd.exe'?(childEnv.ComSpec||'cmd.exe'):invocation.command;
+    const command=invocation.command==='cmd.exe'?(childEnv.ComSpec||'cmd.exe'):invocation.command==='bun'?bun:invocation.command;
     await run(command, invocation.args, invocation.windowsVerbatimArguments);
   }
   const currentPackage = await json(pkgPath);
@@ -444,14 +465,16 @@ try {
   await mkdir(publicDir);
   await walk(join(project,'.open-next/assets'), async (path,name) => {
     if (name.endsWith('.map')) return;
-    if (name.split('/').some((part) => part.startsWith('.') || part === 'node_modules' || /\.(pem|key|p12|pfx)$/i.test(part))) throw safeError('Next.js static output contains a private or hidden file. Remove it from public/ before publishing.');
-    if (assets.length >= 1000) throw safeError('A site may contain at most 1,000 static assets.');
+    const parts = name.split('/');
+    if (['.DS_Store', '.gitkeep', 'Thumbs.db', 'desktop.ini'].includes(parts[parts.length - 1]) && !parts.slice(0, -1).some((part) => part.startsWith('.') || part === 'node_modules')) return;
+    if (parts.some((part) => part.startsWith('.') || part === 'node_modules' || /\.(pem|key|p12|pfx)$/i.test(part))) throw safeError('Next.js static output contains a private or hidden file. Remove it from public/ before publishing.');
+    if (assets.length >= 20000) throw safeError('A site may contain at most 20,000 files.');
     await mkdir(dirname(join(publicDir,name)),{recursive:true});
     await copyFile(path,join(publicDir,name));
     assets.push('/' + name);
   });
   if (!assets.includes('/_headers')) {
-    if (assets.length >= 1000) throw safeError('A site may contain at most 1,000 static assets, including its asset headers configuration.');
+    if (assets.length >= 20000) throw safeError('A site may contain at most 20,000 files, including its asset headers configuration.');
     await writeFile(join(publicDir,'_headers'),'/_next/static/*\n  Cache-Control: public,max-age=31536000,immutable\n');
     assets.push('/_headers');
   }
@@ -499,22 +522,27 @@ try {
   await rm(cacheDir,{recursive:true,force:true});
   await mkdir(cacheDir);
   const cache = [];
-  await walk(join(project,'.open-next/cache'),async (path,name) => {
-    const parts=name.split('/'), isFetch=parts[0]==='__fetch';
-    if(isFetch) parts.shift();
-    const buildId=parts.shift();
-    if(!buildId || !/^[A-Za-z0-9_-]+$/.test(buildId) || !parts.length || (!isFetch && !name.endsWith('.cache'))) throw safeError('OpenNext produced an unsupported cache entry.');
-    const route='/' + parts.join('/').replace(isFetch ? /$^/ : /\.cache$/,'');
-    const hash=createHash('sha256').update(route).digest('hex');
-    const key='incremental-cache/'+buildId+'/'+hash+(isFetch?'.fetch':'.cache');
-    const file=cache.length+'.json';
-    await copyFile(path,join(cacheDir,file));
-    cache.push({key,path:'cache/'+file});
-  });
+  const openNextCacheDir = join(project,'.open-next/cache');
+  if (await exists(openNextCacheDir)) {
+    await walk(openNextCacheDir,async (path,name) => {
+      const parts=name.split('/'), isFetch=parts[0]==='__fetch';
+      if(isFetch) parts.shift();
+      const buildId=parts.shift();
+      if(!buildId || !/^[A-Za-z0-9_-]+$/.test(buildId) || !parts.length || (!isFetch && !name.endsWith('.cache'))) throw safeError('OpenNext produced an unsupported cache entry.');
+      const route='/' + parts.join('/').replace(isFetch ? /$^/ : /\.cache$/,'');
+      const hash=createHash('sha256').update(route).digest('hex');
+      const key='incremental-cache/'+buildId+'/'+hash+(isFetch?'.fetch':'.cache');
+      const file=cache.length+'.json';
+      await copyFile(path,join(cacheDir,file));
+      cache.push({key,path:'cache/'+file});
+    });
+  }
   const manifest={runtime:'opennext',...(realtime?{realtime:true}:{}),entrypoint:'deploy-entry.js',compatibilityDate:localConfig.compatibility_date,compatibilityFlags:hostedFlags,modules,assetsDirectory:'assets',cache,spa:false};
   await writeFile(join(out,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
-  stage = 'seeding the local preview cache';
-  await run(process.execPath,[adapterCli,'populateCache','local','--config','freebuff.wrangler.jsonc']);
+  if (cache.length) {
+    stage = 'seeding the local preview cache';
+    await run(process.execPath,[adapterCli,'populateCache','local','--config','freebuff.wrangler.jsonc']);
+  }
   await log.close(); log=undefined;
   process.stdout.write('FREEBUFF_NEXT_RESULT:'+JSON.stringify({runtime:'opennext',manifestPath:slash(relative(root,join(out,'manifest.json'))),localWranglerConfigPath:slash(relative(root,join(project,'freebuff.wrangler.jsonc'))),...(realtime?{realtimeWranglerConfigPath:slash(relative(root,join(project,'freebuff-realtime/wrangler.jsonc')))}:{}),logPath,nextVersion,adapterVersion:input.adapterVersion})+'\n');
 } catch(error) {

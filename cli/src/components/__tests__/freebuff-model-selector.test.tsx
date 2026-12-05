@@ -371,7 +371,7 @@ describe('FreebuffModelSelector tier layout', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain('› Solar Mini 4')
+    expect(frame).toContain('› Solar Mini 4.5')
     expect(frame).not.toContain('› MiMo v2.6 Flash Fast')
   })
 
@@ -1680,15 +1680,15 @@ test.each([
     await setup.renderOnce()
     // Every priced row reads as its multiplier, a 1x row (5) included.
     expect(setup.captureCharFrame()).toMatch(
-      new RegExp(`Solar Mini 4[^\\n]*\\n[^\\n]*${price / 5}x`),
+      new RegExp(`Solar Mini 4\\.5[^\\n]*\\n[^\\n]*${price / 5}x`),
     )
     // Return to Solar if the price increase moved focus to a cheaper model.
     for (let i = 0; i < 12; i++) {
-      if (setup.captureCharFrame().includes('› Solar Mini 4')) break
+      if (setup.captureCharFrame().includes('› Solar Mini 4.5')) break
       flushSync(() => setup.mockInput.pressKey('ARROW_DOWN'))
       await setup.renderOnce()
     }
-    expect(setup.captureCharFrame()).toContain('› Solar Mini 4')
+    expect(setup.captureCharFrame()).toContain('› Solar Mini 4.5')
     flushSync(() => setup.mockInput.pressEnter())
     await setup.renderOnce()
     if (balance < price) {

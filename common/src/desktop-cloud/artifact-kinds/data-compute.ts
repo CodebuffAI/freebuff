@@ -1431,18 +1431,30 @@ export function searchRows(
   /** Date columns shown as months (`monthlyDateKeys`): searched as shown. */
   monthly: ReadonlySet<string> = new Set(),
 ): DataRow[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (words.length === 0) return rows
-  return rows.filter((row) => {
-    const text = columns
-      .map((c) => {
-        const v = row[c.key]
-        return v === null || v === undefined ? '' : `${String(v)} ${formatCell(v, c.type, currency, monthly.has(c.key))}`
-      })
-      .join(' ')
-      .toLowerCase()
-    return words.every((w) => text.includes(w))
-  })
+  return createTableSearch(columns, currency, monthly)(rows, query)
+}
+
+/** Reuse searchable text across keystrokes and filters over the same immutable table rows. */
+export function createTableSearch(columns: DataColumn[], currency?: string, monthly: ReadonlySet<string> = new Set()) {
+  const textByRow = new WeakMap<DataRow, string>()
+  return (rows: DataRow[], query: string): DataRow[] => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (words.length === 0) return rows
+    return rows.filter((row) => {
+      let text = textByRow.get(row)
+      if (text === undefined) {
+        text = columns
+          .map((column) => {
+            const value = row[column.key]
+            return value === null || value === undefined ? '' : `${String(value)} ${formatCell(value, column.type, currency, monthly.has(column.key))}`
+          })
+          .join(' ')
+          .toLowerCase()
+        textByRow.set(row, text)
+      }
+      return words.every((word) => text.includes(word))
+    })
+  }
 }
 
 /**

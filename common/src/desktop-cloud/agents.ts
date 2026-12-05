@@ -19,26 +19,80 @@ export const CLOUD_CLI_AGENT_LABELS: Record<CloudCliAgent, string> = {
   codex: 'Codex',
 }
 
+/**
+ * The CLI agents a chat can run on the user's own computer (device execution): the Cloud agents,
+ * plus Antigravity (`agy`), Google's CLI driven over the Agent Client Protocol. Antigravity is
+ * native-only: it signs in with the user's own Google account inside its own runtime, which Cloud
+ * must never hold (its terms forbid using that sign-in outside the official runtime), so it is
+ * never a Cloud VM agent and never in CLOUD_CLI_AGENTS.
+ */
+export const NATIVE_CLI_AGENTS = [...CLOUD_CLI_AGENTS, 'antigravity'] as const
+export type NativeCliAgent = (typeof NATIVE_CLI_AGENTS)[number]
+export const nativeCliAgentSchema = z.enum(NATIVE_CLI_AGENTS)
+
+export const NATIVE_CLI_AGENT_LABELS: Record<NativeCliAgent, string> = {
+  ...CLOUD_CLI_AGENT_LABELS,
+  antigravity: 'Antigravity',
+}
+
+export function isCloudCliAgent(agent: string | null | undefined): agent is CloudCliAgent {
+  return (CLOUD_CLI_AGENTS as readonly string[]).includes(agent ?? '')
+}
+
+export function isNativeCliAgent(agent: string | null | undefined): agent is NativeCliAgent {
+  return (NATIVE_CLI_AGENTS as readonly string[]).includes(agent ?? '')
+}
+
 export type CloudCliModel = { id: string; label: string; tagline: string }
 
-/** Same ids as Desktop's local Claude Code picker (freebuff-desktop/src/shared/models.ts). */
+/**
+ * The Claude models Cloud offers, its default (Opus 5.5) first: the newest of each family, with the
+ * ids and descriptions Claude Code gives them on Desktop (freebuff-desktop/src/shared/models.ts).
+ * A new chat, a fresh pick and a newly saved API key's provider rows get these.
+ */
 export const CLOUD_CLAUDE_MODELS: readonly CloudCliModel[] = [
   {
     id: 'claude-opus-5-5',
     label: 'Opus 5.5',
-    tagline: 'Powerful all-round coding model',
+    tagline: 'Best for everyday, complex tasks',
   },
   {
-    id: 'claude-fable-5-1',
-    label: 'Fable 5.1',
-    tagline: "Anthropic's most intelligent model",
+    id: 'claude-fable-5-2',
+    label: 'Fable 5.2',
+    tagline: 'Most capable for your hardest and longest-running tasks',
   },
   {
-    id: 'claude-sonnet-5',
-    label: 'Sonnet 5',
-    tagline: 'Fast, capable everyday model',
+    id: 'claude-sonnet-5-5',
+    label: 'Sonnet 5.5',
+    tagline: 'Efficient for routine tasks',
+  },
+  {
+    id: 'claude-haiku-5-5',
+    label: 'Haiku 5.5',
+    tagline: 'Fastest for quick answers',
   },
 ]
+
+/**
+ * Models Cloud offered before, which chats and saved picks may still name. The API still serves
+ * them, so a chat on one keeps running it and lists it beside its family's newest, but nothing
+ * offers one afresh: a new chat, a harness switch and a new key's rows get the offered list.
+ */
+const CLOUD_CLI_KEPT_MODELS: Record<CloudCliAgent, readonly CloudCliModel[]> = {
+  'claude-code': [
+    {
+      id: 'claude-fable-5-1',
+      label: 'Fable 5.1',
+      tagline: 'Most capable for your hardest and longest-running tasks',
+    },
+    {
+      id: 'claude-sonnet-5',
+      label: 'Sonnet 5',
+      tagline: 'Efficient for routine tasks',
+    },
+  ],
+  codex: [],
+}
 
 /** Same ids as Desktop's Codex fallback list; the ChatGPT plan decides what it may run. */
 export const CLOUD_CODEX_MODELS: readonly CloudCliModel[] = [
@@ -74,8 +128,18 @@ export const CLOUD_CODEX_MODELS: readonly CloudCliModel[] = [
   },
 ]
 
+/** The models a Cloud chat may be started on or switched to, the default first. */
 export function cloudCliModels(agent: CloudCliAgent): readonly CloudCliModel[] {
   return agent === 'claude-code' ? CLOUD_CLAUDE_MODELS : CLOUD_CODEX_MODELS
+}
+
+/** What a chat on `keep` lists: the offered models, then `keep` when it is an older one Cloud still runs. */
+export function cloudCliModelsKeeping(
+  agent: CloudCliAgent,
+  keep: string | null | undefined,
+): readonly CloudCliModel[] {
+  const kept = keep ? CLOUD_CLI_KEPT_MODELS[agent].find((entry) => entry.id === keep) : undefined
+  return kept ? [...cloudCliModels(agent), kept] : cloudCliModels(agent)
 }
 
 /** Claude's model families, most capable first. */
@@ -101,6 +165,19 @@ function claudeModelVersion(id: string) {
 /** A Claude model's name with its version (`claude-opus-5-5` is "Opus 5.5"); null for another id. */
 export function claudeModelName(id: string): string | null {
   return claudeModelVersion(id)?.label ?? null
+}
+
+/**
+ * The model a fresh pick of `id` starts on: the offered newest of its family when `id` is an older
+ * version of it (`claude-opus-4-5` starts on `claude-opus-5-5`), else `id` as it is. Null when `id`
+ * is not a versioned Claude id, which names no model a pick can be checked against.
+ */
+export function currentClaudeModel(id: string): string | null {
+  const asked = claudeModelVersion(id)
+  if (!asked) return null
+  const newest = CLOUD_CLAUDE_MODELS.find((entry) => claudeModelVersion(entry.id)?.family === asked.family)
+  const offered = newest ? claudeModelVersion(newest.id) : null
+  return newest && offered && offered.rank > asked.rank ? newest.id : id
 }
 
 /**
@@ -141,8 +218,9 @@ export function claudePickerModels<T extends { id: string; label: string }>(
   ]
 }
 
+/** A model Cloud runs: one it offers, or an older one a chat or saved pick still names. */
 export function isCloudCliModel(agent: CloudCliAgent, model: string): boolean {
-  return cloudCliModels(agent).some((entry) => entry.id === model)
+  return cloudCliModelsKeeping(agent, model).some((entry) => entry.id === model)
 }
 
 /**
@@ -235,8 +313,13 @@ export type CloudAgentAccess =
       expiresAt?: number
     }
 
+/** A picker value for a CLI agent's model on this computer; the same `agent:<agent>:<model>` shape. */
+export function nativeCliModelValue(agent: NativeCliAgent, model: string) {
+  return `agent:${agent}:${model}`
+}
+
 /** Device catalogs come from the installed CLI, independently of the VM allowlist. */
-export function parseNativeCliModelValue(value: string | null | undefined): { agent: CloudCliAgent; model: string } | null {
-  const match = value?.match(/^agent:(claude-code|codex):([a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199})$/)
-  return match ? { agent: match[1] as CloudCliAgent, model: match[2]! } : null
+export function parseNativeCliModelValue(value: string | null | undefined): { agent: NativeCliAgent; model: string } | null {
+  const match = value?.match(/^agent:(claude-code|codex|antigravity):([a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199})$/)
+  return match ? { agent: match[1] as NativeCliAgent, model: match[2]! } : null
 }

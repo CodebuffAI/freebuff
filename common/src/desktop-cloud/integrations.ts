@@ -53,6 +53,11 @@ export type IntegrationsClient = {
 
 /** Freebuff web page that finishes a connection for the signed-in account. */
 export const INTEGRATIONS_CALLBACK_PATH = '/integrations/callback'
+/** Mobile bounce endpoint that hands the provider's callback params back to the native app. */
+export const INTEGRATIONS_MOBILE_CALLBACK_PATH = '/integrations/callback/mobile'
+/** Custom URL scheme intercepted by iOS ASWebAuthenticationSession and Android MainActivity. */
+export const INTEGRATIONS_MOBILE_SCHEME = 'freebuff'
+export const INTEGRATIONS_MOBILE_REDIRECT_URL = `${INTEGRATIONS_MOBILE_SCHEME}://integrations/callback`
 /** Freebuff web route that serves an app's logo by slug. */
 export const INTEGRATION_LOGO_PATH = '/api/integrations/logo'
 /** BroadcastChannel the callback page posts to, so an open Settings tab updates at once. */

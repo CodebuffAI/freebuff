@@ -275,13 +275,24 @@ matrix over *lanes* — `freebuff-web` gets its own runner, `rest` takes the oth
 Within a lane the script starts each package's `typecheck` itself, heaviest
 first, as many at once as the runner's CPUs and memory allow (4 GiB per tsc).
 It does not use `bun --filter`, which runs scripts in workspace dependency
-order: every typecheck is `tsc --noEmit` over source imports and needs nothing
-another package produced, yet that order made `web` wait for internal, billing,
-auth and jobs and start ~160s into the lane. `web` has its own lane too, with
+order: the only thing a typecheck needs from another package is the shared
+declarations below, which the lane emits once before any package starts, yet
+that order made `web` wait for internal, billing, auth and jobs and start ~160s
+into the lane. `web` has its own lane too, with
 internal, jobs, auth and billing, which it imports anyway: cold, `rest` was
 ~480s of one-at-a-time tsc work, ~255s of it in those five (COD-1899). Unlike
 `rest`, which runs on any code change, the `web` lane runs only on PRs whose
 files web's imports can reach.
+
+`common` and `packages/internal` are type checked once, by their own
+`typecheck`. Every other program reads them as declarations:
+`scripts/emit-shared-dts.ts` emits their `.d.ts` into `common/.types/` and
+`packages/internal/.types/` without checking (`--noCheck`, a few seconds cold),
+and each consumer's `typecheck` script runs `tsc -p tsconfig.typecheck.json`,
+which extends its `tsconfig.json` and references the two `tsconfig.dts.json`
+projects. Each script runs the emit first; the root `bun run typecheck` and
+`typecheck-lanes.ts` run it once and set `SHARED_DTS_READY=1` so the packages
+skip it. Editors, Next and Bun still use `tsconfig.json` and the source.
 
 Type checking runs on TypeScript 7 (`@typescript/native`, an alias of
 `typescript@7.0.2`), which has no JS API. `typescript` stays at 6.0.3 for
@@ -294,6 +305,14 @@ cold and 7.8 GB RSS on `ubicloud-standard-4`, against 45.3 s and 13.8 GB at the
 default 4 checkers (run 46548665223, 2026-11-30; one run each). At 2 checkers,
 with build info, no change took 9.8 s and one-line edits 13-46 s. It replaced
 24 slices on TypeScript 5.9 (315-436 s cold).
+
+The root `bun run typecheck` (`scripts/typecheck-all.ts`, not used by CI)
+schedules for a developer Mac: programs that read no shared declarations,
+packages/internal's own check included, run during internal's ~5 s emit;
+then `freebuff/web` at 3 checkers (its script's `--checkers 1` is overridden by
+an appended flag, so a standalone run stays at 1) beside the small checks; and
+`web` and `scripts` only after `freebuff/web` exits. The file's header
+has the per-program time and memory table it is built from.
 
 Membership lives in that script rather than in `ci.yml` because both obvious
 ways to write it in YAML fail silently:
@@ -392,8 +411,8 @@ ran every step in sequence for ~250s (COD-1870).
 The opposite case: a suite too slow for one runner gets several lanes, one per
 `shard: i/n`, each naming the same single package. `test-with-guard --shard i/n`
 runs the files `scripts/ci/test-shard.ts` assigns to that shard and guards them
-under the key `<key>#i/n`. Today the unit suites are `freebuff/web` and `web`
-at three shards each and `freebuff-desktop` at two, and the DB integration
+under the key `<key>#i/n`. Today the unit suites are `freebuff/web` at five
+shards, `web` at three and `freebuff-desktop` at two, and the DB integration
 suites are `web` at four, `packages/internal` at three and `freebuff/web` at
 two (`ci.yml`, the `test` and `test-db-integration` matrices). The
 `freebuff/web` unit shards are a job of their own, `test-freebuff-web`, which
@@ -471,7 +490,11 @@ A suite stays at two shards when a third would not shorten the run.
 `freebuff-desktop` is still two. `freebuff/web`'s DB suite is two: one job
 was 181–237s on 2026-11-29, and a third shard would save ~26s of tests for
 another ~72s of setup (`ci.yml`). It went past two where one shard was the
-long pole. `web`'s unit suite is three. Its DB suite is four, so
+long pole. `freebuff/web`'s unit suite is five (2026-12-03): a refreshed
+manifest packs three shards to 171s of tests and four to 129s, and setup
+outside the test step is about 50s, so five (103s of tests) is the count that
+keeps the job under 180s. A sixth saves about 17s of tests. `web`'s unit
+suite is three. Its DB suite is four, so
 `store.integration.test.ts` and the rest of `src/server/desktop-cloud/` each
 have a shard: on 2026-11-28 shard 2/2 spent 319s in the test step (run
 46186419277), and as three shards the directory was the whole of shard 3 at
@@ -585,8 +608,9 @@ change) is the 647s row.
 Keep the caches whose transfer cost is materially smaller than the work they
 avoid. `sdk/dist` is a roughly 17 MB restore instead of an ~18s build.
 `build-freebuff-web` keeps Turbopack's persistent build cache
-(`turbopackFileSystemCacheForBuild`, on in CI and off on Render, where the
-download cost more than the compile it saved): `scripts/render-next-cache.mjs` stashes `.next/cache` in `$RUNNER_TEMP`
+(`turbopackFileSystemCacheForBuild`, on only on GitHub Actions: off on Render,
+where the download cost more than the compile it saved, and in the AWS image
+builds, which never keep it): `scripts/render-next-cache.mjs` stashes `.next/cache` in `$RUNNER_TEMP`
 on GitHub Actions instead of letting the postbuild prune delete it, and main's
 runs save it under a key scoped to `bun.lock` and `next.config.mjs`; pull
 requests restore main's newest. The archive is ~1 GB (1.4 GB unpacked).

@@ -310,6 +310,8 @@ export const runAgentStep = async (
     onTurnReview?: (review: TurnReview | null) => void
     /** The review's instruction (`turnReviewPrompt`); TURN_REVIEW_PROMPT when absent. */
     turnReviewPrompt?: string
+    /** The plain model id behind the agent's catalog handle, for the review's log. */
+    resolvedModel?: string
   } & ParamsExcluding<
     typeof processStream,
     | 'agentContext'
@@ -2670,6 +2672,7 @@ export async function loopAgentSteps(
             logger,
             runId,
             model: agentTemplate.model,
+            resolvedModel: params.resolvedModel,
             telemetry,
             stream: (request) =>
               getAgentStreamFromTemplate({
