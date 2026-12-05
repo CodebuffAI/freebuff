@@ -9,6 +9,7 @@ import {
 } from 'fs'
 import os from 'os'
 import path from 'path'
+import { bundleInvocation } from './cli-binary-path'
 
 import { AnalyticsEvent } from '@codebuff/common/constants/analytics-events'
 import type {
@@ -691,16 +692,17 @@ function defaultBrokerInvocation(): {
   executable: string
   args: string[]
 } {
-  return {
-    executable: process.execPath,
-    args:
-      getCliEnv().CODEBUFF_IS_BINARY === 'true'
-        ? [TERMINAL_COMMAND_BROKER_FLAG]
-        : [
-            path.join(import.meta.dir, '..', 'entry.ts'),
-            TERMINAL_COMMAND_BROKER_FLAG,
-          ],
+  if (getCliEnv().CODEBUFF_IS_BINARY !== 'true') {
+    return {
+      executable: process.execPath,
+      args: [
+        path.join(import.meta.dir, '..', 'entry.ts'),
+        TERMINAL_COMMAND_BROKER_FLAG,
+      ],
+    }
   }
+
+  return bundleInvocation([TERMINAL_COMMAND_BROKER_FLAG])
 }
 
 let terminalStopsOnSignal = () => false
