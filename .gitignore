@@ -129,3 +129,9 @@ scripts/identity/out/
 # Ad creative projects (Remotion, npm-only, not Bun workspaces): renders and deps stay local
 ad-creatives/*/out/
 ad-creatives/*/node_modules/
+
+# Optional native fast path (common/native/*): Cargo build output and the
+# compiled artifact the TypeScript loader looks for.
+.fast/
+**/target/
+common/native/**/*.node
