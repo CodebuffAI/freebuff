@@ -6,7 +6,7 @@ import { CodebuffClient } from '@codebuff/sdk'
 
 import { setProjectRoot } from '../project-files'
 import { getSelectedFreebuffModel } from '../state/freebuff-model-store'
-import { getAuthTokenDetails } from '../utils/auth'
+import { getAuthTokenDetails, loadStoredAuthToken } from '../utils/auth'
 import { getCliEnv } from '../utils/env'
 import { freebuffCatalogCompletionHeaders } from '../utils/freebuff-device-key'
 
@@ -14,7 +14,12 @@ import { createGuardedFileSystem } from './worker-fs'
 import { createPathPolicy, isPathAllowed } from './worker-policy'
 
 import type { PathPolicy } from './worker-policy'
-import type { AgentDefinition, ToolName } from '@codebuff/sdk'
+import type {
+  AgentDefinition,
+  CodebuffClientOptions,
+  RunOptions,
+  ToolName,
+} from '@codebuff/sdk'
 import type { AgentOutput } from '@codebuff/common/types/session-state'
 
 const execFileAsync = promisify(execFile)
@@ -167,7 +172,7 @@ function getClient(cwd: string): CodebuffClient {
       ...(version ? { [FREEBUFF_CLIENT_VERSION_HEADER]: version } : {}),
       ...(await freebuffCatalogCompletionHeaders(apiKey, request)),
     }),
-  })
+  } satisfies CodebuffClientOptions)
 
   cachedClient = { cwd, client }
   return client
@@ -246,8 +251,16 @@ export async function runWorkerTask(
   let message = ''
 
   try {
+    // The TUI loads this at startup; the MCP entry never renders, so without it
+    // a keychain-stored token is invisible and every run fails as signed out.
+    await loadStoredAuthToken()
     const client = getClient(cwd)
-    const state = await client.run({
+    // Typed against the SDK's real `run()` parameter (`RunOptions &
+    // CodebuffClientOptions`, see sdk/src/run.ts). `fsSource` injects the file
+    // system the edit tools write through, `rootOnlySpawning` blocks subagents,
+    // and `overrideTools.ask_user` auto-skips a question. Annotating the object
+    // makes a later SDK change fail `bun run typecheck` instead of drifting.
+    const runOptions: RunOptions & CodebuffClientOptions = {
       agent: buildAgentDefinition(tools),
       prompt: [
         request.task,
@@ -268,18 +281,20 @@ export async function runWorkerTask(
             type: 'json',
             value: {
               skipped: true,
-              reason: 'This worker runs over MCP and cannot ask the user; proceed without asking.',
+              reason:
+                'This worker runs over MCP and cannot ask the user; proceed without asking.',
               answers: [],
             },
           },
         ],
       },
       handleEvent: (event) => {
-        if (event.type === 'tool_call' && typeof event.toolName === 'string') {
+        if (event.type === 'tool_call') {
           toolCalls.push(event.toolName)
         }
       },
-    })
+    }
+    const state = await client.run(runOptions)
 
     message = extractAssistantText(state.output)
     status = state.output.type === 'error' ? 'failed' : 'completed'

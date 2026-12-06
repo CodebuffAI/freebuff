@@ -11,11 +11,8 @@ if (isTerminalCommandBrokerInvocation(process.argv)) {
 } else if (isCodebuffShutdown(process.argv)) {
   process.exitCode = await runCodebuffShutdown()
 } else if (process.argv.slice(2).includes('--mcp')) {
-  // Headless MCP worker server on stdio; never loads the TUI. stdout is the
-  // protocol channel, so anything logged during module init goes to stderr.
-  console.log = (...args: unknown[]) => console.error(...args)
-  console.info = (...args: unknown[]) => console.error(...args)
-  await import('./mcp-server')
+  const { main } = await import('./mcp-server')
+  await main()
 } else if (
   process.argv.slice(2).includes('/import') &&
   (await import('./utils/env')).getCliEnv().FREEBUFF_MODE === 'true' &&

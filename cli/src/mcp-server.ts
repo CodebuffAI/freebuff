@@ -69,7 +69,7 @@ function fail(text: string) {
   return { content: [{ type: 'text' as const, text }], isError: true }
 }
 
-function formatResult(result: WorkerResult): string {
+export function formatResult(result: WorkerResult): string {
   const lines = [
     `${result.status.toUpperCase()}: ${result.message || '(no message)'}`,
     '',
@@ -99,7 +99,55 @@ function readStringArray(value: unknown): string[] | null {
   return out.some((item) => !item.trim()) ? null : out
 }
 
-async function main() {
+export async function handleCallTool(
+  name: string,
+  rawArgs: Record<string, unknown> = {},
+  runTask: typeof runWorkerTask = runWorkerTask,
+) {
+  if (name !== TOOL_NAME) {
+    return fail(`Unknown tool: ${name}`)
+  }
+
+  const task = typeof rawArgs.task === 'string' ? rawArgs.task.trim() : ''
+  if (!task) return fail('task must be a non-empty string')
+
+  const targetFiles = readStringArray(rawArgs.target_files)
+  if (!targetFiles || targetFiles.length === 0) {
+    return fail('target_files must be a non-empty array of paths')
+  }
+
+  const allowedTools =
+    rawArgs.allowed_tools === undefined ? undefined : readStringArray(rawArgs.allowed_tools)
+  if (rawArgs.allowed_tools !== undefined && !allowedTools) {
+    return fail('allowed_tools must be an array of tool names')
+  }
+
+  const maxSteps =
+    typeof rawArgs.max_steps === 'number' && Number.isFinite(rawArgs.max_steps)
+      ? Math.trunc(rawArgs.max_steps)
+      : undefined
+  const cwd = typeof rawArgs.cwd === 'string' && rawArgs.cwd ? rawArgs.cwd : process.cwd()
+
+  try {
+    const result = await runTask({
+      task,
+      targetFiles,
+      allowedTools: allowedTools ?? undefined,
+      maxSteps,
+      cwd,
+    })
+    return {
+      content: [{ type: 'text' as const, text: formatResult(result) }],
+      isError: result.status === 'failed',
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error('[worker] task failed:', message)
+    return fail(message)
+  }
+}
+
+export async function main() {
   // stdout is the protocol channel: keep stray console output off it.
   console.log = (...args: unknown[]) => console.error(...args)
   console.info = (...args: unknown[]) => console.error(...args)
@@ -114,50 +162,12 @@ async function main() {
     tools: [TOOL_DEFINITION],
   }))
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
-    if (request.params.name !== TOOL_NAME) {
-      return fail(`Unknown tool: ${request.params.name}`)
-    }
-
-    const args = (request.params.arguments ?? {}) as Record<string, unknown>
-    const task = typeof args.task === 'string' ? args.task.trim() : ''
-    if (!task) return fail('task must be a non-empty string')
-
-    const targetFiles = readStringArray(args.target_files)
-    if (!targetFiles || targetFiles.length === 0) {
-      return fail('target_files must be a non-empty array of paths')
-    }
-
-    const allowedTools =
-      args.allowed_tools === undefined ? undefined : readStringArray(args.allowed_tools)
-    if (args.allowed_tools !== undefined && !allowedTools) {
-      return fail('allowed_tools must be an array of tool names')
-    }
-
-    const maxSteps =
-      typeof args.max_steps === 'number' && Number.isFinite(args.max_steps)
-        ? Math.trunc(args.max_steps)
-        : undefined
-    const cwd = typeof args.cwd === 'string' && args.cwd ? args.cwd : process.cwd()
-
-    try {
-      const result = await runWorkerTask({
-        task,
-        targetFiles,
-        allowedTools: allowedTools ?? undefined,
-        maxSteps,
-        cwd,
-      })
-      return {
-        content: [{ type: 'text' as const, text: formatResult(result) }],
-        isError: result.status === 'failed',
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      console.error('[worker] task failed:', message)
-      return fail(message)
-    }
-  })
+  server.setRequestHandler(CallToolRequestSchema, async (request) =>
+    handleCallTool(
+      request.params.name,
+      (request.params.arguments ?? {}) as Record<string, unknown>,
+    ),
+  )
 
   const transport = new StdioServerTransport()
   await server.connect(transport)
@@ -170,4 +180,6 @@ async function main() {
   process.on('SIGTERM', shutdown)
 }
 
-await main()
+if (import.meta.main) {
+  await main()
+}

@@ -11,8 +11,7 @@ fixed list of writable files. The orchestrator plans and reviews; the worker edi
 
 ## 1. Prerequisites
 
-- The worker needs Freebuff credentials. Either the machine has run `freebuff login`, or
-  `CODEBUFF_API_KEY` is set in the environment.
+- The worker needs Freebuff credentials (`freebuff login`).
 - Run from **your own clone** of this repository. Use the source launcher, not the npm
   `freebuff` on `PATH` (that is a self-updating release wrapper and does not contain the
   `--mcp` server).
@@ -28,19 +27,9 @@ The server is stdio-only. `stdout` is the MCP protocol channel; every log line t
 prints goes to `stderr`, so keep both streams separate.
 
 ```bash
-# from anywhere; point --cwd at the project the worker should edit
-bash <path-to-this-repo>/cli/bin/freebuff-dev --mcp
+# from anywhere; point --cwd at the repo's cli directory
+bun --cwd <path-to-this-repo>/cli src/entry.ts --mcp
 ```
-
-`freebuff-dev --mcp` is equivalent to:
-
-```bash
-bun --cwd <repo>/cli src/entry.ts --mcp
-```
-
-The launcher is a local, gitignored convenience script (`cli/bin/` is ignored). On a fresh
-clone, use the `bun --cwd ... src/entry.ts --mcp` form directly, or recreate the script with
-`chmod +x`.
 
 The server uses the directory it was started in as the default project root. Prefer passing
 an explicit `cwd` on every tool call instead of relying on the start directory.
@@ -51,16 +40,14 @@ an explicit `cwd` on every tool call instead of relying on the start directory.
 {
   "mcpServers": {
     "freebuff-worker": {
-      "command": "bash",
-      "args": ["C:/path/to/freebuff/cli/bin/freebuff-dev", "--mcp"],
-      "env": { "CODEBUFF_API_KEY": "<set only if not logged in>" }
+      "command": "bun",
+      "args": ["--cwd", "C:/path/to/freebuff/cli", "src/entry.ts", "--mcp"]
     }
   }
 }
 ```
 
-On Windows, `bash` means Git Bash. If you launch from a POSIX shell that is already
-available, adjust `command`/`args` accordingly; do not point it at the npm release binary.
+Do not point it at the npm release binary.
 
 ---
 
