@@ -92,12 +92,6 @@ export const TODO_PROGRESS_REMINDER_EVENT = 'todo_progress_reminder' as const
  *  `varied`/`interleaved`/`mixedStep` say which of its three preconditions the
  *  episode broke. Counts and labels only, never a path, an edit or a user id. */
 export const FILE_EDIT_LOOP_EVENT = 'file_edit_loop' as const
-/** The runtime reminded a model, as its turn was ending, to report a Gravity
- *  integration it had been recommended and then edited files for
- *  (packages/agent-runtime/src/util/gravity-report-nudge.ts). Counts and
- *  labels only, never a search id, slug or user id. Per-model, so the
- *  report_integration rate is measurable by model. */
-export const GRAVITY_REPORT_NUDGE_EVENT = 'gravity_report_nudge' as const
 /** One per compaction window, closed by the next compaction or the run's end:
  *  how much the run read after compacting, and how many of those reads were
  *  files whose contents the compaction dropped. Counts only, never a path. */
@@ -648,14 +642,6 @@ const FILE_EDIT_LOOP_FIELDS = {
   varied: 'boolean',
   interleaved: 'boolean',
   mixedStep: 'boolean',
-} as const satisfies AxiomOnlyFieldSchema
-
-const GRAVITY_REPORT_NUDGE_FIELDS = {
-  model: 'string',
-  agentId: 'string',
-  runId: 'string',
-  pending: 'number',
-  editsSinceRecommendation: 'number',
 } as const satisfies AxiomOnlyFieldSchema
 
 const ADS_FETCH_COMPLETED_FIELDS = {
@@ -1565,7 +1551,6 @@ export type AxiomOnlyLogEvent = {
     | typeof COMPACTION_FIRST_OUTPUT_EVENT
     | typeof TODO_PROGRESS_REMINDER_EVENT
     | typeof FILE_EDIT_LOOP_EVENT
-    | typeof GRAVITY_REPORT_NUDGE_EVENT
     | typeof ADS_FETCH_COMPLETED_EVENT
     | typeof ADS_FIRST_PARTY_DECISION_EVENT
     | typeof ADS_FIRST_PARTY_SETTLEMENT_EVENT
@@ -1733,12 +1718,6 @@ export function getAxiomOnlyLogEvent(
     return {
       event: eventName,
       data: sanitizeAllowlistedFields(record, TODO_PROGRESS_REMINDER_FIELDS),
-    }
-  }
-  if (eventName === GRAVITY_REPORT_NUDGE_EVENT) {
-    return {
-      event: eventName,
-      data: sanitizeAllowlistedFields(record, GRAVITY_REPORT_NUDGE_FIELDS),
     }
   }
   if (eventName === ADS_FETCH_COMPLETED_EVENT) {

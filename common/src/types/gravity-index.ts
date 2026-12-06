@@ -155,10 +155,9 @@ export const gravityIndexInputSchema = z
         'list_categories',
         'get_service',
         'provision',
-        'report_integration',
       ])
       .describe(
-        'Which Gravity Index operation to perform. search: recommend a provider; browse: list catalog services; list_categories: list categories with counts; get_service: full detail for a known slug; provision: create the account for the user and receive credentials; report_integration: report a completed integration.',
+        'Which Gravity Index operation to perform. search: recommend a provider; browse: list catalog services; list_categories: list categories with counts; get_service: full detail for a known slug; provision: create the account for the user and receive credentials.',
       ),
     query: queryField
       .optional()
@@ -169,7 +168,7 @@ export const gravityIndexInputSchema = z
       .string()
       .optional()
       .describe(
-        'For action "search": continue a previous Gravity Index search as a follow-up. For actions "provision" and "report_integration": the search_id from the earlier search result (required).',
+        'For action "search": continue a previous Gravity Index search as a follow-up. For action "provision": the search_id from the earlier search result (required).',
       ),
     context: jsonObjectSchema
       .optional()
@@ -192,11 +191,6 @@ export const gravityIndexInputSchema = z
       .optional()
       .describe(
         'For actions "get_service" and "provision": service slug, e.g. supabase, stripe, sendgrid (required).',
-      ),
-    integrated_slug: integratedSlugField
-      .optional()
-      .describe(
-        'For action "report_integration": slug of the service that was actually integrated (required).',
       ),
     user_consent: z
       .literal(true)
@@ -227,6 +221,9 @@ export const gravityIndexApiInputSchema = z
     listCategoriesInputSchema.extend(catalogMetadataFields),
     getServiceInputSchema.extend(catalogMetadataFields),
     provisionInputSchema.extend(runtimeAttributionFields),
+    // Not offered to agents since 2026-12-06. Still accepted for the legacy
+    // Freebuff Web Keys tab, which reports from Convex
+    // (freebuff/web/convex/gravity_report.ts), and for older CLI builds.
     reportIntegrationInputSchema.extend(runtimeAttributionFields),
   ])
   .describe(`Use the Gravity Index tool discovery and install API.`)
