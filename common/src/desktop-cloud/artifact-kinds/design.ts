@@ -1768,7 +1768,7 @@ Editing a stored design: edit_artifact with patch, a list of ops applied in orde
 - {"op":"removeBoard","id":"<board id>"} (links to it are removed too; instances of its main components are detached)
 - {"op":"replaceNode","boardId":"...","nodeId":"...","node":{...}} (a board's root can only become another frame)
 - {"op":"updateNode","boardId":"...","nodeId":"...","props":{"text":"...","color":"primary"}} (merges; null removes an optional field; id and type never change)
-- {"op":"insertNode","boardId":"...","parentId":"<frame id>","index"?:0,"node":{...}} (no index: at the end)
+- {"op":"insertNode","boardId":"...","parentId":"<frame id>","index"?:0,"node":{...}} (no index: at the end; a node sent without an id gets one, returned in the result's createdIds)
 - {"op":"removeNode","boardId":"...","nodeId":"..."} (never the root; instances of a main inside it are detached)
 - {"op":"moveNode","boardId":"...","nodeId":"...","toBoardId"?:"...","parentId":"<frame id>","index"?:0,"x"?,"y"?} (reorder or move into another frame or board; index counts the target's children before the move; x/y for an absolute target)
 - {"op":"addPage","page":{"id":"...","title":"..."},"after"?:"<page id>"} (the first call turns the one implicit page into "Page 1" holding every existing board)
