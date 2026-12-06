@@ -1,11 +1,16 @@
+import { loadNativeParsePartialToolInput } from './partial-tool-input-native'
+
 /**
  * The fields of a tool call's JSON arguments while the model is still writing
  * them, for display only. A string value still being written is kept as far
  * as it goes, so a file's content grows on screen; a key or number still being
  * written is left out until it completes. Never run a tool on the result: the
  * call's finished arguments are the only input.
+ *
+ * The optional native port (common/native/partial-tool-input) replaces this
+ * implementation when it has been built.
  */
-export function parsePartialToolInput(
+function parsePartialToolInputInJs(
   text: string,
 ): Record<string, unknown> | undefined {
   const stack: ('{' | '[')[] = []
@@ -82,6 +87,17 @@ function closers(stack: ('{' | '[')[]): string {
     .reverse()
     .join('')
 }
+
+// The optional native port (common/native/partial-tool-input) when it has been
+// built; null everywhere else, which keeps this file self-contained.
+const nativeParsePartialToolInput = loadNativeParsePartialToolInput()
+
+export const parsePartialToolInput: (
+  text: string,
+) => Record<string, unknown> | undefined = nativeParsePartialToolInput
+  ? // The port reports "nothing" as null; this module's contract is undefined.
+    (text) => nativeParsePartialToolInput(text) ?? undefined
+  : parsePartialToolInputInJs
 
 /** One `key: value` line per field, strings as written (newlines kept), for a
  *  text preview of arguments still being written. */

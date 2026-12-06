@@ -1,0 +1,28 @@
+# Optional native port of parsePartialToolInput (common/src/util/partial-tool-input.ts).
+# Not built by the JS toolchain: without a compiled artifact the TypeScript module
+# keeps using its own implementation. See README.md.
+[package]
+name = "partial-tool-input"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "partial_tool_input"
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "3", features = ["serde-json"] }
+napi-derive = "3"
+# preserve_order keeps object keys in insertion order, like a JavaScript object.
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[build-dependencies]
+napi-build = "2"
+
+[profile.release]
+opt-level = 3
+lto = false
+
+# A crate of its own, even inside another Cargo workspace.
+[workspace]
