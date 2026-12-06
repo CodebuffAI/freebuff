@@ -6,6 +6,7 @@ import {
   desktopPlacementSource,
   inheritedPlacementTargets,
   isWebDesktopPlacement,
+  isWebWorkspacePlacement,
   webDesktopPlacement,
   WEB_DESKTOP_SOURCE_PLACEMENTS,
 } from './web-desktop-placements'
@@ -82,6 +83,22 @@ describe('Desktop inventory mirrored into Web', () => {
       'Desktop-Inline-Chat',
       'Chat-Transcript-Inline-Desktop',
     ])
+  })
+
+  test("no Chat/Code campaign reaches Buffy's slots: they are Gravity only", () => {
+    // Our own and house ads in Buffy wait on a product call; until then a
+    // campaign reaches a Buffy slot only by naming it, and none does.
+    for (const [buffy, targets] of [
+      ['Inline-After-Buffy-Web', ['Inline-After-Agent-Web', 'Inline-Link-After-Agent-Web', 'Desktop-Inline-Chat', 'Inline-After-Agent-Desktop']],
+      ['Inline-After-Buffy-iOS', ['Inline-After-Agent-iOS', 'iOS-Coding-After-Assistant-Message']],
+      ['Inline-After-Buffy-Android', ['Inline-After-Agent-Android', 'Android-Coding-After-Assistant-Message']],
+    ] as const) {
+      for (const target of targets)
+        expect([target, campaignTargetsPlacement([target], buffy)]).toEqual([target, false])
+      expect(inheritedPlacementTargets([buffy])).toEqual([buffy])
+    }
+    expect(isWebWorkspacePlacement('Inline-After-Buffy-Web')).toBe(true)
+    expect(isWebWorkspacePlacement('Inline-After-Buffy-iOS')).toBe(false)
   })
 
   test('suffixes cannot invent inherited inventory or expand into another surface', () => {

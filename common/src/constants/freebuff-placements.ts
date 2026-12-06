@@ -7,6 +7,7 @@ import {
   canonicalPlacementId,
   legacyPlacementId,
 } from '../ads/placement-aliases'
+import { BUFFY_WEB_PLACEMENT_ID } from '../ads/buffy-placements'
 import {
   DISPLAY_AD_SERVING_LIVE,
   isDarkDisplayAdPlacement,
@@ -485,6 +486,14 @@ export const PLACEMENT_SLOTS = [
       slot.format === 'branded' ? isDisplayAdServingLive(id) : slot.available
     return [{ ...slot, id, surface: 'freebuff_web_chat' as const, available }]
   }),
+  // Buffy's bubble on web and Desktop (`ads/buffy-placements.ts`). Gravity
+  // only for now: no campaign targets it; not self-serve.
+  {
+    id: BUFFY_WEB_PLACEMENT_ID,
+    surface: 'freebuff_web_chat',
+    available: false,
+    format: 'inline',
+  },
 ] as const
 
 /**
@@ -691,6 +700,9 @@ const PLACEMENT_FORMAT_LABELS: Record<string, string> = {
   'Inline-Link-After-Agent-CLI': 'CLI — Inline link',
   'Inline-Link-After-Agent-iOS': 'iOS — Inline link',
   'Inline-Link-After-Agent-Android': 'Android — Inline link',
+  'Inline-After-Buffy-Web': 'Web — Buffy',
+  'Inline-After-Buffy-iOS': 'iOS — Buffy',
+  'Inline-After-Buffy-Android': 'Android — Buffy',
   'Above-Input-CLI': 'CLI — Dock',
   // The splitter would render these "Desktop Partner Skill Picker", which
   // names the id rather than the slot. An advertiser reading a breakdown row

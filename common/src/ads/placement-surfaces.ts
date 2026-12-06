@@ -1,7 +1,10 @@
 import { PLACEMENT_SLOTS } from '../constants/freebuff-placements'
 import { canonicalPlacementId } from './placement-aliases'
 import { isMobileAdPlacement } from './mobile-placements'
-import { isWebDesktopPlacement } from './web-desktop-placements'
+import {
+  isWebDesktopPlacement,
+  isWebWorkspacePlacement,
+} from './web-desktop-placements'
 
 export const PLACEMENT_SURFACE_OPTIONS = [
   'cli',
@@ -66,7 +69,7 @@ export function adTargetingSurface(
   if (mobileDevice || MOBILE_UA.test(userAgent ?? '')) {
     return 'web_mobile'
   }
-  if (client === 'hosted_desktop' && isWebDesktopPlacement(id)) return 'desktop'
+  if (client === 'hosted_desktop' && isWebWorkspacePlacement(id)) return 'desktop'
   if (/Macintosh|Mac OS X|Windows NT|X11|Linux|CrOS/i.test(userAgent ?? '')) {
     return 'web_desktop'
   }
@@ -98,6 +101,6 @@ export function placementSupportsSurfaces(
   return (
     placementSurfaceAllowed(surfaces, 'web_desktop') ||
     placementSurfaceAllowed(surfaces, 'web_mobile') ||
-    (isWebDesktopPlacement(placementId) && surfaces.includes('desktop'))
+    (isWebWorkspacePlacement(placementId) && surfaces.includes('desktop'))
   )
 }
