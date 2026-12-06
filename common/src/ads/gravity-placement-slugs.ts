@@ -8,6 +8,8 @@ import {
   legacyPlacementId,
   type RenamedPlacementId,
 } from './placement-aliases'
+import type { AdTargetingClient } from './placement-surfaces'
+import { desktopPlacementSource } from './web-desktop-placements'
 
 /**
  * Which renamed placements Gravity knows by their NEW slug (COD-1043).
@@ -39,4 +41,31 @@ export function toGravitySlug(
 /** Our canonical id for a `placement_id` Gravity returned, whichever slug it used. */
 export function fromGravitySlug(slug: string): string {
   return canonicalPlacementId(internalGravitySidebarPlacementId(slug))
+}
+
+/**
+ * The chat slots the installed Desktop app asks Gravity for under its OWN
+ * Desktop slug when it draws the hosted Web workspace (`hosted_desktop`).
+ *
+ * Since the hybrid move the app requests the Web copies (`Inline-After-Agent-Web`,
+ * `Above-Input-Web`), which reach Gravity as the same slug browser users send,
+ * so Gravity priced Desktop and browser traffic as one. These two Desktop slugs
+ * (`Desktop-Inline-Chat`, `Desktop-Below-Chat`) are what the native Desktop sent
+ * before, and stay registered in Gravity's dashboard, so no new registration
+ * is needed. Our own ids, delivery rows and reporting keep the Web id the
+ * client asked for; only the slug on the wire changes.
+ */
+const HOSTED_DESKTOP_GRAVITY_SOURCES: ReadonlySet<string> = new Set([
+  'Inline-After-Agent-Desktop',
+  'Above-Input-Desktop',
+])
+
+/** The placement whose slug Gravity is sent for this id from this client. */
+export function gravityPlacementForClient(
+  id: string,
+  client: AdTargetingClient,
+): string {
+  if (client !== 'hosted_desktop') return id
+  const source = canonicalPlacementId(desktopPlacementSource(id))
+  return HOSTED_DESKTOP_GRAVITY_SOURCES.has(source) ? source : id
 }
