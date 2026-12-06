@@ -373,3 +373,94 @@ describe('doc patches that models send and that must still apply', () => {
     }
   })
 })
+
+describe('replaceText whitespace-flexible fallback (COD-2244)', () => {
+  const content = (body: string) => docBodySources(splitDocSuggestions(body).content)
+  const wrapped =
+    'Intro\n\nRevenue grew 12% to **$4.2M** in Q3, ahead of the $3.9M plan. The\ngrowth came mostly from Enterprise.\n\nEnd\n'
+  const chartDoc =
+    '```chart\n{\n  "type": "bar",\n  "data": [\n    {\n      "q": "Q3",\n      "rev": 4.2\n    }\n  ]\n}\n```\n\nEnd\n'
+
+  test('a find that differs only by a soft line break applies when it matches once', () => {
+    const r = applyDocOps(wrapped, [
+      { op: 'replaceText', find: 'The growth came mostly from Enterprise.', replace: 'The growth came mostly from SMB.' },
+    ])
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.body).toContain('SMB.')
+      expect(r.body).toContain('$3.9M plan.')
+      expect(content(r.body)[0]).toBe('Intro')
+      expect(content(r.body).at(-1)).toBe('End')
+    }
+  })
+
+  test('a compact find on a pretty-printed chart fence applies when it matches once', () => {
+    const r = applyDocOps(chartDoc, [
+      { op: 'replaceText', find: '{ "q": "Q3", "rev": 4.2 }', replace: '{ "q": "Q3", "rev": 4.8 }' },
+    ])
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.body).toContain('"rev": 4.8')
+      expect(content(r.body).at(-1)).toBe('End')
+    }
+  })
+
+  test('an exact match still wins, several whitespace matches refuse unless all or nth, and a stale hash refuses', () => {
+    const mixed = 'A b c\n\nA b\nc\n'
+    const exact = applyDocOps(mixed, [{ op: 'replaceText', find: 'A b c', replace: 'X' }])
+    expect(exact.ok).toBe(true)
+    if (exact.ok) expect(content(exact.body)).toEqual(['X', 'A b\nc'])
+    // An exact copy exists, so all stays on exact text and does not also rewrite the wrapped twin.
+    const exactAll = applyDocOps(mixed, [{ op: 'replaceText', find: 'A b c', replace: 'X', all: true }])
+    expect(exactAll.ok).toBe(true)
+    if (exactAll.ok) expect(content(exactAll.body)).toEqual(['X', 'A b\nc'])
+
+    const twice = 'A b\nc\n\nA  b\nc\n'
+    const refused = applyDocOps(twice, [{ op: 'replaceText', find: 'A b c', replace: 'X' }])
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      expect(refused.error).toStartWith('find_ambiguous:')
+      expect(refused.error).toContain('spaces and line breaks')
+    }
+    const all = applyDocOps(twice, [{ op: 'replaceText', find: 'A b c', replace: 'X', all: true }])
+    expect(all.ok).toBe(true)
+    if (all.ok) expect(content(all.body)).toEqual(['X', 'X'])
+    const oneBlock = applyDocOps('A b\nc then A  b\nc\n', [{ op: 'replaceText', find: 'A b c', replace: 'Z', all: true }])
+    expect(oneBlock.ok).toBe(true)
+    if (oneBlock.ok) expect(content(oneBlock.body)).toEqual(['Z then Z'])
+    const second = applyDocOps(twice, [{ op: 'replaceText', find: 'A b c', replace: 'X', nth: 2 }])
+    expect(second.ok).toBe(true)
+    if (second.ok) expect(content(second.body)).toEqual(['A b\nc', 'X'])
+    // all does not widen off a named block that does not hold the text.
+    const widened = applyDocOps('Nope.\n\nA b\nc\n\nA  b\nc\n', [
+      { op: 'replaceText', block: 0, find: 'A b c', replace: 'X', all: true },
+    ])
+    expect(widened.ok).toBe(false)
+    if (!widened.ok) expect(widened.error).toStartWith('find_ambiguous:')
+
+    const hashed = 'A b\nc\n\nEnd\n'
+    const source = content(hashed)[0] ?? ''
+    const stale = applyDocOps(hashed, [{ op: 'replaceText', block: 0, hash: 'stale', find: 'A b c', replace: 'X' }])
+    expect(stale.ok).toBe(false)
+    if (!stale.ok) expect(stale.error).toStartWith('guard_mismatch:')
+    const fresh = applyDocOps(hashed, [
+      { op: 'replaceText', block: 0, hash: docBlockHash(source), find: 'A b c', replace: 'X' },
+    ])
+    expect(fresh.ok).toBe(true)
+    if (fresh.ok) {
+      expect(content(fresh.body)[0]).toBe('X')
+      expect(content(fresh.body).at(-1)).toBe('End')
+    }
+  })
+
+  test('words that are not adjacent, or that sit in two blocks, never match', () => {
+    const r = applyDocOps(wrapped, [{ op: 'replaceText', find: 'The Enterprise', replace: 'X' }])
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toStartWith('find_none:')
+    const spanned = applyDocOps('The growth\n\ncame from Enterprise.\n', [
+      { op: 'replaceText', find: 'The growth came from Enterprise.', replace: 'X' },
+    ])
+    expect(spanned.ok).toBe(false)
+    if (!spanned.ok) expect(spanned.error).toStartWith('find_none:')
+  })
+})
