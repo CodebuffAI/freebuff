@@ -1,6 +1,6 @@
 # Freebuff
 
-Freebuff is the public, free coding agent built from the Codebuff agent framework.
+Freebuff is the public, free coding agent. This repository holds its CLI, SDK, agents and agent framework.
 
 ## Key Technologies
 

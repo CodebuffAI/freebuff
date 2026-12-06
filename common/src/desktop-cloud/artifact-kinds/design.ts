@@ -1,5 +1,6 @@
 import { z } from 'zod/v4'
 import { isSameOriginImagePath } from '../artifact-image-src'
+import { STYLE_PACK_GUIDE_LINES } from './design-style-pack-catalog'
 
 /**
  * FREEBUFF DESIGN — the body of a `design` artifact (version 1), written for the agent that
@@ -17,13 +18,19 @@ import { isSameOriginImagePath } from '../artifact-image-src'
  *   `breakpoints` with node `responsive` overrides (design-resolve.ts); `constraints` on absolute
  *   children; vector shapes (arrow, polygon, star, path; design-vector.ts); board `guides` and
  *   `layoutGrid`; frame `rowGap`; text `fontSize`; the prototype's `startBoard`.
+ *   Style packs (all optional): frame `shadow` may be 1-4 custom layers and `backdropBlur`;
+ *   gradients take `stops` (which win over from/to) and a radial `center`; grid children take
+ *   `colSpan`/`rowSpan` and a grid frame `rows`; weight 300; `radius` on frame, image and shape
+ *   may be per-corner [tl, tr, br, bl]; any node may `rotate`; tokens.fonts may name
+ *   DESIGN_WEB_FONTS and a `mono` font. The CSS for these lives in design-css.ts.
  *   tokens.colors   { name: "#rrggbb" }. Names are lowercase-kebab ("primary", "on-primary").
  *                   Any colour field elsewhere takes a token name or a hex ("#0f172a", "#fff",
  *                   "#0f172a80") or "transparent". Prefer tokens: editing a token restyles every
  *                   board at once. The renderer's defaults read these names when present:
  *                   background, surface, text, muted, border, primary, on-primary.
- *   tokens.fonts    { heading, body }, each one of FONT_IDS (system, humanist, geometric,
- *                   rounded, serif, didone, mono). Headings (display, h1-h3) use `heading`.
+ *   tokens.fonts    { heading, body, mono? }, each one of DESIGN_FONT_IDS: FONT_IDS (system,
+ *                   humanist, geometric, rounded, serif, didone, mono) or DESIGN_WEB_FONTS.
+ *                   Headings (display, h1-h3) use `heading`, the `mono` text style `mono`.
  *   tokens.radius   default corner radius for buttons and inputs (px, default 8).
  *   tokens.spacingUnit  the design's spacing grid (px, default 8). Use multiples of it.
  *   Board  { id, title, x, y, w, h, background?, root }   root is a frame that fills the board.
@@ -52,7 +59,7 @@ import { isSameOriginImagePath } from '../artifact-image-src'
  *             (start|center|end|between|around|evenly). padding is a number, [vertical, horizontal] or
  *             [top, right, bottom, left].
  *   text    { text, style: display|h1|h2|h3|body|small|caption|mono, color?, weight?
- *             (400|500|600|700|800), align?: start|center|end, maxLines?, w? }
+ *             (300|400|500|600|700|800), align?: start|center|end, maxLines?, w? }
  *   image   { src | placeholder: photo|avatar|logo|chart|map, alt, w?, h?, radius?,
  *             fit?: cover|contain, aspect?, focus?, zoom? }  src is an uploaded "/_asset/<id>"
  *             (import_artifact_image for a web picture, or the editor's upload). Never hotlink:
@@ -147,6 +154,10 @@ export const DESIGN_LIMITS = {
   maxGuidelines: 8000,
   /** Steps in a token spacing scale. */
   maxSpacingScale: 16,
+  /** Layers in one custom frame shadow. */
+  maxShadowLayers: 4,
+  /** Colour stops in one gradient. */
+  maxGradientStops: 6,
 } as const
 
 export const FONT_IDS = [
@@ -191,6 +202,79 @@ export const FONT_STACKS: Record<FontId, { label: string; stack: string }> = {
     stack: "ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, 'DejaVu Sans Mono', monospace",
   },
 }
+
+/**
+ * Web fonts a design may name besides the system stacks (tokens.fonts only; slides keep FONT_IDS).
+ * Each stack reads the face from `--fbd-font-<id>` (the app loads it), then the family name, then
+ * a system stack of the same category. Phones map a web font to a native face by `category`.
+ */
+export const DESIGN_WEB_FONTS = [
+  'inter',
+  'inter-tight',
+  'space-grotesk',
+  'dm-sans',
+  'nunito',
+  'fraunces',
+  'playfair-display',
+  'source-serif-4',
+  'jetbrains-mono',
+  'ibm-plex-mono',
+  'vt323',
+] as const
+export type DesignWebFont = (typeof DESIGN_WEB_FONTS)[number]
+/** Every font id a design's tokens.fonts may name: the system stacks, then the web fonts. */
+export const DESIGN_FONT_IDS = [...FONT_IDS, ...DESIGN_WEB_FONTS] as const
+export type DesignFontId = (typeof DESIGN_FONT_IDS)[number]
+export const FONT_CATEGORIES = ['sans', 'serif', 'mono', 'rounded', 'display', 'pixel'] as const
+export type FontCategory = (typeof FONT_CATEGORIES)[number]
+
+/** The system stack a web font of each category falls back to. */
+const CATEGORY_FALLBACK: Record<FontCategory, string> = {
+  sans: FONT_STACKS.system.stack,
+  serif: FONT_STACKS.serif.stack,
+  mono: FONT_STACKS.mono.stack,
+  rounded: FONT_STACKS.rounded.stack,
+  display: FONT_STACKS.didone.stack,
+  pixel: FONT_STACKS.mono.stack,
+}
+const SYSTEM_FONT_CATEGORY: Record<FontId, FontCategory> = {
+  system: 'sans',
+  humanist: 'sans',
+  geometric: 'sans',
+  rounded: 'rounded',
+  serif: 'serif',
+  didone: 'display',
+  mono: 'mono',
+}
+const WEB_FONT_FACES: Record<DesignWebFont, { family: string; category: FontCategory }> = {
+  inter: { family: 'Inter', category: 'sans' },
+  'inter-tight': { family: 'Inter Tight', category: 'sans' },
+  'space-grotesk': { family: 'Space Grotesk', category: 'sans' },
+  'dm-sans': { family: 'DM Sans', category: 'sans' },
+  nunito: { family: 'Nunito', category: 'rounded' },
+  fraunces: { family: 'Fraunces', category: 'display' },
+  'playfair-display': { family: 'Playfair Display', category: 'display' },
+  'source-serif-4': { family: 'Source Serif 4', category: 'serif' },
+  'jetbrains-mono': { family: 'JetBrains Mono', category: 'mono' },
+  'ibm-plex-mono': { family: 'IBM Plex Mono', category: 'mono' },
+  vt323: { family: 'VT323', category: 'pixel' },
+}
+/** The label, CSS stack and category of every design font id (design-css.ts `fontStack` reads it). */
+export const DESIGN_FONT_STACKS: Record<DesignFontId, { label: string; stack: string; category: FontCategory }> = {
+  ...(Object.fromEntries(
+    FONT_IDS.map((fontId) => [fontId, { ...FONT_STACKS[fontId], category: SYSTEM_FONT_CATEGORY[fontId] }]),
+  ) as Record<FontId, { label: string; stack: string; category: FontCategory }>),
+  ...(Object.fromEntries(
+    DESIGN_WEB_FONTS.map((fontId) => {
+      const { family, category } = WEB_FONT_FACES[fontId]
+      return [fontId, { label: family, stack: `var(--fbd-font-${fontId}, '${family}'), '${family}', ${CATEGORY_FALLBACK[category]}`, category }]
+    }),
+  ) as Record<DesignWebFont, { label: string; stack: string; category: FontCategory }>),
+}
+
+/** Font weights a text node, text style or responsive override may take. */
+export const FONT_WEIGHTS = [300, 400, 500, 600, 700, 800] as const
+export type FontWeight = (typeof FONT_WEIGHTS)[number]
 
 /** Icons an icon node (or a button's leading icon) may name; the renderer maps each to lucide. */
 export const ICON_NAMES = [
@@ -316,6 +400,9 @@ export function isSafeImageSrc(src: string): boolean {
 
 export type Size = number | 'fill' | 'hug'
 export type Padding = number | [number, number] | [number, number, number, number]
+/** Corner radius in px: one for all four, or [top-left, top-right, bottom-right, bottom-left]. */
+export type CornerRadii = [number, number, number, number]
+export type Radius = number | CornerRadii
 
 export type StrokePattern = 'solid' | 'dashed' | 'dotted'
 const strokePattern = z.enum(['solid', 'dashed', 'dotted'])
@@ -349,7 +436,10 @@ export type ResponsiveOverride = {
   /** text */
   style?: TextStyle
   fontSize?: number
-  weight?: 400 | 500 | 600 | 700 | 800
+  weight?: FontWeight
+  /** any node in a grid frame (clamped to the parent's columns at that width) */
+  colSpan?: number
+  rowSpan?: number
   /** button */
   size?: 'sm' | 'md' | 'lg'
 }
@@ -361,7 +451,7 @@ export type TextStyleDef = {
   name: string
   style: TextStyle
   fontSize?: number
-  weight?: 400 | 500 | 600 | 700 | 800
+  weight?: FontWeight
   lineHeight?: number
   letterSpacing?: number
   color?: string
@@ -369,13 +459,32 @@ export type TextStyleDef = {
 /** A shared fill style: frames and shapes apply it with `fillStyle`. */
 export type FillStyleDef = { id: string; name: string; fill: string; gradient?: Gradient }
 export type DesignStyles = { text?: TextStyleDef[]; fills?: FillStyleDef[] }
+/** A shadow preset (unchanged name; a frame's `shadow` is `FrameShadow`: a preset or custom layers). */
 export type Shadow = 'none' | 'sm' | 'md' | 'lg' | 'xl' | 'inner'
+export type ShadowPreset = Shadow
 export const SHADOWS = ['none', 'sm', 'md', 'lg', 'xl', 'inner'] as const
+/**
+ * One custom shadow layer (px). blur 0 is a hard offset shadow; x 0, y 0 with a large blur a glow.
+ * The colour is a token or a hex; an 8-digit hex carries alpha ("#0f172a33").
+ */
+export type ShadowLayer = { x: number; y: number; blur: number; spread?: number; color: string; inset?: boolean }
+export type FrameShadow = Shadow | ShadowLayer[]
+/** A gradient colour stop: `at` is 0-1 along the gradient. */
+export type GradientStop = { color: string; at: number }
 /**
  * A gradient fill: `from` to `to` (colours), at `angle` degrees (CSS: 180 is top to bottom).
  * `kind: "radial"` (round 5) spreads from the centre outward instead; the angle is then unused.
+ * `stops` (2-6, drawn sorted by `at`) win over from/to when present; from/to stay required so
+ * older readers still draw something. `center` ([x, y], 0-1 shares) moves a radial's centre.
  */
-export type Gradient = { from: string; to: string; angle?: number; kind?: 'linear' | 'radial' }
+export type Gradient = {
+  from: string
+  to: string
+  angle?: number
+  kind?: 'linear' | 'radial'
+  stops?: GradientStop[]
+  center?: [number, number]
+}
 
 // ---- round 5: logic, interactions, systems and link cards (all optional; no stored body changes meaning)
 
@@ -500,6 +609,11 @@ type NodeBase = {
   bind?: Partial<Record<BindableKey, string>>
   /** Round 5: what a click does in Present (in order). */
   interactions?: Interaction[]
+  /** Grid tracks this node spans when its parent frame is a grid (1-12, clamped to the columns). */
+  colSpan?: number
+  rowSpan?: number
+  /** Degrees (-360-360), drawn as a CSS rotate about the centre; the layout box stays unrotated. */
+  rotate?: number
 }
 
 export type FrameNode = NodeBase & {
@@ -511,6 +625,8 @@ export type FrameNode = NodeBase & {
   justify?: Justify
   wrap?: boolean
   columns?: number
+  /** grid: equal row tracks (1-12); absent means auto rows. */
+  rows?: number
   w?: Size
   h?: Size
   /** Px bounds on a fill or hug size (a column that grows to at most 720, a card at least 240). */
@@ -523,8 +639,10 @@ export type FrameNode = NodeBase & {
   stroke?: string
   strokeWidth?: number
   strokePattern?: StrokePattern
-  radius?: number
-  shadow?: Shadow
+  radius?: Radius
+  shadow?: FrameShadow
+  /** Backdrop blur in px (frosted glass under a translucent fill); not the layer `blur`. */
+  backdropBlur?: number
   clip?: boolean
   linkTo?: string
   /** With linkTo: how Present moves to that board. */
@@ -565,7 +683,7 @@ export type TextNode = NodeBase & {
   text: string
   style: TextStyle
   color?: string
-  weight?: 400 | 500 | 600 | 700 | 800
+  weight?: FontWeight
   align?: 'start' | 'center' | 'end'
   maxLines?: number
   w?: Size
@@ -586,7 +704,7 @@ export type ImageNode = NodeBase & {
   alt: string
   w?: Size
   h?: Size
-  radius?: number
+  radius?: Radius
   fit?: 'cover' | 'contain'
   aspect?: number
   /** Round 5: the point of the picture kept in view when cropped (0-1 shares; default centre). */
@@ -628,7 +746,8 @@ export type ShapeNode = NodeBase & {
   h: Size
   fill?: string
   stroke?: string
-  radius?: number
+  /** A [tl, tr, br, bl] tuple applies to rect only; other kinds ignore it. */
+  radius?: Radius
   gradient?: Gradient
   blur?: number
   aspect?: number
@@ -701,7 +820,7 @@ export type DesignNote = {
 export type DesignPage = { id: string; title: string }
 export type DesignTokens = {
   colors: Record<string, string>
-  fonts?: { heading: FontId; body: FontId }
+  fonts?: { heading: DesignFontId; body: DesignFontId; mono?: DesignFontId }
   radius?: number
   spacingUnit?: number
   /** Round 5: the spacing steps a system allows (px), e.g. [4, 8, 12, 16, 24, 32, 48]. */
@@ -736,7 +855,9 @@ const constraintsSchema = z.strictObject({
   h: z.enum(H_CONSTRAINTS).optional(),
   v: z.enum(V_CONSTRAINTS).optional(),
 })
-const weightSchema = z.union([z.literal(400), z.literal(500), z.literal(600), z.literal(700), z.literal(800)])
+const weightSchema = z.union([z.literal(300), z.literal(400), z.literal(500), z.literal(600), z.literal(700), z.literal(800)])
+const span = z.number().int().min(1).max(12)
+const radiusSchema = z.union([px(999), z.tuple([px(999), px(999), px(999), px(999)])])
 const responsiveOverrideSchema = z.strictObject({
   hidden: z.boolean().optional(),
   x: coord.optional(),
@@ -753,6 +874,8 @@ const responsiveOverrideSchema = z.strictObject({
   style: z.enum(TEXT_STYLES).optional(),
   fontSize: z.number().finite().min(6).max(320).optional(),
   weight: weightSchema.optional(),
+  colSpan: span.optional(),
+  rowSpan: span.optional(),
   size: z.enum(['sm', 'md', 'lg']).optional(),
 })
 const responsiveSchema = z
@@ -792,16 +915,32 @@ const base = {
   anchor: z.enum(['top-left', 'top-right', 'bottom-left', 'bottom-right']).optional(),
   constraints: constraintsSchema.optional(),
   responsive: responsiveSchema.optional(),
+  colSpan: span.optional(),
+  rowSpan: span.optional(),
+  rotate: z.number().finite().min(-360).max(360).optional(),
 }
 
 const iconName = z.enum(ICON_NAMES)
 
+const share = z.number().finite().min(0).max(1)
 const gradientSchema = z.strictObject({
   from: color,
   to: color,
   angle: z.number().finite().min(0).max(360).optional(),
   kind: z.enum(['linear', 'radial']).optional(),
+  stops: z.array(z.strictObject({ color, at: share })).min(2).max(DESIGN_LIMITS.maxGradientStops).optional(),
+  center: z.tuple([share, share]).optional(),
 })
+const offset = z.number().finite().min(-64).max(64)
+const shadowLayerSchema = z.strictObject({
+  x: offset,
+  y: offset,
+  blur: px(128),
+  spread: offset.optional(),
+  color,
+  inset: z.boolean().optional(),
+})
+const shadowSchema = z.union([z.enum(SHADOWS), z.array(shadowLayerSchema).min(1).max(DESIGN_LIMITS.maxShadowLayers)])
 const aspect = z.number().finite().min(0.1).max(10)
 const blur = px(64)
 
@@ -831,6 +970,7 @@ const frameObject = z.strictObject({
     rowGap: px(512).optional(),
     fillStyle: id.optional(),
     columns: z.number().int().min(1).max(12).optional(),
+    rows: z.number().int().min(1).max(12).optional(),
     w: size.optional(),
     h: size.optional(),
     minW: px(8192).optional(),
@@ -842,8 +982,9 @@ const frameObject = z.strictObject({
     stroke: color.optional(),
     strokeWidth: px(16).optional(),
     strokePattern: strokePattern.optional(),
-    radius: px(999).optional(),
-    shadow: z.enum(SHADOWS).optional(),
+    radius: radiusSchema.optional(),
+    shadow: shadowSchema.optional(),
+    backdropBlur: px(64).optional(),
     clip: z.boolean().optional(),
     linkTo: id.optional(),
     transition: z.enum(TRANSITIONS).optional(),
@@ -889,7 +1030,7 @@ const imageSchema = z
     alt: z.string().max(300),
     w: size.optional(),
     h: size.optional(),
-    radius: px(999).optional(),
+    radius: radiusSchema.optional(),
     fit: z.enum(['cover', 'contain']).optional(),
     aspect: aspect.optional(),
     focus: z.tuple([z.number().finite().min(0).max(1), z.number().finite().min(0).max(1)]).optional(),
@@ -945,7 +1086,7 @@ const shapeSchema = z.strictObject({
   h: size,
   fill: color.optional(),
   stroke: color.optional(),
-  radius: px(999).optional(),
+  radius: radiusSchema.optional(),
   gradient: gradientSchema.optional(),
   blur: blur.optional(),
   aspect: aspect.optional(),
@@ -1037,7 +1178,9 @@ export const designTokensSchema = z.strictObject({
   colors: z
     .record(z.string().regex(TOKEN_NAME, 'Token names are lowercase-kebab'), z.string().regex(HEX, 'A token is a hex colour'))
     .refine((colors) => Object.keys(colors).length <= DESIGN_LIMITS.maxTokens, 'Too many colour tokens'),
-  fonts: z.strictObject({ heading: z.enum(FONT_IDS), body: z.enum(FONT_IDS) }).optional(),
+  fonts: z
+    .strictObject({ heading: z.enum(DESIGN_FONT_IDS), body: z.enum(DESIGN_FONT_IDS), mono: z.enum(DESIGN_FONT_IDS).optional() })
+    .optional(),
   radius: px(64).optional(),
   spacingUnit: z.number().finite().min(2).max(32).optional(),
   spacingScale: z.array(px(512)).min(1).max(DESIGN_LIMITS.maxSpacingScale).optional(),
@@ -1301,6 +1444,12 @@ export function validateDesign(value: unknown): DesignValidation {
     if (value === undefined || HEX.test(value) || value === 'transparent') return
     if (!Object.hasOwn(tokens, value)) errors.push(`${where}: "${value}" is not a colour token`)
   }
+  const checkGradient = (gradient: Gradient | undefined, where: string) => {
+    if (!gradient) return
+    checkColor(gradient.from, `${where}.from`)
+    checkColor(gradient.to, `${where}.to`)
+    gradient.stops?.forEach((stop, index) => checkColor(stop.color, `${where}.stops.${index}.color`))
+  }
   // Pages: ids join the one id space; a board or note names a declared page or none.
   const pageIds = new Set<string>()
   for (const page of design.pages ?? []) {
@@ -1324,10 +1473,7 @@ export function validateDesign(value: unknown): DesignValidation {
     if (fillStyles.has(style.id)) errors.push(`styles.fills: duplicate id "${style.id}"`)
     fillStyles.add(style.id)
     checkColor(style.fill, `fill style ${style.id}.fill`)
-    if (style.gradient) {
-      checkColor(style.gradient.from, `fill style ${style.id}.gradient.from`)
-      checkColor(style.gradient.to, `fill style ${style.id}.gradient.to`)
-    }
+    checkGradient(style.gradient, `fill style ${style.id}.gradient`)
   }
   if (design.startBoard !== undefined && !boardIds.has(design.startBoard)) {
     errors.push(`startBoard: no board "${design.startBoard}"`)
@@ -1385,9 +1531,9 @@ export function validateDesign(value: unknown): DesignValidation {
         const colorValue = record[key]
         if (typeof colorValue === 'string') checkColor(colorValue, `node ${node.id}.${key}`)
       }
-      if ((node.type === 'frame' || node.type === 'shape') && node.gradient) {
-        checkColor(node.gradient.from, `node ${node.id}.gradient.from`)
-        checkColor(node.gradient.to, `node ${node.id}.gradient.to`)
+      if (node.type === 'frame' || node.type === 'shape') checkGradient(node.gradient, `node ${node.id}.gradient`)
+      if (node.type === 'frame' && Array.isArray(node.shadow)) {
+        node.shadow.forEach((layer, index) => checkColor(layer.color, `node ${node.id}.shadow.${index}.color`))
       }
       if ((node.type === 'frame' || node.type === 'button') && node.linkTo !== undefined) {
         if (!boardIds.has(node.linkTo)) errors.push(`node ${node.id}.linkTo: no board "${node.linkTo}"`)
@@ -1697,29 +1843,30 @@ const LIBRARY_IDS_FOR_GUIDE = DESIGN_LIBRARY_IDS.join(', ')
 export const DESIGN_GUIDE = `Design (kind "design"): mockups, landing pages, app screens, wireframes, posters and social posts as ONE JSON object of artboards ("boards"). Declarative data drawn by Freebuff's renderer: no HTML, CSS or script. Every object is strict (an unknown key is refused).
 
 { "version": 1, "title": "..." (1-200), "tokens"?: Tokens, "styles"?: Styles, "pages"?: [Page, ...] (1-${DESIGN_LIMITS.maxPages}), "boards": [Board, ...] (<= ${DESIGN_LIMITS.maxBoards}), "notes"?: [Note, ...] (<= ${DESIGN_LIMITS.maxNotes}), "startBoard"?: board id (where Present and the prototype start; default the first board), "variables"?, "data"?, "system"?, "installedSystems"?, "links"? (round 5, below) }
-Tokens: { "colors": { "<name>": "#rrggbb" } (<= ${DESIGN_LIMITS.maxTokens}; names lowercase-kebab), "fonts"?: { "heading": FontId, "body": FontId }, "radius"?: px (buttons and inputs, default 8), "spacingUnit"?: px (default 8) }
-  FontId: ${FONT_IDS.join(', ')}. The renderer's defaults read these colour names: background, surface, text, muted, border, primary, on-primary.
+Tokens: { "colors": { "<name>": "#rrggbb" | "#rrggbbaa" } (<= ${DESIGN_LIMITS.maxTokens}; names lowercase-kebab; an 8-digit hex token carries alpha, e.g. "shadow": "#0f172a26"), "fonts"?: { "heading": FontId, "body": FontId, "mono"?: FontId (the mono text style) }, "radius"?: px (buttons and inputs, default 8), "spacingUnit"?: px (default 8) }
+  FontId: system stacks ${FONT_IDS.join(', ')}; or web fonts ${DESIGN_WEB_FONTS.join(', ')} (served by Freebuff inside the app; code export links them; phones draw the nearest native face). The renderer's defaults read these colour names: background, surface, text, muted, border, primary, on-primary.
 Styles (shared, applied by reference; editing one restyles every user): { "text"?: [{ "id", "name", "style": TextStyle, "fontSize"?, "weight"?, "lineHeight"?, "letterSpacing"?, "color"? }], "fills"?: [{ "id", "name", "fill": colour, "gradient"?: Gradient }] } (<= ${DESIGN_LIMITS.maxStyles} each). A text node applies one with "textStyle": "<id>", a frame or shape with "fillStyle": "<id>"; the style's fields win over the node's own.
 Board: { "id", "title" (1-120), "x", "y", "w" (64-4096), "h" (64-8192), "background"?: colour, "page"?: page id, "device"?: "phone" | "tablet" (a bezel around the board on the canvas and in Present; never exported), "breakpoints"?: [{ "id", "title", "w", "h"? }] (<= ${DESIGN_LIMITS.maxBreakpoints}; more widths this board designs for, e.g. {"id":"mobile","title":"Mobile","w":390,"h":844}), "guides"?: { "x"?: [px], "y"?: [px] } (ruler guides, editor only), "layoutGrid"?: { "columns", "gutter", "margin" } (a column grid drawn in the editor only), "root": a frame that fills the board }
-  Responsive: with "breakpoints", any node may carry "responsive": { "<breakpoint id>": { "hidden"?, "x"?, "y"?, "w"?, "h"?, "layout"?, "gap"?, "padding"?, "columns"?, "align"?, "justify"?, "wrap"?, "style"?, "fontSize"?, "weight"?, "size"? } }: at that width the board is drawn at the breakpoint's size with those values (keys a node type lacks are ignored). Breakpoints are drawn in the editor (its width switcher), checked by Checks and used by code export; a share link, its Present and the thumbnails draw every board at its base size only. So a phone layout the user will see or share is its own phone board (below); add a breakpoint when they ask for one responsive board or for code.
+  Responsive: with "breakpoints", any node may carry "responsive": { "<breakpoint id>": { "hidden"?, "x"?, "y"?, "w"?, "h"?, "layout"?, "gap"?, "padding"?, "columns"?, "align"?, "justify"?, "wrap"?, "style"?, "fontSize"?, "weight"?, "size"?, "colSpan"?, "rowSpan"? } }: at that width the board is drawn at the breakpoint's size with those values (keys a node type lacks are ignored). Breakpoints are drawn in the editor (its width switcher), checked by Checks and used by code export; a share link, its Present and the thumbnails draw every board at its base size only. So a phone layout the user will see or share is its own phone board (below); add a breakpoint when they ask for one responsive board or for code.
   Constraints: a child of an absolute frame may carry "constraints": { "h"?: left|right|leftRight|center|scale, "v"?: top|bottom|topBottom|center|scale } (default left/top): how it follows when the frame or board resizes, and across breakpoints (a badge pinned "right"/"bottom", a header bar "leftRight").
 Note: { "id", "x", "y", "w"?, "text", "kind": "title" | "note", "page"?: page id } — canvas labels outside boards (a "title" above a row of boards).
 Page: { "id", "title" (1-80) } — each page is its own canvas (e.g. "Marketing site", "App flows", "Components"). No "pages" means one page; a board or note without "page" sits on the first page. Only name a page that "pages" declares. Board x/y are per page: each page's boards start near (0, 0).
 A colour field takes a token name (preferred), a hex ("#0f172a", "#fff", "#0f172a80") or "transparent". A token name must be declared in tokens.colors.
 Ids are unique across the whole design (boards, nodes and notes): 1-64 letters, digits, - or _, starting with a letter or digit. Prefix them per board ("d-hero", "p-hero").
 
-Nodes (every node: "id", "name"? (layers label), "hidden"?, "opacity"? (0-1), and "x"/"y" only inside an absolute frame or when pinned):
+Nodes (every node: "id", "name"? (layers label), "hidden"?, "opacity"? (0-1), "rotate"?: degrees (-360-360, about the centre; the layout box stays unrotated), "colSpan"?/"rowSpan"?: 1-12 grid tracks (only inside a "grid" frame, clamped to its columns at each breakpoint), and "x"/"y" only inside an absolute frame or when pinned):
   Pinned: "absolute": true takes a node out of its stack or grid's flow and places it "x"/"y" px from the parent's "anchor" corner (top-left | top-right | bottom-left | bottom-right; default top-left): a badge on a card, a close button on a modal. The parent keeps its layout.
-- frame: { "layout": "stack-v" | "stack-h" | "grid" | "absolute", "children": [...] (<= ${DESIGN_LIMITS.maxChildren}), "gap"?, "padding"?: n | [vertical, horizontal] | [top, right, bottom, left], "align"?: start|center|end|stretch (cross axis), "justify"?: start|center|end|between|around|evenly (main axis), "wrap"?, "rowGap"? (the gap between wrapped rows), "columns"? (grid, 1-12 equal tracks), "w"?, "h"?, "minW"?/"maxW"?/"minH"?/"maxH"?: px bounds on a fill or hug size (a "fill" column capped at maxW 720 stays readable on a wide board), "grow"?, "fill"?, "stroke"?, "strokeWidth"?, "radius"?, "shadow"?: none|sm|md|lg|xl|inner, "clip"?, "linkTo"?: board id, "gradient"?: Gradient, "fillImage"?: { "src", "fit"?: cover|contain }, "strokeSides"?: ["top"|"right"|"bottom"|"left", ...] (default all), "blur"?: px (layer blur, 0-64), "aspect"?: width/height (0.1-10, e.g. 1.7778 for 16:9; the free axis follows), "component"?: true, "instanceOf"?: main id, "overrides"?: {...}, "fillStyle"? }
-  Gradient: { "from": colour, "to": colour, "angle"?: degrees (180 = top to bottom, the default) }, drawn over "fill". fillImage is drawn over both; its src is an "/_asset/<id>" like an image's (an https one never loads on a share link), and keep a fill colour under it.
-- text: { "text" (<= 2000), "style": ${TEXT_STYLES.join('|')}, "color"?, "weight"?: 400|500|600|700|800, "align"?: start|center|end, "maxLines"?, "w"?, "decoration"?: underline|line-through, "letterSpacing"?: px added to the style's (-10-40), "lineHeight"?: multiple of the size (0.8-3), "fontSize"?: px replacing the style's size, "textStyle"?: shared text style id }
+- frame: { "layout": "stack-v" | "stack-h" | "grid" | "absolute", "children": [...] (<= ${DESIGN_LIMITS.maxChildren}), "gap"?, "padding"?: n | [vertical, horizontal] | [top, right, bottom, left], "align"?: start|center|end|stretch (cross axis), "justify"?: start|center|end|between|around|evenly (main axis), "wrap"?, "rowGap"? (the gap between wrapped rows), "columns"? (grid, 1-12 equal tracks), "rows"? (grid, 1-12 equal row tracks; default auto), "w"?, "h"?, "minW"?/"maxW"?/"minH"?/"maxH"?: px bounds on a fill or hug size (a "fill" column capped at maxW 720 stays readable on a wide board), "grow"?, "fill"?, "stroke"?, "strokeWidth"?, "radius"?: px | [tl, tr, br, bl], "shadow"?: none|sm|md|lg|xl|inner | [ShadowLayer, ...] (1-${DESIGN_LIMITS.maxShadowLayers}), "backdropBlur"?: px (0-64, frosted glass: blurs what is behind; pair with a translucent fill like "#ffffff99"), "clip"?, "linkTo"?: board id, "gradient"?: Gradient, "fillImage"?: { "src", "fit"?: cover|contain }, "strokeSides"?: ["top"|"right"|"bottom"|"left", ...] (default all), "blur"?: px (layer blur, 0-64), "aspect"?: width/height (0.1-10, e.g. 1.7778 for 16:9; the free axis follows), "component"?: true, "instanceOf"?: main id, "overrides"?: {...}, "fillStyle"? }
+  ShadowLayer: { "x": -64-64, "y": -64-64, "blur": 0-128, "spread"?: -64-64, "color": colour, "inset"?: bool }. blur 0 is a hard offset shadow (brutalist); x 0, y 0 and a big blur a glow. The colour usually needs alpha: with a system or style pack installed, use its translucent shadow token (or add one, e.g. "shadow": "#0f172a26" in tokens.colors) and name it; only without a system write a raw 8-digit hex ("#0f172a26").
+  Gradient: { "from": colour, "to": colour, "angle"?: degrees (180 = top to bottom, the default), "kind"?: linear|radial, "stops"?: [{ "color", "at": 0-1 }, ...] (2-${DESIGN_LIMITS.maxGradientStops}; they win over from/to, but keep from/to as the first and last colours), "center"?: [x, y] (0-1, radial only) }, drawn over "fill". fillImage is drawn over both; its src is an "/_asset/<id>" like an image's (an https one never loads on a share link), and keep a fill colour under it.
+- text: { "text" (<= 2000), "style": ${TEXT_STYLES.join('|')}, "color"?, "weight"?: 300|400|500|600|700|800, "align"?: start|center|end, "maxLines"?, "w"?, "decoration"?: underline|line-through, "letterSpacing"?: px added to the style's (-10-40), "lineHeight"?: multiple of the size (0.8-3), "fontSize"?: px replacing the style's size, "textStyle"?: shared text style id }
   Sizes: display 64, h1 44, h2 32, h3 20, body 16, small 14, caption 12 (semibold, spaced; write it in capitals), mono 14. Headings use tokens.fonts.heading.
-- image: { "src": "/_asset/<id>" | "placeholder": ${PLACEHOLDERS.join('|')} (exactly one), "alt", "w"?, "h"?, "radius"?, "fit"?: cover|contain, "aspect"?, "focus"?: [x, y] (0-1, the point kept in view when cropped), "zoom"?: 1-4 (crop by zooming in) }. Prefer placeholders: they always render and export. For a real picture from the web, call import_artifact_image first and use the "/_asset/<id>" ref it returns (read_artifact lists the design's assets); never hotlink an https:// URL: readers see a placeholder instead of it, and Checks flags it.
+- image: { "src": "/_asset/<id>" | "placeholder": ${PLACEHOLDERS.join('|')} (exactly one), "alt", "w"?, "h"?, "radius"?: px | [tl, tr, br, bl], "fit"?: cover|contain, "aspect"?, "focus"?: [x, y] (0-1, the point kept in view when cropped), "zoom"?: 1-4 (crop by zooming in) }. Prefer placeholders: they always render and export. For a real picture from the web, call import_artifact_image first and use the "/_asset/<id>" ref it returns (read_artifact lists the design's assets); never hotlink an https:// URL: readers see a placeholder instead of it, and Checks flags it.
 - icon: { "icon": one of ${ICON_NAMES.join(', ')}; "size"?, "color"? }
 - button: { "label" (1-80), "variant": primary|secondary|ghost, "size"?: sm|md|lg, "icon"?, "w"?, "linkTo"? } (an arrow-* or chevron-* icon sits after the label, others before it)
 - input: { "kind": text|search|select|checkbox|toggle, "label"?, "placeholder"?, "value"?, "checked"?, "w"? } (drawn in the editor; in Present it works: fields take typing, toggles toggle, a select offers the options of the choice variable its "bind.value" names)
 - divider: { "color"? } (a 1px rule)
-- shape: { "kind": rect|ellipse|line|arrow|polygon|star|path, "w", "h", "fill"?, "stroke"?, "strokeWidth"?, "radius"?, "gradient"?, "blur"?, "aspect"?, "fillStyle"? }. Vectors: polygon "sides" (3-24, default 6); star "sides" (points, default 5) and "innerRatio" (0.1-0.95); path "vertices": [[x, y], ...] (2-${DESIGN_LIMITS.maxVertices} points as 0-1 shares of the w×h box) and "closed"? (filled when closed, else a stroked line); arrow points left to right across its box.
+- shape: { "kind": rect|ellipse|line|arrow|polygon|star|path, "w", "h", "fill"?, "stroke"?, "strokeWidth"?, "radius"? (a [tl, tr, br, bl] tuple on rect only), "gradient"?, "blur"?, "aspect"?, "fillStyle"? }. Vectors: polygon "sides" (3-24, default 6); star "sides" (points, default 5) and "innerRatio" (0.1-0.95); path "vertices": [[x, y], ...] (2-${DESIGN_LIMITS.maxVertices} points as 0-1 shares of the w×h box) and "closed"? (filled when closed, else a stroked line); arrow points left to right across its box.
 w/h are px, "fill" (take the parent's remaining space) or "hug" (fit content, the default). linkTo makes a click-through prototype in Present; with it, "transition"?: ${TRANSITIONS.join('|')} (default instant) on a frame or button sets how Present moves there (slide-left for forward in a flow, slide-right for back, slide-up for a sheet or modal, dissolve for a tab switch).
 
 Components (reuse one design across boards):
@@ -1754,11 +1901,13 @@ Round 5 (all optional; declarative, validated and capped — no code anywhere):
 - Themes: "tokens": { "themes": { "dark": { "<token>": "#hex" } } } and a board's "theme": "dark" draws it with the dark values. Board "focusOrder": [node ids] sets the keyboard order in Present.
 - Vectors: a path shape's "curves": [[c1x, c1y, c2x, c2y] | null per segment] (box shares) makes curved segments; gradients take "kind": "radial".
 - Design systems: "system": { "name", "version"?, "description"?, "guidelines"?, "components"?: [main ids] } publishes this design's tokens (light and dark), spacing ("tokens.spacingScale": [px...]), text and fill styles and main components. Another design installs it by reference (installSystem below): copies with "ds-<name>-" ids on their own page, recorded in "installedSystems" with the source artifact and revision; with a system installed or declared, Checks also flags colours, spacing and type off the system.
+- Style packs: built-in design systems for a new design (installStylePack below). Pick one from the brief (product, audience, mood); when the brief gives no look, offer 2-3 by name and ask; a style the user names wins. Install it first, then build every screen from its components as instances ("Button / Primary", "Card / Default", "Nav / Top", ...; the copies get "ds-<pack name>-" ids) and its text styles and tokens, never hand-drawn look-alikes; read_artifact repeats the pack's rules on every turn, so follow them. Packs:
+${STYLE_PACK_GUIDE_LINES}
 - Link cards: "links": [{ "id", "artifactId", "kind": ${LINK_KINDS.join('|')}, "title", "x", "y", "page"?, "note"? }] — cards on the canvas linking artifacts made from this design (a deck, a doc); never exported.
 
 Editing a design the user has shaped:
 - A vague look request ("make it pop", "make it nicer", "clean it up") gets 2-3 concrete options (e.g. a bolder headline size, one accent colour on the buttons, more section spacing) and a question; write nothing until they pick.
-- Keep every choice made earlier in the chat (fonts, colours, tokens, images, layout the user asked for or approved) unless they ask to change that one. Never replace the token set or apply a starter kit unless they ask for a new look.
+- Keep every choice made earlier in the chat (fonts, colours, tokens, images, layout the user asked for or approved) unless they ask to change that one. Never replace the token set, apply a starter kit or install a style pack unless they ask for a new look.
 - Each request sets its own scope: touch only the board(s) it names. When it names none, an element on several boards ("the headline", "the product image") changes on all of them, or ask which; the board an earlier request named does not carry over. A token change restyles every node that uses it (the radius token rounds every button): name everything else it changes, or ask first when that is more than they asked for.
 - Report the result from what your writes changed: every board, token, node added, replaced or removed.
 
@@ -1768,7 +1917,7 @@ Editing a stored design: edit_artifact with patch, a list of ops applied in orde
 - {"op":"removeBoard","id":"<board id>"} (links to it are removed too; instances of its main components are detached)
 - {"op":"replaceNode","boardId":"...","nodeId":"...","node":{...}} (a board's root can only become another frame)
 - {"op":"updateNode","boardId":"...","nodeId":"...","props":{"text":"...","color":"primary"}} (merges; null removes an optional field; id and type never change)
-- {"op":"insertNode","boardId":"...","parentId":"<frame id>","index"?:0,"node":{...}} (no index: at the end)
+- {"op":"insertNode","boardId":"...","parentId":"<frame id>","index"?:0,"node":{...}} (no index: at the end; a node sent without an id gets one, returned in the result's createdIds)
 - {"op":"removeNode","boardId":"...","nodeId":"..."} (never the root; instances of a main inside it are detached)
 - {"op":"moveNode","boardId":"...","nodeId":"...","toBoardId"?:"...","parentId":"<frame id>","index"?:0,"x"?,"y"?} (reorder or move into another frame or board; index counts the target's children before the move; x/y for an absolute target)
 - {"op":"addPage","page":{"id":"...","title":"..."},"after"?:"<page id>"} (the first call turns the one implicit page into "Page 1" holding every existing board)
@@ -1791,6 +1940,7 @@ Editing a stored design: edit_artifact with patch, a list of ops applied in orde
 - {"op":"setThemeColors","theme":"dark","colors":{"background":"#0b0b0f","text":null}} (null removes a dark value)
 - {"op":"setSystem","system":{...}|null} (publish this design as a design system, or stop)
 - {"op":"installSystem","artifactId":"<source design id>","revision":<its revision>,"sourceDesign":<its body JSON, as read_artifact returned it>} (the source must declare "system"; list_artifacts kind design finds it; or pass just "fromArtifact":"<source design id>" instead of those three and it is read for you at its current revision; updateSystem takes it too)   - {"op":"updateSystem","id":"<installed id>","artifactId":"...","revision":...,"sourceDesign":...} (re-copies over the same ids: instances follow)   - {"op":"removeSystem","id":"..."}
+- {"op":"installStylePack","pack":"<pack id>"} (installs a built-in style pack as a design system: its tokens win over the design's, its text styles and components land on their own page; installing it again updates it in place; installing a different pack swaps: every instance and style of the old pack is re-pointed at the new one's, so the layout stays and the look changes, and the old pack's components page goes, with anything added to its board. removeSystem drops the components but keeps the tokens and styles the pack set; to undo a pack entirely, restore the revision before it)
 - {"op":"addLinkCard","link":{...}}   - {"op":"removeLinkCard","id":"..."}
 - {"op":"addPath","boardId":"...","parentId"?:"<frame id>","points":[[x,y],...] (board px, 2-${DESIGN_LIMITS.maxVertices}),"curves"?:[[c1x,c1y,c2x,c2y]|null,...],"closed"?,"fill"?,"stroke"?,"strokeWidth"?,"name"?,"id"?} (a pen path; pinned over a stack, placed in an absolute frame)
 - {"op":"pruneReferences"} (drops showIf, bindings, interactions and focus entries that name something removed; run it after removeNode or removeBoard when a node had interactions pointing at it)

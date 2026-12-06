@@ -36,7 +36,6 @@ const ensureEnv = () => {
 ensureEnv()
 
 const { useChatStore } = await import('../../../state/chat-store')
-const { IS_FREEBUFF } = await import('../../../utils/constants')
 const { createStreamController } = await import('../../stream-state')
 const {
   setupStreamingContext,
@@ -348,7 +347,6 @@ describe('handleRunCompletion', () => {
       let chainInProgress = false
       const isProcessingQueueRef = { current: false }
       const isQueuePausedRef = { current: false }
-      let hasReceivedPlanResponse = false
 
       // Track if setters are called (they shouldn't be)
       let setStreamStatusCalled = false
@@ -364,7 +362,6 @@ describe('handleRunCompletion', () => {
       handleRunCompletion({
         runState,
         actualCredits: undefined,
-        agentMode: 'DEFAULT' as any,
         timerController,
         updater,
         aiMessageId: 'ai-1',
@@ -380,9 +377,6 @@ describe('handleRunCompletion', () => {
         updateChainInProgress: (value: boolean) => {
           updateChainInProgressCalled = true
           chainInProgress = value
-        },
-        setHasReceivedPlanResponse: (value: boolean) => {
-          hasReceivedPlanResponse = value
         },
         isProcessingQueueRef,
         isQueuePausedRef,
@@ -402,8 +396,6 @@ describe('handleRunCompletion', () => {
         messages = fn(messages)
       })
 
-      let hasReceivedPlanResponse = false
-
       const runState = {
         traceSessionId: 'trace-test',
         sessionState: undefined,
@@ -421,7 +413,6 @@ describe('handleRunCompletion', () => {
       handleRunCompletion({
         runState,
         actualCredits: 42,
-        agentMode: 'PLAN' as any,
         timerController,
         updater,
         aiMessageId: 'ai-1',
@@ -429,13 +420,7 @@ describe('handleRunCompletion', () => {
         setStreamStatus: () => {},
         setCanProcessQueue: () => {},
         updateChainInProgress: () => {},
-        setHasReceivedPlanResponse: (value: boolean) => {
-          hasReceivedPlanResponse = value
-        },
       })
-
-      // Should NOT set plan response (abort path returns early before processing output)
-      expect(hasReceivedPlanResponse).toBe(false)
 
       // Timer should NOT be stopped by handleRunCompletion (abort handler already stopped it)
       expect(timerController.stopCalls).not.toContain('success')
@@ -461,7 +446,6 @@ describe('handleRunCompletion', () => {
       handleRunCompletion({
         runState,
         actualCredits: undefined,
-        agentMode: 'DEFAULT' as any,
         timerController,
         updater,
         aiMessageId: 'ai-1',
@@ -471,7 +455,6 @@ describe('handleRunCompletion', () => {
           canProcessQueueCalled = true
         },
         updateChainInProgress: () => {},
-        setHasReceivedPlanResponse: () => {},
         resumeQueue: () => {
           resumeQueueCalled = true
         },
@@ -501,7 +484,6 @@ describe('handleRunCompletion', () => {
         },
       },
       actualCredits: undefined,
-      agentMode: 'DEFAULT' as any,
       timerController,
       updater,
       aiMessageId: 'ai-1',
@@ -509,15 +491,14 @@ describe('handleRunCompletion', () => {
       setStreamStatus: () => {},
       setCanProcessQueue: () => {},
       updateChainInProgress: () => {},
-      setHasReceivedPlanResponse: () => {},
     })
 
     expect(messages[0]?.userError).toBe(
-      IS_FREEBUFF ? FREEBUFF_PROVIDER_USAGE_MESSAGE : 'Not Enough Credits',
+      FREEBUFF_PROVIDER_USAGE_MESSAGE,
     )
   })
 
-  test('hosted completion 402 retains credit-mode handling', () => {
+  test('hosted completion 402 never opens a credits screen', () => {
     let messages = createBaseMessages()
     const timerController = createMockTimerController()
     const updater = createBatchedMessageUpdater('ai-1', (fn: any) => {
@@ -542,7 +523,6 @@ describe('handleRunCompletion', () => {
           },
         },
         actualCredits: undefined,
-        agentMode: 'DEFAULT' as any,
         timerController,
         updater,
         aiMessageId: 'ai-1',
@@ -551,14 +531,9 @@ describe('handleRunCompletion', () => {
         setStreamStatus: () => {},
         setCanProcessQueue: () => {},
         updateChainInProgress: () => {},
-        setHasReceivedPlanResponse: () => {},
       })
 
-      if (IS_FREEBUFF) {
-        expect(setInputModeMock).not.toHaveBeenCalled()
-      } else {
-        expect(setInputModeMock).toHaveBeenCalledWith('outOfCredits')
-      }
+      expect(setInputModeMock).not.toHaveBeenCalled()
     } finally {
       useChatStore.getState = originalGetState
     }
@@ -581,7 +556,6 @@ describe('handleRunCompletion', () => {
         },
       },
       actualCredits: undefined,
-      agentMode: 'DEFAULT' as any,
       timerController: createMockTimerController(),
       updater,
       aiMessageId: 'ai-1',
@@ -590,7 +564,6 @@ describe('handleRunCompletion', () => {
       setStreamStatus: () => {},
       setCanProcessQueue: () => {},
       updateChainInProgress: () => {},
-      setHasReceivedPlanResponse: () => {},
     })
 
     expect(messages[0]?.userError).toBe('Provider rate limit exceeded')
@@ -621,7 +594,6 @@ describe('handleRunCompletion', () => {
           },
         },
         actualCredits: undefined,
-        agentMode: 'DEFAULT' as any,
         timerController,
         updater,
         aiMessageId: 'ai-1',
@@ -630,7 +602,6 @@ describe('handleRunCompletion', () => {
         setStreamStatus: () => {},
         setCanProcessQueue: () => {},
         updateChainInProgress: () => {},
-        setHasReceivedPlanResponse: () => {},
       })
 
       expect(messages[0]?.userError).toBe('Provider quota exhausted')
@@ -1109,7 +1080,7 @@ describe('handleRunError', () => {
     expect(setInputModeMock).not.toHaveBeenCalled()
   })
 
-  test('hosted thrown 402 retains credit-mode handling', () => {
+  test('hosted thrown 402 never opens a credits screen', () => {
     let messages = createBaseMessages()
     const timerController = createMockTimerController()
     const updater = createBatchedMessageUpdater('ai-1', (fn: any) => {
@@ -1132,11 +1103,7 @@ describe('handleRunError', () => {
       isByokRun: false,
     })
 
-    if (IS_FREEBUFF) {
-      expect(setInputModeMock).not.toHaveBeenCalled()
-    } else {
-      expect(setInputModeMock).toHaveBeenCalledWith('outOfCredits')
-    }
+    expect(setInputModeMock).not.toHaveBeenCalled()
   })
 
   test('Payment required error (402) uses the billing policy for this client', () => {
@@ -1180,7 +1147,7 @@ describe('handleRunError', () => {
     // Content is preserved, error is stored in userError field
     expect(aiMessage!.content).toBe('Partial streamed content')
     expect(aiMessage!.userError).toContain(
-      IS_FREEBUFF ? FREEBUFF_PROVIDER_USAGE_MESSAGE : 'Out of credits',
+      FREEBUFF_PROVIDER_USAGE_MESSAGE,
     )
 
     // Blocks should be preserved for debugging context
@@ -1189,11 +1156,7 @@ describe('handleRunError', () => {
     // Message should be marked complete
     expect(aiMessage!.isComplete).toBe(true)
 
-    if (IS_FREEBUFF) {
-      expect(setInputModeMock).not.toHaveBeenCalled()
-    } else {
-      expect(setInputModeMock).toHaveBeenCalledWith('outOfCredits')
-    }
+    expect(setInputModeMock).not.toHaveBeenCalled()
 
     // Timer should still be stopped with error
     expect(timerController.stopCalls).toContain('error')
@@ -1330,7 +1293,6 @@ describe('CLI-level race condition: abort run A, attempt run B before A resolves
     handleRunCompletion({
       runState,
       actualCredits: undefined,
-      agentMode: 'DEFAULT' as any,
       timerController,
       updater,
       aiMessageId: 'ai-1',
@@ -1344,7 +1306,6 @@ describe('CLI-level race condition: abort run A, attempt run B before A resolves
       updateChainInProgress: () => {
         updateChainInProgressCallCount++
       },
-      setHasReceivedPlanResponse: () => {},
       isProcessingQueueRef,
       isQueuePausedRef,
     })
@@ -1631,7 +1592,6 @@ describe('CLI-level race condition: abort run A, attempt run B before A resolves
     handleRunCompletion({
       runState: runStateA,
       actualCredits: undefined,
-      agentMode: 'DEFAULT' as any,
       timerController: timerA,
       updater: updaterA,
       aiMessageId: 'ai-run-a',
@@ -1639,7 +1599,6 @@ describe('CLI-level race condition: abort run A, attempt run B before A resolves
       setStreamStatus,
       setCanProcessQueue,
       updateChainInProgress,
-      setHasReceivedPlanResponse: () => {},
       isProcessingQueueRef,
       isQueuePausedRef,
     })
@@ -1670,7 +1629,6 @@ describe('CLI-level race condition: abort run A, attempt run B before A resolves
     handleRunCompletion({
       runState: runStateB,
       actualCredits: 5,
-      agentMode: 'DEFAULT' as any,
       timerController: timerB,
       updater: updaterB,
       aiMessageId: 'ai-run-b',
@@ -1678,7 +1636,6 @@ describe('CLI-level race condition: abort run A, attempt run B before A resolves
       setStreamStatus,
       setCanProcessQueue,
       updateChainInProgress,
-      setHasReceivedPlanResponse: () => {},
       isProcessingQueueRef,
       isQueuePausedRef,
     })
@@ -2117,7 +2074,6 @@ describe('freebuff gate errors', () => {
     handleRunCompletion({
       runState,
       actualCredits: undefined,
-      agentMode: 'LITE',
       timerController: createMockTimerController(),
       updater,
       aiMessageId: 'ai-1',
@@ -2125,7 +2081,6 @@ describe('freebuff gate errors', () => {
       setStreamStatus: () => {},
       setCanProcessQueue: () => {},
       updateChainInProgress: () => {},
-      setHasReceivedPlanResponse: () => {},
     })
     updater.flush()
     // Routed via the gate handler (its own copy) rather than the generic
@@ -2144,7 +2099,6 @@ describe('freebuff gate errors', () => {
         output: output as any,
       },
       actualCredits: undefined,
-      agentMode: 'LITE',
       timerController: createMockTimerController(),
       updater,
       aiMessageId: 'ai-1',
@@ -2152,7 +2106,6 @@ describe('freebuff gate errors', () => {
       setStreamStatus: () => {},
       setCanProcessQueue: () => {},
       updateChainInProgress: () => {},
-      setHasReceivedPlanResponse: () => {},
     })
     updater.flush()
     return messages

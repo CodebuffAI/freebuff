@@ -56,7 +56,6 @@ describe('createRunConfig', () => {
           addActiveSubagent: () => {},
           removeActiveSubagent: () => {},
         },
-        mode: { agentMode: 'DEFAULT', setHasReceivedPlanResponse: () => {} },
         logger: {
           info: () => {},
           debug: () => {},

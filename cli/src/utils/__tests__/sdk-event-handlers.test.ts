@@ -9,7 +9,6 @@ import {
 
 import type { StreamStatus } from '../../hooks/use-message-queue'
 import type { AgentContentBlock, ChatMessage } from '../../types/chat'
-import type { AgentMode } from '../constants'
 import type { EventHandlerState } from '../sdk-event-handlers'
 import type { Logger } from '@codebuff/common/types/contracts/logger'
 
@@ -101,7 +100,7 @@ const createStreamRefs = (): {
   return { controller, state }
 }
 
-const createTestContext = (agentMode: AgentMode = 'DEFAULT') => {
+const createTestContext = () => {
   let messages: ChatMessage[] = [
     {
       id: 'ai-1',
@@ -113,7 +112,6 @@ const createTestContext = (agentMode: AgentMode = 'DEFAULT') => {
   ]
   let streamingAgents = new Set<string>()
   let streamStatus: StreamStatus | null = null
-  let hasPlanResponse = false
   const streamRefs = createStreamRefs()
 
   const updater = createMessageUpdater(
@@ -142,12 +140,6 @@ const createTestContext = (agentMode: AgentMode = 'DEFAULT') => {
       addActiveSubagent: () => {},
       removeActiveSubagent: () => {},
     },
-    mode: {
-      agentMode,
-      setHasReceivedPlanResponse: (value: boolean) => {
-        hasPlanResponse = value
-      },
-    },
     logger: {
       info: () => {},
       warn: () => {},
@@ -162,7 +154,6 @@ const createTestContext = (agentMode: AgentMode = 'DEFAULT') => {
     getMessages: () => messages,
     getStreamingAgents: () => streamingAgents,
     getStreamStatus: () => streamStatus,
-    getHasPlanResponse: () => hasPlanResponse,
     streamRefs,
   }
 }
@@ -247,19 +238,6 @@ describe('sdk-event-handlers', () => {
       error: { name: 'Error', message: expect.stringContaining('#185') },
     })
     expect(errors[0]!.data.error.stack).toContain('sdk-event-handlers')
-  })
-
-  test('extracts plan content from root stream', () => {
-    const { ctx, getMessages, getHasPlanResponse } = createTestContext('PLAN')
-    const handleChunk = createStreamChunkHandler(ctx)
-
-    handleChunk('<PLAN>Build plan</PLAN>')
-
-    const blocks = getMessages()[0].blocks ?? []
-    expect(blocks.find((b) => b.type === 'plan')).toMatchObject({
-      content: 'Build plan',
-    })
-    expect(getHasPlanResponse()).toBe(true)
   })
 
   test('keeps orphan-close reasoning out of root text', () => {

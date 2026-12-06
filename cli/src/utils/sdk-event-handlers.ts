@@ -15,10 +15,8 @@ import {
 import { canAgentHideToolCall, shouldHideAgent } from './constants'
 import {
   createAgentBlock,
-  extractPlanFromBuffer,
   extractSpawnAgentResultContent,
   findAgentTypeById,
-  insertPlanBlock,
   nestBlockUnderParent,
   transformAskUserBlocks,
   updateToolBlockWithOutput,
@@ -33,7 +31,6 @@ import {
 } from './stream-chunk-processor'
 import { applyToolInput } from './tool-input-blocks'
 
-import type { AgentMode } from './constants'
 import type { MessageUpdater } from './message-updater'
 import type { StreamController } from '../hooks/stream-state'
 import type { StreamStatus } from '../hooks/use-message-queue'
@@ -90,18 +87,12 @@ export type SubagentState = {
   removeActiveSubagent: (id: string) => void
 }
 
-export type ModeState = {
-  agentMode: AgentMode
-  setHasReceivedPlanResponse: (value: boolean) => void
-}
-
 export type EventHandlerState = {
   /** Reject late SDK callbacks after this run loses chat ownership. */
   isActive?: () => boolean
   streaming: StreamingState
   message: MessageState
   subagents: SubagentState
-  mode: ModeState
   logger: Logger
   setIsRetrying: (retrying: boolean) => void
   onTotalCost?: (cost: number) => void
@@ -141,24 +132,6 @@ const appendRootChunk = (state: EventHandlerState, delta: TextDelta) => {
   }
 
   state.message.updater.appendRootText(delta)
-
-  if (
-    state.mode.agentMode === 'PLAN' &&
-    delta.type === 'text' &&
-    !state.streaming.streamRefs.state.planExtracted &&
-    state.streaming.streamRefs.state.rootStreamBuffer.includes('</PLAN>')
-  ) {
-    const rawPlan = extractPlanFromBuffer(
-      state.streaming.streamRefs.state.rootStreamBuffer,
-    )
-    if (rawPlan !== null) {
-      state.streaming.streamRefs.setters.setPlanExtracted(true)
-      state.mode.setHasReceivedPlanResponse(true)
-      state.message.updater.updateAiMessageBlocks((blocks) =>
-        insertPlanBlock(blocks, rawPlan),
-      )
-    }
-  }
 }
 
 const updateStreamingAgents = (

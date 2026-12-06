@@ -15,27 +15,11 @@ import {
   stripHiddenAgentBlocks,
 } from './message-block-helpers'
 
-import type { AgentMode } from './constants'
 import type { ChatMessage } from '../types/chat'
 
 // -----------------------------------------------------------------------------
 // Message Creation Helpers
 // -----------------------------------------------------------------------------
-
-export const createModeDividerMessage = (
-  agentMode: AgentMode,
-): ChatMessage => ({
-  id: `divider-${Date.now()}`,
-  variant: 'ai',
-  content: '',
-  blocks: [
-    {
-      type: 'mode-divider',
-      mode: agentMode,
-    },
-  ],
-  timestamp: formatTimestamp(),
-})
 
 export const createAiMessageShell = (messageId: string): ChatMessage => ({
   id: messageId,

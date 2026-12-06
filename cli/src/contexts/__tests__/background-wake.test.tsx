@@ -21,7 +21,6 @@ import * as auth from '../../utils/auth'
 import { useByokSelectionStore } from '../../utils/byok'
 import * as byok from '../../utils/byok'
 import * as client from '../../utils/codebuff-client'
-import { IS_FREEBUFF } from '../../utils/constants'
 import { getSystemMessage } from '../../utils/message-history'
 import { setChatDirOverrideForTesting } from '../../utils/run-state-storage'
 import { createTerminalCommandBroker } from '../../utils/terminal-command-broker'
@@ -34,16 +33,15 @@ import type { RunOptions, RunState } from '@codebuff/sdk'
 // model is fake. A wake sent wrongly spends the user's prompt, starts a paid
 // session, or puts one chat's output into another.
 //
-// Wakes exist only in the Freebuff build, so this re-runs itself with
-// FREEBUFF_MODE set, as use-send-message-title.test.tsx does.
+// This re-runs itself in its own process, as use-send-message-title.test.tsx
+// does.
 if (process.env.BACKGROUND_WAKE_TEST !== '1') {
   const isolated = process.platform === 'win32' ? test.skip : test
-  isolated('background wakes (isolated Freebuff build)', async () => {
+  isolated('background wakes (isolated process)', async () => {
     const child = Bun.spawn([process.execPath, 'test', import.meta.path], {
       env: {
         ...process.env,
         NODE_ENV: 'test',
-        FREEBUFF_MODE: 'true',
         BACKGROUND_WAKE_TEST: '1',
       },
       stdout: 'pipe',
@@ -104,7 +102,7 @@ if (process.env.BACKGROUND_WAKE_TEST !== '1') {
 
   const send = async (content: string): Promise<Run> => {
     const count = runs.length
-    void runtime.sendMessage({ content, agentMode: 'DEFAULT', attachments: [] })
+    void runtime.sendMessage({ content, agentMode: 'LITE', attachments: [] })
     await until(() => runs.length === count + 1)
     return runs[count]!
   }
@@ -169,7 +167,6 @@ if (process.env.BACKGROUND_WAKE_TEST !== '1') {
     )
 
   beforeEach(async () => {
-    expect(IS_FREEBUFF).toBe(true)
     runs = []
     kept = undefined
     testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'background-wake-'))
@@ -360,7 +357,7 @@ if (process.env.BACKGROUND_WAKE_TEST !== '1') {
     // A sponsored turn ends: not the user's, so the hold stays.
     void runtime.sendMessage({
       content: '',
-      agentMode: 'DEFAULT',
+      agentMode: 'LITE',
       sponsored: sponsoredSend(),
     })
     await until(() => runs.length === 3)
@@ -402,7 +399,7 @@ if (process.env.BACKGROUND_WAKE_TEST !== '1') {
   test('sponsored and own-key runs are promised no wake', async () => {
     void runtime.sendMessage({
       content: '',
-      agentMode: 'DEFAULT',
+      agentMode: 'LITE',
       sponsored: sponsoredSend(),
     })
     await until(() => runs.length === 1)
@@ -504,7 +501,7 @@ if (process.env.BACKGROUND_WAKE_TEST !== '1') {
     setSession('none')
     await runtime.sendMessage({
       content: 'wake',
-      agentMode: 'DEFAULT',
+      agentMode: 'LITE',
       attachments: [],
       wake: { anchor: getSystemMessage('w') },
     })

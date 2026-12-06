@@ -1,7 +1,6 @@
 import { withTimeoutOr } from '@codebuff/common/util/promise'
 import { flushAdEngagementOnExit } from '../ads/use-ad-engagement'
 import { flushAnalytics } from './analytics'
-import { IS_FREEBUFF } from './constants'
 import { stopEngagementTracking } from './engagement'
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import { drainClientLogs } from './log-shipper'
@@ -11,7 +10,6 @@ import { flushSurveyEventsOnExit } from './survey-events'
 const EXIT_CLEANUP_TIMEOUT_MS = 1_000
 
 type ExitCliDependencies = {
-  isFreebuff: boolean
   cleanupLocal: () => void
   stopEngagementTracking: () => void
   flushAnalytics: () => Promise<void>
@@ -88,11 +86,9 @@ export function createExitCliCleanly(deps: ExitCliDependencies) {
       } catch {
         // Cleanup is best-effort; never strand the process in a half-exited UI.
       }
-      if (deps.isFreebuff) {
-        try {
-          deps.stopEngagementTracking()
-        } catch {}
-      }
+      try {
+        deps.stopEngagementTracking()
+      } catch {}
 
       const remoteTasks = [
         Promise.resolve().then(deps.flushAnalytics),
@@ -104,10 +100,8 @@ export function createExitCliCleanly(deps: ExitCliDependencies) {
         sponsored.then((notice) => {
           if (notice) deps.writeNotice(notice)
         }),
+        Promise.resolve().then(deps.endFreebuffSession),
       ]
-      if (deps.isFreebuff) {
-        remoteTasks.push(Promise.resolve().then(deps.endFreebuffSession))
-      }
 
       try {
         await deps.waitForRemoteCleanup(remoteTasks)
@@ -121,7 +115,6 @@ export function createExitCliCleanly(deps: ExitCliDependencies) {
 }
 
 export const exitCliCleanly = createExitCliCleanly({
-  isFreebuff: IS_FREEBUFF,
   cleanupLocal: () => localExitCleanup?.(),
   stopEngagementTracking,
   flushAnalytics,

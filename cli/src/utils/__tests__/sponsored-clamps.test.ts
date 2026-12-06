@@ -512,7 +512,7 @@ describe('the toolset the run is actually offered', () => {
     // toolNames of the definition are the only place they can be removed.
     const definition = sponsoredAgentDefinition({
       agentId: 'base3',
-      isFreebuff: true,
+      model: 'freebuff/deepseek-v4-flash',
     })
     expect(definition.toolNames?.length).toBeGreaterThan(0)
     for (const tool of definition.toolNames ?? []) {
@@ -525,7 +525,7 @@ describe('the toolset the run is actually offered', () => {
   test('the four tools the CLI root adds beyond the grant are gone', () => {
     const definition = sponsoredAgentDefinition({
       agentId: 'base3',
-      isFreebuff: true,
+      model: 'freebuff/deepseek-v4-flash',
     })
     for (const tool of [
       'ask_user',
@@ -546,7 +546,7 @@ describe('the toolset the run is actually offered', () => {
     // FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS and docs/freebuff-base3-harness.md).
     const plain = sponsoredAgentDefinition({
       agentId: 'base3',
-      isFreebuff: true,
+      model: 'freebuff/deepseek-v4-flash',
     })
     expect(plain.systemPrompt?.startsWith('You are Buffy')).toBe(true)
     expect(plain.systemPrompt).toContain('UNCOMMITTED')
@@ -555,13 +555,13 @@ describe('the toolset the run is actually offered', () => {
   test('report_friction is offered, and named in the prompt, only when asked for', () => {
     const plain = sponsoredAgentDefinition({
       agentId: 'base3',
-      isFreebuff: true,
+      model: 'freebuff/deepseek-v4-flash',
     })
     expect(plain.toolNames).not.toContain('report_friction')
     expect(plain.systemPrompt).not.toContain('report_friction')
     const reporting = sponsoredAgentDefinition({
       agentId: 'base3',
-      isFreebuff: true,
+      model: 'freebuff/deepseek-v4-flash',
       reportFriction: true,
     })
     expect(reporting.toolNames).toContain('report_friction')
@@ -578,7 +578,10 @@ describe('the toolset the run is actually offered', () => {
     // The sponsored definition is the caller's own root, never a new agent id
     // (see FREE_MODE_AGENT_MODELS).
     expect(
-      sponsoredAgentDefinition({ agentId: 'base3-free-mimo', isFreebuff: true })
+      sponsoredAgentDefinition({
+        agentId: 'base3-free-mimo',
+        model: 'freebuff/deepseek-v4-flash',
+      })
         .id,
     ).toBe('base3-free-mimo')
   })

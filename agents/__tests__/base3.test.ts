@@ -19,12 +19,13 @@ import {
 } from '@codebuff/common/constants/freebuff-models'
 import { describe, test, expect } from 'bun:test'
 
-import base3, {
+import {
   CLI_FOLLOWUP_ORDER_RULE,
   createBase3,
   createBase3CliRoot,
 } from '../base3'
 import base3Evals from '../base3-evals'
+import { OPUS_MODEL } from '../constants'
 import { PLACEHOLDER } from '../types/secret-agent-definition'
 import base3FastFreeDeepseekFlash from '../base3-fast-free-deepseek-flash'
 import base3FreeDeepseek from '../base3-free-deepseek'
@@ -47,12 +48,11 @@ import base3FreeGemini4Argon from '../base3-free-gemini-4-argon'
 import base3FreeSolarPro4 from '../base3-free-solar-pro4'
 import base3FreeSolarMini4 from '../base3-free-solar-mini4'
 import base3FreeSpaceBunnyAlpha from '../base3-free-space-bunny-alpha'
-import base3Lite from '../base3-lite'
 
 /**
  * The CLI's base3 roots.
  *
- * `CLI_HARNESS` routes DEFAULT, LITE, and Freebuff turns here. These definitions
+ * `CLI_HARNESS` routes Freebuff turns here. These definitions
  * ship compiled into the CLI binary, so a regression requires a new release to
  * repair rather than a server-side kill switch (see
  * docs/freebuff-base3-harness.md).
@@ -65,8 +65,6 @@ import base3Lite from '../base3-lite'
  * into the binary instead.
  */
 const CLI_ROOTS = [
-  base3,
-  base3Lite,
   base3Evals,
   // The benchmark's own arm. If it lost a lever, the next run would compare
   // base3-minus-that-lever against base2 and report it as base3's score.
@@ -99,7 +97,7 @@ describe('base3 CLI roots', () => {
     // Fable 5.1 deliberately runs base2 for the trace campaign. The
     // count is asserted so a root added without the flags below cannot slip in
     // unnoticed.
-    expect(CLI_ROOTS.length).toBe(24)
+    expect(CLI_ROOTS.length).toBe(22)
     for (const agent of CLI_ROOTS) {
       // Windowed reads + the 100-entry glob cap + search-first tool wording.
       expect(agent.windowedFileReads).toBe(true)
@@ -219,7 +217,7 @@ describe('base3 CLI roots', () => {
 
   test('workspace roots omit todos and scope confirmation without changing CLI roots', () => {
     const workspace = createBase3(undefined, { workspace: true })
-    const cli = createBase3CliRoot()
+    const cli = createBase3CliRoot({ model: OPUS_MODEL })
 
     expect(workspace.toolNames).toEqual(
       createBase3().toolNames!.filter((name) => name !== 'write_todos'),
@@ -245,8 +243,8 @@ describe('base3 CLI roots', () => {
     // repositories are public, and a search result quoting their current
     // code is the answer key (2026-10-04: 36% of base3's search results in
     // the bench cited the repository under evaluation).
-    const withWeb = createBase3CliRoot({ noAskUser: true })
-    const withoutWeb = createBase3CliRoot({ noAskUser: true, noWeb: true })
+    const withWeb = createBase3CliRoot({ model: OPUS_MODEL, noAskUser: true })
+    const withoutWeb = createBase3CliRoot({ model: OPUS_MODEL, noAskUser: true, noWeb: true })
     expect(withWeb.toolNames).toContain('web_search')
     expect(withWeb.toolNames).toContain('read_url')
     expect(withoutWeb.toolNames).toEqual(
@@ -260,8 +258,8 @@ describe('base3 CLI roots', () => {
   test('noAskUser drops the human tools from the prompt as well as the toolset', () => {
     // The two have to move together. A prompt telling the model to call
     // ask_user when the tool is absent is a wasted step every eval run.
-    const withUser = createBase3CliRoot()
-    const withoutUser = createBase3CliRoot({ noAskUser: true })
+    const withUser = createBase3CliRoot({ model: OPUS_MODEL })
+    const withoutUser = createBase3CliRoot({ model: OPUS_MODEL, noAskUser: true })
 
     expect(withUser.toolNames).toContain('ask_user')
     expect(withUser.toolNames).toContain('suggest_followups')
@@ -275,7 +273,7 @@ describe('base3 CLI roots', () => {
     expect(withoutUser.systemPrompt).not.toContain('suggest_followups')
 
     // Otherwise identical: the eval variant must stay a like-for-like
-    // comparison against base2-evals, not a differently-equipped agent.
+    // comparison, not a differently-equipped agent.
     expect(withoutUser.toolNames).toEqual(
       withUser.toolNames!.filter(
         (name) => name !== 'ask_user' && name !== 'suggest_followups',
@@ -286,8 +284,8 @@ describe('base3 CLI roots', () => {
   test('tells the model to write its answer before suggest_followups, only when the tool is offered', () => {
     // 2026-11-07: 40% of CLI sessions hit the cards-before-the-answer nudge
     // against 6% on Desktop, whose prompt carries this order rule.
-    const withUser = createBase3CliRoot()
-    const withoutUser = createBase3CliRoot({ noAskUser: true })
+    const withUser = createBase3CliRoot({ model: OPUS_MODEL })
+    const withoutUser = createBase3CliRoot({ model: OPUS_MODEL, noAskUser: true })
 
     expect(withUser.systemPrompt).toContain(CLI_FOLLOWUP_ORDER_RULE)
     expect(CLI_FOLLOWUP_ORDER_RULE).toContain('plain text')
@@ -356,8 +354,8 @@ describe('base3 CLI roots', () => {
   test('brands Freebuff roots as Freebuff, and Codebuff roots as Codebuff', () => {
     expect(base3FreeDeepseek.systemPrompt).toContain('Freebuff')
     expect(base3FreeDeepseek.systemPrompt).not.toContain('/usage')
-    // Codebuff's paid modes explain credits; Freebuff has none to explain.
-    expect(base3.systemPrompt).toContain('/usage')
+    // The Codebuff-branded eval root still explains credits; Freebuff has none.
+    expect(base3Evals.systemPrompt).toContain('/usage')
   })
 })
 

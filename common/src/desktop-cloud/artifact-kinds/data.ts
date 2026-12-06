@@ -979,6 +979,10 @@ Tables, more: "formats": { "<numeric column>": format }, "totals": true (sums; p
 No map charts: for figures by region use a table (with heatmap) or a horizontal-bar chart by region.
 
 Example: {"version":1,"title":"Signups","layout":"grid","sources":[{"id":"csv","label":"Signup export"}],"datasets":[{"id":"weekly","sourceId":"csv","columns":[{"key":"week","label":"Week","type":"date"},{"key":"n","label":"Signups","type":"number"}],"rows":[{"week":"2026-11-02","n":96},{"week":"2026-11-09","n":120}]}],"blocks":[{"kind":"kpi","id":"total","label":"Signups this week","datasetId":"weekly","value":{"column":"n","agg":"sum"},"sparkline":"week","delta":{"vs":"previous","format":"percent"},"format":"integer","sourceId":"csv"},{"kind":"chart","id":"trend","title":"Signups by week","type":"line","datasetId":"weekly","x":"week","series":[{"key":"n","label":"Signups"}],"sourceId":"csv"}]}
+More blocks for that example, each a whole block (a block's name is "title", or "label" on a kpi, never "heading"; its rows live in a dataset it names, never on the block):
+- chart: {"kind":"chart","id":"weekly-bars","title":"Signups per week","type":"bar","datasetId":"weekly","x":"week","series":[{"key":"n","label":"Signups"}],"sourceId":"csv","note":"Exported Monday"}
+- table: {"kind":"table","id":"all-weeks","title":"Every week","datasetId":"weekly","columns":["week","n"],"sort":{"column":"week","dir":"desc"},"sourceId":"csv"}
+- text: {"kind":"text","id":"summary","markdown":"## What changed\\nSignups rose 25% after the launch post."}
 
 Editing a stored dashboard: edit_artifact with patch, ops applied in order then validated as a whole (any failure changes nothing):
 - {"op":"addBlock","block":{...},"after"?:"<block id>"} (no after: at the end; "after":"" puts it first)

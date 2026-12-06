@@ -20,7 +20,6 @@ import * as path from 'path'
 import { serializeConversation } from './copy-conversation'
 import { getCurrentChatId, getProjectRoot } from '../project-files'
 import { useChatStore } from '../state/chat-store'
-import { IS_FREEBUFF } from '../utils/constants'
 import { getSystemMessage } from '../utils/message-history'
 import { serializeForPersistence } from '../utils/safe-json'
 import { writeFileAtomicAsync } from '../utils/write-file-atomic'
@@ -66,7 +65,7 @@ export async function exportConversation(
     const projectRoot = deps.getProjectRoot()
     const fileName =
       rawArg.trim() ||
-      `${IS_FREEBUFF ? 'freebuff' : 'codebuff'}-chat-${deps.getCurrentChatId()}.md`
+      `freebuff-chat-${deps.getCurrentChatId()}.md`
     const filePath = path.resolve(projectRoot, fileName)
 
     // path.resolve honors absolute paths and `..`, so without this check

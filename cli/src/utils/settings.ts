@@ -19,10 +19,8 @@ import {
 } from '@codebuff/common/util/freebuff-default-model-migration'
 
 import { getConfigDir } from './auth'
-import { AGENT_MODES } from './constants'
 import { logger } from './logger'
 
-import type { AgentMode } from './constants'
 import type {
   ByokReasoningEffort,
   ReasoningEffort,
@@ -32,19 +30,12 @@ import type {
  *  length. A value that fails it cannot be a key the server minted. */
 const FREEBUFF_CATALOG_KEY_PATTERN = /^[a-z0-9][a-z0-9-]{1,63}$/
 
-const DEFAULT_SETTINGS: Settings = {
-  mode: 'DEFAULT' as const,
-  adsEnabled: true,
-}
-
-// Note: The old FREE mode has been renamed back to LITE; migrate on load.
+const DEFAULT_SETTINGS: Settings = {}
 
 /**
  * Settings schema - add new settings here as the product evolves
  */
 export interface Settings {
-  mode?: AgentMode
-  adsEnabled?: boolean
   /** Last model the user picked in the freebuff model selector. Restored on
    *  next freebuff launch so users land in the queue for their preferred
    *  model without re-picking. Persisted as the canonical model id. */
@@ -157,19 +148,6 @@ const validateSettings = (parsed: unknown): Settings => {
 
   const settings: Settings = {}
   const obj = parsed as Record<string, unknown>
-
-  // Validate mode; migrate the previously-saved 'FREE' value to 'LITE'.
-  if (typeof obj.mode === 'string') {
-    const normalized = obj.mode === 'FREE' ? 'LITE' : obj.mode
-    if (AGENT_MODES.includes(normalized as AgentMode)) {
-      settings.mode = normalized as AgentMode
-    }
-  }
-
-  // Validate adsEnabled
-  if (typeof obj.adsEnabled === 'boolean') {
-    settings.adsEnabled = obj.adsEnabled
-  }
 
   // Validate freebuffModel against the current picker catalog. Server support
   // may intentionally outlive client visibility during a staged model
@@ -328,22 +306,6 @@ export const saveSettings = (newSettings: Partial<Settings>): void => {
       'Error saving settings',
     )
   }
-}
-
-/**
- * Load the saved agent mode preference
- * @returns The saved mode, or 'DEFAULT' if not found or invalid
- */
-export const loadModePreference = (): AgentMode => {
-  const settings = loadSettings()
-  return settings.mode ?? 'DEFAULT'
-}
-
-/**
- * Save the agent mode preference
- */
-export const saveModePreference = (mode: AgentMode): void => {
-  saveSettings({ mode })
 }
 
 /** The settings file, as the store the shared default migration runs over. */

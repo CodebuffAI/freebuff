@@ -26,7 +26,7 @@ describe('command factory pattern', () => {
     overrides: Partial<RouterParams> = {},
   ): RouterParams =>
     ({
-      agentMode: 'DEFAULT',
+      agentMode: 'LITE',
       inputRef: { current: null },
       inputValue: '/test',
       isChainInProgressRef: { current: false },
@@ -164,7 +164,7 @@ describe('command factory pattern', () => {
     })
 
     test('expected commands ignore args', () => {
-      const expectedNoArgs = ['login', 'logout', 'exit', 'usage', 'init']
+      const expectedNoArgs = ['login', 'logout', 'exit', 'dashboard', 'init']
       for (const name of expectedNoArgs) {
         const cmd = COMMAND_REGISTRY.find((c) => c.name === name)
         expect(cmd, `Command ${name} should exist`).toBeDefined()
@@ -175,17 +175,7 @@ describe('command factory pattern', () => {
     })
 
     test('expected commands accept args', () => {
-      // mode:* commands also accept args now
-      const expectedWithArgs = [
-        'feedback',
-        'bash',
-        'image',
-        'publish',
-        'new',
-        'mode:default',
-        'mode:max',
-        'mode:plan',
-      ]
+      const expectedWithArgs = ['feedback', 'bash', 'new', 'plan']
       for (const name of expectedWithArgs) {
         const cmd = COMMAND_REGISTRY.find((c) => c.name === name)
         expect(cmd, `Command ${name} should exist`).toBeDefined()
@@ -195,18 +185,6 @@ describe('command factory pattern', () => {
       }
     })
 
-    test('mode commands accept args to send as first message', () => {
-      const modeCommands = COMMAND_REGISTRY.filter((cmd) =>
-        cmd.name.startsWith('mode:'),
-      )
-      expect(modeCommands.length).toBeGreaterThan(0)
-      for (const cmd of modeCommands) {
-        expect(
-          cmd.acceptsArgs,
-          `Mode command ${cmd.name} should accept args`,
-        ).toBe(true)
-      }
-    })
   })
 
   describe('cancellation reasons', () => {
@@ -264,7 +242,7 @@ describe('command factory pattern', () => {
       expect(setCanProcessQueue).toHaveBeenCalledWith(true)
       expect(sendMessage).toHaveBeenCalledWith({
         content: 'hello world',
-        agentMode: 'DEFAULT',
+        agentMode: 'LITE',
       })
     })
 

@@ -233,6 +233,10 @@ describe('copy and configuration', () => {
       'Inline-Link-After-Agent-CLI',
       'Inline-Link-After-Agent-iOS',
       'Inline-Link-After-Agent-Android',
+      // Buffy's bubbles: Gravity only for now, not self-serve.
+      'Inline-After-Buffy-Web',
+      'Inline-After-Buffy-iOS',
+      'Inline-After-Buffy-Android',
     ])
     for (const slot of PLACEMENT_SLOTS) {
       expect([slot.id, slot.available]).toEqual([
@@ -265,7 +269,7 @@ describe('copy and configuration', () => {
     // inline link renderers (Desktop and CLI).
     expect(bySurface('cli_chat')).toBe(21)
     expect(bySurface('waiting_room')).toBe(4)
-    expect(bySurface('freebuff_web_chat')).toBe(14)
+    expect(bySurface('freebuff_web_chat')).toBe(15)
     expect(bySurface('chat_assistant')).toBe(1)
   })
 

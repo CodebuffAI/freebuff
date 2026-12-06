@@ -18,6 +18,13 @@ export const ANDROID_AD_PLACEMENTS = [
     label: 'Coding · inline link after an answer',
     available: false,
   },
+  // Buffy's bubble after his reply (`buffy-placements.ts`). Gravity only for
+  // now: no campaign targets it; not self-serve.
+  {
+    id: 'Inline-After-Buffy-Android',
+    label: 'Buffy · after a reply',
+    available: false,
+  },
 ] as const
 
 export function isAndroidAdPlacement(id: string | null | undefined): boolean {

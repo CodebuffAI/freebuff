@@ -1,3 +1,4 @@
+import { BUFFY_WEB_PLACEMENT_ID } from './buffy-placements'
 import { canonicalPlacementId, placementIdAliases } from './placement-aliases'
 
 /** Desktop inventory mirrored in the computer-sized Cloud workspace.
@@ -72,6 +73,17 @@ export function desktopPlacementSource(id: string): string {
 
 export function isWebDesktopPlacement(id: string): id is WebDesktopPlacementId {
   return sourceByWebCopy.has(canonicalPlacementId(id))
+}
+
+/** What the Web workspace (browser or Desktop) asks for: the Web copies of Desktop's slots, and Buffy's bubble. */
+export type WebWorkspacePlacementId =
+  | WebDesktopPlacementId
+  | typeof BUFFY_WEB_PLACEMENT_ID
+
+export function isWebWorkspacePlacement(
+  id: string,
+): id is WebWorkspacePlacementId {
+  return id === BUFFY_WEB_PLACEMENT_ID || isWebDesktopPlacement(id)
 }
 
 /**

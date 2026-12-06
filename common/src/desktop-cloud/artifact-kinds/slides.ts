@@ -646,7 +646,7 @@ Editing a stored deck: edit_artifact with patch, a list of ops applied in order 
 - {"op":"duplicateSlide","id":"<slide id>","newId"?:"<copy id>"} (the copy goes right after it)
 - {"op":"setSection","id":"<slide id>","name":"Results" | null,"description"?:"…" | null} (this slide starts (or, null, stops starting) a section)
 - {"op":"setTransition","id"?:"<slide id>","transition":"none" | "fade" | "slide" | "push" | "magic" | null} (no id: the deck's; null clears)
-- {"op":"setDeckStyle","theme"?:…,"accent"?:…,"transition"?:…,"fonts"?:…,"footer"?:…,"slideNumbers"?:…,"tokens"?:…} (null clears a field)
+- {"op":"setDeckStyle","theme"?:…,"accent"?:…,"transition"?:…,"fonts"?:…,"footer"?:…,"slideNumbers"?:…} (null clears a field; tokens are set with installDesignSystem)
 - {"op":"setAspect","aspect":"16:9" | "4:3"} (reflows every slide's free elements to the new width)
 - {"op":"installDesignSystem","tokens":{…} | null,"name"?:"Acme","fonts"?:false} (copy a design system into the deck: pass a Design artifact's "tokens" as you read them (named #hex colours text, muted, primary, background, surface; fonts; spacingUnit), or a tokens.json; null removes it; fonts:false keeps the deck's fonts)
 - {"op":"connect","slide":"<slide id>","from":"<element id>","to":"<element id>","head"?:"none" | "end" | "both","stroke"?:colour,"id"?:"<new id>"} (a connector bound to both)
