@@ -10,7 +10,6 @@ import {
 import { bold, cyan, yellow } from 'picocolors'
 
 import { getConfigDir } from './config-dir'
-import { IS_FREEBUFF } from './constants'
 
 /**
  * Trust gate for repository-scoped `.agents` directories.
@@ -190,7 +189,7 @@ export const inspectAgentDir = (dir: string): AgentDirInventory => {
 // Prompt text
 // ============================================================================
 
-const cliName = (): string => (IS_FREEBUFF ? 'freebuff' : 'codebuff')
+const cliName = (): string => ('freebuff')
 
 export const formatTrustPrompt = (inventory: AgentDirInventory): string => {
   const lines: string[] = []

@@ -1,6 +1,5 @@
 #!/usr/bin/env bun
 
-import { isCodebuffShutdown, runCodebuffShutdown } from './codebuff-shutdown'
 import {
   isTerminalCommandBrokerInvocation,
   serveTerminalCommandBroker,
@@ -8,11 +7,8 @@ import {
 
 if (isTerminalCommandBrokerInvocation(process.argv)) {
   await serveTerminalCommandBroker()
-} else if (isCodebuffShutdown(process.argv)) {
-  process.exitCode = await runCodebuffShutdown()
 } else if (
   process.argv.slice(2).includes('/import') &&
-  (await import('./utils/env')).getCliEnv().FREEBUFF_MODE === 'true' &&
   (await import('./cli-args')).parseArgs().command === '/import'
 ) {
   // The same local setup flow is available to a new installation before the chat login gate.

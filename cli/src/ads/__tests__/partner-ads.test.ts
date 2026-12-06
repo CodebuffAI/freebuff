@@ -45,7 +45,6 @@ function harness(
   let clock = 1_000_000
   const asked: string[] = []
   const deps: PartnerAdDeps = {
-    adsEnabled: () => true,
     authToken: () => 'token-a',
     announcedPlacements: async () => [PLACEMENT],
     fetchAuction: async (placementId) => {
@@ -136,11 +135,7 @@ describe('the refusals', () => {
     expect(h.asked).toEqual([])
   })
 
-  test('never asks with ads off, or with no credentials', async () => {
-    const adsOff = harness({ adsEnabled: () => false })
-    expect(await adsOff.get()).toBeNull()
-    expect(adsOff.asked).toEqual([])
-
+  test('never asks with no credentials', async () => {
     const signedOut = harness({ authToken: () => null })
     expect(await signedOut.get()).toBeNull()
     expect(signedOut.asked).toEqual([])
@@ -281,7 +276,6 @@ describe('the composer intent', () => {
   const intentHarness = (overrides: Partial<ComposerIntentDeps> = {}) => {
     const drafts: string[] = []
     const deps: ComposerIntentDeps = {
-      adsEnabled: () => true,
       authToken: () => 'token-a',
       announcedPlacements: async () => ['CLI-Intent'],
       fetchIntent: async (draft) => {
@@ -315,13 +309,10 @@ describe('the composer intent', () => {
     expect(h.drafts).toHaveLength(2)
   })
 
-  test('asks nothing unless the policy announces CLI-Intent and ads are on', async () => {
+  test('asks nothing unless the policy announces CLI-Intent', async () => {
     const off = intentHarness({ announcedPlacements: async () => [] })
     expect(await getComposerIntentAd('review my pr', off.deps)).toBeNull()
     expect(off.drafts).toEqual([])
-    const disabled = intentHarness({ adsEnabled: () => false })
-    expect(await getComposerIntentAd('review my pr', disabled.deps)).toBeNull()
-    expect(disabled.drafts).toEqual([])
   })
 
   test('never draws a fill outside the composer slots or not our own', async () => {

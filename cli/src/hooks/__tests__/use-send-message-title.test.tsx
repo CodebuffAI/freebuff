@@ -17,7 +17,6 @@ import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import { stopActiveRun } from '../../utils/active-run'
 import * as auth from '../../utils/auth'
 import { useByokSelectionStore } from '../../utils/byok'
-import { IS_FREEBUFF } from '../../utils/constants'
 import { setChatDirOverrideForTesting } from '../../utils/run-state-storage'
 
 import type { RunState } from '@codebuff/sdk'
@@ -25,14 +24,13 @@ import type { SendMessageFn } from '../../types/contracts/send-message'
 
 // An own-key chat's prompts go to the user's provider. Titling it would send
 // its first message to ours, so the title request must never happen for one.
-// The BYOK branch exists only in the Freebuff build, so this re-runs itself
-// with FREEBUFF_MODE set, as freebuff-chat-controls.test.tsx does.
+// This re-runs itself in its own process, as freebuff-chat-controls.test.tsx
+// does.
 if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
   test('chat titles (isolated Freebuff build)', async () => {
     const child = Bun.spawn([process.execPath, 'test', import.meta.path], {
       env: {
         ...process.env,
-        FREEBUFF_MODE: 'true',
         SEND_MESSAGE_TITLE_TEST: '1',
       },
       stdout: 'pipe',
@@ -91,7 +89,6 @@ if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
       resumeQueue: () => {},
       requeueMessageAtFront: () => {},
       continueChat: false,
-      subscriptionData: null,
       getClient: async () => fakeClient as any,
     })
     useEffect(() => {
@@ -109,7 +106,7 @@ if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
     let settled = false
     const sending = sendMessage!({
       content: 'Build a game',
-      agentMode: 'DEFAULT',
+      agentMode: 'LITE',
     }).finally(() => {
       settled = true
     })
@@ -138,7 +135,6 @@ if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
   }
 
   beforeEach(() => {
-    expect(IS_FREEBUFF).toBe(true)
     titleRequests = []
     testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'send-message-title-'))
     originalProjectRoot = tryGetProjectRoot() ?? process.cwd()

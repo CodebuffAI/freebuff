@@ -7,8 +7,6 @@ import { getFreebuffModelDirectory } from '../state/freebuff-catalog-store'
 import { safeOpen } from '../utils/open-url'
 
 import {
-  handleAdsEnable,
-  handleAdsDisable,
   handleProposalAccept,
   handleProposalDismiss,
   handleProposalMenu,
@@ -22,7 +20,6 @@ import { handleCopyConversationCommand } from './copy-conversation'
 import { handleExportConversationCommand } from './export-conversation'
 import { handleSetupImport } from './setup-import'
 import { handleHelpCommand } from './help'
-import { handleImageCommand } from './image'
 import { handleInitializationFlowLocally } from './init'
 import {
   collectProcessDiagnostics,
@@ -35,21 +32,16 @@ import {
   buildSkillPrompt,
 } from './prompt-builders'
 import { runBashCommand } from './router'
-import { handleUsageCommand } from './usage'
 import { handleByokCommand } from './byok'
 import { returnToFreebuffLanding } from '../hooks/use-freebuff-session'
 import { useThemeStore } from '../hooks/use-theme'
-import { LOGIN_WEBSITE_URL, WEBSITE_URL } from '../login/constants'
+import { LOGIN_WEBSITE_URL } from '../login/constants'
 import { startNewChat } from '../project-files'
 import { useChatStore } from '../state/chat-store'
 import { stopActiveRun } from '../utils/active-run'
 import { useFeedbackStore } from '../state/feedback-store'
 import { useLoginStore } from '../state/login-store'
-import {
-  AGENT_MODES,
-  END_SESSION_MESSAGE,
-  IS_FREEBUFF,
-} from '../utils/constants'
+import { END_SESSION_MESSAGE } from '../utils/constants'
 import { exitCliCleanly } from '../utils/exit-cleanly'
 import { getSystemMessage, getUserMessage } from '../utils/message-history'
 import { capturePendingAttachments } from '../utils/pending-attachments'
@@ -95,12 +87,10 @@ export type RouterParams = {
 
 export type CommandResult = {
   openFeedbackMode?: boolean
-  openPublishMode?: boolean
   openChatHistory?: boolean
   openReviewScreen?: boolean
   openQueuePanel?: boolean
   openTodoPanel?: boolean
-  preSelectAgents?: string[]
 } | void
 
 export type CommandHandler = (
@@ -204,55 +194,9 @@ const clearInput = (params: RouterParams) => {
   params.setInputValue({ text: '', cursorPosition: 0, lastEditDueToNav: false })
 }
 
-const FREEBUFF_REMOVED_COMMANDS = new Set([
-  'ads:enable',
-  'ads:disable',
-  'usage',
-  'subscribe',
-  'image',
-  'publish',
-  'gpt-5-agent',
-])
-
-const FREEBUFF_ONLY_COMMANDS = new Set([
-  'import',
-  'byok',
-  'plan',
-  'end-session',
-  'model',
-  'dashboard',
-  // The mock display-ad list behind the Freebuff footer's sponsor row.
-  'deals',
-  // Freebuff-only because the ladder it reads is the FREEBUFF catalog's, and
-  // the metadata it sets is honored only for free-mode traffic
-  // (isFreebuffOriginatedRequest). On Codebuff the command would take a value
-  // and silently drop it.
-  'reasoning',
-])
-
-const ALL_COMMANDS: CommandDefinition[] = [
+export const COMMAND_REGISTRY: CommandDefinition[] = [
   defineCommand({ name: 'import', handler: handleSetupImport }),
-  defineCommand({
-    name: 'ads:enable',
-    handler: (params) => {
-      const { postUserMessage } = handleAdsEnable()
-      params.setMessages((prev) => postUserMessage(prev))
-      params.saveToHistory(params.inputValue.trim())
-      clearInput(params)
-    },
-  }),
-  defineCommand({
-    name: 'ads:disable',
-    handler: (params) => {
-      const { postUserMessage } = handleAdsDisable()
-      params.setMessages((prev) => postUserMessage(prev))
-      params.saveToHistory(params.inputValue.trim())
-      clearInput(params)
-    },
-  }),
-  // The sponsored-proposal channel's controls (COD-376). Separate from
-  // ads:disable, which is the display rail: one switch for both would turn off
-  // something the user did not ask about.
+  // The sponsored-proposal channel's controls (COD-376).
   //
   // THE CARD ITSELF BINDS NO BARE KEYS while its menu is closed, so these are
   // not merely a convenience for when no card is on screen -- `/ads:proposal`
@@ -556,32 +500,8 @@ const ALL_COMMANDS: CommandDefinition[] = [
     },
   }),
   defineCommand({
-    name: 'usage',
-    aliases: ['credits'],
-    handler: async (params) => {
-      const { postUserMessage } = await handleUsageCommand()
-      params.setMessages((prev) => postUserMessage(prev))
-      params.saveToHistory(params.inputValue.trim())
-      clearInput(params)
-    },
-  }),
-  defineCommand({
-    name: 'subscribe',
-    aliases: ['strong', 'sub', 'buy-credits'],
-    handler: (params) => {
-      safeOpen(WEBSITE_URL + '/subscribe')
-      clearInput(params)
-    },
-  }),
-  defineCommand({
     name: 'dashboard',
-    // Freebuff-only (see FREEBUFF_ONLY_COMMANDS): the hub is a Freebuff web
-    // surface, and Codebuff has its own credits-shaped `/usage` banner.
-    //
-    // `usage` is one of the aliases because Freebuff removes that command —
-    // its banner is credits- and subscription-shaped — leaving the product
-    // with no answer at all to "how much have I used?". The word now lands
-    // somewhere, and only in the build where nothing else claims it.
+    // `usage` is an alias so "how much have I used?" lands on the account hub.
     aliases: ['usage', 'stats', 'streak'],
     handler: (params) => {
       const url = `${LOGIN_WEBSITE_URL}/account`
@@ -598,87 +518,6 @@ const ALL_COMMANDS: CommandDefinition[] = [
       void safeOpen(url)
       params.saveToHistory(params.inputValue.trim())
       clearInput(params)
-    },
-  }),
-  defineCommandWithArgs({
-    name: 'image',
-    aliases: ['img', 'attach'],
-    handler: async (params, args) => {
-      const trimmedArgs = args.trim()
-
-      // If user provided a path directly, process it immediately
-      if (trimmedArgs) {
-        await handleImageCommand(trimmedArgs)
-        params.saveToHistory(params.inputValue.trim())
-        clearInput(params)
-        return
-      }
-
-      // Otherwise enter image mode
-      useChatStore.getState().setInputMode('image')
-      params.saveToHistory(params.inputValue.trim())
-      clearInput(params)
-    },
-  }),
-  // Mode commands generated from AGENT_MODES (excluded in Freebuff)
-  ...(IS_FREEBUFF ? [] : AGENT_MODES).map((mode) =>
-    defineCommandWithArgs({
-      name: `mode:${mode.toLowerCase()}`,
-      aliases: [`model:${mode.toLowerCase()}`],
-      handler: (params, args) => {
-        const trimmedArgs = args.trim()
-
-        useChatStore.getState().setAgentMode(mode)
-        params.setMessages((prev) => [
-          ...prev,
-          getUserMessage(params.inputValue.trim()),
-          getSystemMessage(`Switched to ${mode} mode.`),
-        ])
-        params.saveToHistory(params.inputValue.trim())
-        clearInput(params)
-
-        // If user provided a message, send it in the new mode
-        if (trimmedArgs) {
-          params.setCanProcessQueue(true)
-          params.sendMessage({
-            content: trimmedArgs,
-            agentMode: mode,
-          })
-          setTimeout(() => {
-            params.scrollToLatest()
-          }, 0)
-        }
-      },
-    }),
-  ),
-  defineCommandWithArgs({
-    name: 'publish',
-    handler: (params, args) => {
-      const trimmedArgs = args.trim()
-      params.saveToHistory(params.inputValue.trim())
-      clearInput(params)
-
-      // If user provided agent ids directly, skip to confirmation step
-      if (trimmedArgs) {
-        const agentIds = trimmedArgs.split(/\s+/).filter(Boolean)
-        return { openPublishMode: true, preSelectAgents: agentIds }
-      }
-
-      // Otherwise open selection UI
-      return { openPublishMode: true }
-    },
-  }),
-  defineCommand({
-    name: 'gpt-5-agent',
-    handler: (params) => {
-      // Insert @ GPT-5 Agent into the input field (UI shortcut, not a real command)
-      params.setInputValue({
-        text: '@GPT-5 Agent ',
-        cursorPosition: '@GPT-5 Agent '.length,
-        lastEditDueToNav: false,
-      })
-      params.inputRef.current?.focus()
-      // Don't save to history - this is just a UI shortcut
     },
   }),
   defineCommand({
@@ -848,10 +687,6 @@ const ALL_COMMANDS: CommandDefinition[] = [
     },
   }),
 ]
-
-export const COMMAND_REGISTRY: CommandDefinition[] = IS_FREEBUFF
-  ? ALL_COMMANDS.filter((cmd) => !FREEBUFF_REMOVED_COMMANDS.has(cmd.name))
-  : ALL_COMMANDS.filter((cmd) => !FREEBUFF_ONLY_COMMANDS.has(cmd.name))
 
 export function findCommand(cmd: string): CommandDefinition | undefined {
   const lowerCmd = cmd.toLowerCase()

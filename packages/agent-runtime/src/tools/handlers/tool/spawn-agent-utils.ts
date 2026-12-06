@@ -83,8 +83,6 @@ export function extractSubagentContextParams(
     startAgentRun: params.startAgentRun,
     finishAgentRun: params.finishAgentRun,
     addAgentStep: params.addAgentStep,
-    // AgentRuntimeDeps - Billing
-    consumeCreditsWithFallback: params.consumeCreditsWithFallback,
     // AgentRuntimeDeps - LLM
     promptAiSdkStream: params.promptAiSdkStream,
     promptAiSdk: params.promptAiSdk,

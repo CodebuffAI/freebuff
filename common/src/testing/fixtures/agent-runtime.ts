@@ -126,11 +126,6 @@ export const TEST_AGENT_RUNTIME_IMPL = Object.freeze({
   startAgentRun: async () => 'test-agent-run-id',
   finishAgentRun: async () => {},
   addAgentStep: async () => 'test-agent-step-id',
-  consumeCreditsWithFallback: async () => {
-    throw new Error(
-      'consumeCreditsWithFallback not implemented in test runtime',
-    )
-  },
   promptAiSdkStream: async function* () {
     throw new Error('promptAiSdkStream not implemented in test runtime')
   },
@@ -202,7 +197,6 @@ export interface TestAgentRuntimeParams {
   fetch: typeof testFetch
   fetchAgentFromDatabase: ReturnType<typeof mock>
   databaseAgentCache: Map<string, null>
-  consumeCreditsWithFallback: ReturnType<typeof mock>
   getUserInfoFromApiKey: ReturnType<typeof mock>
   handleStepsLogChunk: ReturnType<typeof mock>
   requestOptionalFile: ReturnType<typeof mock>
@@ -270,8 +264,6 @@ export function createTestAgentRuntimeParams(
     fetchAgentFromDatabase:
       overrides.fetchAgentFromDatabase ?? mock(async () => null),
     databaseAgentCache: overrides.databaseAgentCache ?? new Map<string, null>(),
-    consumeCreditsWithFallback:
-      overrides.consumeCreditsWithFallback ?? mock(async () => {}),
     getUserInfoFromApiKey:
       overrides.getUserInfoFromApiKey ??
       mock(async () => ({
@@ -324,7 +316,6 @@ export function createTestAgentRuntimeDeps(): Omit<
     fetch: testFetch,
     fetchAgentFromDatabase: mock(async () => null),
     databaseAgentCache: new Map<string, null>(),
-    consumeCreditsWithFallback: mock(async () => {}),
     getUserInfoFromApiKey: mock(async () => ({
       id: 'test-user-id',
       email: 'test@example.com',

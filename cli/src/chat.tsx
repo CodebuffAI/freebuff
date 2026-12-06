@@ -7,7 +7,6 @@ import { freebuffAdmissionNotice } from './hooks/use-freebuff-chat-admission'
 import { AnalyticsEvent } from '@codebuff/common/constants/analytics-events'
 import type { FeedbackCategory } from '@codebuff/common/constants/feedback'
 import { setFreeModeCapacityDeferralListener } from '@codebuff/sdk'
-import { safeOpen } from './utils/open-url'
 import { getAuthToken } from './utils/auth'
 import { isSponsoredProposalBlock } from './types/chat'
 import { runSponsoredProposalControl } from './utils/sponsored-proposal-control'
@@ -37,7 +36,6 @@ import {
 } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
-import { getAdsEnabled } from './commands/ads'
 import { routeUserPrompt, addBashMessageToHistory } from './commands/router'
 import {
   DockBlankRows,
@@ -67,7 +65,6 @@ import { LoadPreviousButton } from './components/load-previous-button'
 import { QueuePanel } from './components/queue-panel'
 import { ReviewScreen } from './components/review-screen'
 import { MessageWithAgents } from './components/message-with-agents'
-import { areCreditsRestored } from './components/out-of-credits-banner'
 import { PendingBashMessage } from './components/pending-bash-message'
 import { StatusBar } from './components/status-bar'
 import {
@@ -81,7 +78,6 @@ import { useChatRuntime } from './contexts/chat-runtime-context'
 import { getSlashCommandsWithSkills } from './data/slash-commands'
 import { cliDisplayAdEnabled } from './ads/display-ads'
 import { useAskUserBridge } from './hooks/use-ask-user-bridge'
-import { useChatInput } from './hooks/use-chat-input'
 import {
   useChatKeyboard,
   type ChatKeyboardHandlers,
@@ -101,11 +97,8 @@ import {
 import { useByokSelectionStore } from './utils/byok'
 import { DOCK_CHORD_HINT, useDockPanel } from './hooks/use-dock-panel'
 import { useInputHistory } from './hooks/use-input-history'
-import { usePublishMutation } from './hooks/use-publish-mutation'
 import { useSuggestionEngine } from './hooks/use-suggestion-engine'
 import { usePartnerSuggestion } from './hooks/use-partner-suggestion'
-import { useUsageMonitor } from './hooks/use-usage-monitor'
-import { WEBSITE_URL } from './login/constants'
 import { getProjectRoot, tryGetProjectRoot } from './project-files'
 import { useChatHistoryStore } from './state/chat-history-store'
 import { useChatStore } from './state/chat-store'
@@ -113,14 +106,13 @@ import { useQueuePanelStore } from './state/queue-panel-store'
 import { useReviewStore } from './state/review-store'
 import { useFeedbackStore } from './state/feedback-store'
 import { useMessageBlockStore } from './state/message-block-store'
-import { usePublishStore } from './state/publish-store'
 import { reportActivity } from './utils/activity-tracker'
 import { stopActiveRun } from './utils/active-run'
 import { trackEvent } from './utils/analytics'
 import { showClipboardMessage } from './utils/clipboard'
 import { readClipboardImage } from './utils/clipboard-image'
 import { returnToFreebuffLanding } from './hooks/use-freebuff-session'
-import { END_SESSION_MESSAGE, IS_FREEBUFF } from './utils/constants'
+import { END_SESSION_MESSAGE } from './utils/constants'
 import { getSystemMessage } from './utils/message-history'
 import { ProfileSurveyBox } from './components/profile-survey-box'
 import {
@@ -172,28 +164,24 @@ import type { SponsoredProposalContentBlock } from './types/chat'
 import type { Dispatch, SetStateAction } from 'react'
 
 export const Chat = ({
-  consumeInitialPrompt,
   fileTree,
   inputRef,
   setIsAuthenticated,
   setUser,
   logoutMutation,
   authStatus,
-  initialMode,
   gitRoot,
   onSwitchToGitRoot,
   freebuffSession,
   freebuffLastRefund = null,
   freebuffRefundPending = false,
 }: {
-  consumeInitialPrompt: () => string | null
   fileTree: FileTreeNode[]
   inputRef: React.MutableRefObject<MultilineInputHandle | null>
   setIsAuthenticated: Dispatch<SetStateAction<boolean | null>>
   setUser: Dispatch<SetStateAction<User | null>>
   logoutMutation: UseMutationResult<boolean, Error, void, unknown>
   authStatus: AuthStatus
-  initialMode?: AgentMode
   gitRoot?: string | null
   onSwitchToGitRoot?: () => void
   freebuffSession: FreebuffSessionResponse | null
@@ -210,16 +198,13 @@ export const Chat = ({
   useEffect(() => setTodoPanelOpen(false), [chatSessionId])
 
   // First-time onboarding: show clickable starter prompts until the user
-  // submits their first prompt ever (persisted in settings). Freebuff only.
+  // submits their first prompt ever (persisted in settings).
   const [showSuggestedPrompts, setShowSuggestedPrompts] = useState(
-    () => IS_FREEBUFF && !hasSubmittedFirstPrompt(),
+    () => !hasSubmittedFirstPrompt(),
   )
 
   // Subscribe to ask_user bridge to trigger form display
   useAskUserBridge()
-
-  // Monitor usage data and auto-show banner when thresholds are crossed
-  useUsageMonitor()
 
   // Get chat state from extracted hook
   const {
@@ -238,8 +223,6 @@ export const Chat = ({
     messages,
     setMessages,
     agentMode,
-    setAgentMode,
-    toggleAgentMode,
     isRetrying,
     isCapacityWait,
     pendingBashMessages,
@@ -250,7 +233,6 @@ export const Chat = ({
     isChainInProgressRef,
     sendMessage,
     clearMessages,
-    subscriptionData,
     registerScrollToLatest,
     queuedMessages,
     editQueuedMessage,
@@ -260,8 +242,7 @@ export const Chat = ({
   const freebuffPickerOpen = useFreebuffChatStore((s) => s.pickerOpen)
   const freebuffAdmission = useFreebuffChatStore((s) => s.admission)
   const freebuffControlsOpen =
-    IS_FREEBUFF && (freebuffPickerOpen || freebuffAdmission !== null)
-  const hasSubscription = subscriptionData?.hasSubscription ?? false
+    freebuffPickerOpen || freebuffAdmission !== null
   const hasSelectedByokConnection = useByokSelectionStore(
     (state) => state.selected !== undefined,
   )
@@ -302,11 +283,11 @@ export const Chat = ({
     recordClick,
     recordImpression,
   } = useGravityAd({
-    enabled: !hasSelectedByokConnection && (IS_FREEBUFF || !hasSubscription),
+    enabled: !hasSelectedByokConnection,
     provider: 'gravity',
     inline: true,
     surface: 'cli_chat',
-    forceStart: IS_FREEBUFF,
+    forceStart: true,
     // One card per answer, after its last content, once it has completed.
     // Canonical ids (COD-1043; legacy `CLI-Chat-Inline`, `Single-Ad-Unit-1`):
     // the server maps them to the registered Gravity slugs.
@@ -323,8 +304,7 @@ export const Chat = ({
     // requests nothing and stops its clock until the card leaves the view.
     slotYielded: dockYielded,
   })
-  const showInlineAds =
-    !hasSelectedByokConnection && (IS_FREEBUFF || getAdsEnabled())
+  const showInlineAds = !hasSelectedByokConnection
 
   // What the dock HOLDS (drawn or blank while a card has the screen), so our
   // own units give way to a network ad it holds. Held, not visible: the dock
@@ -702,7 +682,7 @@ export const Chat = ({
         }
       }
     }
-    if (hasSelectedByokConnection || !getAdsEnabled()) return
+    if (hasSelectedByokConnection) return
     const projectRoot = tryGetProjectRoot()
     if (!projectRoot) return
     const { chatSessionId, adTraceContext } = useChatStore.getState()
@@ -740,13 +720,6 @@ export const Chat = ({
     }
   }, [hasSelectedByokConnection, currentProjectRoot])
 
-  // Set initial mode from CLI flag on mount
-  useEffect(() => {
-    if (initialMode) {
-      setAgentMode(initialMode)
-    }
-  }, [initialMode, setAgentMode])
-
   // Use extracted chat messages hook for message tree and pagination
   const {
     messageTree,
@@ -772,7 +745,6 @@ export const Chat = ({
     separatorWidth,
     messageAvailableWidth,
     isCompactHeight,
-    isNarrowWidth,
     theme,
     markdownPalette,
   } = useChatUI({ messages, isUserCollapsing })
@@ -877,20 +849,15 @@ export const Chat = ({
   // Get loaded skills for slash commands
   const loadedSkills = useMemo(() => getLoadedSkills(), [])
 
-  // Filter slash commands based on current ads state - only show the option that changes state
-  // Hide both ads commands entirely for subscribers
-  // Also merge in skill commands
+  // Merge in skill commands, and hide the ones whose feature is off.
   const filteredSlashCommands = useMemo(() => {
-    const adsEnabled = getAdsEnabled()
     const allCommands = getSlashCommandsWithSkills(loadedSkills)
     return allCommands.filter((cmd) => {
-      if (cmd.id === 'ads:enable') return !hasSubscription && !adsEnabled
-      if (cmd.id === 'ads:disable') return !hasSubscription && adsEnabled
       // The mock display-ad list rides the cliStatusline flag (off by default).
       if (cmd.id === 'deals') return cliDisplayAdEnabled('cliStatusline')
       return true
     })
-  }, [inputValue, loadedSkills, hasSubscription]) // Re-evaluate when input changes (user may have just toggled)
+  }, [inputValue, loadedSkills]) // Re-evaluate when input changes (the flag may have loaded since)
 
   const {
     slashContext,
@@ -1256,17 +1223,9 @@ export const Chat = ({
     ],
   )
 
-  const { inputWidth, handleBuildFast, handleBuildMax, handleBuildLite } =
-    useChatInput({
-      setInputValue,
-      agentMode,
-      setAgentMode,
-      separatorWidth,
-      consumeInitialPrompt,
-      onSubmitPrompt,
-      isCompactHeight,
-      isNarrowWidth,
-    })
+  // The content box that wraps the input row has paddingLeft/paddingRight = 1,
+  // so the MultilineInput gets the drawable width between the borders.
+  const inputWidth = Math.max(1, separatorWidth - 2)
 
   const {
     feedbackMode,
@@ -1287,16 +1246,6 @@ export const Chat = ({
       setFeedbackText: state.setFeedbackText,
     })),
   )
-
-  const { publishMode, openPublishMode, closePublish, preSelectAgents } =
-    usePublishStore(
-      useShallow((state) => ({
-        publishMode: state.publishMode,
-        openPublishMode: state.openPublishMode,
-        closePublish: state.closePublish,
-        preSelectAgents: state.preSelectAgents,
-      })),
-    )
 
   const { reviewMode, closeReviewScreen } = useReviewStore(
     useShallow((state) => ({
@@ -1322,7 +1271,7 @@ export const Chat = ({
     enabled:
       showInlineAds && !networkAdOnScreen && slashContext.active &&
       !getInputModeConfig(inputMode).disableSlashSuggestions &&
-      !feedbackMode && !publishMode && !reviewMode && !queuePanelOpen &&
+      !feedbackMode && !reviewMode && !queuePanelOpen &&
       askUserState === null,
   })
 
@@ -1369,8 +1318,6 @@ export const Chat = ({
     sponsoredProposalMenuOpen,
   ])
 
-  const publishMutation = usePublishMutation()
-
   const handleCommandResult = useCallback(
     (result?: CommandResult) => {
       if (!result) return
@@ -1384,16 +1331,6 @@ export const Chat = ({
         if (feedbackText) {
           useFeedbackStore.getState().setFeedbackText(feedbackText)
           useFeedbackStore.getState().setFeedbackCursor(feedbackCursor)
-        }
-      }
-
-      if (result.openPublishMode) {
-        if (result.preSelectAgents && result.preSelectAgents.length > 0) {
-          // preSelectAgents already sets publishMode: true, so don't call openPublishMode
-          // which would reset the selectedAgentIds
-          preSelectAgents(result.preSelectAgents)
-        } else {
-          openPublishMode()
         }
       }
 
@@ -1418,8 +1355,6 @@ export const Chat = ({
     [
       saveCurrentInput,
       openFeedbackForMessage,
-      openPublishMode,
-      preSelectAgents,
       queuedCount,
       setMessages,
     ],
@@ -1548,11 +1483,6 @@ export const Chat = ({
     handleExitFeedback()
   }, [closeFeedback, handleExitFeedback])
 
-  const handleExitPublish = useCallback(() => {
-    closePublish()
-    setInputFocused(true)
-  }, [closePublish, setInputFocused])
-
   const handleReviewOptionSelect = useCallback(
     (reviewText: string) => {
       closeReviewScreen()
@@ -1600,13 +1530,6 @@ export const Chat = ({
     setInputMode('review')
     setInputFocused(true)
   }, [closeReviewScreen, setInputMode, setInputFocused])
-
-  const handlePublish = useCallback(
-    async (agentIds: string[]) => {
-      await publishMutation.mutateAsync(agentIds)
-    },
-    [publishMutation],
-  )
 
   // Ensure bracketed paste events target the active chat input
   useEffect(() => {
@@ -1865,7 +1788,6 @@ export const Chat = ({
       onOpenChatHistory: () => useChatHistoryStore.getState().openChatHistory(),
       onHistoryUp: navigateUp,
       onHistoryDown: navigateDown,
-      onToggleAgentMode: toggleAgentMode,
       onUnfocusAgent: () => {
         setFocusedAgentId(null)
         setInputFocused(true)
@@ -1924,15 +1846,6 @@ export const Chat = ({
       onScrollUp: scrollUp,
       onScrollDown: scrollDown,
       onToggleAll: handleToggleAll,
-      onOpenBuyCredits: () => {
-        // If credits have been restored, just return to default mode
-        if (areCreditsRestored()) {
-          setInputMode('default')
-          return
-        }
-        // Otherwise open the buy credits page
-        safeOpen(WEBSITE_URL + '/usage')
-      },
       onToggleDockPanel: () => dockPanel.toggle('key'),
       onCloseDockPanel: () => dockPanel.collapse('esc'),
       onToggleSponsoredDock: () => {
@@ -1968,7 +1881,6 @@ export const Chat = ({
       openFileMenuWithTab,
       navigateUp,
       navigateDown,
-      toggleAgentMode,
       setFocusedAgentId,
       setInputFocused,
       inputRef,
@@ -2040,9 +1952,6 @@ export const Chat = ({
   useEffect(() => {
     setMessageBlockCallbacks({
       onToggleCollapsed: handleCollapseToggle,
-      onBuildFast: handleBuildFast,
-      onBuildMax: handleBuildMax,
-      onBuildLite: handleBuildLite,
       onFeedback: handleMessageFeedback,
       onCloseFeedback: handleCloseFeedback,
       onAdClick: handleAdClick,
@@ -2058,9 +1967,6 @@ export const Chat = ({
     })
   }, [
     handleCollapseToggle,
-    handleBuildFast,
-    handleBuildMax,
-    handleBuildLite,
     handleMessageFeedback,
     handleCloseFeedback,
     handleAdClick,
@@ -2098,7 +2004,6 @@ export const Chat = ({
     !networkAdOnScreen &&
     !hasSuggestionMenu &&
     !feedbackMode &&
-    !publishMode &&
     !reviewMode &&
     askUserState === null
   // One row at a time: the server answers with at most one composer partner
@@ -2144,7 +2049,6 @@ export const Chat = ({
     !isStreaming &&
     !isWaitingForResponse &&
     !feedbackMode &&
-    !publishMode &&
     !reviewMode &&
     askUserState === null
 
@@ -2198,36 +2102,10 @@ export const Chat = ({
   })
   const hasStatusIndicatorContent = statusIndicatorState.kind !== 'idle'
 
-  // Auto-show subscription limit banner when rate limit becomes active
-  const subscriptionLimitShownRef = useRef(false)
-  const subscriptionRateLimit = subscriptionData?.hasSubscription
-    ? subscriptionData.rateLimit
-    : undefined
-  const fallbackToALaCarte = subscriptionData?.fallbackToALaCarte ?? false
-  useEffect(() => {
-    const isLimited = subscriptionRateLimit?.limited === true
-    if (isLimited && !subscriptionLimitShownRef.current) {
-      subscriptionLimitShownRef.current = true
-      // Skip showing the banner if user prefers to always fall back to a-la-carte
-      if (!fallbackToALaCarte) {
-        useChatStore.getState().setInputMode('subscriptionLimit')
-      }
-    } else if (!isLimited) {
-      subscriptionLimitShownRef.current = false
-      if (useChatStore.getState().inputMode === 'subscriptionLimit') {
-        useChatStore.getState().setInputMode('default')
-      }
-    }
-  }, [subscriptionRateLimit?.limited, fallbackToALaCarte])
-
   const hasActiveFreebuffSession =
-    !hasSelectedByokConnection &&
-    IS_FREEBUFF &&
-    freebuffSession?.status === 'active'
+    !hasSelectedByokConnection && freebuffSession?.status === 'active'
   const isFreebuffSessionOver =
-    !hasSelectedByokConnection &&
-    IS_FREEBUFF &&
-    freebuffSession?.status === 'ended'
+    !hasSelectedByokConnection && freebuffSession?.status === 'ended'
 
   // A takeover screen owns both the keyboard and the rows above the composer.
   // Rather than teach the panel to arbitrate with four other Escape handlers,
@@ -2247,23 +2125,21 @@ export const Chat = ({
     if (dockTakeoverActive) dockPanel.collapse('outside')
   }, [dockTakeoverActive, dockPanel])
 
-  // THE PROFILE SURVEY BOX (COD-779): Freebuff only, only while a turn is
+  // THE PROFILE SURVEY BOX (COD-779): only while a turn is
   // running, only over an empty default-mode draft with no takeover screen
   // up. The first busy turn of the process fetches it once. Typing a prompt
   // while it is up closes it silently (answers stay server-side). Its keys
   // are routed in `keyboard-actions.ts`; it reports nothing to the ad rail.
   const isTurnBusy = isStreaming || isWaitingForResponse
   const profileSurveyEligible =
-    IS_FREEBUFF &&
     isTurnBusy &&
     inputMode === 'default' &&
     inputValue.length === 0 &&
     !feedbackMode &&
-    !publishMode &&
     !dockTakeoverActive
   const hasDraft = inputValue.length > 0
   useEffect(() => {
-    if (IS_FREEBUFF && isTurnBusy) void startProfileSurveyOnce()
+    if (isTurnBusy) void startProfileSurveyOnce()
   }, [isTurnBusy])
   useEffect(() => {
     if (hasDraft && isProfileSurveyOnScreen()) closeProfileSurveyForTyping()
@@ -2334,7 +2210,7 @@ export const Chat = ({
             flexDirection: 'column',
             gap: 0,
             shouldFill: true,
-            justifyContent: IS_FREEBUFF ? 'flex-start' : 'flex-end',
+            justifyContent: 'flex-start',
             backgroundColor: 'transparent',
             paddingLeft: 1,
             paddingRight: 2,
@@ -2347,7 +2223,7 @@ export const Chat = ({
           ref={headerRef as React.Ref<BoxRenderable>}
           style={{ flexDirection: 'column' }}
         >
-          {IS_FREEBUFF && !hasSelectedByokConnection ? (
+          {!hasSelectedByokConnection ? (
             <FreebuffChatHeader
               projectRoot={getProjectRoot()}
               session={freebuffSession}
@@ -2361,9 +2237,7 @@ export const Chat = ({
             />
           )}
         </box>
-        {IS_FREEBUFF && (
-          <FreebuffActiveSessionSummary session={freebuffSession} />
-        )}
+        <FreebuffActiveSessionSummary session={freebuffSession} />
         {hiddenMessageCount > 0 && (
           <LoadPreviousButton
             hiddenCount={hiddenMessageCount}
@@ -2459,15 +2333,13 @@ export const Chat = ({
         )}
 
         {/* Beside the ad surfaces above, never in place of one. */}
-        {IS_FREEBUFF && <ProfileSurveyBox width={separatorWidth} />}
+        <ProfileSurveyBox width={separatorWidth} />
 
-        {IS_FREEBUFF &&
-          !freebuffControlsOpen &&
-          freebuffAdmissionNotice(freebuffSession) && (
-            <text style={{ fg: theme.secondary, wrapMode: 'word' }}>
-              {freebuffAdmissionNotice(freebuffSession)}
-            </text>
-          )}
+        {!freebuffControlsOpen && freebuffAdmissionNotice(freebuffSession) && (
+          <text style={{ fg: theme.secondary, wrapMode: 'word' }}>
+            {freebuffAdmissionNotice(freebuffSession)}
+          </text>
+        )}
         {inputMode === 'help' && !freebuffControlsOpen && <HelpBanner />}
 
         {shouldShowStatusLine && (
@@ -2529,9 +2401,6 @@ export const Chat = ({
               inputRef={inputRef}
               inputPlaceholder={inputPlaceholder}
               lastEditDueToNav={lastEditDueToNav}
-              agentMode={agentMode}
-              toggleAgentMode={toggleAgentMode}
-              setAgentMode={setAgentMode}
               hasSlashSuggestions={hasSlashSuggestions}
               hasMentionSuggestions={hasMentionSuggestions}
               hasSuggestionMenu={hasSuggestionMenu}
@@ -2549,12 +2418,8 @@ export const Chat = ({
               inputBoxTitle={inputBoxTitle}
               onQueuePreviewClick={openQueuePanel}
               isCompactHeight={isCompactHeight}
-              isNarrowWidth={isNarrowWidth}
               feedbackMode={feedbackMode}
               handleExitFeedback={handleExitFeedback}
-              publishMode={publishMode}
-              handleExitPublish={handleExitPublish}
-              handlePublish={handlePublish}
               handleSubmit={handleSubmit}
               onPaste={withPasteCount(createPasteHandler({
                 text: inputValue,
@@ -2584,7 +2449,7 @@ export const Chat = ({
             />
           </>
         )}
-        {IS_FREEBUFF && !hasSelectedByokConnection && <FreebuffChatFooter projectRoot={getProjectRoot()} />}
+        {!hasSelectedByokConnection && <FreebuffChatFooter projectRoot={getProjectRoot()} />}
       </box>
     </box>
   )

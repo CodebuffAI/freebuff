@@ -90,14 +90,14 @@ bun up
 单独启动 CLI：
 
 ```bash
-bun start-cli
+bun dev
 ```
 
 环境配置及提交拉取请求前应运行的检查，请参阅[贡献指南](./CONTRIBUTING.md)、[开发指南](./docs/development.md)和[测试指南](./docs/testing.md)。
 
-## 基于 Codebuff 构建
+## 智能体框架
 
-Freebuff 基于开放的多智能体框架 [Codebuff](https://codebuff.com) 构建，其编排、工具和 SDK 均由 Codebuff 提供。若要创建自定义智能体或将其嵌入其他应用，请参阅 [Codebuff 文档](https://codebuff.com/docs)和 [`@codebuff/sdk`](https://www.npmjs.com/package/@codebuff/sdk)。
+Freebuff 运行在本仓库中的开放多智能体框架之上。该框架负责编排、工具和 SDK。若要创建自定义智能体或将其嵌入其他应用，请参阅[智能体与工具指南](./docs/agents-and-tools.md)和 [`@codebuff/sdk`](https://www.npmjs.com/package/@codebuff/sdk)。
 
 ## 链接
 

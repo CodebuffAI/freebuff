@@ -65,7 +65,6 @@ export type ChatKeyboardHandlers = {
   onHistoryDown: () => void
 
   // Agent handlers
-  onToggleAgentMode: () => void
   onUnfocusAgent: () => void
 
   // Queue handlers
@@ -92,9 +91,6 @@ export type ChatKeyboardHandlers = {
 
   // Toggle all handler
   onToggleAll: () => void
-
-  // Out of credits handler
-  onOpenBuyCredits: () => void
 
   // Sponsor dock (COD-457)
   onToggleDockPanel: () => void
@@ -184,21 +180,16 @@ function dispatchAction(
     case 'mention-menu-complete':
       handlers.onMentionMenuComplete()
       return true
-    case 'open-file-menu-with-tab': {
-      const opened = handlers.onOpenFileMenuWithTab()
-      if (!opened) {
-        handlers.onToggleAgentMode()
-      }
+    case 'open-file-menu-with-tab':
+      handlers.onOpenFileMenuWithTab()
       return true
-    }
     case 'history-up':
       handlers.onHistoryUp()
       return true
     case 'history-down':
       handlers.onHistoryDown()
       return true
-    case 'toggle-agent-mode':
-      handlers.onToggleAgentMode()
+    case 'swallow-key':
       return true
     case 'unfocus-agent':
       handlers.onUnfocusAgent()
@@ -287,9 +278,6 @@ function dispatchAction(
       return true
     case 'toggle-all':
       handlers.onToggleAll()
-      return true
-    case 'open-buy-credits':
-      handlers.onOpenBuyCredits()
       return true
     case 'toggle-dock-panel':
       handlers.onToggleDockPanel()
