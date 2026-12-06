@@ -8,9 +8,11 @@ import {
 import { canonicalPlacementId } from '../ads/placement-aliases'
 import { PLACEMENT_SLOTS } from '../constants/freebuff-placements'
 import {
+  FIRST_PARTY_VIEW_ACK_CLIENT_APPS,
   FIRST_PARTY_VIEW_ACK_CLIENT_FAMILIES,
   FIRST_PARTY_VIEW_ACK_MAX_DURATION_MS,
   FIRST_PARTY_VIEW_ACK_OUTCOMES,
+  type FirstPartyViewAckClientApp,
   type FirstPartyViewAckClientFamily,
   type FirstPartyViewAckObservation,
   type FirstPartyViewAckOutcome,
@@ -1248,6 +1250,8 @@ const FIRST_PARTY_VIEW_ACK_FIELDS = [
 const FIRST_PARTY_VIEW_ACK_OPTIONAL_FIELDS = [
   'client_event_id',
   'sample_rate',
+  // COD-2257: `desktop` | `web`, the app the unit was shown in.
+  'client_app',
 ] as const
 const FIRST_PARTY_VIEW_ACK_CLIENT_EVENT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/
 
@@ -1279,6 +1283,15 @@ export function createFirstPartyViewAckTelemetry(
   }
   const clientEventId = record.client_event_id
   const sampleRate = record.sample_rate
+  const clientApp = record.client_app
+  if (
+    clientApp !== undefined &&
+    !FIRST_PARTY_VIEW_ACK_CLIENT_APPS.includes(
+      clientApp as FirstPartyViewAckClientApp,
+    )
+  ) {
+    return null
+  }
   if (
     (clientEventId !== undefined &&
       (typeof clientEventId !== 'string' ||
@@ -1332,6 +1345,9 @@ export function createFirstPartyViewAckTelemetry(
       ? { client_event_id: clientEventId as string }
       : {}),
     ...(sampleRate !== undefined ? { sample_rate: sampleRate as number } : {}),
+    ...(clientApp !== undefined
+      ? { client_app: clientApp as FirstPartyViewAckClientApp }
+      : {}),
   }
 }
 

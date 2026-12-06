@@ -1011,6 +1011,17 @@ describe('getAxiomOnlyLogEvent', () => {
         ...modern,
       }),
     ).toEqual({ event: ADS_FIRST_PARTY_VIEW_ACK_EVENT, data: modern })
+    // COD-2257: hybrid Desktop renders the web surface, so the ack names
+    // the serving app.
+    for (const clientApp of ['desktop', 'web'] as const) {
+      const tagged = { ...modern, client_app: clientApp }
+      expect(
+        getAxiomOnlyLogEvent({
+          axiomEvent: ADS_FIRST_PARTY_VIEW_ACK_EVENT,
+          ...tagged,
+        }),
+      ).toEqual({ event: ADS_FIRST_PARTY_VIEW_ACK_EVENT, data: tagged })
+    }
     for (const payload of [
       { ...modern, client_event_id: 'not an id' },
       { ...modern, client_event_id: 'x'.repeat(129) },
@@ -1018,6 +1029,8 @@ describe('getAxiomOnlyLogEvent', () => {
       { ...modern, sample_rate: 0 },
       { ...modern, sample_rate: 1.5 },
       { ...modern, sample_rate: '1' },
+      { ...modern, client_app: 'cli' },
+      { ...modern, client_app: 42 },
     ]) {
       expect(
         getAxiomOnlyLogEvent({
