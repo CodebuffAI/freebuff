@@ -48,16 +48,19 @@ export function fromGravitySlug(slug: string): string {
  * Desktop slug when it draws the hosted Web workspace (`hosted_desktop`).
  *
  * Since the hybrid move the app requests the Web copies (`Inline-After-Agent-Web`,
- * `Above-Input-Web`), which reach Gravity as the same slug browser users send,
- * so Gravity priced Desktop and browser traffic as one. These two Desktop slugs
- * (`Desktop-Inline-Chat`, `Desktop-Below-Chat`) are what the native Desktop sent
- * before, and stay registered in Gravity's dashboard, so no new registration
- * is needed. Our own ids, delivery rows and reporting keep the Web id the
- * client asked for; only the slug on the wire changes.
+ * `Above-Input-Web`, `Inline-Link-After-Agent-Web`), which reach Gravity as the
+ * same slug browser users send, so Gravity priced Desktop and browser traffic as
+ * one. `Desktop-Inline-Chat` and `Desktop-Below-Chat` are what the native Desktop
+ * sent before and stay registered. The inline link launched after the hybrid
+ * move (#10719), so only its Web slug existed; `Inline-Link-After-Agent-Desktop`
+ * was registered in Gravity's dashboard on 2026-12-06. Our own ids, delivery rows
+ * and reporting keep the Web id the client asked for; only the slug on the wire
+ * changes.
  */
 const HOSTED_DESKTOP_GRAVITY_SOURCES: ReadonlySet<string> = new Set([
   'Inline-After-Agent-Desktop',
   'Above-Input-Desktop',
+  'Inline-Link-After-Agent-Desktop',
 ])
 
 /** The placement whose slug Gravity is sent for this id from this client. */
