@@ -926,6 +926,12 @@ const ADS_FETCH_COMPLETED_FIELDS = {
   duration_ms: 'number',
   client_ua_product: 'string',
   client_ua_version: 'string',
+  /**
+   * COD-2257: the request's app (`AD_CLIENT_APPS`: desktop, web, cli, ios,
+   * android), from its first placement's targeting surface. Hybrid Desktop's
+   * Web slots read `desktop`. Absent on the CLI rail and older rows.
+   */
+  client_app: 'string',
   /** Each asked provider and its outcome, `gravity:no_fill>first_party:fill`. */
   yield_actual_attempt_chain: 'string',
   /**
@@ -1200,6 +1206,12 @@ const ADS_FIRST_PARTY_TRACKING_FIELDS = {
   creative_version: 'number',
   client_family: 'string',
   sample_rate: 'number',
+  /**
+   * COD-2257: copied off the impression row (`ad_impression.client_app`), so
+   * hybrid Desktop's Web-slot views and clicks count as Desktop. Absent on
+   * rows written before the column, or with no surface match.
+   */
+  client_app: 'string',
   /**
    * COD-453. On a first-party CLICK only, and only from a sponsor break: how
    * long the break had been on screen. Absent means the client measured none,

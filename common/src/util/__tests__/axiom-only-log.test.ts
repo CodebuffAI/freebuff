@@ -1028,6 +1028,31 @@ describe('getAxiomOnlyLogEvent', () => {
     }
   })
 
+  // COD-2257: the ads-performance board classifies platform by `client_app`
+  // first, so hybrid Desktop's Web slots count as Desktop.
+  test('keeps client_app on the completion and first-party tracking events', () => {
+    for (const event of [
+      ADS_FETCH_COMPLETED_EVENT,
+      ADS_FIRST_PARTY_IMPRESSION_RECORDED_EVENT,
+      ADS_FIRST_PARTY_CLICK_RECORDED_EVENT,
+    ]) {
+      expect(
+        getAxiomOnlyLogEvent({
+          axiomEvent: event,
+          placement_id: 'Above-Input-Web',
+          client_app: 'desktop',
+        })?.data,
+      ).toEqual({ placement_id: 'Above-Input-Web', client_app: 'desktop' })
+      expect(
+        getAxiomOnlyLogEvent({
+          axiomEvent: event,
+          placement_id: 'Above-Input-Web',
+          client_app: null,
+        })?.data,
+      ).toEqual({ placement_id: 'Above-Input-Web' })
+    }
+  })
+
   test('carries the COD-365 hygiene fields on the tracking events', () => {
     for (const event of [
       ADS_FIRST_PARTY_IMPRESSION_RECORDED_EVENT,
