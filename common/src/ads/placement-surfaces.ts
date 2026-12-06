@@ -104,3 +104,32 @@ export function placementSupportsSurfaces(
     (isWebWorkspacePlacement(placementId) && surfaces.includes('desktop'))
   )
 }
+
+/** The app an `ad_impression` row was served in (`ad_impression.client_app`). */
+export const AD_CLIENT_APPS = ['desktop', 'web', 'cli', 'ios', 'android'] as const
+export type AdClientApp = (typeof AD_CLIENT_APPS)[number]
+
+/**
+ * The app for one served row, from the surface that decided its delivery
+ * (`adTargetingSurface`), so the stored label agrees with campaign targeting
+ * and the Gravity slug. Hybrid Desktop's hosted workspace is `desktop`; every
+ * browser surface is `web`. Null when the request matched no surface.
+ */
+export function adClientApp(
+  surface: PlacementSurface | null,
+  nativeApp?: 'ios' | 'android' | null,
+): AdClientApp | null {
+  if (nativeApp) return nativeApp
+  switch (surface) {
+    case 'desktop':
+      return 'desktop'
+    case 'cli':
+      return 'cli'
+    case 'web':
+    case 'web_desktop':
+    case 'web_mobile':
+      return 'web'
+    default:
+      return null
+  }
+}
