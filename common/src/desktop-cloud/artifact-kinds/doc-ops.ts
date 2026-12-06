@@ -89,6 +89,10 @@ export type DocRefusalCode = (typeof DOC_REFUSAL_CODES)[number]
 /** The doc's patch op names, in the order the guide lists them. */
 export const DOC_OP_NAMES = Object.keys(allowed)
 
+export function docOpFields(name: string): readonly string[] {
+  return Object.hasOwn(allowed, name) ? allowed[name] : []
+}
+
 /** One block's hashes and ids across a patch, so a later op can still name what it read. */
 type Track = { accepted: Set<string>; aliases: Set<string> }
 
