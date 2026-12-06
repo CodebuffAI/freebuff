@@ -3,8 +3,10 @@ import os from 'os'
 import path from 'path'
 
 import {
+  MAX_SKILL_NESTING_DEPTH,
   SKILLS_DIR_NAME,
   SKILL_FILE_NAME,
+  isSkippedSkillDir,
   isValidSkillName,
 } from '@codebuff/common/constants/skills'
 import {
@@ -42,14 +44,37 @@ function loadSkillFromFile(
 }
 
 /**
- * Discovers skills from a skills directory.
- * Looks for <skillsDir>/<skill-name>/SKILL.md files.
+ * Merges nested discoveries into `target`. Entries are walked in sorted order
+ * and the first skill with a name wins, matching the mid-session lookup in
+ * `skill.ts`; a later duplicate is reported when `verbose` and ignored.
  */
+function mergeSkills(
+  target: SkillsMap,
+  source: SkillsMap,
+  verbose: boolean,
+): void {
+  for (const [name, skill] of Object.entries(source)) {
+    const existing = target[name]
+    if (existing) {
+      if (verbose) {
+        console.warn(
+          `Skipping duplicate skill name '${name}' at ${skill.filePath}; already loaded from ${existing.filePath}`,
+        )
+      }
+      continue
+    }
+    target[name] = skill
+  }
+}
+
 function discoverSkillsFromDirectory(
   skillsDir: string,
   verbose: boolean,
+  depth: number = 0,
 ): SkillsMap {
   const skills: SkillsMap = {}
+
+  if (depth > MAX_SKILL_NESTING_DEPTH) return skills
 
   let entries: string[]
   try {
@@ -58,10 +83,13 @@ function discoverSkillsFromDirectory(
     return skills
   }
 
+  entries = [...entries].sort()
+
   for (const entry of entries) {
+    if (isSkippedSkillDir(entry)) continue
+
     const skillDir = path.join(skillsDir, entry)
 
-    // Skip non-directories and invalid skill names
     try {
       const stat = fs.statSync(skillDir)
       if (!stat.isDirectory()) continue
@@ -69,26 +97,32 @@ function discoverSkillsFromDirectory(
       continue
     }
 
-    if (!isValidSkillName(entry)) {
-      if (verbose) {
-        console.warn(`Skipping invalid skill directory name: ${entry}`)
+    const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
+
+    let hasSkillFile = false
+    try {
+      if (fs.statSync(skillFilePath).isFile()) hasSkillFile = true
+    } catch {
+      hasSkillFile = false
+    }
+
+    if (hasSkillFile) {
+      if (!isValidSkillName(entry)) {
+        if (verbose) {
+          console.warn(`Skipping invalid skill directory name: ${entry}`)
+        }
+        continue
+      }
+
+      const skill = loadSkillFromFile(skillDir, skillFilePath, verbose)
+      if (skill) {
+        mergeSkills(skills, { [skill.name]: skill }, verbose)
       }
       continue
     }
 
-    const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
-
-    // Check if SKILL.md exists
-    try {
-      fs.statSync(skillFilePath)
-    } catch {
-      continue
-    }
-
-    const skill = loadSkillFromFile(skillDir, skillFilePath, verbose)
-    if (skill) {
-      skills[skill.name] = skill
-    }
+    const nested = discoverSkillsFromDirectory(skillDir, verbose, depth + 1)
+    mergeSkills(skills, nested, verbose)
   }
 
   return skills
@@ -176,6 +210,10 @@ export type LoadSkillsOptions = {
  * Each skill must be in its own directory with a SKILL.md file:
  * - `.agents/skills/my-skill/SKILL.md`
  * - `.claude/skills/my-skill/SKILL.md`
+ *
+ * Skills may also be nested in category/organizational subdirectories; the
+ * directory containing SKILL.md determines the skill's identity:
+ * - `.agents/skills/category/my-skill/SKILL.md`
  *
  * @param options.cwd - Working directory for project skills
  * @param options.skillsPath - Optional path to a specific skills directory
