@@ -485,7 +485,6 @@ describe('free mode agent model allowlist', () => {
 
   test('allows Gemini helper agents only with the stable bundled model', () => {
     for (const agentId of [
-      'file-picker-max',
       'file-lister',
       'researcher-web',
       'researcher-docs',
@@ -511,7 +510,6 @@ describe('free mode agent model allowlist', () => {
 
   test('allows the migrated helper agents on 3.5 flash-lite too', () => {
     for (const agentId of [
-      'file-picker-max',
       'file-lister',
       'researcher-web',
       'researcher-docs',
@@ -1138,8 +1136,6 @@ describe('free tier helper agents (small-request exemption)', () => {
     }
     const sources: Record<string, string[]> = {
       'file-picker': ['agents', 'file-explorer', 'file-picker.ts'],
-      // createFilePicker('max'): same definition.
-      'file-picker-max': ['agents', 'file-explorer', 'file-picker.ts'],
       'file-lister': ['agents', 'file-explorer', 'file-lister.ts'],
       'researcher-web': ['agents', 'researcher', 'researcher-web.ts'],
       'researcher-docs': ['agents', 'researcher', 'researcher-docs.ts'],

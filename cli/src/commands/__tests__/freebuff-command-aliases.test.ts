@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 describe('freebuff command aliases', () => {
-  test.each(['true', 'false'])('model, reasoning and ads commands respect FREEBUFF_MODE=%s', (freebuffMode) => {
+  test('model and reasoning commands, and no ads switch', () => {
     const slashCommandsUrl = new URL(
       '../../data/slash-commands.ts',
       import.meta.url,
@@ -24,21 +24,10 @@ describe('freebuff command aliases', () => {
           import { getFreebuffModelDirectory } from ${JSON.stringify(new URL('../../state/freebuff-catalog-store.ts', import.meta.url).href)}
           import assert from 'node:assert/strict'
 
-          // These write adsEnabled to the settings file Codebuff shares
-          // (~/.config/manicode). Freebuff always shows ads, so it must not
-          // offer a switch it ignores and Codebuff would honour.
+          // Freebuff always shows ads, so it offers no switch for them.
           for (const name of ['ads:enable', 'ads:disable']) {
-            const isFree = process.env.FREEBUFF_MODE === 'true'
-            assert.equal(findCommand(name) === undefined, isFree)
-            assert.equal(SLASH_COMMANDS.some(cmd => cmd.id === name), !isFree)
-          }
-
-          if (process.env.FREEBUFF_MODE !== 'true') {
-            for (const name of ['reasoning', 'effort', 'think']) {
-              assert.equal(findCommand(name), undefined)
-              assert.equal(SLASH_COMMANDS.some(cmd => cmd.id === name || cmd.aliases?.includes(name)), false)
-            }
-            process.exit(0)
+            assert.equal(findCommand(name), undefined)
+            assert.equal(SLASH_COMMANDS.some(cmd => cmd.id === name), false)
           }
 
           const endSession = SLASH_COMMANDS.find((cmd) => cmd.id === 'end-session')
@@ -107,7 +96,6 @@ describe('freebuff command aliases', () => {
       cwd: process.cwd(),
       env: {
         ...process.env,
-        FREEBUFF_MODE: freebuffMode,
         NODE_ENV: 'test',
         NEXT_PUBLIC_CB_ENVIRONMENT: 'test',
         NEXT_PUBLIC_CODEBUFF_APP_URL: 'https://app.codebuff.test',

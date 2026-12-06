@@ -101,16 +101,6 @@ export enum AnalyticsEvent {
   ADVISORY_LOCK_CONTENTION = 'backend.advisory_lock_contention',
   TRANSACTION_RETRY_THRESHOLD_EXCEEDED = 'backend.transaction_retry_threshold_exceeded',
 
-  // Backend - Subscription
-  SUBSCRIPTION_CREATED = 'backend.subscription_created',
-  SUBSCRIPTION_CANCELED = 'backend.subscription_canceled',
-  SUBSCRIPTION_PAYMENT_FAILED = 'backend.subscription_payment_failed',
-  SUBSCRIPTION_BLOCK_CREATED = 'backend.subscription_block_created',
-  SUBSCRIPTION_BLOCK_LIMIT_HIT = 'backend.subscription_block_limit_hit',
-  SUBSCRIPTION_WEEKLY_LIMIT_HIT = 'backend.subscription_weekly_limit_hit',
-  SUBSCRIPTION_CREDITS_MIGRATED = 'backend.subscription_credits_migrated',
-  SUBSCRIPTION_TIER_CHANGED = 'backend.subscription_tier_changed',
-
   // Web
   SIGNUP = 'web.signup',
 
@@ -168,7 +158,6 @@ export enum AnalyticsEvent {
   ME_VALIDATION_ERROR = 'api.me_validation_error',
   CHAT_COMPLETIONS_AUTH_ERROR = 'api.chat_completions_auth_error',
   CHAT_COMPLETIONS_VALIDATION_ERROR = 'api.chat_completions_validation_error',
-  CHAT_COMPLETIONS_INSUFFICIENT_CREDITS = 'api.chat_completions_insufficient_credits',
   CHAT_COMPLETIONS_GENERATION_STARTED = 'api.chat_completions_generation_started',
   CHAT_COMPLETIONS_ERROR = 'api.chat_completions_error',
 
@@ -190,7 +179,6 @@ export enum AnalyticsEvent {
   DOCS_SEARCH_REQUEST = 'api.docs_search_request',
   DOCS_SEARCH_AUTH_ERROR = 'api.docs_search_auth_error',
   DOCS_SEARCH_VALIDATION_ERROR = 'api.docs_search_validation_error',
-  DOCS_SEARCH_INSUFFICIENT_CREDITS = 'api.docs_search_insufficient_credits',
   DOCS_SEARCH_ERROR = 'api.docs_search_error',
   DOCS_SEARCH_RATE_LIMITED = 'api.docs_search_rate_limited',
   // POST /api/v1/client-events (COD-1719): the native apps' event batch.

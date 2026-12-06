@@ -7,7 +7,6 @@ import { generateLoginUrl, pollLoginStatus } from './login-flow'
 import { flushAnalytics, identifyUser, trackEvent } from '../utils/analytics'
 import { captureCliFunnel } from '../utils/cli-product-funnel'
 import { saveUserCredentials } from '../utils/auth'
-import { IS_FREEBUFF } from '../utils/constants'
 import { getFingerprintId } from '../utils/fingerprint'
 import { logger } from '../utils/logger'
 
@@ -25,7 +24,7 @@ export async function runPlainLogin(): Promise<void> {
   const fingerprintId = await getFingerprintId()
 
   console.log()
-  console.log(bold(IS_FREEBUFF ? 'Freebuff Login' : 'Codebuff Login'))
+  console.log(bold('Freebuff Login'))
   console.log()
   console.log('Generating login URL...')
 
@@ -38,7 +37,7 @@ export async function runPlainLogin(): Promise<void> {
         baseUrl: LOGIN_WEBSITE_URL,
         fingerprintId,
         via: 'plain_command',
-        cliFlowId: IS_FREEBUFF ? randomUUID() : undefined,
+        cliFlowId: randomUUID(),
       },
     )
   } catch (error) {
@@ -90,7 +89,7 @@ export async function runPlainLogin(): Promise<void> {
     // logins aren't missing from the funnel, then flush before exiting since
     // process.exit would otherwise drop the buffered PostHog events.
     if (user.id) {
-      identifyUser(user.id, { email: user.email, freebuff: IS_FREEBUFF })
+      identifyUser(user.id, { email: user.email, freebuff: true })
       captureCliFunnel('login', 'succeeded', { restored: false })
       trackEvent(AnalyticsEvent.LOGIN, {
         userId: user.id,
@@ -110,7 +109,7 @@ export async function runPlainLogin(): Promise<void> {
       ),
     )
     console.log()
-    const cliName = IS_FREEBUFF ? 'freebuff' : 'codebuff'
+    const cliName = 'freebuff'
     console.log('You can now run ' + cyan(cliName) + ' to start.')
     process.exit(0)
   } else if (result.status === 'timeout') {

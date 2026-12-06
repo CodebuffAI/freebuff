@@ -31,9 +31,6 @@ interface SingleBlockProps {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   isLastMessage?: boolean
   contentToCopy?: string
 }
@@ -51,9 +48,6 @@ export const SingleBlock = memo(
     availableWidth,
     markdownPalette,
     onToggleCollapsed,
-    onBuildFast,
-    onBuildMax,
-    onBuildLite,
     isLastMessage,
     contentToCopy,
   }: SingleBlockProps): ReactNode => {
@@ -119,9 +113,6 @@ export const SingleBlock = memo(
               planContent={block.content}
               availableWidth={availableWidth}
               markdownPalette={markdownPalette}
-              onBuildFast={onBuildFast}
-              onBuildMax={onBuildMax}
-              onBuildLite={onBuildLite}
             />
           </box>
         )
@@ -194,9 +185,6 @@ export const SingleBlock = memo(
             availableWidth={availableWidth}
             markdownPalette={markdownPalette}
             onToggleCollapsed={onToggleCollapsed}
-            onBuildFast={onBuildFast}
-            onBuildMax={onBuildMax}
-            onBuildLite={onBuildLite}
             siblingBlocks={blocks}
             isLastMessage={isLastMessage}
           />

@@ -5,7 +5,7 @@
  * stable server key for the project while keeping the local path on the
  * device. A later sponsored capability inspection only reads it.
  *
- * ## Every repository, in Freebuff (#3989's in-place flow)
+ * ## Every repository (#3989's in-place flow)
  *
  * An in-place sponsored offer is keyed to the FOLDER, never to `owner/repo`:
  * the offer, its Accept and its undo must all mean this checkout, and two
@@ -13,8 +13,6 @@
  * refuses an in-place request without this id, so a Freebuff CLI writes it in
  * every Git project it opens -- the same thing Desktop has always done in
  * every project it opens (`freebuff-desktop/src/server/repo/project-db.ts`).
- * Codebuff keeps the old rule: a marker only where no GitHub remote can key
- * the project.
  *
  * ## Without dirtying the repository
  *
@@ -37,8 +35,6 @@ import {
 } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 
-import { repoFullNameFromRemote } from '@codebuff/common/ads/sponsored-proposal-target'
-
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
@@ -59,11 +55,6 @@ function git(
   } catch {
     return { status: null, stdout: '' }
   }
-}
-
-function originRemoteUrl(root: string): string | null {
-  const result = git(root, ['remote', 'get-url', 'origin'])
-  return result.status === 0 ? result.stdout.trim() : null
 }
 
 const EXCLUDE_LINE = '/.freebuff/'
@@ -124,23 +115,16 @@ export function excludeFreebuffDirectory(root: string): void {
   }
 }
 
-export function ensureSponsoredProjectIdentity(
-  root: string,
-  options: { everyRepository?: boolean } = {},
-): string | null {
+export function ensureSponsoredProjectIdentity(root: string): string | null {
   // A non-project directory (including a home-directory launch) never gets a
   // product marker merely because the CLI started there.
   if (!existsSync(join(root, '.git'))) return null
-  // Outside Freebuff a UUID is only a fallback: do not write into a
-  // repository when a supported remote identity is present.
-  if (!options.everyRepository && repoFullNameFromRemote(originRemoteUrl(root)))
-    return null
   const directory = join(root, '.freebuff')
   const marker = join(directory, 'project-id')
   try {
     const current = readFileSync(marker, 'utf8').trim().toLowerCase()
     if (!UUID.test(current)) return null
-    if (options.everyRepository) excludeFreebuffDirectory(root)
+    excludeFreebuffDirectory(root)
     return current
   } catch (error) {
     if (
@@ -163,7 +147,7 @@ export function ensureSponsoredProjectIdentity(
       mode: 0o600,
     })
     renameSync(temporary, marker)
-    if (options.everyRepository) excludeFreebuffDirectory(root)
+    excludeFreebuffDirectory(root)
     return identity
   } catch {
     return null

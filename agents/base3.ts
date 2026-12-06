@@ -248,8 +248,8 @@ ${leanGuidance}${batching ? `\n${BATCHING_GUIDANCE}` : ''}`,
 }
 
 /**
- * The CLI's own base3 roots — Codebuff's DEFAULT and LITE modes, and every
- * Freebuff model the picker offers.
+ * The CLI's own base3 roots: every Freebuff model the picker offers, and the
+ * eval roots.
  *
  * Kept separate from `createBase3` rather than folded into it, because Freebuff
  * Desktop derives its toolset from `createBase3().toolNames` and would silently
@@ -263,7 +263,7 @@ ${leanGuidance}${batching ? `\n${BATCHING_GUIDANCE}` : ''}`,
  */
 export function createBase3CliRoot(
   options: {
-    model?: SecretAgentDefinition['model']
+    model: SecretAgentDefinition['model']
     /** Freebuff branding and meta-information instead of Codebuff's. */
     isFreebuff?: boolean
     /** Drop the tools that address a human. For the eval harness, where an
@@ -288,10 +288,10 @@ export function createBase3CliRoot(
     compiledModelId?: string
     /** See createBase3. On for CLI roots; the sponsored root turns it off. */
     batching?: boolean
-  } = {},
+  },
 ): Omit<SecretAgentDefinition, 'id'> {
   const {
-    model = OPUS_MODEL,
+    model,
     isFreebuff = false,
     noAskUser = false,
     noWeb = false,
@@ -397,11 +397,3 @@ ${
 ${PLACEHOLDER.SYSTEM_INFO_PROMPT}
 `
 }
-
-/** Codebuff's DEFAULT mode. */
-const definition: SecretAgentDefinition = {
-  ...createBase3CliRoot(),
-  id: 'base3',
-}
-
-export default definition

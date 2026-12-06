@@ -57,10 +57,10 @@ describe('resolveChatKeyboardAction', () => {
       })
     })
 
-    test('escape in usage mode exits mode', () => {
+    test('escape in help mode exits mode', () => {
       const state: ChatKeyboardState = {
         ...defaultState,
-        inputMode: 'usage',
+        inputMode: 'help',
       }
       expect(resolveChatKeyboardAction(escapeKey, state)).toEqual({
         type: 'exit-input-mode',
@@ -346,14 +346,14 @@ describe('resolveChatKeyboardAction', () => {
     })
   })
 
-  describe('agent mode toggle', () => {
-    test('shift-tab toggles agent mode when not in menus', () => {
+  describe('shift-tab', () => {
+    test('shift-tab is swallowed when not in menus', () => {
       expect(resolveChatKeyboardAction(shiftTabKey, defaultState)).toEqual({
-        type: 'toggle-agent-mode',
+        type: 'swallow-key',
       })
     })
 
-    test('shift-tab in slash menu completes, not agent mode toggle', () => {
+    test('shift-tab in slash menu completes', () => {
       const state: ChatKeyboardState = {
         ...defaultState,
         slashMenuActive: true,
@@ -384,13 +384,13 @@ describe('resolveChatKeyboardAction', () => {
       })
     })
 
-    test('tab toggles agent mode when disableSlashSuggestions is true', () => {
+    test('tab is swallowed when disableSlashSuggestions is true', () => {
       const state: ChatKeyboardState = {
         ...defaultState,
         disableSlashSuggestions: true,
       }
       expect(resolveChatKeyboardAction(tabKey, state)).toEqual({
-        type: 'toggle-agent-mode',
+        type: 'swallow-key',
       })
     })
   })
@@ -676,16 +676,6 @@ describe('resolveChatKeyboardAction', () => {
       const state: ChatKeyboardState = {
         ...defaultState,
         feedbackMode: true,
-      }
-      expect(resolveChatKeyboardAction(ctrlT, state)).toEqual({
-        type: 'none',
-      })
-    })
-
-    test('Ctrl+T blocked in outOfCredits mode', () => {
-      const state: ChatKeyboardState = {
-        ...defaultState,
-        inputMode: 'outOfCredits',
       }
       expect(resolveChatKeyboardAction(ctrlT, state)).toEqual({
         type: 'none',

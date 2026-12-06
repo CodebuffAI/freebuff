@@ -38,7 +38,6 @@ interface MessageBlockProps {
   timestamp: string
   isComplete?: boolean
   completionTime?: string
-  credits?: number
   timerStartTime: number | null
   textColor?: ThemeColor
   timestampColor: string
@@ -46,9 +45,6 @@ interface MessageBlockProps {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   onFeedback?: (messageId: string) => void
   onCloseFeedback?: () => void
   validationErrors?: Array<{ id: string; message: string }>
@@ -122,7 +118,6 @@ export const MessageBlock = memo(({
   timestamp,
   isComplete,
   completionTime,
-  credits,
   timerStartTime,
   textColor,
   timestampColor,
@@ -130,9 +125,6 @@ export const MessageBlock = memo(({
   availableWidth,
   markdownPalette,
   onToggleCollapsed,
-  onBuildFast,
-  onBuildMax,
-  onBuildLite,
   onFeedback,
   onCloseFeedback,
   validationErrors,
@@ -167,7 +159,6 @@ export const MessageBlock = memo(({
       timestamp,
       isComplete,
       completionTime,
-      credits,
       timerStartTime,
       textColor,
       timestampColor,
@@ -175,9 +166,6 @@ export const MessageBlock = memo(({
       availableWidth,
       markdownPalette,
       onToggleCollapsed,
-      onBuildFast,
-      onBuildMax,
-      onBuildLite,
       onFeedback,
       onCloseFeedback,
       validationErrors,
@@ -299,9 +287,6 @@ export const MessageBlock = memo(({
               availableWidth={availableWidth}
               markdownPalette={markdownPalette}
               onToggleCollapsed={onToggleCollapsed}
-              onBuildFast={onBuildFast}
-              onBuildMax={onBuildMax}
-              onBuildLite={onBuildLite}
               isLastMessage={isLastMessage}
               contentToCopy={isUser ? content : undefined}
               measureEnd={measureBlocksEnd}
@@ -344,7 +329,6 @@ export const MessageBlock = memo(({
           isLoading={isLoading}
           isComplete={isComplete}
           completionTime={completionTime}
-          credits={credits}
           timerStartTime={timerStartTime}
           onFeedback={onFeedback}
           onCloseFeedback={onCloseFeedback}

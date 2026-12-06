@@ -17,8 +17,8 @@ contact_links:
     about: Usage questions get answered much faster in Discord than in the tracker.
 
   - name: Documentation
-    url: https://codebuff.com/docs
-    about: Check the docs before filing - especially for setup and configuration.
+    url: https://github.com/CodebuffAI/freebuff#readme
+    about: Check the README before filing - especially for setup and configuration.
 
   - name: Security vulnerability
     url: https://github.com/CodebuffAI/freebuff/security/policy

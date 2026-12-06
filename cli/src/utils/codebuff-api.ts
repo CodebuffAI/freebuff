@@ -4,9 +4,6 @@ import {
   sanitizeTerminalText,
 } from '@codebuff/common/util/terminal-safe-text'
 import { redactUrlForLog } from '@codebuff/common/util/log-redaction'
-import type {
-  PublishAgentsResponse,
-} from '@codebuff/common/types/api/agents/publish'
 import type { FeedbackRequest } from '@codebuff/common/schemas/feedback'
 
 /**
@@ -28,18 +25,6 @@ export type UserField = 'id' | 'email' | 'discord_id'
 
 export type UserDetails<T extends UserField = UserField> = {
   [K in T]: K extends 'discord_id' ? string | null : string
-}
-
-export interface UsageRequest {
-  fingerprintId?: string
-}
-
-export interface UsageResponse {
-  type: 'usage-response'
-  usage: number
-  remainingBalance: number | null
-  balanceBreakdown?: Record<string, number>
-  next_quota_reset: string | null
 }
 
 export interface LoginCodeRequest {
@@ -173,9 +158,6 @@ export interface CodebuffApiClient {
     fields: readonly T[],
   ): Promise<ApiResponse<UserDetails<T>>>
 
-  /** Fetch usage data from /api/v1/usage */
-  usage(req?: UsageRequest): Promise<ApiResponse<UsageResponse>>
-
   /** Request a login code from /api/auth/cli/code */
   loginCode(req: LoginCodeRequest): Promise<ApiResponse<LoginCodeResponse>>
 
@@ -183,12 +165,6 @@ export interface CodebuffApiClient {
   loginStatus(
     req: LoginStatusRequest,
   ): Promise<ApiResponse<LoginStatusResponse>>
-
-  /** Publish agents via /api/agents/publish */
-  publish(
-    data: Record<string, unknown>[],
-    allLocalAgentIds?: string[],
-  ): Promise<ApiResponse<PublishAgentsResponse>>
 
   /** Logout via /api/auth/cli/logout */
   logout(req?: LogoutRequest): Promise<ApiResponse<void>>
@@ -512,13 +488,6 @@ export function createCodebuffApiClient(
       })
     },
 
-    usage(req: UsageRequest = {}): Promise<ApiResponse<UsageResponse>> {
-      // Auth is sent via Authorization header (includeAuth defaults to true)
-      return request<UsageResponse>('POST', '/api/v1/usage', {
-        fingerprintId: req.fingerprintId ?? 'cli-usage',
-      })
-    },
-
     loginCode(req: LoginCodeRequest): Promise<ApiResponse<LoginCodeResponse>> {
       return request<LoginCodeResponse>(
         'POST',
@@ -538,17 +507,6 @@ export function createCodebuffApiClient(
           expiresAt: req.expiresAt,
         },
         includeAuth: false,
-      })
-    },
-
-    publish(
-      data: Record<string, unknown>[],
-      allLocalAgentIds?: string[],
-    ): Promise<ApiResponse<PublishAgentsResponse>> {
-      // Auth is sent via Authorization header (includeAuth defaults to true)
-      return request<PublishAgentsResponse>('POST', '/api/agents/publish', {
-        data,
-        allLocalAgentIds,
       })
     },
 

@@ -26,7 +26,6 @@ import {
 } from '@codebuff/common/constants/freebuff-client-descriptor'
 import { getCiEnv } from '@codebuff/common/env-ci'
 
-import { IS_FREEBUFF } from './constants'
 import { getCliEnv } from './env'
 
 import type { CliEnv } from '../types/env'
@@ -590,9 +589,7 @@ export function getClientEnvironmentDescriptor(): string {
   return cached
 }
 
-/** The descriptor as a request header, for Freebuff builds only. */
+/** The descriptor as a request header. */
 export function clientEnvironmentHeaders(): Record<string, string> {
-  return IS_FREEBUFF
-    ? { [FREEBUFF_CLIENT_ENV_HEADER]: getClientEnvironmentDescriptor() }
-    : {}
+  return { [FREEBUFF_CLIENT_ENV_HEADER]: getClientEnvironmentDescriptor() }
 }

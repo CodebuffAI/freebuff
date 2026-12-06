@@ -3,7 +3,6 @@ import { BYOK_LOCAL_USER_ID, BYOK_RUN_ID_PREFIX } from '@codebuff/common/constan
 import { env as clientEnvDefault } from '@codebuff/common/env'
 import { getCiEnv } from '@codebuff/common/env-ci'
 import { shouldTrackAnalyticsEvent } from '@codebuff/common/util/analytics-sampling'
-import { success } from '@codebuff/common/util/error'
 import { HostedServiceUnavailableError } from '@codebuff/agent-runtime/llm-api/codebuff-web-api'
 
 import { getWebsiteUrl } from '../constants'
@@ -144,12 +143,6 @@ export function getAgentRuntimeImpl(
     startAgentRun: byok ? async () => `${BYOK_RUN_ID_PREFIX}${crypto.randomUUID()}` : startAgentRun,
     finishAgentRun: byok ? async () => {} : finishAgentRun,
     addAgentStep: byok ? async () => `byok-step-${crypto.randomUUID()}` : addAgentStep,
-
-    // Billing
-    consumeCreditsWithFallback: async () =>
-      success({
-        chargedToOrganization: false,
-      }),
 
     // LLM. A BYOK run talks to the user's own provider, so the host's backend
     // request headers and body compression never apply to it.

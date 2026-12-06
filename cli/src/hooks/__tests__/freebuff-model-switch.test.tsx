@@ -7,7 +7,6 @@ import { useChatStore } from '../../state/chat-store'
 import { useFreebuffModelStore } from '../../state/freebuff-model-store'
 import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import * as auth from '../../utils/auth'
-import { IS_FREEBUFF } from '../../utils/constants'
 import { startFreebuffSession, useFreebuffSession } from '../use-freebuff-session'
 
 const GLM = 'z-ai/glm-5.3-flash'
@@ -27,9 +26,8 @@ const DEEPSEEK = 'deepseek/deepseek-v4-flash'
  * the locked row is frequently a stale one from a CLI that crashed, whose
  * instance this process never saw.
  *
- * Run with: FREEBUFF_MODE=true bun test src/hooks/__tests__/freebuff-model-switch.test.tsx
  */
-describe.skipIf(!IS_FREEBUFF)('freebuff model switch', () => {
+describe('freebuff model switch', () => {
   let authSpy: ReturnType<typeof spyOn>
   let fetchSpy: ReturnType<typeof spyOn>
 
