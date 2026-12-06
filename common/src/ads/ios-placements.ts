@@ -16,12 +16,12 @@ export const IOS_AD_PLACEMENTS = [
     label: 'Coding · inline link after an answer',
     available: false,
   },
-  // Buffy's bubble after his reply (`buffy-placements.ts`). Gravity only for
-  // now: no campaign targets it; not self-serve.
+  // Buffy's bubble after his reply (`buffy-placements.ts`). Gravity and
+  // first-party: it inherits the Chat/Code inline slot's campaigns, and is
+  // self-serve on its own.
   {
     id: 'Inline-After-Buffy-iOS',
     label: 'Buffy · after a reply',
-    available: false,
   },
 ] as const
 

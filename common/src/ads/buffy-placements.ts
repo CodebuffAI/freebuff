@@ -1,10 +1,9 @@
 /**
  * Buffy's inline ad (docs/freebuff-buffy-mode.md, "Ads"): the reply's ad drawn as one more of
  * Buffy's bubbles. Each app has its own id, so delivery, Gravity and reporting tell Buffy apart
- * from Chat/Code. Gravity only, for now: no first-party or house campaign targets these ids, and
- * none inherits the Chat/Code source's campaigns (an empty target reaches nothing). Opening them
- * to our own ads is a product call (advertisers bought a coding chat, not Buffy); the source below
- * is what they would inherit from.
+ * from Chat/Code. Gravity and first-party both fill them: every campaign on the Chat/Code source
+ * below serves here too (`campaignTargetsPlacement`), and an advertiser can also pick a Buffy
+ * slot on its own (self-serve).
  *
  * One id per app, not a card and a link: the bubble is the only format Buffy draws.
  */
@@ -22,4 +21,9 @@ export function isBuffyPlacement(
   id: string | null | undefined,
 ): id is BuffyPlacementId {
   return !!id && Object.hasOwn(BUFFY_PLACEMENT_SOURCES, id)
+}
+
+/** The Chat/Code slot a Buffy id inherits its campaigns from; `null` for any other id. */
+export function buffyPlacementSource(id: string): string | null {
+  return isBuffyPlacement(id) ? BUFFY_PLACEMENT_SOURCES[id] : null
 }
