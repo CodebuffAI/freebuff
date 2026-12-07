@@ -5,6 +5,7 @@ import { join } from 'path'
 
 import {
   PROGRAM_STATUS_APP,
+  PROGRAM_STATUS_ID,
   buildProgramStatusSequence,
   nextProgramStatusUpdate,
   reportProgramStatus,
@@ -27,22 +28,28 @@ function withTtyFile(run: (ttyPath: string) => void): void {
 describe('program status', () => {
   test('builds the idle report for the running program', () => {
     expect(buildProgramStatusSequence('idle')).toBe(
-      `\x1b]7501;state=idle:app=${PROGRAM_STATUS_APP}${ST}`,
+      `\x1b]7501;state=idle:id=${PROGRAM_STATUS_ID}:app=${PROGRAM_STATUS_APP}${ST}`,
     )
   })
 
   test('adds the blocked kind only while blocked', () => {
     expect(buildProgramStatusSequence('blocked', { kind: 'question' })).toBe(
-      `\x1b]7501;state=blocked:app=${PROGRAM_STATUS_APP}:kind=question${ST}`,
+      `\x1b]7501;state=blocked:id=${PROGRAM_STATUS_ID}:app=${PROGRAM_STATUS_APP}:kind=question${ST}`,
     )
     expect(buildProgramStatusSequence('working', { kind: 'question' })).toBe(
-      `\x1b]7501;state=working:app=${PROGRAM_STATUS_APP}${ST}`,
+      `\x1b]7501;state=working:id=${PROGRAM_STATUS_ID}:app=${PROGRAM_STATUS_APP}${ST}`,
     )
   })
 
-  test('builds clear reports', () => {
+  test('builds error reports', () => {
+    expect(buildProgramStatusSequence('error')).toBe(
+      `\x1b]7501;state=error:id=${PROGRAM_STATUS_ID}:app=${PROGRAM_STATUS_APP}${ST}`,
+    )
+  })
+
+  test('builds clear reports for our own record only', () => {
     expect(buildProgramStatusSequence('clear')).toBe(
-      `\x1b]7501;state=clear:app=${PROGRAM_STATUS_APP}${ST}`,
+      `\x1b]7501;state=clear:id=${PROGRAM_STATUS_ID}:app=${PROGRAM_STATUS_APP}${ST}`,
     )
   })
 
@@ -95,6 +102,7 @@ describe('program status', () => {
         isChainInProgress: false,
         isAsking: false,
         wasWorking: false,
+        hasError: false,
       }),
     ).toEqual({ update: { state: 'idle' }, wasWorking: false })
   })
@@ -105,6 +113,7 @@ describe('program status', () => {
         isChainInProgress: true,
         isAsking: false,
         wasWorking: false,
+        hasError: false,
       }),
     ).toEqual({ update: { state: 'working' }, wasWorking: true })
   })
@@ -115,6 +124,7 @@ describe('program status', () => {
         isChainInProgress: true,
         isAsking: true,
         wasWorking: true,
+        hasError: false,
       }),
     ).toEqual({
       update: { state: 'blocked', kind: 'question' },
@@ -128,6 +138,7 @@ describe('program status', () => {
         isChainInProgress: true,
         isAsking: false,
         wasWorking: true,
+        hasError: false,
       }),
     ).toEqual({ update: { state: 'working' }, wasWorking: true })
   })
@@ -138,6 +149,7 @@ describe('program status', () => {
         isChainInProgress: false,
         isAsking: false,
         wasWorking: true,
+        hasError: false,
       }),
     ).toEqual({ update: { state: 'done' }, wasWorking: false })
     expect(
@@ -145,7 +157,30 @@ describe('program status', () => {
         isChainInProgress: false,
         isAsking: false,
         wasWorking: false,
+        hasError: false,
       }),
     ).toEqual({ update: { state: 'idle' }, wasWorking: false })
+  })
+
+  test('reports error when the finished turn failed', () => {
+    expect(
+      nextProgramStatusUpdate({
+        isChainInProgress: false,
+        isAsking: false,
+        wasWorking: true,
+        hasError: true,
+      }),
+    ).toEqual({ update: { state: 'error' }, wasWorking: false })
+  })
+
+  test('reports error when the failure lands after the chain was released', () => {
+    expect(
+      nextProgramStatusUpdate({
+        isChainInProgress: false,
+        isAsking: false,
+        wasWorking: false,
+        hasError: true,
+      }),
+    ).toEqual({ update: { state: 'error' }, wasWorking: false })
   })
 })

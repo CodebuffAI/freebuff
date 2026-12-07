@@ -3,6 +3,8 @@
  *
  * `isChainInProgress` covers a whole turn (including subagents and queued
  * follow-ups); `askUserState` overrides it while Freebuff waits for an answer.
+ * A finished turn whose message carries `userError`, or whose last message is
+ * an error notice, reports `error` rather than `done`.
  */
 
 import { useEffect, useRef } from 'react'
@@ -12,6 +14,7 @@ import {
   nextProgramStatusUpdate,
   reportBlocked,
   reportDone,
+  reportError,
   reportIdle,
   reportWorking,
 } from '../utils/program-status'
@@ -19,6 +22,10 @@ import {
 export function useProgramStatus(): void {
   const isChainInProgress = useChatStore((state) => state.isChainInProgress)
   const isAsking = useChatStore((state) => state.askUserState !== null)
+  const hasError = useChatStore((state) => {
+    const lastMessage = state.messages[state.messages.length - 1]
+    return Boolean(lastMessage?.userError || lastMessage?.variant === 'error')
+  })
   const wasWorkingRef = useRef(false)
 
   useEffect(() => {
@@ -26,6 +33,7 @@ export function useProgramStatus(): void {
       isChainInProgress,
       isAsking,
       wasWorking: wasWorkingRef.current,
+      hasError,
     })
     wasWorkingRef.current = next.wasWorking
 
@@ -39,9 +47,12 @@ export function useProgramStatus(): void {
       case 'done':
         reportDone()
         break
+      case 'error':
+        reportError()
+        break
       case 'idle':
         reportIdle()
         break
     }
-  }, [isAsking, isChainInProgress])
+  }, [hasError, isAsking, isChainInProgress])
 }

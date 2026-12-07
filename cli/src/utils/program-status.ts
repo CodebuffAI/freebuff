@@ -5,7 +5,12 @@
  * lifecycle through OSC 7501. We write directly to /dev/tty, like
  * terminal-title.ts, because OpenTUI captures stdout.
  *
- * Sequence: ESC ] 7501 ; state=<state>:app=<program>[:kind=<kind>] ESC \
+ * Sequence: ESC ] 7501 ; state=<state>:id=<id>:app=<program>[:kind=<kind>] ESC \
+ *
+ * Every report carries our own `id` so the record is ours alone. Without it
+ * the reports use the terminal's root record, and the `clear` we send on exit
+ * would remove every record there, including a `done` another program left in
+ * the pane (those are kept across exit on purpose).
  *
  * OSC 7501 is not a registered sequence; it is claimed by convention, and
  * terminal parsers discard OSC codes they do not implement, so xterm-compatible
@@ -26,6 +31,7 @@ export type ProgramStatusState =
   | 'working'
   | 'blocked'
   | 'done'
+  | 'error'
   | 'clear'
 
 /**
@@ -39,10 +45,13 @@ export type ProgramStatusState =
 export type BlockedKind = 'question'
 
 export type ProgramStatusUpdate =
-  | { state: 'idle' | 'working' | 'done' }
+  | { state: 'idle' | 'working' | 'done' | 'error' }
   | { state: 'blocked'; kind: BlockedKind }
 
 export const PROGRAM_STATUS_APP = IS_FREEBUFF ? 'freebuff' : 'codebuff'
+
+/** Record id, so our `clear` never touches records written by other programs. */
+export const PROGRAM_STATUS_ID = PROGRAM_STATUS_APP
 
 const OSC_7501 = '\x1b]7501;'
 const OSC_TERMINATOR = '\x1b\\' // ST
@@ -50,14 +59,18 @@ const OSC_TERMINATOR = '\x1b\\' // ST
 /**
  * Decide the next report from the CLI's turn and prompt state.
  *
- * A turn that just ended reports `done`; only a CLI that has not worked yet
- * reports `idle`. `isAsking` means the `ask_user` prompt is waiting for the
- * user, which is the `blocked`/`question` report.
+ * A turn that just ended reports `done`, or `error` when it failed; only a CLI
+ * that has not worked yet reports `idle`. `isAsking` means the `ask_user`
+ * prompt is waiting for the user, which is the `blocked`/`question` report.
+ *
+ * `hasError` also covers the message arriving after the chain lock is released:
+ * in that case the `done` report has already gone out and this replaces it.
  */
 export function nextProgramStatusUpdate(params: {
   isChainInProgress: boolean
   isAsking: boolean
   wasWorking: boolean
+  hasError: boolean
 }): { update: ProgramStatusUpdate; wasWorking: boolean } {
   if (params.isAsking) {
     return { update: { state: 'blocked', kind: 'question' }, wasWorking: true }
@@ -66,7 +79,13 @@ export function nextProgramStatusUpdate(params: {
     return { update: { state: 'working' }, wasWorking: true }
   }
   if (params.wasWorking) {
-    return { update: { state: 'done' }, wasWorking: false }
+    return {
+      update: { state: params.hasError ? 'error' : 'done' },
+      wasWorking: false,
+    }
+  }
+  if (params.hasError) {
+    return { update: { state: 'error' }, wasWorking: false }
   }
   return { update: { state: 'idle' }, wasWorking: false }
 }
@@ -75,7 +94,11 @@ export function buildProgramStatusSequence(
   state: ProgramStatusState,
   options: { kind?: BlockedKind } = {},
 ): string {
-  const fields = [`state=${state}`, `app=${PROGRAM_STATUS_APP}`]
+  const fields = [
+    `state=${state}`,
+    `id=${PROGRAM_STATUS_ID}`,
+    `app=${PROGRAM_STATUS_APP}`,
+  ]
   if (state === 'blocked' && options.kind) {
     fields.push(`kind=${options.kind}`)
   }
@@ -113,6 +136,10 @@ export function reportBlocked(kind: BlockedKind): boolean {
 
 export function reportDone(): boolean {
   return reportProgramStatus('done')
+}
+
+export function reportError(): boolean {
+  return reportProgramStatus('error')
 }
 
 /** Stop being an agent in terminals that track agents by status. */
