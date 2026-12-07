@@ -42,6 +42,8 @@ interface Rendered {
   text: string
   reasoning: string
   fullResponse: string
+  /** Streamed text chunks and root `text` events, in the order sent. */
+  order: Array<['chunk' | 'event', string]>
 }
 
 describe('processStream — leaked think tags', () => {
@@ -70,6 +72,7 @@ describe('processStream — leaked think tags', () => {
 
     let text = ''
     let reasoning = ''
+    const order: Rendered['order'] = []
     const result = await processStream({
       ...agentRuntimeImpl,
       agentContext: {},
@@ -98,13 +101,16 @@ describe('processStream — leaked think tags', () => {
       onResponseChunk: (chunk: string | PrintModeEvent) => {
         if (typeof chunk === 'string') {
           text += chunk
+          order.push(['chunk', chunk])
         } else if (chunk.type === 'reasoning_delta') {
           reasoning += chunk.text
+        } else if (chunk.type === 'text') {
+          order.push(['event', chunk.text])
         }
       },
     })
 
-    return { text, reasoning, fullResponse: result.fullResponse }
+    return { text, reasoning, fullResponse: result.fullResponse, order }
   }
 
   const textChunks = (...texts: string[]): StreamChunk[] =>
@@ -151,6 +157,34 @@ describe('processStream — leaked think tags', () => {
     )
     expect(text).toBe('A clean answer this time.')
     expect(reasoning).toBe('')
+  })
+
+  // 2026-12-07: Buffy replies shown twice, on ordinary turns and in held wake
+  // replies. Readers keep the step's `text` event when no chunk came before
+  // it, so the copy must never overtake the held head it copies.
+  it('sends the text event after the held head it copies', async () => {
+    const { order } = await render(
+      textChunks("It's running ", 'again.'),
+      leakedAssistantTurn,
+    )
+    expect(order).toEqual([
+      ['chunk', "It's running again."],
+      ['event', "It's running again."],
+    ])
+  })
+
+  it('keeps the text event behind a held head when the step calls a tool', async () => {
+    const { order } = await render(
+      [
+        ...textChunks('Let me check.'),
+        { type: 'tool-call', toolCallId: 'c1', toolName: 'end_turn', input: {} },
+      ],
+      leakedAssistantTurn,
+    )
+    expect(order).toEqual([
+      ['chunk', 'Let me check.'],
+      ['event', 'Let me check.'],
+    ])
   })
 
   it('stands down when the lane does populate native reasoning', async () => {

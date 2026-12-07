@@ -208,6 +208,14 @@ export class ThinkTagStream {
   }
 
   /**
+   * Whether content already pushed has not been emitted yet: a partial tag, a
+   * head held for an orphan `</think>`, or a block held after visible text.
+   */
+  get holding(): boolean {
+    return this.partial !== '' || this.held !== '' || this.midProse !== ''
+  }
+
+  /**
    * Give up on `implicitOpen` and release anything held as text.
    *
    * Called when the step turns out not to be leaking after all. The strongest
