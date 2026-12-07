@@ -1,7 +1,11 @@
+import { fontStack } from './design-css'
 import {
+  DESIGN_FONT_STACKS,
   DESIGN_LIMITS,
-  FONT_STACKS,
+  DESIGN_WEB_FONTS,
   HEX,
+  type DesignFontId,
+  type DesignWebFont,
   type Design,
   type DesignNode,
   type DesignStyles,
@@ -260,14 +264,65 @@ const hexOf = (value: string | undefined, tokens: DesignTokens | undefined): str
 
 const cssName = (value: string) => value.toLowerCase().replace(/[^a-z0-9-]+/g, '-')
 
+// ---- fonts in exported code
+
+/**
+ * A font id's CSS stack for exported code. The app's stack starts with `var(--fbd-font-<id>)`
+ * (the face Freebuff serves); nothing defines that variable in a developer's project, and an
+ * undefined var() makes the whole font-family invalid, so exports start at the family name.
+ */
+export function exportFontStack(id: DesignFontId | undefined): string {
+  return fontStack(id).replace(/^var\(--fbd-font-[a-z0-9-]+(?:, '[^']*')?\),\s*/, '')
+}
+
+/**
+ * The weights each web font has on Google Fonts, within the design's 300-800. Asking css2 for a
+ * weight a family lacks fails the whole request (VT323 has one weight and no wght axis).
+ */
+const GOOGLE_WEIGHTS: Record<DesignWebFont, readonly number[]> = {
+  inter: [300, 400, 500, 600, 700, 800],
+  'inter-tight': [300, 400, 500, 600, 700, 800],
+  'space-grotesk': [300, 400, 500, 600, 700],
+  'dm-sans': [300, 400, 500, 600, 700, 800],
+  nunito: [300, 400, 500, 600, 700, 800],
+  fraunces: [300, 400, 500, 600, 700, 800],
+  'playfair-display': [400, 500, 600, 700, 800],
+  'source-serif-4': [300, 400, 500, 600, 700, 800],
+  'jetbrains-mono': [300, 400, 500, 600, 700, 800],
+  'ibm-plex-mono': [300, 400, 500, 600, 700],
+  vt323: [],
+}
+
+const isWebFont = (id: string | undefined): id is DesignWebFont => id !== undefined && (DESIGN_WEB_FONTS as readonly string[]).includes(id)
+
+/** The web fonts a design's tokens name (heading, body, mono), once each, in that order. */
+export function webFontsOf(tokens: DesignTokens | undefined): DesignWebFont[] {
+  const ids = [tokens?.fonts?.heading, tokens?.fonts?.body, tokens?.fonts?.mono].filter(isWebFont)
+  return [...new Set(ids)]
+}
+
+/** A Google Fonts css2 URL loading these web fonts (every weight each has); null for none. */
+export function googleFontsHref(fonts: readonly DesignWebFont[]): string | null {
+  if (fonts.length === 0) return null
+  const families = fonts.map((id) => {
+    const family = DESIGN_FONT_STACKS[id].label.replace(/ /g, '+')
+    const weights = GOOGLE_WEIGHTS[id]
+    return `family=${family}${weights.length ? `:wght@${weights.join(';')}` : ''}`
+  })
+  return `https://fonts.googleapis.com/css2?${families.join('&')}&display=swap`
+}
+
 /** The tokens and text styles as CSS custom properties on :root. */
 export function tokensToCss(design: Design): string {
   const tokens = design.tokens
-  const lines: string[] = [':root {']
+  const href = googleFontsHref(webFontsOf(tokens))
+  // A comment, not a live @import: the developer picks how to load (or self-host) the faces.
+  const lines: string[] = href ? [`/* Web fonts: @import url("${href}"); */`, ':root {'] : [':root {']
   for (const [name, hex] of Object.entries(tokens?.colors ?? {})) lines.push(`  --color-${name}: ${hex};`)
   if (tokens?.fonts) {
-    lines.push(`  --font-heading: ${FONT_STACKS[tokens.fonts.heading].stack};`)
-    lines.push(`  --font-body: ${FONT_STACKS[tokens.fonts.body].stack};`)
+    lines.push(`  --font-heading: ${exportFontStack(tokens.fonts.heading)};`)
+    lines.push(`  --font-body: ${exportFontStack(tokens.fonts.body)};`)
+    if (tokens.fonts.mono !== undefined) lines.push(`  --font-mono: ${exportFontStack(tokens.fonts.mono)};`)
   }
   if (tokens?.radius !== undefined) lines.push(`  --radius: ${tokens.radius}px;`)
   if (tokens?.spacingUnit !== undefined) lines.push(`  --space: ${tokens.spacingUnit}px;`)
@@ -293,8 +348,9 @@ export function tokensToJson(design: Design): string {
   }
   if (tokens?.fonts) {
     out.font = {
-      heading: { $value: FONT_STACKS[tokens.fonts.heading].stack, $type: 'fontFamily' },
-      body: { $value: FONT_STACKS[tokens.fonts.body].stack, $type: 'fontFamily' },
+      heading: { $value: exportFontStack(tokens.fonts.heading), $type: 'fontFamily' },
+      body: { $value: exportFontStack(tokens.fonts.body), $type: 'fontFamily' },
+      ...(tokens.fonts.mono !== undefined ? { mono: { $value: exportFontStack(tokens.fonts.mono), $type: 'fontFamily' } } : {}),
     }
   }
   if (tokens?.radius !== undefined) out.radius = { $value: `${tokens.radius}px`, $type: 'dimension' }
@@ -325,8 +381,9 @@ export function tokensToTailwind(design: Design): string {
   const theme: Record<string, unknown> = { colors: { ...(tokens?.colors ?? {}) } }
   if (tokens?.fonts) {
     theme.fontFamily = {
-      heading: FONT_STACKS[tokens.fonts.heading].stack.split(/,\s*/),
-      body: FONT_STACKS[tokens.fonts.body].stack.split(/,\s*/),
+      heading: exportFontStack(tokens.fonts.heading).split(/,\s*/),
+      body: exportFontStack(tokens.fonts.body).split(/,\s*/),
+      ...(tokens.fonts.mono !== undefined ? { mono: exportFontStack(tokens.fonts.mono).split(/,\s*/) } : {}),
     }
   }
   if (tokens?.radius !== undefined) theme.borderRadius = { DEFAULT: `${tokens.radius}px` }

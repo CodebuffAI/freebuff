@@ -1,6 +1,7 @@
-/** Ongoing offer; only the advertiser's individual qualification window ends. */
+/** Team-enabled offer; signups before the cutoff keep their original window. */
 export const AD_SIGNUP_OFFER_PROGRAM = 'signup_spend_500_2026'
 export const AD_SIGNUP_OFFER_START = '2026-09-21T07:00:00.000Z'
+export const AD_SIGNUP_OFFER_AUTOMATIC_END = '2026-12-02T08:00:00.000Z'
 export const AD_SIGNUP_OFFER_WINDOW_DAYS = 30
 export const AD_SIGNUP_OFFER_SPEND_CENTS = 50_000
 export const AD_SIGNUP_OFFER_CREDIT_CENTS = 50_000
@@ -21,3 +22,9 @@ export function advertiserSignupOfferDeadline(signupAt: Date): Date {
   return new Date(signupAt.getTime() + AD_SIGNUP_OFFER_WINDOW_DAYS * 86_400_000)
 }
 
+export function hasAutomaticAdvertiserSignupOffer(signupAt: Date): boolean {
+  return (
+    signupAt >= new Date(AD_SIGNUP_OFFER_START) &&
+    signupAt < new Date(AD_SIGNUP_OFFER_AUTOMATIC_END)
+  )
+}

@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 
 import { useChatStore } from '../../state/chat-store'
+import { freebuffChatModel } from '../../state/freebuff-chat-store'
+import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
+import { useByokSelectionStore } from '../../utils/byok'
 import {
   __resetSteeringForTests,
   activateSteering,
@@ -14,7 +17,7 @@ const createMockParams = (
   overrides: Partial<RouterParams> = {},
 ): RouterParams =>
   ({
-    agentMode: 'DEFAULT',
+    agentMode: 'LITE',
     inputRef: { current: null },
     inputValue: '',
     isChainInProgressRef: { current: false },
@@ -38,11 +41,19 @@ const createMockParams = (
 
 beforeEach(() => {
   useChatStore.getState().clearPendingBashMessages()
+  // A live session on the chat's model: the run can be steered without a new
+  // admission (freebuffChatNeedsAdmission).
+  // Freebuff's own source, whatever BYOK selection the settings file holds.
+  useByokSelectionStore.setState({ selected: undefined })
+  useFreebuffSessionStore.setState({
+    session: { status: 'active', model: freebuffChatModel() } as never,
+  })
 })
 
 afterEach(() => {
   __resetSteeringForTests()
   useChatStore.getState().clearPendingBashMessages()
+  useFreebuffSessionStore.setState({ session: null })
 })
 
 describe('mid-turn routing', () => {

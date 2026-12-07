@@ -77,6 +77,8 @@ export const deviceExecutionContext = z
     concurrentHarnesses: z.literal(true).optional(),
     /** Answers `move_export`: another of the account's computers can take over this folder's chats. */
     deviceMove: z.literal(true).optional(),
+    /** Answers `connect_chat`: Cloud may ask this project folder to connect one of its chats' own folders. */
+    connectChat: z.literal(true).optional(),
     /** Answers `agentic_offer_facts`: Cloud may ask the agentic offer route after this folder's turns. */
     agenticOffers: z.literal(true).optional(),
     /** Answers `sponsored_exec`: Cloud's sponsored agent may run its commands here, contained. */
@@ -87,6 +89,8 @@ export const deviceExecutionContext = z
     sideParentScope: z.literal(true).optional(),
     /** Honours `harness_start`'s `cloudTools`: a native turn may call tools Cloud runs (cloud-tools.ts). */
     cloudTools: z.literal(true).optional(),
+    /** Runs `harness_start` with `harness: 'antigravity'` (Google's agy CLI over ACP). */
+    antigravityHarness: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     /** Answers `local_mcp_call` and publishes its local MCP servers (local-mcp.ts). Desktop's
      * account-wide local MCP connection registers with only this; it is no folder's binding. */
@@ -235,6 +239,20 @@ export const deviceMoveExport = z
 export type DeviceMoveExport = z.infer<typeof deviceMoveExport>
 export type DeviceMoveExportRequest = z.infer<typeof deviceMoveExportRequest>
 /**
+ * Asks a project's connected folder to connect a chat's own folder (its Desktop worktree or
+ * per-chat directory) that Desktop has not connected since it started, as opening the chat would:
+ * Buffy's send to an idle chat (web buffy/run.ts `reconnect`). Desktop connects only the folder the
+ * chat is already bound to, under the project folder's saved approval, and answers its target
+ * (`deviceExecutionTarget`).
+ */
+export const deviceConnectChatRequest = z
+  .object({
+    method: z.literal('connect_chat'),
+    workspaceId: z.string().min(1).max(200),
+  })
+  .strict()
+export type DeviceConnectChatRequest = z.infer<typeof deviceConnectChatRequest>
+/**
  * The folder's agentic offer facts, as Desktop sent them with its own offer request (capability,
  * fit facts, OS); its value is read with `deviceAgenticOfferFactsSchema`. Read-only, never journaled.
  */
@@ -339,7 +357,7 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
     .object({
       method: z.literal('harness_start'),
       scope: deviceToolScope,
-      harness: z.enum(['codex', 'claude-code']),
+      harness: z.enum(['codex', 'claude-code', 'antigravity']),
       prompt: z.string().min(1).max(200_000),
       model: z.string().max(200),
       effort: z
@@ -463,14 +481,25 @@ const LEGACY_DEVICE_HARNESS_TIME_LIMIT_MESSAGE =
 export const DEVICE_HARNESS_STOPPED_MESSAGE =
   'The turn running on your computer was stopped before it finished. Completed steps are saved; send a message to continue.'
 
-export type DeviceHarness = 'codex' | 'claude-code'
+/** Desktop's refusal of a turn that found another still reading the chat's Claude Code process
+ *  (harness/claude-live-session.ts): before 2026-12-02 every message sent during a wake turn. */
+export const CLAUDE_LIVE_ATTACHED_MESSAGE = 'This Claude Code session already has a turn attached.'
+
+export type DeviceHarness = 'codex' | 'claude-code' | 'antigravity'
 const HARNESS_LABEL: Record<DeviceHarness, string> = {
   codex: 'Codex',
   'claude-code': 'Claude Code',
+  antigravity: 'Antigravity',
 }
 const HARNESS_ACCOUNT: Record<DeviceHarness, string> = {
   codex: 'ChatGPT',
   'claude-code': 'Claude',
+  antigravity: 'Google',
+}
+const HARNESS_COMMAND: Record<DeviceHarness, string> = {
+  codex: 'codex',
+  'claude-code': 'claude',
+  antigravity: 'agy',
 }
 const PICK_FREEBUFF = 'choose a Freebuff model from the model picker to keep going'
 
@@ -480,7 +509,9 @@ const PICK_FREEBUFF = 'choose a Freebuff model from the model picker to keep goi
 export const CHECKOUT_OTHER_CHAT_REFUSAL = 'This checkout belongs to another chat'
 
 const DESKTOP_WORDED = [
-  /^This agent runs your local (Claude Code|Codex CLI), which is signed out\./,
+  /^This agent runs your local (Claude Code|Codex CLI|Antigravity CLI), which is signed out\./,
+  /^Your Google account has no Antigravity plan\./,
+  /^Antigravity CLI is not installed on this computer\./,
   /^Your organization’s Claude Code policy disables autonomous permission mode\b/,
   /^Freebuff stopped this turn after its Claude Code elevation guard failed\./,
   /\. Update it to keep using this agent, or switch to another from the selector\.$/,
@@ -534,6 +565,8 @@ export function deviceHarnessFailureMessage(
   // Desktops before `sideParentScope` refused every side chat of a chat in its own worktree.
   if (message === CHECKOUT_OTHER_CHAT_REFUSAL)
     return 'Freebuff on your computer refused this chat because its folder is another chat’s worktree. Update Freebuff Desktop on that computer, then send your message again.'
+  if (message === CLAUDE_LIVE_ATTACHED_MESSAGE)
+    return 'Claude Code on your computer was still finishing an earlier reply in this chat, so your message didn’t start. Completed steps are saved; send your message again.'
   if (message.length <= 1000 && DESKTOP_WORDED.some((pattern) => pattern.test(message)))
     return message
   if (!harness) return null
@@ -567,7 +600,7 @@ export function deviceHarnessFailureMessage(
 /** A native turn's failure that no class names: which CLI failed and where, never its raw text. */
 export function deviceHarnessUnnamedFailure(harness: DeviceHarness): string {
   const label = HARNESS_LABEL[harness]
-  return `${label} stopped on your computer with an error. Completed steps are saved; send a message to try again. If it keeps happening, run \`${harness === 'codex' ? 'codex' : 'claude'}\` in a terminal on that computer to see why, or ${PICK_FREEBUFF}.`
+  return `${label} stopped on your computer with an error. Completed steps are saved; send a message to try again. If it keeps happening, run \`${HARNESS_COMMAND[harness]}\` in a terminal on that computer to see why, or ${PICK_FREEBUFF}.`
 }
 export const deviceValueResult = z
   .object({
@@ -584,6 +617,7 @@ export const deviceRequest = z.union([
   deviceHarnessRequest,
   deviceReceiptRequest,
   deviceMoveExportRequest,
+  deviceConnectChatRequest,
   deviceAgenticOfferFactsRequest,
   deviceSponsoredExecRequest,
   deviceGitHubRequest,
@@ -669,11 +703,13 @@ export const deviceCapabilities = z
     tasksPanel: z.literal(true).optional(),
     concurrentHarnesses: z.literal(true).optional(),
     deviceMove: z.literal(true).optional(),
+    connectChat: z.literal(true).optional(),
     agenticOffers: z.literal(true).optional(),
     sponsoredExec: z.literal(true).optional(),
     readOnlyOpener: z.literal(true).optional(),
     sideParentScope: z.literal(true).optional(),
     cloudTools: z.literal(true).optional(),
+    antigravityHarness: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     localMcp: z.literal(true).optional(),
     previousDevices: z.literal(true).optional(),
@@ -685,8 +721,15 @@ export const deviceCapabilities = z
     ciWakes: z.literal(true).optional(),
     /** Accepts `origin: 'scratch'` on a project Desktop creates or binds. */
     projectOrigin: z.literal(true).optional(),
+    /** Has `POST connect`: register, bind the folder's project and open the event stream in one request. */
+    connect: z.literal(true).optional(),
   })
   .strict()
+
+/** On `POST connect`'s answer: the session it registered, and the project it bound when asked to. */
+export const DEVICE_SESSION_HEADER = 'x-freebuff-device-session'
+export const DEVICE_TOKEN_HEADER = 'x-freebuff-device-token'
+export const DEVICE_PROJECT_HEADER = 'x-freebuff-device-project'
 
 /** Deterministic UUID-shaped identity from a SHA-256 digest; never a credential. */
 export function deviceIdentity(hex: string): string {

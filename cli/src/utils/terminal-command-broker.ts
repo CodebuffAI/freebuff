@@ -453,8 +453,10 @@ async function stopOwnProcesses(
       outside: all.filter(({ pid, start }) => known.get(pid) === start),
     }
   }
-  const signalOutside = (signal: NodeJS.Signals) => {
-    const seen = look()
+  const signalOutside = (
+    signal: NodeJS.Signals,
+    seen: ReturnType<typeof look>,
+  ) => {
     if (seen) for (const { pid } of seen.outside) signalProcess(pid, signal)
     else commandProcess()?.kill(signal)
   }
@@ -463,8 +465,11 @@ async function stopOwnProcesses(
   look()
   await Promise.race([commandEnded, parentLeft, sleep(STOP_SETTLE_MS)])
   if (!state.parentGone) {
-    signalOutside('SIGTERM')
+    // Snapshot before TERM can reparent outside children. Signal the group
+    // first so those children cannot unblock its shell before it gets TERM.
+    const seen = look()
     if (!state.message) signalProcess(-process.pid, 'SIGTERM')
+    signalOutside('SIGTERM', seen)
   }
   for (let polls = 0; !state.parentGone && Date.now() < deadline; polls++) {
     const seen = look()
@@ -473,7 +478,7 @@ async function stopOwnProcesses(
     }
     await Promise.race([parentLeft, sleep(polls < 20 ? 50 : 250)])
   }
-  signalOutside('SIGKILL')
+  signalOutside('SIGKILL', look())
   return state.message
 }
 

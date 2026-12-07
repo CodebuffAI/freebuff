@@ -1,8 +1,9 @@
 import { joinDocSuggestions, splitDocSuggestions } from './artifact-kinds/doc-suggestions'
-import { carryDocBlockIds } from './artifact-kinds/doc-block-ids'
+import { carryDocBlockIds, docBlockIds } from './artifact-kinds/doc-block-ids'
 import { applyDocBodyEdit } from './artifact-kinds/doc-blocks'
 import { docTabs, parseTabMarker, splitBlocks, tabOfBlock, type DocBlockEdit, type DocTab } from './artifact-kinds/doc-tabs'
 import { colName, parseAddress, toAddress } from './artifact-kinds/sheet-address'
+import { pdfBodySchema } from './artifact-kinds/pdf'
 
 import type { ArtifactKind } from './artifacts'
 import { boundId, deepEqual, has, idOf, isObj, keyed, parseObject, withoutBoundTo } from './artifact-merge'
@@ -649,7 +650,11 @@ function blockLabel(source: string, index: number): string {
   return `Paragraph ${n}`
 }
 
-function docRestorer(plan: (blocks: readonly string[]) => DocBlockEdit | string): Restorer {
+/**
+ * `keep`: the restored block's id in the version restored from, given back to it when no other
+ * block of the current version holds it, so restoring every change returns the old body exactly.
+ */
+function docRestorer(plan: (blocks: readonly string[]) => DocBlockEdit | string, keep?: string): Restorer {
   return (current) => {
     const { content, suggestions } = splitDocSuggestions(current)
     const edit = plan(splitBlocks(content))
@@ -657,7 +662,9 @@ function docRestorer(plan: (blocks: readonly string[]) => DocBlockEdit | string)
     const next = applyDocBodyEdit(content, edit)
     if (next === null) return fail('The block changed again and cannot be restored')
     if (next === content) return fail('Nothing to restore: the current version already has the old text')
-    const records = carryDocBlockIds(content, suggestions, edit, next)
+    const ids = keep ? docBlockIds(content, suggestions) : []
+    const keepId = keep && (!ids.includes(keep) || ids[edit.index] === keep) ? keep : undefined
+    const records = carryDocBlockIds(content, suggestions, edit, next, keepId)
     if (records === null) return fail('Restoring this block would change the surrounding blocks')
     return { ok: true, body: joinDocSuggestions(next, records) }
   }
@@ -675,7 +682,9 @@ function uniqueBlock(blocks: readonly string[], source: string, what: string): n
 }
 
 function diffDoc(before: string, after: string, c: Collector) {
-  const bb = splitBlocks(splitDocSuggestions(before).content)
+  const beforeSplit = splitDocSuggestions(before)
+  const bb = splitBlocks(beforeSplit.content)
+  const beforeIds = docBlockIds(beforeSplit.content, beforeSplit.suggestions)
   const ab = splitBlocks(splitDocSuggestions(after).content)
   const pairs = lcsPairs(bb, ab, ALIGN_LCS_CELLS)
   if (!pairs) {
@@ -723,7 +732,7 @@ function diffDoc(before: string, after: string, c: Collector) {
       const at = uniqueBlock(blocks, ab[ai], what)
       if (typeof at === 'string') return at
       return { index: at, before: blocks[at], after: bb[bi] }
-    })
+    }, beforeIds[bi])
 
   for (const h of hunksOf(pairs, bb.length, ab.length)) {
     const removed: number[] = []
@@ -1751,10 +1760,75 @@ const diffDesign: JsonDiff = (b, a, c) => {
   }
 }
 
+const diffPdf: JsonDiff = (b, a, c) => {
+  topLevel(b, a, ['sources', 'pages', 'marks', 'fields'], c)
+  if (!deepEqual(b.sources, a.sources)) {
+    const before = Array.isArray(b.sources) ? b.sources.length : 0
+    const after = Array.isArray(a.sources) ? a.sources.length : 0
+    c.add({
+      id: 'sources', unit: 'source', op: 'changed', label: 'PDF source files',
+      ...textual(String(before), String(after)),
+    })
+  }
+  for (const key of ['pages', 'marks'] as const) {
+    const diffs = diffKeyed(b[key], a[key])
+    if (!diffs) throw new NotComparable()
+    const unit = key === 'pages' ? 'page' : 'mark'
+    for (const d of diffs) {
+      const item = d.after ?? d.before
+      const label = key === 'pages'
+        ? `Page ${(d.afterIndex < 0 ? d.beforeIndex : d.afterIndex) + 1}`
+        : capitalise(typeof item?.kind === 'string' ? item.kind : 'Mark')
+      c.add(
+        { id: `${unit}:${d.id}`, unit, op: d.op, label, ...itemFields(d), ...itemText(d) },
+        jsonRestorer((root) => {
+          const refusal = restoreKeyed(root, rootList(key, label), d, idsOf(b[key]), key === 'pages' ? { min: 1 } : {})
+          if (refusal) return refusal
+          return pdfBodySchema.safeParse(root).success ? null : 'Other PDF edits depend on this change'
+        }),
+      )
+    }
+  }
+  const bf = isObj(b.fields) ? b.fields : {}
+  const af = isObj(a.fields) ? a.fields : {}
+  for (const name of new Set([...Object.keys(bf), ...Object.keys(af)])) {
+    if (deepEqual(bf[name], af[name])) continue
+    c.add({
+      id: `field:${name}`, unit: 'field', op: !has(bf, name) ? 'added' : !has(af, name) ? 'removed' : 'changed',
+      label: name,
+      ...textual(has(bf, name) ? show(bf[name]) : undefined, has(af, name) ? show(af[name]) : undefined),
+    })
+  }
+}
+
+const diffVideo: JsonDiff = (before, after, collector) => {
+  topLevel(before, after, ['clips', 'titles'], collector)
+  for (const { key, noun, labelKey } of [
+    { key: 'clips', noun: 'Clip', labelKey: 'name' },
+    { key: 'titles', noun: 'Title', labelKey: 'text' },
+  ]) {
+    const changes = diffKeyed(before[key], after[key], {})
+    if (!changes) throw new NotComparable()
+    const beforeIds = idsOf(before[key])
+    const list = rootList(key, noun)
+    for (const change of changes) {
+      const name = (change.after ?? change.before)?.[labelKey]
+      collector.add({
+        id: `${key}:${change.id}`, unit: 'element', op: change.op,
+        label: `${noun}${quoted(typeof name === 'string' ? name : change.id)}`,
+        ...itemFields(change),
+        ...itemText(change),
+      }, jsonRestorer((root) => restoreKeyed(root, list, change, beforeIds)))
+    }
+  }
+}
+
 const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc'>, JsonDiff> = {
   sheet: diffSheet,
   slides: diffSlides,
   data: diffData,
   whiteboard: diffWhiteboard,
   design: diffDesign,
+  pdf: diffPdf,
+  video: diffVideo,
 }

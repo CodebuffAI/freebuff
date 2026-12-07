@@ -1,6 +1,18 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { z } from 'zod/v4'
-import { bundleSite, readSiteSecret } from './local-files'
+import {
+  isSiteAssetConfig,
+  sha256Hex,
+  SITE_FILE_CHANGED_MESSAGE,
+  siteUploadChunks,
+  type SiteAssetEntry,
+} from './assets'
+import {
+  bundleSiteFiles,
+  readSiteFiles,
+  readSiteSecret,
+  type SiteBundle,
+} from './local-files'
 import { prepareNextSite } from './next-prepare'
 import { prepareRealtimeSite } from './realtime-prepare'
 import { SITE_ARGS } from './tools'
@@ -80,6 +92,46 @@ async function preparing<T>(
     throw error
   }
 }
+/**
+ * A deploy whose static files total at most this is sent whole, in one body,
+ * as before uploads existed: one Cloudflare upload session, none extra.
+ * Larger sites check which files hosting lacks and upload only those.
+ */
+export const SITE_WHOLE_DEPLOY_BYTES = 8 * 1024 * 1024
+/** Upload attempts per request, for a busy, rate-limited or dropped one. */
+const UPLOAD_ATTEMPTS = 4
+const UPLOAD_RETRY_MS = [2_000, 5_000, 15_000]
+/** A rate-limit wait longer than this fails the deploy instead. */
+const MAX_UPLOAD_WAIT_MS = 60_000
+/** Transient upstream statuses safe to retry once on idempotent GET reads. */
+const TRANSIENT_GET_STATUSES = new Set([502, 503, 504])
+const DEFAULT_GET_RETRY_DELAY_MS = 300
+
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    return Promise.resolve()
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason)
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+const planSchema = z.object({
+  missing: z.array(z.string()),
+  inline: z.array(z.string()),
+})
 const IDEMPOTENT_TOOLS = new Set([
   'sites_deploy',
   'sites_add_storage',
@@ -100,11 +152,16 @@ export class SitesClient {
     private options: {
       getToken: () => string | null | undefined
       originApp: 'desktop' | 'web'
-      files?: { bundle: typeof bundleSite; secret: typeof readSiteSecret }
+      files?: {
+        bundle: typeof bundleSiteFiles
+        read: typeof readSiteFiles
+        secret: typeof readSiteSecret
+      }
       prepareNext?: typeof prepareNextSite
       prepareRealtime?: typeof prepareRealtimeSite
       host: string
       fetcher?: (url: string, init: RequestInit) => Promise<Response>
+      getRetryDelayMs?: number
     },
   ) {}
   async request(
@@ -113,6 +170,7 @@ export class SitesClient {
     body?: unknown,
     idempotencyKey?: string,
     signal?: AbortSignal,
+    timeoutMs = 120_000,
   ): Promise<unknown> {
     const token = this.options.getToken()
     if (!token)
@@ -121,44 +179,113 @@ export class SitesClient {
         'sites_sign_in_required',
         'Sign in to Freebuff to view and deploy sites.',
       )
+    const canRetryGet = method === 'GET'
+    const retryDelayMs =
+      this.options.getRetryDelayMs ?? DEFAULT_GET_RETRY_DELAY_MS
     // All callers construct a relative path from validated ids; no redirects may receive the bearer.
-    try {
-      const response = await (this.options.fetcher ?? fetch)(
-        `${this.options.host}/api/v1/sites${path}`,
-        {
-          method,
-          redirect: 'error',
-          signal: AbortSignal.any([
-            AbortSignal.timeout(120000),
-            ...(signal ? [signal] : []),
-          ]),
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-            'X-Freebuff-Product-Context': JSON.stringify({
-              originApp: this.options.originApp,
-              ...this.context.getStore(),
-            }),
-            ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+    for (let attempt = 0; ; attempt++) {
+      let response: Response
+      try {
+        response = await (this.options.fetcher ?? fetch)(
+          `${this.options.host}/api/v1/sites${path}`,
+          {
+            method,
+            redirect: 'error',
+            signal: AbortSignal.any([
+              AbortSignal.timeout(timeoutMs),
+              ...(signal ? [signal] : []),
+            ]),
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+              'X-Freebuff-Product-Context': JSON.stringify({
+                originApp: this.options.originApp,
+                ...this.context.getStore(),
+              }),
+              ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+            },
+            body: body === undefined ? undefined : JSON.stringify(body),
           },
-          body: body === undefined ? undefined : JSON.stringify(body),
-        },
-      )
-      const data = (await response.json()) as {
+        )
+      } catch (error) {
+        const isTimeout = error instanceof Error && error.name === 'TimeoutError'
+        if (canRetryGet && attempt === 0 && !signal?.aborted && !isTimeout) {
+          try {
+            await waitForRetry(retryDelayMs, signal)
+            continue
+          } catch {
+            // Caller aborted while waiting to retry.
+          }
+        }
+        throw new SitesClientError(
+          502,
+          'sites_connection_failed',
+          'Couldn’t reach Sites. Check your connection and try again.',
+        )
+      }
+      if (
+        !response.ok &&
+        canRetryGet &&
+        attempt === 0 &&
+        !signal?.aborted &&
+        TRANSIENT_GET_STATUSES.has(response.status)
+      ) {
+        await response.body?.cancel().catch(() => {})
+        try {
+          await waitForRetry(retryDelayMs, signal)
+          continue
+        } catch {
+          throw new SitesClientError(
+            502,
+            'sites_connection_failed',
+            'Couldn’t reach Sites. Check your connection and try again.',
+          )
+        }
+      }
+      let data: {
         message?: string
         error?: string
         operation?: unknown
       }
+      try {
+        data = (await response.json()) as {
+          message?: string
+          error?: string
+          operation?: unknown
+        }
+      } catch {
+        if (response.ok) {
+          if (canRetryGet && attempt === 0 && !signal?.aborted) {
+            try {
+              await waitForRetry(retryDelayMs, signal)
+              continue
+            } catch {
+              // Caller aborted while waiting to retry.
+            }
+          }
+          throw new SitesClientError(
+            502,
+            'sites_connection_failed',
+            'Couldn’t reach Sites. Check your connection and try again.',
+          )
+        }
+        data = {}
+      }
       if (!response.ok && !data.operation) {
         const knownErrors: Record<string, string> = {
+          // The server's text for a limit names the plan and, on the free
+          // plan, the upgrade link; these are for an older server.
           sites_usage_limit:
+            data.message ??
             'Your sites have reached a hosting allowance and are paused. Open Sites to view usage and reset dates. Your data is preserved.',
           sites_usage_unavailable:
             'Hosting usage is being checked. Try again shortly.',
           project_limit:
+            data.message ??
             'Your saved Sites limit has been reached. Delete an unused site to create another.',
           published_site_limit:
-            'Your free hosting allowance includes 6 published sites. Unpublish every published environment of one site to publish another. Your saved sites and data are preserved.',
+            data.message ??
+            'Your free hosting allowance includes 20 published sites. Unpublish every published environment of one site to publish another. Your saved sites and data are preserved.',
           binding_limit:
             'Each site environment includes one database and one storage bucket. Reuse the existing binding.',
           variable_limit:
@@ -191,6 +318,59 @@ export class SitesClient {
           domain_dns_changed: 'Restore the active domain’s DNS or remove it to return to the Freebuff URL.',
           domain_reconciliation_required: 'A provider registration needs reconciliation. Contact support before retrying.',
           domains_not_configured: 'Custom-domain hosting is not configured for this deployment.',
+          // Our own limit refusals name the limit; they carry no request value.
+          site_too_large: data.message ?? 'This site is over a hosting size limit.',
+          sites_upload_rate_limited:
+            data.message ?? 'Too many site file uploads. Try again shortly.',
+          site_files_not_inline:
+            data.message ?? 'Update Freebuff, then deploy again.',
+          sites_busy: 'Sites is busy. Try again shortly.',
+          opennext_manifest_required:
+            'This environment uses Next.js caching. Run sites_prepare_next and deploy the OpenNext manifest it writes.',
+          opennext_binding_conflict:
+            'An existing resource uses a reserved Next.js binding name. Rename it before deploying Next.js.',
+          opennext_cache_missing:
+            'The Next.js cache bucket must be provisioned before deployment.',
+          opennext_serving_not_configured:
+            'Next.js hosting is not configured for this Sites domain.',
+          realtime_binding_conflict:
+            'An existing resource uses the reserved realtime binding. Rename it before deployment.',
+          realtime_serving_not_configured:
+            'Realtime hosting is not configured for this Sites domain.',
+          realtime_dispatcher_not_ready:
+            'Realtime routing is being set up. Try again shortly.',
+          auth_binding_conflict:
+            'A reserved auth variable is already used by a storage or secret binding.',
+          auth_client_disabled:
+            'The auth client is disabled. Re-enable it through auth management before deploying.',
+          auth_issuer_changed:
+            'The saved auth issuer differs from this backend. Restore the original issuer before deploying.',
+          auth_registration_changed:
+            'Auth registration was removed, disabled, or its callback changed. Enable auth again before deploying.',
+          site_auth_disabled: 'This environment does not use Freebuff Auth.',
+          sites_auth_not_configured: 'Sites auth is not configured on this backend.',
+          operation_limit:
+            'This environment reached the daily Sites mutation limit (100 per day). Try again tomorrow.',
+          idempotency_conflict:
+            'This project id or request id was already used with different parameters.',
+          project_id_unavailable: 'Choose a different site id.',
+          production_domain_only:
+            'Custom domains connect to Production. Preview keeps its Freebuff URL.',
+          domain_removing:
+            'Domain removal is already in progress. Retry removal instead.',
+          domain_switching:
+            'Domain configuration is changing. Try again shortly.',
+          domain_provider_changed:
+            'The domain provider registration changed. Contact support@freebuff.com.',
+          asset_config_not_inline:
+            'Send asset headers and redirects inline with the deployment.',
+          asset_config_too_large:
+            'Asset headers and redirects must each be at most 128 KiB.',
+          invalid_asset_config:
+            'Asset headers and redirects must be valid UTF-8 text.',
+          body_too_large: 'Request body exceeds the Sites limit.',
+          account_suspended: 'Your account is suspended.',
+          account_deleting: 'Account deletion is in progress.',
         }
         const messages: Record<number, string> = {
           401: 'Sign in to Freebuff to use Sites.',
@@ -198,24 +378,24 @@ export class SitesClient {
           404: 'Sites is not enabled on this backend, or this site was not found.',
           409: 'The environment is busy or the request conflicts with an earlier operation.',
           429: 'Sites usage limit reached. Try again later.',
+          502: 'Sites is temporarily unavailable. Try again shortly.',
           503: 'Sites is not configured or is temporarily busy.',
+          504: 'Sites timed out. Try again shortly.',
         }
+        const retryAfter = Number(response.headers.get('retry-after'))
         throw new SitesClientError(
           response.status,
           'sites_request_failed',
           knownErrors[data.error ?? ''] ??
             messages[response.status] ??
             'The Sites request failed. Check the deployment manifest and operation status.',
+          typeof data.error === 'string' ? data.error : undefined,
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? retryAfter * 1000
+            : undefined,
         )
       }
       return data
-    } catch (error) {
-      if (error instanceof SitesClientError) throw error
-      throw new SitesClientError(
-        502,
-        'sites_connection_failed',
-        'Couldn’t reach Sites. Check your connection and try again.',
-      )
     }
   }
   async setSubdomain(siteId: string, env: string, raw: unknown, requestId: string) {
@@ -332,6 +512,162 @@ export class SitesClient {
         (search.size ? '?' + search : ''),
     )
   }
+  /** Reads static files by asset path and checks each against its hash. */
+  private async readAssets(
+    cwd: string,
+    bundle: SiteBundle,
+    assets: readonly SiteAssetEntry[],
+  ) {
+    const files = []
+    for (const chunk of siteUploadChunks(assets)) {
+      const read = await preparing(() =>
+        (this.options.files?.read ?? readSiteFiles)(
+          cwd,
+          bundle.assetsDirectory!,
+          chunk.map((asset) => asset.path),
+        ),
+      )
+      for (const [i, asset] of chunk.entries()) {
+        const file = read[i]
+        if (
+          file?.path !== asset.path ||
+          sha256Hex(Buffer.from(file.contentBase64, 'base64')) !== asset.hash
+        )
+          throw invalid(SITE_FILE_CHANGED_MESSAGE)
+      }
+      files.push(read)
+    }
+    return files
+  }
+  /** One upload request, retried while Sites is busy or briefly rate-limited. */
+  private async uploadChunk(
+    path: string,
+    files: { path: string; contentBase64: string }[],
+    signal?: AbortSignal,
+  ) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        // A 16 MiB request on a slow uplink takes minutes.
+        return await this.request(
+          path + '/assets/upload',
+          'POST',
+          { files },
+          undefined,
+          signal,
+          5 * 60_000,
+        )
+      } catch (error) {
+        signal?.throwIfAborted()
+        if (
+          !(error instanceof SitesClientError) ||
+          attempt >= UPLOAD_ATTEMPTS ||
+          !(
+            [429, 502, 503].includes(error.status) &&
+            (error.retryAfterMs ?? 0) <= MAX_UPLOAD_WAIT_MS
+          )
+        )
+          throw error
+        const wait = error.retryAfterMs ?? UPLOAD_RETRY_MS[attempt - 1]
+        await new Promise<void>((resolve, reject) => {
+          const abort = () => {
+            clearTimeout(timer)
+            reject(signal!.reason)
+          }
+          const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', abort)
+            resolve()
+          }, wait)
+          signal?.addEventListener('abort', abort, { once: true })
+        })
+      }
+    }
+  }
+  /**
+   * The deployment body for a bundle. A small site is sent whole. A larger one
+   * asks which files hosting lacks, uploads only those, and is deployed by
+   * hash, carrying inline only the files the server asks for (asset rules,
+   * and the pages and scripts its content check reads).
+   */
+  private async stageAssets(
+    path: string,
+    cwd: string,
+    bundle: SiteBundle,
+    signal?: AbortSignal,
+  ) {
+    const deployment = bundle.deployment
+    const hashed = (deployment.assets ?? []).flatMap((asset) =>
+      asset.hash !== undefined && asset.size !== undefined
+        ? [{ path: asset.path, hash: asset.hash, size: asset.size }]
+        : [],
+    )
+    if (!hashed.length || bundle.assetsDirectory === undefined)
+      return deployment
+    const inlineAll = async () => {
+      const read = new Map(
+        (await this.readAssets(cwd, bundle, hashed))
+          .flat()
+          .map((file) => [file.path, file.contentBase64]),
+      )
+      return {
+        ...deployment,
+        assets: deployment.assets!.map((asset) => {
+          const contentBase64 = read.get(asset.path)
+          return contentBase64 === undefined
+            ? asset
+            : { path: asset.path, contentBase64 }
+        }),
+      }
+    }
+    if (
+      hashed.reduce((sum, asset) => sum + asset.size, 0) <=
+      SITE_WHOLE_DEPLOY_BYTES
+    )
+      return inlineAll()
+    let plan: z.infer<typeof planSchema>
+    try {
+      plan = planSchema.parse(
+        await this.request(
+          path + '/assets',
+          'POST',
+          { assets: hashed },
+          undefined,
+          signal,
+        ),
+      )
+    } catch (error) {
+      // A backend from before uploads: send the site whole, as it expects.
+      if (
+        error instanceof SitesClientError &&
+        error.serverCode === 'route_not_found'
+      )
+        return inlineAll()
+      throw error
+    }
+    const byPath = new Map(hashed.map((asset) => [asset.path, asset]))
+    const listed = (paths: string[]) =>
+      paths.flatMap((assetPath) => {
+        const asset = byPath.get(assetPath)
+        if (!asset && !isSiteAssetConfig(assetPath))
+          throw invalid('Sites asked for a file this deployment does not have.')
+        return asset ? [asset] : []
+      })
+    for (const chunk of siteUploadChunks(listed(plan.missing))) {
+      const [files] = await this.readAssets(cwd, bundle, chunk)
+      await this.uploadChunk(path, files, signal)
+    }
+    const inline = new Map(
+      (await this.readAssets(cwd, bundle, listed(plan.inline)))
+        .flat()
+        .map((file) => [file.path, file.contentBase64]),
+    )
+    return {
+      ...deployment,
+      assets: deployment.assets!.map((asset) => {
+        const contentBase64 = inline.get(asset.path)
+        return contentBase64 === undefined ? asset : { ...asset, contentBase64 }
+      }),
+    }
+  }
   async runToolWithContext(
     tool: string,
     raw: unknown,
@@ -447,12 +783,12 @@ export class SitesClient {
           args.manifestPath,
         )
         const bundle = await preparing(() =>
-          (this.options.files?.bundle ?? bundleSite)(cwd, manifestPath),
+          (this.options.files?.bundle ?? bundleSiteFiles)(cwd, manifestPath),
         )
         return await this.request(
           path + '/deployments',
           'POST',
-          bundle,
+          await this.stageAssets(path, cwd, bundle, signal),
           requestId,
           signal,
         )

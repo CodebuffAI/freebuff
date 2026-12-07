@@ -1,5 +1,4 @@
 import {
-  FONT_STACKS,
   HEX,
   collectMains,
   emptyDesign,
@@ -13,9 +12,12 @@ import {
   type ShapeNode,
   type IconName,
   type Padding,
+  type Radius,
   type Size,
   type TextStyle,
 } from './design'
+import { gradientCss as gradientValue, radiusCss, shadowCss } from './design-css'
+import { exportFontStack, googleFontsHref, webFontsOf } from './design-styles'
 import { resolveInstance } from './design-components'
 import { hasLogic, logicScope, materializeBoardLogic, themedTokens } from './design-logic'
 import { breakpointOf, resolveNode } from './design-resolve'
@@ -73,13 +75,6 @@ const BUTTON_SIZE = {
   md: { height: 40, pad: 16, font: 14, icon: 16 },
   lg: { height: 48, pad: 22, font: 16, icon: 18 },
 } as const
-const SHADOW: Record<string, string> = {
-  sm: '0 1px 2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.08)',
-  md: '0 4px 12px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.06)',
-  lg: '0 24px 48px -12px rgba(15, 23, 42, 0.18), 0 8px 16px -8px rgba(15, 23, 42, 0.12)',
-  xl: '0 40px 80px -20px rgba(15, 23, 42, 0.28), 0 16px 32px -16px rgba(15, 23, 42, 0.18)',
-  inner: 'inset 0 2px 6px rgba(15, 23, 42, 0.12)',
-}
 const PLACEHOLDER_SIZE = {
   photo: { w: 320, h: 200, radius: 0 },
   avatar: { w: 48, h: 48, radius: 999 },
@@ -123,7 +118,11 @@ type Ctx = {
   styles?: DesignStyles
   /** The board's narrowest breakpoint under 768 px: its overrides become the narrow-screen CSS. */
   narrow?: string | null
+  /** The grid the node being written sits in: its columns, its columns under md, its explicit rows. */
+  grid?: GridTracks
 }
+
+type GridTracks = { columns: number; narrowColumns: number; rows?: number }
 
 /** The landmark a frame's layer name asks for (nav, header, footer, aside), else null. */
 export function landmarkTag(name: string | undefined): 'nav' | 'header' | 'footer' | 'aside' | null {
@@ -165,8 +164,9 @@ function color(value: string | undefined, ctx: Ctx): string | undefined {
   return ctx.useVars ? `var(--color-${value})` : hex
 }
 
+/** A font role's stack in exported code (the mono text style reads tokens.fonts.mono). */
 const fontStackOf = (tokens: DesignTokens | undefined, role: 'heading' | 'body' | 'mono') =>
-  role === 'mono' ? FONT_STACKS.mono.stack : FONT_STACKS[tokens?.fonts?.[role] ?? 'system'].stack
+  exportFontStack(tokens?.fonts?.[role] ?? (role === 'mono' ? 'mono' : 'system'))
 /** A font role: var(--font-heading) etc. in HTML, the stack itself for Tailwind. */
 const font = (ctx: Ctx, role: 'heading' | 'body' | 'mono') => (ctx.useVars ? `var(--font-${role})` : fontStackOf(ctx.tokens, role))
 
@@ -236,10 +236,58 @@ function sizeCss(node: Sized, parent: Parent, defaults: { w?: Size; h?: Size } =
   return out
 }
 
-const gradientCss = (g: { from: string; to: string; angle?: number; kind?: 'linear' | 'radial' }, ctx: Ctx) =>
-  g.kind === 'radial'
-    ? `radial-gradient(circle at center, ${color(g.from, ctx)}, ${color(g.to, ctx)})`
-    : `linear-gradient(${g.angle ?? 180}deg, ${color(g.from, ctx)}, ${color(g.to, ctx)})`
+/** The shared CSS helpers (design-css.ts) with this export's colours (variables or hex). */
+const resolver = (ctx: Ctx) => (value: string) => color(value, ctx)
+const gradientCss = (g: Parameters<typeof gradientValue>[0], ctx: Ctx) => gradientValue(g, resolver(ctx))
+
+/** A border-radius declaration, or none for no radius, 0 or four zero corners (equal corners as one value). */
+function radiusDecl(radius: Radius | undefined): Decl[] {
+  if (radius === undefined) return []
+  if (typeof radius !== 'number') {
+    if (radius.every((corner) => corner === 0)) return []
+    if (radius.every((corner) => corner === radius[0])) return radiusDecl(radius[0])
+  } else if (radius === 0) return []
+  const value = radiusCss(typeof radius === 'number' ? Math.round(radius * 100) / 100 : radius)
+  return value ? [['border-radius', value]] : []
+}
+
+const spanOf = (span: number | undefined, max: number) => Math.max(1, Math.min(Math.round(span ?? 1), max))
+const spanValue = (span: number) => `span ${span} / span ${span}`
+
+/**
+ * A grid child's spans: its colSpan clamped to the parent's columns, and under md clamped to the
+ * columns there (a grid that falls to one column resets to auto, so a span cannot add columns).
+ */
+function spanDecls(node: DesignNode, ctx: Ctx): { css: Decl[]; small?: Decl[] } {
+  const grid = ctx.grid
+  if (!grid || (node.colSpan === undefined && node.rowSpan === undefined)) return { css: [] }
+  const override = ctx.narrow ? node.responsive?.[ctx.narrow] : undefined
+  const css: Decl[] = []
+  const small: Decl[] = []
+  const col = spanOf(node.colSpan, grid.columns)
+  if (col > 1) css.push(['grid-column', spanValue(col)])
+  const narrowCol = spanOf(override?.colSpan ?? node.colSpan, grid.narrowColumns)
+  if (narrowCol !== col) small.push(['grid-column', narrowCol > 1 ? spanValue(narrowCol) : 'auto'])
+  // Clamped to the grid's explicit rows, as the canvas does (12 when it sets none).
+  const maxRow = grid.rows ?? 12
+  const row = spanOf(node.rowSpan, maxRow)
+  if (row > 1) css.push(['grid-row', spanValue(row)])
+  // A grid that collapses to one column on a phone: each child is its own row, so a row span
+  // only leaves gaps (the same condition that drops its row tracks). A grid that was one column
+  // already keeps its rows, and so its spans.
+  const collapses = grid.columns > 1 && grid.narrowColumns === 1
+  const narrowRow = collapses ? 1 : spanOf(override?.rowSpan ?? node.rowSpan, maxRow)
+  if (narrowRow !== row) small.push(['grid-row', narrowRow > 1 ? spanValue(narrowRow) : 'auto'])
+  return { css, small: small.length ? small : undefined }
+}
+
+/** The tracks a grid frame gives its children: its columns, and under md the override's or one. */
+function gridTracks(frame: FrameNode, ctx: Ctx): GridTracks | undefined {
+  if (frame.layout !== 'grid') return undefined
+  const columns = frame.columns ?? 2
+  const override = ctx.narrow ? frame.responsive?.[ctx.narrow] : undefined
+  return { columns, narrowColumns: override?.columns ?? (columns > 1 ? 1 : columns), rows: frame.rows }
+}
 
 function nameOf(node: DesignNode): string {
   const base = (node.name ?? node.id.split('~').pop() ?? node.type)
@@ -267,12 +315,17 @@ function frameEl(raw: FrameNode, parent: Parent, ctx: Ctx, depth: number): El {
     if (shown.wrap && shown.rowGap !== undefined) css.push(['row-gap', pxv(shown.rowGap)])
   } else if (shown.layout === 'grid') {
     css.push(['display', 'grid'], ['grid-template-columns', `repeat(${shown.columns ?? 2}, minmax(0, 1fr))`])
+    if (shown.rows !== undefined) css.push(['grid-template-rows', `repeat(${shown.rows}, minmax(0, 1fr))`])
     if (shown.gap) css.push(['gap', pxv(shown.gap)])
     if (shown.align && shown.align !== 'stretch') css.push(['align-items', ALIGN[shown.align]])
   }
   // A multi-column grid stacks to one column on a narrow screen (the guide's phone rule).
+  // Its equal row tracks go too: one column needs a row per child.
+  const tracks = gridTracks(shown, ctx)
   const small: Decl[] | undefined = mergeSmall(
-    shown.layout === 'grid' && (shown.columns ?? 2) > 1 ? [['grid-template-columns', 'minmax(0, 1fr)']] : undefined,
+    shown.layout === 'grid' && (shown.columns ?? 2) > 1
+      ? [['grid-template-columns', 'minmax(0, 1fr)'], ...(shown.rows !== undefined && tracks?.narrowColumns === 1 ? ([['grid-template-rows', 'none']] as Decl[]) : [])]
+      : undefined,
     narrowDecls(raw, ctx),
   )
   if (shown.minW !== undefined) css.push(['min-width', pxv(shown.minW)])
@@ -293,8 +346,13 @@ function frameEl(raw: FrameNode, parent: Parent, ctx: Ctx, depth: number): El {
     if (!shown.strokeSides) css.push(['border', border])
     else for (const side of shown.strokeSides) css.push([`border-${side}`, border])
   }
-  if (shown.radius) css.push(['border-radius', pxv(shown.radius)])
-  if (shown.shadow && shown.shadow !== 'none') css.push(['box-shadow', SHADOW[shown.shadow]])
+  css.push(...radiusDecl(shown.radius))
+  const shadow = shadowCss(shown.shadow, resolver(ctx))
+  if (shadow) css.push(['box-shadow', shadow])
+  if (shown.backdropBlur) {
+    const blur = `blur(${pxv(shown.backdropBlur)})`
+    css.push(['backdrop-filter', blur], ['-webkit-backdrop-filter', blur])
+  }
   if (shown.clip) css.push(['overflow', 'hidden'])
   // A link cannot hold another control (a button inside an <a> is invalid HTML), so a linked
   // frame with buttons or inputs inside stays a div and says where it would go.
@@ -319,9 +377,12 @@ function frameEl(raw: FrameNode, parent: Parent, ctx: Ctx, depth: number): El {
     small,
     children: (() => {
       const outer = ctx.inLandmark
+      const outerGrid = ctx.grid
       if (landmark) ctx.inLandmark = true
+      ctx.grid = tracks
       const out = shown.children.filter((child) => !child.hidden).map((child) => nodeEl(child, shown.layout, ctx, depth + 1))
       ctx.inLandmark = outer
+      ctx.grid = outerGrid
       return out
     })(),
     comment: notes.length ? notes.join('; ') : undefined,
@@ -329,10 +390,15 @@ function frameEl(raw: FrameNode, parent: Parent, ctx: Ctx, depth: number): El {
 }
 
 function nodeEl(raw: DesignNode, parent: Parent, ctx: Ctx, depth: number): El {
-  const el = nodeElInner(resolveNode(raw, { styles: ctx.styles }), parent, ctx, depth)
-  if (raw.type === 'frame') return el
-  const small = mergeSmall(el.small, narrowDecls(raw, ctx))
-  return small ? { ...el, small } : el
+  const node = resolveNode(raw, { styles: ctx.styles })
+  // A grid child's spans read the grid it sits in; its own children see their own parent.
+  const spans = parent === 'grid' ? spanDecls(node, ctx) : { css: [] as Decl[] }
+  const el = nodeElInner(node, parent, ctx, depth)
+  // Rotation is drawn about the centre (the CSS `rotate` property); the layout box stays put.
+  const rotate: Decl[] = node.rotate ? [['rotate', `${Math.round(node.rotate * 100) / 100}deg`]] : []
+  const css = spans.css.length || rotate.length ? [...el.css, ...spans.css, ...rotate] : el.css
+  const small = mergeSmall(mergeSmall(el.small, spans.small), raw.type === 'frame' ? undefined : narrowDecls(raw, ctx))
+  return css === el.css && small === el.small ? el : { ...el, css, small }
 }
 
 /** A node's override at the board's narrow breakpoint, as the CSS that replaces its own there. */
@@ -422,8 +488,7 @@ function nodeElInner(node: DesignNode, parent: Parent, ctx: Ctx, depth: number):
     case 'image': {
       const defaults = node.placeholder ? PLACEHOLDER_SIZE[node.placeholder] : { w: 320, h: 200, radius: 0 }
       const css: Decl[] = [...sizeCss(node, parent, { w: defaults.w, h: defaults.h }), ['display', 'block'], ['flex-shrink', '0']]
-      const radius = node.radius ?? defaults.radius
-      if (radius) css.push(['border-radius', pxv(radius)])
+      css.push(...radiusDecl(node.radius ?? defaults.radius))
       if (node.src) {
         css.push(['object-fit', node.fit ?? 'cover'])
         if (node.focus) css.push(['object-position', `${Math.round(node.focus[0] * 100)}% ${Math.round(node.focus[1] * 100)}%`])
@@ -475,7 +540,8 @@ function nodeElInner(node: DesignNode, parent: Parent, ctx: Ctx, depth: number):
         if (node.gradient) css.push(['background-image', gradientCss(node.gradient, ctx)])
         if (node.stroke) css.push(['border', `${pxv(node.strokeWidth ?? 1.5)} ${node.strokePattern ?? 'solid'} ${color(node.stroke, ctx)}`])
         if (node.kind === 'ellipse') css.push(['border-radius', '50%'])
-        else if (node.radius) css.push(['border-radius', pxv(node.radius)])
+        // Per-corner radii are a rect's only; other kinds ignore a tuple.
+        else if (typeof node.radius === 'number' || node.kind === 'rect') css.push(...radiusDecl(node.radius))
       }
       return { tag: 'div', name: nameOf(node), attrs: [['aria-hidden', 'true']], css, children: [] }
     }
@@ -562,18 +628,23 @@ function inputEl(node: Extract<DesignNode, { type: 'input' }>, parent: Parent, c
   )
 }
 
+/** The board's narrowest breakpoint under md, whose overrides become the export's phone CSS. */
+function narrowBreakpoint(board: DesignBoard): string | null {
+  const narrow = [...(board.breakpoints ?? [])].filter((entry) => entry.w < CODEGEN_BREAKPOINT).sort((a, b) => a.w - b.w)[0]
+  return breakpointOf(board, narrow?.id)?.id ?? null
+}
+
 function boardEl(design: Design, stored: DesignBoard, useVars: boolean, inspectRoot = false): El {
   const mains = collectMains(design.boards)
   // Round 5: repeats, bindings and showIf drawn as the variables stand; a dark board's theme colours.
   const board = hasLogic(design) ? materializeBoardLogic(stored, logicScope(design, undefined, mains)) : stored
-  const narrow = [...(board.breakpoints ?? [])].filter((entry) => entry.w < CODEGEN_BREAKPOINT).sort((a, b) => a.w - b.w)[0]
   const ctx: Ctx = {
     tokens: themedTokens(design.tokens, board.theme),
     mains,
     useVars,
     boardTitles: new Map(design.boards.map((entry) => [entry.id, entry.title])),
     styles: design.styles,
-    narrow: breakpointOf(board, narrow?.id)?.id ?? null,
+    narrow: narrowBreakpoint(board),
   }
   const root = frameEl(board.root, 'root', ctx, 0)
   // The board's width is the page's widest, not a fixed size: it narrows with the screen.
@@ -676,6 +747,7 @@ export function boardToHtml(design: Design, boardId: string): string {
   const fonts = (['heading', 'body', 'mono'] as const).map((role) => `  --font-${role}: ${fontStackOf(design.tokens, role)};`)
   const root = `:root {\n${[...colors.map(([name, hex]) => `  --color-${name}: ${hex};`), ...fonts].join('\n')}\n}`
   const reset = `*, *::before, *::after {\n  box-sizing: border-box;\n}\nbody {\n  margin: 0;\n}`
+  const fontsHref = googleFontsHref(webFontsOf(design.tokens))
   return [
     '<!doctype html>',
     '<html lang="en">',
@@ -683,6 +755,14 @@ export function boardToHtml(design: Design, boardId: string): string {
     '    <meta charset="utf-8" />',
     '    <meta name="viewport" content="width=device-width, initial-scale=1" />',
     `    <title>${escapeText(board.title)}</title>`,
+    ...(fontsHref
+      ? [
+          '    <!-- Web fonts from Google Fonts; self-host the same families to avoid the request. -->',
+          '    <link rel="preconnect" href="https://fonts.googleapis.com" />',
+          '    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />',
+          `    <link rel="stylesheet" href="${escapeAttr(fontsHref)}" />`,
+        ]
+      : []),
     '    <style>',
     // No `</style` can appear (values are escaped); kept closed in depth anyway.
     [root, reset, ...rules, ...(narrow.length ? [`@media (max-width: ${CODEGEN_BREAKPOINT - 1}px) {\n${narrow.join('\n')}\n}`] : [])]
@@ -706,7 +786,7 @@ export function boardToHtml(design: Design, boardId: string): string {
 const SPACING: Record<number, string> = { 0: '0', 1: 'px', 2: '0.5', 4: '1', 6: '1.5', 8: '2', 10: '2.5', 12: '3', 14: '3.5', 16: '4', 20: '5', 24: '6', 28: '7', 32: '8', 36: '9', 40: '10', 44: '11', 48: '12', 56: '14', 64: '16', 80: '20', 96: '24', 112: '28', 128: '32', 144: '36', 160: '40', 176: '44', 192: '48', 208: '52', 224: '56', 240: '60', 256: '64', 288: '72', 320: '80', 384: '96' }
 const RADIUS: Record<string, string> = { '2px': 'rounded-sm', '4px': 'rounded', '6px': 'rounded-md', '8px': 'rounded-lg', '12px': 'rounded-xl', '16px': 'rounded-2xl', '24px': 'rounded-3xl', '999px': 'rounded-full', '50%': 'rounded-full' }
 const FONT_SIZE: Record<string, string> = { '12px': 'text-xs', '14px': 'text-sm', '16px': 'text-base', '18px': 'text-lg', '20px': 'text-xl', '24px': 'text-2xl', '30px': 'text-3xl', '36px': 'text-4xl', '48px': 'text-5xl', '60px': 'text-6xl' }
-const WEIGHT: Record<string, string> = { '400': 'font-normal', '500': 'font-medium', '600': 'font-semibold', '700': 'font-bold', '800': 'font-extrabold' }
+const WEIGHT: Record<string, string> = { '300': 'font-light', '400': 'font-normal', '500': 'font-medium', '600': 'font-semibold', '700': 'font-bold', '800': 'font-extrabold' }
 
 const arbitrary = (value: string) => value.replace(/\s+/g, '_')
 
@@ -730,6 +810,25 @@ function paddingClasses(value: string): string[] {
   if (t === r && r === b && b === l) return [space('p', t)]
   if (t === b && r === l) return [space('py', t), space('px', r)]
   return [space('pt', t), space('pr', r), space('pb', b), space('pl', l)]
+}
+
+/**
+ * A font-family list for a Tailwind arbitrary value. A family's quotes are dropped only for a
+ * single identifier word (Inter); any family with whitespace keeps them, or gets them: Tailwind
+ * reads an unquoted `font-[Inter_Tight,_serif]` as a font-weight, and an unquoted word starting
+ * with a digit ('Source Serif 4') makes the whole font-family invalid.
+ */
+function tailwindFamilies(value: string): string {
+  return value
+    .split(/\s*,\s*/)
+    .map((family) => {
+      const quoted = /^(['"])(.*)\1$/.exec(family)?.[2]
+      const bare = quoted ?? family
+      if (/^-?[A-Za-z_][\w-]*$/.test(bare)) return bare
+      // Anything else unquoted with no whitespace (a var(), a keyword) is left as written.
+      return quoted === undefined && !/\s/.test(bare) ? bare : `'${bare.replace(/'/g, "\\'")}'`
+    })
+    .join(', ')
 }
 
 /** CSS declarations as Tailwind classes; anything without a utility becomes `[prop:value]`. */
@@ -797,6 +896,32 @@ export function tailwindClasses(css: Decl[]): string[] {
       case 'left':
         out.push(space(prop, value))
         break
+      case 'grid-template-rows': {
+        // grid-rows-N is in Tailwind 3.3+ up to 6 (12 from 3.4 in some setups): arbitrary above 6.
+        const match = /^repeat\((\d+), minmax\(0, 1fr\)\)$/.exec(value)
+        out.push(value === 'none' ? 'grid-rows-none' : match && Number(match[1]) <= 6 ? `grid-rows-${match[1]}` : `grid-rows-[${arbitrary(value.replace(/,\s*/g, ','))}]`)
+        break
+      }
+      case 'grid-column':
+      case 'grid-row': {
+        const prefix = prop === 'grid-column' ? 'col' : 'row'
+        const match = /^span (\d+) \/ span \1$/.exec(value)
+        // col-span-* runs to 12 in every Tailwind; row-span-* only to 6 before v3.4.
+        const named = match && (prefix === 'col' ? Number(match[1]) <= 12 : Number(match[1]) <= 6)
+        out.push(value === 'auto' ? `${prefix}-auto` : named ? `${prefix}-span-${match[1]}` : `${prefix}-[${arbitrary(value)}]`)
+        break
+      }
+      case 'rotate':
+        out.push(`rotate-[${value}]`)
+        break
+      case 'backdrop-filter': {
+        const match = /^blur\((\d+(?:\.\d+)?px)\)$/.exec(value)
+        out.push(match ? `backdrop-blur-[${match[1]}]` : `[backdrop-filter:${arbitrary(value)}]`)
+        break
+      }
+      case '-webkit-backdrop-filter':
+        // Tailwind's backdrop utilities carry the Safari prefix themselves.
+        break
       case 'grid-template-columns': {
         const match = /^repeat\((\d+), minmax\(0, 1fr\)\)$/.exec(value)
         out.push(match ? `grid-cols-${match[1]}` : value === 'minmax(0, 1fr)' ? 'grid-cols-1' : `grid-cols-[${arbitrary(value)}]`)
@@ -863,7 +988,7 @@ export function tailwindClasses(css: Decl[]): string[] {
       }
       case 'font-family':
         // The body font is set once on the board; others are arbitrary families.
-        out.push(`font-[${arbitrary(value.replace(/'/g, ''))}]`)
+        out.push(`font-[${arbitrary(tailwindFamilies(value))}]`)
         break
       default:
         out.push(`[${prop}:${arbitrary(value)}]`)
@@ -895,7 +1020,8 @@ export function responsiveClasses(css: Decl[], small: Decl[] | undefined): strin
 export function boardToReact(design: Design, boardId: string): string {
   const board = boardOf(design, boardId)
   const tree = boardEl(design, board, false)
-  const bodyFont = font({ tokens: design.tokens, mains: new Map(), useVars: false }, 'body')
+  // The project's own font stands in for the system stack; any other body font goes on the board.
+  const bodyFont = exportFontStack('system')
   const icons = new Set<string>()
   const jsxText = (value: string) => (value.includes('\n') || /[{}]/.test(value) ? `{${JSON.stringify(value)}}` : escapeText(value))
   const render = (el: El, depth: number, inheritFont: string | null): string => {
@@ -924,10 +1050,12 @@ export function boardToReact(design: Design, boardId: string): string {
   const body = render(tree, 2, bodyFont)
   const name = componentName(board.title)
   const imports = icons.size ? `import { ${[...icons].sort().join(', ')} } from 'lucide-react'\n\n` : ''
+  const fontsHref = googleFontsHref(webFontsOf(design.tokens))
   return [
     `${imports}/**`,
     ` * ${commentText(board.title)} (${board.w}×${board.h}), exported from the Freebuff design "${commentText(design.title)}".`,
     ' * Tailwind classes with exact values; colours are the design tokens as hex.',
+    ...(fontsHref ? [` * Web fonts: load ${commentText(fontsHref)}`, ' * (a <link rel="stylesheet"> in the page head) or self-host the same families.'] : []),
     ' */',
     `export default function ${name}() {`,
     '  return (',
@@ -960,7 +1088,9 @@ export function nodeCode(design: Design, boardId: string, nodeId: string): NodeC
     if (board.root.id === nodeId) return boardEl(design, board, useVars, true)
     const hit = findNode(board.root, nodeId)
     if (!hit?.parent) return null
-    const ctx: Ctx = { tokens: design.tokens, mains: collectMains(design.boards), useVars, styles: design.styles }
+    // The board's phone breakpoint, as boardEl sets it, so the spans match the board export.
+    const ctx: Ctx = { tokens: design.tokens, mains: collectMains(design.boards), useVars, styles: design.styles, narrow: narrowBreakpoint(board) }
+    ctx.grid = gridTracks(resolveNode(hit.parent, { styles: design.styles }), ctx)
     return nodeEl(hit.node, hit.parent.layout, ctx, nodeChain(board.root, nodeId).length - 1)
   }
   const html = build(true)

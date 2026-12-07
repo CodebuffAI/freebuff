@@ -3,15 +3,11 @@ import { memo } from 'react'
 import { useTheme } from '../../hooks/use-theme'
 import { renderMarkdown, type MarkdownPalette } from '../../utils/markdown-renderer'
 import { BORDER_CHARS } from '../../utils/ui-constants'
-import { BuildModeButtons } from '../build-mode-buttons'
 
 interface PlanBoxProps {
   planContent: string
   availableWidth: number
   markdownPalette: MarkdownPalette
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
 }
 
 export const PlanBox = memo(
@@ -19,9 +15,6 @@ export const PlanBox = memo(
     planContent,
     availableWidth,
     markdownPalette,
-    onBuildFast,
-    onBuildMax,
-    onBuildLite,
   }: PlanBoxProps) => {
     const theme = useTheme()
 
@@ -46,12 +39,6 @@ export const PlanBox = memo(
             palette: markdownPalette,
           })}
         </text>
-        <BuildModeButtons
-          theme={theme}
-          onBuildFast={onBuildFast}
-          onBuildMax={onBuildMax}
-          onBuildLite={onBuildLite}
-        />
       </box>
     )
   },

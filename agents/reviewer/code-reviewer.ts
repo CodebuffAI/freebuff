@@ -1,4 +1,3 @@
-import { OPUS_MODEL, publisher } from '../constants'
 import {
   PLACEHOLDER,
   type SecretAgentDefinition,
@@ -60,14 +59,3 @@ Be extremely concise.`,
     yield 'STEP'
   },
 })
-
-const definition: SecretAgentDefinition = {
-  id: 'code-reviewer',
-  publisher,
-  ...createReviewer(OPUS_MODEL),
-  providerOptions: {
-    only: ['amazon-bedrock'],
-  },
-}
-
-export default definition

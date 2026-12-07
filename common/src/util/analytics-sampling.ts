@@ -15,6 +15,8 @@ const ALWAYS_TRACK_EVENTS = new Set<AnalyticsEvent>([
   AnalyticsEvent.MESSAGE_SENT,
   // Every conversion stage must have the same unsampled denominator.
   AnalyticsEvent.PRODUCT_FUNNEL_STEP,
+  // Project KPIs count unique users and ratios of the same event.
+  AnalyticsEvent.PROJECT_EVENT,
   // Engaged-time is summed from event counts, so it must never be sampled.
   AnalyticsEvent.PRODUCT_ACTIVE_MINUTE,
   // Native app events (COD-1719): opens are a DAU denominator, review and

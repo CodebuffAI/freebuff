@@ -10,7 +10,6 @@ import {
 import { noteAdTurnFailure } from '../../ads/ad-signals'
 import { getProjectRoot } from '../../project-files'
 import { useChatStore } from '../../state/chat-store'
-import { IS_FREEBUFF } from '../../utils/constants'
 import { processBashContext } from '../../utils/bash-context-processor'
 import { markRunningAgentsAsCancelled } from '../../utils/block-operations'
 import {
@@ -20,12 +19,10 @@ import {
   getFreebuffRateLimitErrorMessage,
   getFreebuffSupersededReason,
   getWakeFailureMessage,
-  isOutOfCreditsError,
   isFreebuffProviderUsageError,
   isFreeModeUnavailableError,
   FREEBUFF_MODEL_UNAVAILABLE_MESSAGE,
   FREEBUFF_REFUNDED_START_HINT,
-  OUT_OF_CREDITS_MESSAGE,
   WAKE_SESSION_ENDED_MESSAGE,
   WAKE_TURN_FAILED_MESSAGE,
 } from '../../utils/error-handling'
@@ -38,10 +35,7 @@ import {
   createBatchedMessageUpdater,
   type BatchedMessageUpdater,
 } from '../../utils/message-updater'
-import { createModeDividerMessage } from '../../utils/send-message-helpers'
 import { yieldToEventLoop } from '../../utils/yield-to-event-loop'
-import { invalidateActivityQuery } from '../use-activity-query'
-import { usageQueryKeys } from '../use-usage-query'
 
 import type {
   PendingAttachment,
@@ -50,7 +44,6 @@ import type {
   PendingTextAttachment,
 } from '../../types/store'
 import type { ChatMessage } from '../../types/chat'
-import type { AgentMode } from '../../utils/constants'
 import type { FreebuffGateErrorKind } from '../../utils/error-handling'
 import type { SendMessageTimerController } from '../../utils/send-message-timer'
 import type { StreamController } from '../stream-state'
@@ -121,15 +114,11 @@ const DEFAULT_RUN_OUTPUT_ERROR_MESSAGE = 'No output from agent run'
 
 export type PrepareUserMessageDeps = {
   setMessages: (update: SetStateAction<ChatMessage[]>) => void
-  lastMessageMode: AgentMode | null
-  setLastMessageMode: (mode: AgentMode | null) => void
   scrollToLatest: () => void
-  setHasReceivedPlanResponse: (value: boolean) => void
 }
 
 export const prepareUserMessage = async (params: {
   content: string
-  agentMode: AgentMode
   postUserMessage?: (prev: ChatMessage[]) => ChatMessage[]
   attachments?: PendingAttachment[]
   signal?: AbortSignal
@@ -140,10 +129,8 @@ export const prepareUserMessage = async (params: {
   bashContextForPrompt: string
   finalContent: string
 }> => {
-  const { content, agentMode, postUserMessage, attachments, signal, deps } =
-    params
-  const { setMessages, lastMessageMode, setLastMessageMode, scrollToLatest } =
-    deps
+  const { content, postUserMessage, attachments, signal, deps } = params
+  const { setMessages, scrollToLatest } = deps
 
   const { pendingBashMessages, clearPendingBashMessages } =
     useChatStore.getState()
@@ -214,9 +201,6 @@ export const prepareUserMessage = async (params: {
     throw new Error('Message preparation aborted')
   }
 
-  const shouldInsertDivider =
-    lastMessageMode === null || lastMessageMode !== agentMode
-
   // Convert pending text attachments to stored text attachments for display
   const textAttachmentsForMessage = pendingTextAttachments.map((att) => ({
     id: att.id,
@@ -248,11 +232,7 @@ export const prepareUserMessage = async (params: {
   }
 
   setMessages((prev) => {
-    let next = [...prev]
-    if (shouldInsertDivider) {
-      next.push(createModeDividerMessage(agentMode))
-    }
-    next.push(userMessage)
+    let next = [...prev, userMessage]
     if (postUserMessage) {
       next = postUserMessage(next)
     }
@@ -262,7 +242,6 @@ export const prepareUserMessage = async (params: {
     return next
   })
 
-  setLastMessageMode(agentMode)
   await yieldToEventLoop()
   setTimeout(() => scrollToLatest(), 0)
 
@@ -344,7 +323,6 @@ export const setupStreamingContext = (params: {
 export const handleRunCompletion = (params: {
   runState: RunState
   actualCredits: number | undefined
-  agentMode: AgentMode
   timerController: SendMessageTimerController
   updater: BatchedMessageUpdater
   aiMessageId: string
@@ -360,7 +338,6 @@ export const handleRunCompletion = (params: {
   setStreamStatus: (status: StreamStatus) => void
   setCanProcessQueue: (can: boolean) => void
   updateChainInProgress: (value: boolean) => void
-  setHasReceivedPlanResponse: (value: boolean) => void
   resumeQueue?: () => void
   isProcessingQueueRef?: MutableRefObject<boolean>
   isQueuePausedRef?: MutableRefObject<boolean>
@@ -368,7 +345,6 @@ export const handleRunCompletion = (params: {
   const {
     runState,
     actualCredits,
-    agentMode,
     timerController,
     updater,
     wasAbortedByUser,
@@ -376,7 +352,6 @@ export const handleRunCompletion = (params: {
     setStreamStatus,
     setCanProcessQueue,
     updateChainInProgress,
-    setHasReceivedPlanResponse,
     resumeQueue,
     isProcessingQueueRef,
     isQueuePausedRef,
@@ -413,29 +388,19 @@ export const handleRunCompletion = (params: {
   if (output.type === 'error') {
     // COD-757: the failure's class and time only, never its text.
     noteAdTurnFailure(output.message)
-    if (IS_FREEBUFF && !isByokRun && isFreebuffProviderUsageError(output)) {
+    if (!isByokRun && isFreebuffProviderUsageError(output)) {
       updater.setError(FREEBUFF_PROVIDER_USAGE_MESSAGE)
-      finalizeAfterError()
-      return
-    }
-
-    if (!isByokRun && isOutOfCreditsError(output)) {
-      updater.setError(OUT_OF_CREDITS_MESSAGE)
-      useChatStore.getState().setInputMode('outOfCredits')
-      invalidateActivityQuery(usageQueryKeys.current())
       finalizeAfterError()
       return
     }
 
     if (!isByokRun && isFreeModeUnavailableError(output)) {
       updater.setError(getFreeModeUnavailableErrorMessage(output))
-      if (IS_FREEBUFF) {
-        markFreebuffSessionCountryBlocked(
-          getCountryBlockFromFreeModeError(output) ?? {
-            countryCode: 'UNKNOWN',
-          },
-        )
-      }
+      markFreebuffSessionCountryBlocked(
+        getCountryBlockFromFreeModeError(output) ?? {
+          countryCode: 'UNKNOWN',
+        },
+      )
       finalizeAfterError()
       return
     }
@@ -451,7 +416,7 @@ export const handleRunCompletion = (params: {
       return
     }
 
-    const freebuffRateLimitMessage = IS_FREEBUFF && !isByokRun
+    const freebuffRateLimitMessage = !isByokRun
       ? getFreebuffRateLimitErrorMessage(output)
       : null
     if (freebuffRateLimitMessage && !params.isWake) {
@@ -474,8 +439,6 @@ export const handleRunCompletion = (params: {
     return
   }
 
-  invalidateActivityQuery(usageQueryKeys.current())
-
   finalizeQueueState({
     setStreamStatus,
     setCanProcessQueue,
@@ -485,10 +448,6 @@ export const handleRunCompletion = (params: {
     resumeQueue,
   })
   const timerResult = timerController.stop('success')
-
-  if (agentMode === 'PLAN') {
-    setHasReceivedPlanResponse(true)
-  }
 
   const elapsedMs = timerResult?.elapsedMs ?? 0
   const elapsedSeconds = Math.floor(elapsedMs / 1000)
@@ -551,27 +510,18 @@ export const handleRunError = (params: {
   })
   timerController.stop('error')
 
-  if (IS_FREEBUFF && !isByokRun && isFreebuffProviderUsageError(error)) {
+  if (!isByokRun && isFreebuffProviderUsageError(error)) {
     updater.setError(FREEBUFF_PROVIDER_USAGE_MESSAGE)
-    return
-  }
-
-  if (!isByokRun && isOutOfCreditsError(error)) {
-    updater.setError(OUT_OF_CREDITS_MESSAGE)
-    useChatStore.getState().setInputMode('outOfCredits')
-    invalidateActivityQuery(usageQueryKeys.current())
     return
   }
 
   if (!isByokRun && isFreeModeUnavailableError(error)) {
     updater.setError(getFreeModeUnavailableErrorMessage(error))
-    if (IS_FREEBUFF) {
-      markFreebuffSessionCountryBlocked(
-        getCountryBlockFromFreeModeError(error) ?? {
-          countryCode: 'UNKNOWN',
-        },
-      )
-    }
+    markFreebuffSessionCountryBlocked(
+      getCountryBlockFromFreeModeError(error) ?? {
+        countryCode: 'UNKNOWN',
+      },
+    )
     return
   }
 
@@ -590,7 +540,7 @@ export const handleRunError = (params: {
     return
   }
 
-  const freebuffRateLimitMessage = IS_FREEBUFF && !isByokRun
+  const freebuffRateLimitMessage = !isByokRun
     ? getFreebuffRateLimitErrorMessage(error)
     : null
   if (freebuffRateLimitMessage) {

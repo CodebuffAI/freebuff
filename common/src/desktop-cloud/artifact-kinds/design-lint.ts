@@ -9,20 +9,29 @@ import { materializeBoard } from './design-resolve'
  * `designLintIssues`) return the same list. Each board is checked at its base size and at every
  * breakpoint it declares (shared styles and overrides resolved), once per finding.
  *   - contrast   text (and button labels) against the solid colour behind it, by WCAG 2.x: 4.5:1
- *                for body text, 3:1 for large text (24 px, or 18.66 px at weight 700+).
+ *                for body text, 3:1 for large text (24 px, or 18.66 px at weight 700+). Weight 300
+ *                keeps these WCAG thresholds (no stricter rule for light type): light text of 24 px
+ *                or more needs 3:1, smaller light text 4.5:1. The font family (system or web font)
+ *                does not change the threshold.
  *   - tap-target a control on a touch board (under 600 wide, or drawn in a device frame) smaller
  *                than 40 px: a small button, a small linked frame.
  *   - alt-text   an uploaded or remote image with no alt text.
  * Only what the model can know for sure is flagged: contrast is skipped (never guessed) when a
- * gradient, a background image, a translucent colour or a layer opacity sits between the text
- * and the colour behind it, or when the text may overlap a sibling (a child of an absolute frame,
- * a pinned node). A main component is checked where it lives, not once per instance.
+ * gradient (from/to or multi-stop, linear or radial), a background image, a translucent colour, a
+ * layer opacity or a backdrop blur with no opaque fill sits between the text and the colour behind
+ * it, or when the text may overlap a sibling (a child of an absolute frame, a pinned node). Rotation
+ * (`rotate`, unless a multiple of 180, which keeps the box's footprint): a rotated node may spill
+ * over its siblings, so the rotated node itself and every sibling of a visible rotated node are
+ * checked against an unknown backdrop; a frame with its own opaque fill still decides what is
+ * behind its children. A rotated node deeper in the tree that spills past its parent onto other
+ * nodes is not modelled. A main component is checked where it lives, not once per instance.
  * Pure and deterministic.
  */
 
 /**
  * Round 5 adds, for a design that publishes or installs a design system (system adherence):
- *   - off-token  a colour written as a hex where the system has tokens (fill, stroke, text colour).
+ *   - off-token  a colour written as a hex where the system has tokens (fill, stroke, text colour,
+ *                gradient stop colours, custom shadow layer colours; one finding per node and field).
  *   - off-scale  a gap or padding off the spacing scale (tokens.spacingScale, else multiples of
  *                the spacing unit).
  *   - off-type   text that sets its own size instead of using one of the system's text styles.
@@ -92,13 +101,15 @@ export function contrastRatio(a: Rgb, b: Rgb): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-/** The ratio text of this size and weight needs (AA). */
+/** The ratio text of this size and weight needs (AA). Weight 300 uses the same WCAG thresholds. */
 export function requiredRatio(size: number, weight: number): number {
   return size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5
 }
 
 const round2 = (value: number) => Math.round(value * 100) / 100
 const isTouchBoard = (board: DesignBoard) => board.w < LINT_LIMITS.touchBoardWidth || board.device !== undefined
+/** Turned enough to spill out of its layout box (a multiple of 180 keeps the same footprint). */
+const isRotated = (node: DesignNode) => node.rotate !== undefined && node.rotate % 180 !== 0
 
 /** What sits behind a node: a solid colour, or unknown (a gradient, an image, a translucent layer). */
 type Backdrop = Rgb | 'unknown'
@@ -179,6 +190,26 @@ export function lintDesign(design: Design): LintIssue[] {
           })
         }
       }
+      // Gradient stops and custom shadow layers: one finding per field, listing every hex.
+      const nested: Array<{ key: 'gradient' | 'shadow'; what: string; values: string[] }> = []
+      if ((stored.type === 'frame' || stored.type === 'shape') && stored.gradient?.stops && !stored.fillStyle) {
+        nested.push({ key: 'gradient', what: 'gradient stops', values: stored.gradient.stops.map((stop) => stop.color) })
+      }
+      if (stored.type === 'frame' && Array.isArray(stored.shadow)) {
+        nested.push({ key: 'shadow', what: 'shadow layers', values: stored.shadow.map((layer) => layer.color) })
+      }
+      for (const { key, what, values } of nested) {
+        const hexes = [...new Set(values.filter((value) => HEX.test(value)))]
+        if (!hexes.length) continue
+        push({
+          id: `off-token:${stored.id}:${key}`,
+          rule: 'off-token',
+          boardId: board.id,
+          nodeId: stored.id,
+          message: `${label(stored)} uses ${hexes.join(', ')} in its ${what}, not colour tokens.`,
+          fix: `Set the colours of the ${what} of ${label(stored)} to the system's colour tokens (${[...tokenNames].slice(0, 6).join(', ')}) instead of ${hexes.join(', ')}.`,
+        })
+      }
       if (stored.type === 'frame') {
         const pads = stored.padding === undefined ? [] : typeof stored.padding === 'number' ? [stored.padding] : stored.padding
         const off = [stored.gap, stored.rowGap, ...pads].filter((value): value is number => value !== undefined && !onScale(value))
@@ -229,6 +260,11 @@ export function lintDesign(design: Design): LintIssue[] {
         let here: Backdrop = behind
         if (translucent || node.fillImage || node.gradient) here = 'unknown'
         else if (node.fill !== undefined && node.fill !== 'transparent') here = opaqueRgb(node.fill, tokens) ?? 'unknown'
+        // A backdrop blur shows a blurred copy of whatever is behind: unknown unless an opaque fill
+        // covers it (a translucent fill is already unknown above).
+        else if ((node.backdropBlur ?? 0) > 0) here = 'unknown'
+        // Rotated with no opaque fill of its own: its children sit on whatever it spills over.
+        else if (isRotated(node)) here = 'unknown'
         if (node.linkTo !== undefined && touch) {
           const w = typeof node.w === 'number' ? node.w : null
           const h = typeof node.h === 'number' ? node.h : null
@@ -248,10 +284,12 @@ export function lintDesign(design: Design): LintIssue[] {
         if (node.instanceOf !== undefined) return
         // In an absolute frame, or pinned over a stack, a child may sit on a sibling (a shape,
         // an image): what is behind it is unknown unless it brings its own fill.
-        for (const child of node.children) visit(child, node.layout === 'absolute' || child.absolute ? 'unknown' : here)
+        // A visible rotated child may spill over its siblings: what is behind them is unknown.
+        const spill = node.children.some((child) => !child.hidden && isRotated(child))
+        for (const child of node.children) visit(child, node.layout === 'absolute' || child.absolute || spill ? 'unknown' : here)
         return
       }
-      const bg: Backdrop = translucent ? 'unknown' : behind
+      const bg: Backdrop = translucent || isRotated(node) ? 'unknown' : behind
       if (node.type === 'text') {
         const scale = TEXT_SIZE[node.style]
         checkContrast(board, node, node.color ?? 'text', bg, node.fontSize ?? scale.size, node.weight ?? scale.weight, `Text ${label(node)}`)

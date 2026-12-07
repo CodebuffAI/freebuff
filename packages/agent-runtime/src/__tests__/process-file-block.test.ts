@@ -192,5 +192,97 @@ describe('processFileBlockModule', () => {
         )
       }
     })
+
+    // A file whose first 20 lines end in CRLF and the rest in LF.
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`)
+    const mixedContent = lines
+      .map((line, i) => line + (i < 20 ? '\r\n' : '\n'))
+      .join('')
+    const withChangedLine = (index: number) =>
+      lines.map((line, i) => (i === index ? 'changed' : line)).join('\n') +
+      '\n'
+
+    it('sends the whole file when a mixed-line-ending patch would not apply', async () => {
+      const result = await processFileBlock({
+        path: 'mixed.ts',
+        initialContentPromise: Promise.resolve(mixedContent),
+        newContent: withChangedLine(25),
+        logger: agentRuntimeImpl.logger,
+      })
+
+      if (result.aborted || 'error' in result.value) {
+        throw new Error('Expected a write')
+      }
+      expect(result.value.patch).toBeUndefined()
+      expect(result.value.content).toBe(
+        withChangedLine(25).replaceAll('\n', '\r\n'),
+      )
+    })
+
+    // A CRLF file with no newline after its last line.
+    const crlfNoFinalNewline = 'const a = 1\r\nconst b = 2\r\nconst c = 3'
+    it.each([
+      ['a middle line', 'const a = 1\nconst B = 2\nconst c = 3'],
+      ['the last line', 'const a = 1\nconst b = 2\nconst C = 3'],
+      ['a final newline', 'const a = 1\nconst b = 2\nconst c = 3\n'],
+      [
+        'a line at the end',
+        'const a = 1\nconst b = 2\nconst c = 3\nconst d = 4',
+      ],
+    ])(
+      'keeps an applicable patch for a CRLF file without a final newline (%s)',
+      async (_, newContent) => {
+        const result = await processFileBlock({
+          path: 'no-eol.ts',
+          initialContentPromise: Promise.resolve(crlfNoFinalNewline),
+          newContent,
+          logger: agentRuntimeImpl.logger,
+        })
+
+        if (result.aborted || 'error' in result.value) {
+          throw new Error('Expected a write')
+        }
+        const expected = newContent.replaceAll('\n', '\r\n')
+        expect(result.value.content).toBe(expected)
+        expect(result.value.patch).toBeDefined()
+        expect(applyPatch(crlfNoFinalNewline, result.value.patch!)).toBe(
+          expected,
+        )
+      },
+    )
+
+    it('keeps an applicable patch when a CRLF file loses its final newline', async () => {
+      const initial = 'const a = 1\r\nconst b = 2\r\n'
+      const result = await processFileBlock({
+        path: 'drop-eol.ts',
+        initialContentPromise: Promise.resolve(initial),
+        newContent: 'const a = 1\nconst b = 2',
+        logger: agentRuntimeImpl.logger,
+      })
+
+      if (result.aborted || 'error' in result.value) {
+        throw new Error('Expected a write')
+      }
+      expect(result.value.patch).toBeDefined()
+      expect(applyPatch(initial, result.value.patch!)).toBe(
+        'const a = 1\r\nconst b = 2',
+      )
+    })
+
+    it('keeps the patch for a mixed-line-ending file when it applies', async () => {
+      const result = await processFileBlock({
+        path: 'mixed.ts',
+        initialContentPromise: Promise.resolve(mixedContent),
+        newContent: withChangedLine(5),
+        logger: agentRuntimeImpl.logger,
+      })
+
+      if (result.aborted || 'error' in result.value) {
+        throw new Error('Expected a write')
+      }
+      expect(result.value.patch).toBeDefined()
+      const updated = applyPatch(mixedContent, result.value.patch!)
+      expect(updated).toBe(mixedContent.replace('line 5\r\n', 'changed\r\n'))
+    })
   })
 })

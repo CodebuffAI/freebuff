@@ -1,6 +1,17 @@
 import { realpath, readdir, open } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, dirname, extname, sep } from 'node:path'
 import { z } from 'zod/v4'
+import {
+  isSiteAssetConfig,
+  sha256Hex,
+  SITE_FILE_CHANGED_MESSAGE,
+  SITE_INLINE_TOO_LARGE_MESSAGE,
+  SITE_MAX_ASSET_BYTES,
+  SITE_MAX_ASSETS,
+  SITE_MAX_INLINE_BYTES,
+  SITE_TOO_MANY_FILES_MESSAGE,
+  siteFileTooLargeMessage,
+} from './assets'
 import { SitesClientError } from './errors'
 
 const ENTRYPOINT =
@@ -184,14 +195,20 @@ async function localPath(root: string, path: string) {
     throw invalid('Site files must be inside this thread’s workspace.')
   return absolute
 }
-async function readBounded(path: string, limit: number): Promise<Buffer> {
+async function readBounded(
+  path: string,
+  limit: number,
+  /** Says which limit an oversized file is over. */
+  tooLarge = 'Site file exceeds the upload limit or is not a regular file.',
+): Promise<Buffer> {
   const file = await open(path, 'r')
   try {
     const stat = await file.stat()
-    if (!stat.isFile() || stat.size > limit)
+    if (!stat.isFile())
       throw invalid(
         'Site file exceeds the upload limit or is not a regular file.',
       )
+    if (stat.size > limit) throw invalid(tooLarge)
     const buffer = Buffer.alloc(Math.min(stat.size + 1, limit + 1))
     let used = 0
     while (used < buffer.length) {
@@ -205,7 +222,7 @@ async function readBounded(path: string, limit: number): Promise<Buffer> {
       used += bytesRead
     }
     if (used > limit || used > stat.size)
-      throw invalid('Site file changed during upload. Rebuild and retry.')
+      throw invalid(SITE_FILE_CHANGED_MESSAGE)
     return buffer.subarray(0, used)
   } finally {
     await file.close()
@@ -216,7 +233,47 @@ const unsafeAsset = (part: string) =>
   /\.(?:pem|key|p12|pfx|map)$/i.test(part) ||
   part === 'node_modules'
 
-export async function bundleSite(cwd: string, manifestPath: string) {
+/** A deployment's bundle: inline Worker code and cache, and its static files by hash. */
+export type SiteBundle = {
+  deployment: {
+    runtime?: 'opennext'
+    realtime?: true
+    entrypoint: string
+    compatibilityDate: string
+    compatibilityFlags: string[]
+    modules: {
+      name: string
+      type: 'esm' | 'text' | 'wasm'
+      contentBase64: string
+    }[]
+    /** Asset rules inline; every other file by SHA-256 and size. */
+    assets?: {
+      path: string
+      contentBase64?: string
+      hash?: string
+      size?: number
+    }[]
+    cache?: { key: string; contentBase64: string }[]
+    spa: boolean
+  }
+  /** The static files' directory, relative to the workspace, for readSiteFiles. */
+  assetsDirectory?: string
+}
+
+const relativeSlash = (root: string, path: string) =>
+  relative(root, path).split(sep).join('/')
+
+/**
+ * Reads a deploy manifest and hashes its static files. Worker modules and
+ * private cache records are read inline (SITE_MAX_INLINE_BYTES together);
+ * each static file may be up to SITE_MAX_ASSET_BYTES, and there may be up to
+ * SITE_MAX_ASSETS of them. Their bytes are read again, only where hosting
+ * lacks them, by readSiteFiles.
+ */
+export async function bundleSiteFiles(
+  cwd: string,
+  manifestPath: string,
+): Promise<SiteBundle> {
   const root = await realpath(cwd)
   const path = await localPath(root, manifestPath)
   let input: unknown
@@ -230,9 +287,13 @@ export async function bundleSite(cwd: string, manifestPath: string) {
   const parsed = manifestSchema.safeParse(input)
   if (!parsed.success) throw invalid(manifestProblem(parsed.error, input))
   const manifest = parsed.data
-  let remaining = (manifest.runtime === 'opennext' ? 32 : 10) * 1024 * 1024
+  let remaining = SITE_MAX_INLINE_BYTES
   const read = async (file: string) => {
-    const data = await readBounded(file, remaining)
+    const data = await readBounded(
+      file,
+      remaining,
+      SITE_INLINE_TOO_LARGE_MESSAGE,
+    )
     remaining -= data.length
     return data.toString('base64')
   }
@@ -254,7 +315,8 @@ export async function bundleSite(cwd: string, manifestPath: string) {
       contentBase64: await read(file),
     })
   }
-  let assets: { path: string; contentBase64: string }[] | undefined
+  let assets: SiteBundle['deployment']['assets']
+  let assetsDirectory: string | undefined
   if (manifest.assetsDirectory !== undefined) {
     const directory = await localPath(
       root,
@@ -264,7 +326,8 @@ export async function bundleSite(cwd: string, manifestPath: string) {
       throw invalid(
         'Use a dedicated public build directory, not a hidden or private directory.',
       )
-    assets = []
+    assetsDirectory = relativeSlash(root, directory)
+    const found: NonNullable<SiteBundle['deployment']['assets']> = []
     const walk = async (
       folder: string,
       prefix: string,
@@ -286,13 +349,27 @@ export async function bundleSite(cwd: string, manifestPath: string) {
         const assetPath = `${prefix}/${entry.name}`
         if (entry.isDirectory()) await walk(file, assetPath, depth + 1)
         else {
-          if (assets!.length >= 1000)
-            throw invalid('A deployment may have at most 1,000 assets.')
-          assets!.push({ path: assetPath, contentBase64: await read(file) })
+          if (found.length >= SITE_MAX_ASSETS)
+            throw invalid(SITE_TOO_MANY_FILES_MESSAGE)
+          if (isSiteAssetConfig(assetPath)) {
+            found.push({ path: assetPath, contentBase64: await read(file) })
+            continue
+          }
+          const data = await readBounded(
+            file,
+            SITE_MAX_ASSET_BYTES,
+            siteFileTooLargeMessage(relativeSlash(root, file)),
+          )
+          found.push({
+            path: assetPath,
+            hash: sha256Hex(data),
+            size: data.length,
+          })
         }
       }
     }
     await walk(directory, '')
+    assets = found
   }
   const cache = manifest.cache
     ? ([] as { key: string; contentBase64: string }[])
@@ -309,15 +386,101 @@ export async function bundleSite(cwd: string, manifestPath: string) {
     cache!.push({ key: entry.key, contentBase64: await read(file) })
   }
   return {
-    ...(manifest.runtime ? { runtime: manifest.runtime } : {}),
-    ...(manifest.realtime ? { realtime: true as const } : {}),
-    entrypoint: manifest.entrypoint,
-    compatibilityDate: manifest.compatibilityDate,
-    compatibilityFlags: manifest.compatibilityFlags ?? [],
-    modules,
-    ...(assets !== undefined ? { assets } : {}),
-    ...(cache !== undefined ? { cache } : {}),
-    spa: manifest.spa ?? false,
+    deployment: {
+      ...(manifest.runtime ? { runtime: manifest.runtime } : {}),
+      ...(manifest.realtime ? { realtime: true as const } : {}),
+      entrypoint: manifest.entrypoint,
+      compatibilityDate: manifest.compatibilityDate,
+      compatibilityFlags: manifest.compatibilityFlags ?? [],
+      modules,
+      ...(assets !== undefined ? { assets } : {}),
+      ...(cache !== undefined ? { cache } : {}),
+      spa: manifest.spa ?? false,
+    },
+    ...(assetsDirectory !== undefined ? { assetsDirectory } : {}),
+  }
+}
+
+/**
+ * The bytes of static files bundleSiteFiles listed, by their asset paths,
+ * with the same refusals as its walk.
+ */
+export async function readSiteFiles(
+  cwd: string,
+  assetsDirectory: string,
+  paths: readonly string[],
+): Promise<{ path: string; contentBase64: string }[]> {
+  const root = await realpath(cwd)
+  const directory = await localPath(root, assetsDirectory)
+  const files = []
+  for (const assetPath of paths) {
+    const parts = assetPath.split('/').slice(1)
+    if (
+      !assetPath.startsWith('/') ||
+      parts.some((part) => !part || part === '..' || unsafeAsset(part))
+    )
+      throw invalid(
+        'Assets must contain only public build output: no hidden files, source maps, private keys, dependencies, or symlinks.',
+      )
+    const expected = resolve(directory, ...parts)
+    const file = await localPath(root, expected)
+    // realpath resolves links; any difference means a link along the way.
+    if (file !== expected)
+      throw invalid(
+        'Assets must contain only public build output: no hidden files, source maps, private keys, dependencies, or symlinks.',
+      )
+    const data = await readBounded(
+      file,
+      SITE_MAX_ASSET_BYTES,
+      siteFileTooLargeMessage(relativeSlash(root, file)),
+    )
+    files.push({ path: assetPath, contentBase64: data.toString('base64') })
+  }
+  return files
+}
+
+/**
+ * The whole deployment inline, as one request body: the form every Sites
+ * backend accepts. Clients upload large sites in parts instead
+ * (SitesClient); this remains for scripts and fixtures.
+ */
+export async function bundleSite(
+  cwd: string,
+  manifestPath: string,
+): Promise<
+  Omit<SiteBundle['deployment'], 'assets'> & {
+    assets?: { path: string; contentBase64: string }[]
+  }
+> {
+  const { deployment, assetsDirectory } = await bundleSiteFiles(
+    cwd,
+    manifestPath,
+  )
+  if (!deployment.assets || assetsDirectory === undefined) {
+    const { assets: _none, ...code } = deployment
+    return code
+  }
+  const files = new Map(
+    (
+      await readSiteFiles(
+        cwd,
+        assetsDirectory,
+        deployment.assets.flatMap((asset) =>
+          asset.hash !== undefined ? [asset.path] : [],
+        ),
+      )
+    ).map((file) => [file.path, file.contentBase64]),
+  )
+  return {
+    ...deployment,
+    assets: deployment.assets.map((asset) => {
+      if (asset.hash === undefined)
+        return { path: asset.path, contentBase64: asset.contentBase64! }
+      const contentBase64 = files.get(asset.path)!
+      if (sha256Hex(Buffer.from(contentBase64, 'base64')) !== asset.hash)
+        throw invalid(SITE_FILE_CHANGED_MESSAGE)
+      return { path: asset.path, contentBase64 }
+    }),
   }
 }
 

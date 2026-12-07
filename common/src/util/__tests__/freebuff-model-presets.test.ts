@@ -74,7 +74,7 @@ describe('model picker presets', () => {
   test('limited access selects only explicitly free and available promotions, retaining opaque keys', () => {
     const models = [
       { id: 'm-glyph', displayName: 'Glyph Cluster', price: 0 },
-      { id: 'm-mini', displayName: 'Solar Mini 4', price: 0 },
+      { id: 'm-mini', displayName: 'Solar Mini 4.5', price: 0 },
       { id: 'm-pro', displayName: 'Solar Pro 4', price: 0 },
     ]
     // No DeepSeek Flash Slow among the rows (Web): Flash at low effort.

@@ -8,7 +8,7 @@ async function main() {
   await runBuffBench({
     sandbox: process.argv.includes('--freestyle') ? 'freestyle' : 'local',
     evalDataPaths: [path.join(__dirname, 'eval-codebuff.json')],
-    agents: ['base2-kimi-2-7-code'],
+    agents: ['base2-free-evals'],
     taskIds: ['server-agent-validation'],
     saveTraces,
   })

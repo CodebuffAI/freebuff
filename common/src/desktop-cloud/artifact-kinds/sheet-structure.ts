@@ -215,7 +215,7 @@ const rectText = (rect: CellRect) =>
   `${toAddress({ row: rect.top, col: rect.left })}:${toAddress({ row: rect.bottom, col: rect.right })}`
 
 /** A tab-local range string (no `!`) through the remap; `null` when all of it was deleted. */
-function remapLocalRange(range: string, remap: AxisRemap): string | null {
+export function remapLocalRange(range: string, remap: AxisRemap): string | null {
   const parsed = parseSheetRange(range)
   if (!parsed) return null
   const rect = remapRect(parsed.rect, remap)

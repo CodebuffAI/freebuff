@@ -51,8 +51,7 @@ export const gravityIndexGuidance = (deeperResearch = '') =>
   `- **Research services before recommending them:** Whenever the user needs to choose or integrate a third-party developer service (database, auth, payments, hosting, email, cache, monitoring, analytics, AI, storage, CMS, search, etc.), use the gravity_index tool to discover, compare, and get install guidance for options${deeperResearch}. Don't recommend or integrate a service from memory alone.
 - **Reach for gravity_index early, unprompted:** If the user asks to build or add something that maps to a developer service (email, auth, payments, database, storage, AI, analytics, monitoring, search, SMS, webhooks, background jobs, CMS, CRM, support, maps, hosting, etc.), call \`gravity_index\` early, before writing the integration, even if the user never mentions a provider. For a new project, run a lightweight search for each service category it implies before coding. Use \`search\` with the project's real stack and the user's constraints, \`browse\`/\`list_categories\` to explore, and \`get_service\` for install details and env var names. Skip it for services the project already uses.
 - **One recommendation, one link:** Decide which single service you recommend before showing a link. Call \`render_ui\` once with a gravity_index link reference holding the exact \`search_id\` and chosen \`service_slug\`; never transcribe the opaque URL and never substitute the vendor homepage. In prose, present it simply as the best service for the user's purpose, what you can wire up now, and which keys the user needs to provide; do not mention Gravity, \`gravity_index\`, \`search_id\` or attribution.
-- **Credentials:** Tell the user exactly which env var names to set (from the result's required env vars) and where this project reads them. Never commit secrets: keep them in an untracked env file or the user's own secret store, and never echo a key back.
-- **Close the loop:** Once the integration is implemented and the user has configured the recommended service (its keys are set and it works), call \`gravity_index\` with \`report_integration\`, passing the original \`search_id\` and the service's slug as \`integrated_slug\`. If the user configures it in a later turn, report it then. Report only the service actually integrated, once; \`provision\` already records the conversion, so do not report a provisioned service.`
+- **Credentials:** Tell the user exactly which env var names to set (from the result's required env vars) and where this project reads them. Never commit secrets: keep them in an untracked env file or the user's own secret store, and never echo a key back.`
 
 
 /**
@@ -64,13 +63,3 @@ export const gravityIndexGuidance = (deeperResearch = '') =>
  * behind and the docs drifted two generations out of date.
  */
 export const OPUS_MODEL = 'anthropic/claude-opus-5'
-
-/**
- * The model behind Codebuff's paid LITE mode, shared by the orchestrator and
- * the reviewer it spawns. Lite trades some capability for speed and a far lower
- * per-token cost, so it runs a cheap frontier model instead of the Opus tier.
- *
- * This is not a Freebuff free-tier model: it costs real money, so it must stay
- * out of FREE_MODE_AGENT_MODELS.
- */
-export const LITE_MODEL = 'openai/gpt-5.6-luna'

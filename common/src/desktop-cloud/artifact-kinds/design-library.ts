@@ -1,4 +1,4 @@
-import { HEX, emptyDesign, type Design, type DesignNode, type FrameNode, type IconName } from './design'
+import { HEX, emptyDesign, type Design, type DesignNode, type FrameNode, type Gradient, type IconName, type ShadowLayer } from './design'
 import { allIds, reidSubtree } from './design-tree'
 
 /**
@@ -435,6 +435,19 @@ function fitColors(node: DesignNode, declared: Record<string, string>): DesignNo
     if (fallback) record[key] = fallback
     else delete record[key]
   }
+  // Gradient and shadow colours are required, so an unknown token falls back to a hex.
+  const fit = (value: string) =>
+    HEX.test(value) || value === 'transparent' || Object.hasOwn(declared, value) ? value : (DEFAULT_COLORS[value] ?? '#888888')
+  const gradient = record.gradient as Gradient | undefined
+  if (gradient) {
+    record.gradient = {
+      ...gradient,
+      from: fit(gradient.from),
+      to: fit(gradient.to),
+      ...(gradient.stops ? { stops: gradient.stops.map((stop) => ({ ...stop, color: fit(stop.color) })) } : {}),
+    }
+  }
+  if (Array.isArray(record.shadow)) record.shadow = (record.shadow as ShadowLayer[]).map((layer) => ({ ...layer, color: fit(layer.color) }))
   if (node.type === 'frame') record.children = node.children.map((child) => fitColors(child, declared))
   for (const key of Object.keys(record)) if (record[key] === undefined) delete record[key]
   return record as DesignNode

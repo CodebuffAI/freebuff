@@ -37,7 +37,6 @@ export interface UseChatUIReturn {
   separatorWidth: number
   messageAvailableWidth: number
   isCompactHeight: boolean
-  isNarrowWidth: boolean
 
   // Theme
   theme: ChatTheme
@@ -55,9 +54,8 @@ export function useChatUI({
   // Terminal dimensions
   const { separatorWidth, terminalWidth, terminalHeight } =
     useTerminalDimensions()
-  const { height: heightLayout, width: widthLayout } = useTerminalLayout()
+  const { height: heightLayout } = useTerminalLayout()
   const isCompactHeight = heightLayout.is('xs')
-  const isNarrowWidth = widthLayout.is('xs')
   const messageAvailableWidth = separatorWidth
 
   // Theme
@@ -122,7 +120,6 @@ export function useChatUI({
     separatorWidth,
     messageAvailableWidth,
     isCompactHeight,
-    isNarrowWidth,
 
     // Theme
     theme,

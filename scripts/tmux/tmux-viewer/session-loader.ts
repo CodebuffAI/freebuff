@@ -7,6 +7,8 @@ import path from 'path'
 
 import yaml from 'js-yaml'
 
+import { SESSIONS_DIR } from './session-paths'
+
 import type {
   SessionInfo,
   Command,
@@ -17,13 +19,11 @@ import type {
   SessionJSON,
 } from './types'
 
-const DEFAULT_SESSION_DIR = 'debug/tmux-sessions'
-
 /**
  * Find available sessions in the debug directory
  */
 export async function listSessions(projectRoot: string): Promise<string[]> {
-  const sessionsDir = path.join(projectRoot, DEFAULT_SESSION_DIR)
+  const sessionsDir = path.join(projectRoot, SESSIONS_DIR)
   
   try {
     const entries = await fs.readdir(sessionsDir, { withFileTypes: true })
@@ -183,7 +183,7 @@ export async function loadSession(
   sessionName: string,
   projectRoot: string
 ): Promise<SessionData> {
-  const sessionDir = path.join(projectRoot, DEFAULT_SESSION_DIR, sessionName)
+  const sessionDir = path.join(projectRoot, SESSIONS_DIR, sessionName)
   
   // Check if session exists
   try {

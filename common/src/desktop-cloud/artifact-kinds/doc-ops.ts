@@ -2,12 +2,16 @@
  * The agent's structured edits of a stored doc (`edit_artifact` `patch` for kind "doc") and the
  * outline `read_artifact` returns so it can aim them.
  *
- * Every op addresses the body's top-level blocks as the editor numbers them (doc-blocks.ts),
- * guarded by the block's `hash` from the outline, and is spliced over exactly the bytes it names:
- * every other block keeps its source, line endings and spacing. `suggest: true` on a block op
+ * Every op addresses the body's top-level blocks as the editor numbers them (doc-blocks.ts)
+ * and is spliced over exactly the bytes it names: every other block keeps its source, line
+ * endings and spacing. A `hash` from the outline, when the op sends one, must name that block
+ * (including a hash from earlier in the same patch). Omitting it is allowed: the edit's
+ * `expectedRevision` is what rejects a collaborator's save. `suggest: true` on a block op
  * proposes the change instead (doc-suggestions.ts), for the reader to accept or reject.
  */
 
+import { canonicalizePatchOp } from '../artifact-patch-op'
+import { docBlockIds, hasKeptBlockId, carryDocBlockIds, pruneBlockIds } from './doc-block-ids'
 import {
   applyDocBodyEdit,
   docBlockHash,
@@ -15,7 +19,6 @@ import {
   docBodyLayout,
   type DocBlockRange,
 } from './doc-blocks'
-import { docBlockIds, hasKeptBlockId, carryDocBlockIds, pruneBlockIds } from './doc-block-ids'
 import {
   DOC_SUGGESTION_LIMITS,
   freshSuggestionId,
@@ -28,6 +31,7 @@ import {
   type DocProposalRecord,
   type DocSuggestionRecord,
 } from './doc-suggestions'
+import { whitespaceFlexibleMatches } from './doc-text-match'
 import {
   addTab,
   deleteTab,
@@ -86,6 +90,15 @@ export type DocRefusalCode = (typeof DOC_REFUSAL_CODES)[number]
 /** The doc's patch op names, in the order the guide lists them. */
 export const DOC_OP_NAMES = Object.keys(allowed)
 
+export function docOpFields(name: string): readonly string[] {
+  return Object.hasOwn(allowed, name) ? allowed[name] : []
+}
+
+/** One block's hashes and ids across a patch, so a later op can still name what it read. */
+type Track = { accepted: Set<string>; aliases: Set<string> }
+
+type Batch = { tracks: Track[] }
+
 type Ctx = {
   content: string
   /** Every sidecar record: the pending suggestions and the kept block ids. */
@@ -94,6 +107,8 @@ type Ctx = {
   blocks: DocBlockRange[]
   ids: string[]
   now: string
+  /** Set while a patch applies its ops in order. Absent for a single op. */
+  batch?: Batch
 }
 
 /** A refusal; without a code it is `bad_op` (the op itself is wrong). */
@@ -119,36 +134,118 @@ const preview = (source: string, max = 60) => {
 }
 
 /**
+ * The block whose text is closest to `find`, scored the same way as the edits path
+ * (a shared opening, then shared words). Zero overlap quotes nothing.
+ */
+function nearestBlock(blocks: readonly { source: string }[], find: string): { index: number; source: string } | null {
+  const needle = find.toLowerCase().replace(/\s+/g, ' ').trim()
+  if (!needle || blocks.length === 0) return null
+  let best = 0
+  let score = 0
+  blocks.forEach((block, index) => {
+    const hay = block.source.toLowerCase().replace(/\s+/g, ' ')
+    const slice = needle.slice(0, 48)
+    let next = slice && hay.includes(slice) ? 100 + slice.length : 0
+    for (const token of needle.split(' ')) {
+      if (token.length > 2 && hay.includes(token)) next += Math.min(token.length, 24)
+    }
+    if (next > score) {
+      score = next
+      best = index
+    }
+  })
+  if (score === 0) return null
+  const source = blocks[best]?.source
+  return source === undefined ? null : { index: best, source }
+}
+
+function nearestNote(ctx: Ctx, find: string): string {
+  const near = nearestBlock(ctx.blocks, find)
+  return near ? ` Nearest block ${near.index}: "${preview(near.source, 120)}".` : ''
+}
+
+/**
  * `keep`: the block's id must follow it through this op's rewrite, because the op named it by id
  * or it already has a kept id. Otherwise an edit leaves no record (the doc gains no sidecar), and
  * the rewritten block simply gets its new `b-<hash>` id, as the result's outline shows.
  */
 type Target = { index: number; block: DocBlockRange; id: string; keep: boolean }
 
-/** The block an op names (`block` index or `id`), checked against its `hash`; or why not. */
-function guardedBlock(ctx: Ctx, op: Fields, requireHash = true): Target | DocOpResult {
+/**
+ * The hash an op sent, or nothing when it sent none. A copied outline token (`abc1234:`)
+ * and a block id (`b-abc1234`) both count as that block's hash. A non-string is a mismatch.
+ */
+function givenHash(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') return '\u0000'
+  const trimmed = value.trim().replace(/:$/, '')
+  if (!trimmed) return undefined
+  const fromId = /^b-([0-9a-z]+)(?:\.\d+)?$/.exec(trimmed)
+  return fromId?.[1] ?? trimmed
+}
+
+/** Blocks whose current text, or any hash they held earlier in this patch, is `hash`. */
+function blocksNamedByHash(ctx: Ctx, hash: string): number[] {
+  const hits: number[] = []
+  for (let index = 0; index < ctx.blocks.length; index++) {
+    const current = docBlockHash(ctx.blocks[index].source)
+    if (current === hash || ctx.batch?.tracks[index]?.accepted.has(hash)) hits.push(index)
+  }
+  return hits
+}
+
+function blockTarget(ctx: Ctx, op: Fields, index: number): Target {
+  const block = ctx.blocks[index]
+  const id = ctx.ids[index]
+  return { index, block, id, keep: op.id !== undefined || hasKeptBlockId(ctx.records, id) }
+}
+
+/**
+ * The block an op names (`block` index or `id`). A hash, when present, must be that block's
+ * current hash or one it held earlier in this patch; a stale index still resolves when the
+ * hash names exactly one block. Omitting the hash addresses the index or id as given.
+ * Omitting both the index and the id does the same when the hash names exactly one block.
+ * `coerceBlockIndex` has already turned outline tokens, whole-number floats and a block id
+ * sent in `block` into an index or an id.
+ */
+function guardedBlock(ctx: Ctx, op: Fields): Target | DocOpResult {
+  const hash = givenHash(op.hash)
+  const named = hash === undefined || hash === '\u0000' ? [] : blocksNamedByHash(ctx, hash)
+  if (op.id === undefined && op.block === undefined) {
+    if (named.length === 1) return blockTarget(ctx, op, named[0])
+    if (named.length > 1) return fail(`hash ${hash} matches ${named.length} blocks; pass the block id`, 'guard_mismatch')
+    return fail('block is a block index from the outline (or pass id)')
+  }
   let index: number
   if (op.id !== undefined) {
     if (op.block !== undefined) return fail('pass block or id, not both')
     if (typeof op.id !== 'string') return fail('id is a block id from the outline (b-…)')
     index = ctx.ids.indexOf(op.id)
+    if (index === -1 && ctx.batch) {
+      const aliased = ctx.batch.tracks.flatMap((track, at) => (track.aliases.has(op.id as string) ? [at] : []))
+      if (aliased.length === 1) index = aliased[0]
+    }
     if (index === -1) return fail(`no block ${op.id}: it was rewritten or removed since it was read; read the artifact again`, 'not_found')
   } else {
     if (typeof op.block !== 'number' || !Number.isInteger(op.block)) return fail('block is a block index from the outline (or pass id)')
     index = op.block
   }
-  const block = ctx.blocks[index]
-  if (!block) return fail(`there is no block ${index} (the doc has ${ctx.blocks.length}); read the artifact again`, 'not_found')
-  const name = op.id !== undefined ? `block ${op.id}` : `block ${index}`
-  if (op.hash === undefined) {
-    if (requireHash) return fail(`hash is required: ${name} is now ${docBlockHash(block.source)} "${preview(block.source)}"`)
-  } else if (op.hash !== docBlockHash(block.source))
-    return fail(
-      `${name} changed since it was read (hash ${docBlockHash(block.source)}, "${preview(block.source)}"); read the artifact again`,
-      'guard_mismatch',
-    )
-  const id = ctx.ids[index]
-  return { index, block, id, keep: op.id !== undefined || hasKeptBlockId(ctx.records, id) }
+  if (!ctx.blocks[index]) {
+    if (named.length === 1) index = named[0]
+    else if (named.length > 1) return fail(`hash ${hash} matches ${named.length} blocks; pass the block id`, 'guard_mismatch')
+    else return fail(`there is no block ${index} (the doc has ${ctx.blocks.length}); read the artifact again`, 'not_found')
+  } else if (hash !== undefined && !named.includes(index)) {
+    if (named.length === 1) index = named[0]
+    else {
+      const block = ctx.blocks[index]
+      const name = op.id !== undefined ? `block ${op.id}` : `block ${index}`
+      return fail(
+        `${name} changed since it was read (hash ${docBlockHash(block.source)}, "${preview(block.source)}"); read the artifact again`,
+        'guard_mismatch',
+      )
+    }
+  }
+  return blockTarget(ctx, op, index)
 }
 
 function findTab(ctx: Ctx, value: unknown): DocTab | DocOpResult {
@@ -187,16 +284,81 @@ function propose(ctx: Ctx, op: Fields, record: Omit<DocProposalRecord, 'id' | 'b
   return { ok: true, body: joinDocSuggestions(ctx.content, [...ctx.records, next]) }
 }
 
+/** An unclosed ``` fence: the layout would swallow the following blocks rather than end the block. */
+function fenceIsOpen(source: string): boolean {
+  let open = false
+  for (const line of source.split('\n')) {
+    if (line.trimStart().startsWith('```')) open = !open
+  }
+  return open
+}
+
+/**
+ * `after` with its open fence closed. A fence that starts the replacement is the new block, so
+ * the closer goes at the end. A fence inserted into the old block closes before any trailing
+ * lines that are still the end of `before`, and those lines stay their own blocks.
+ */
+function closeOpenFence(after: string, before: string): string {
+  const base = after.replace(/\n+$/, '')
+  const lines = base.split('\n')
+  let openAt = -1
+  let open = false
+  lines.forEach((line, index) => {
+    if (!line.trimStart().startsWith('```')) return
+    open = !open
+    openAt = open ? index : -1
+  })
+  let peel = lines.length
+  if (openAt > 0) {
+    for (let index = openAt + 1; index < lines.length; index++) {
+      const suffix = lines.slice(index).join('\n')
+      if (suffix && (before === suffix || before.endsWith(`\n${suffix}`))) {
+        peel = index
+        break
+      }
+    }
+  }
+  const closed = `${lines.slice(0, peel).join('\n')}\n\`\`\``
+  const suffix = lines.slice(peel).join('\n')
+  return suffix ? `${closed}\n\n${suffix}` : closed
+}
+
+/**
+ * Splice `edit`, keeping block ids. A partial fence (opened, never closed) is completed to a
+ * whole code block and retried: the closed block no longer swallows its neighbours. A fence
+ * that still will not sit inside the blocks it names is refused.
+ */
+function applyCarried(
+  content: string,
+  records: readonly DocSuggestionRecord[],
+  edit: DocBlockEdit,
+  keepId?: string,
+): { content: string; records: DocSuggestionRecord[] } | DocOpResult {
+  const commit = (candidate: DocBlockEdit) => {
+    const next = applyDocBodyEdit(content, candidate)
+    if (next === null) return null
+    const carried = carryDocBlockIds(content, records, candidate, next, keepId)
+    if (carried === null) return null
+    return { content: next, records: carried }
+  }
+  const direct = commit(edit)
+  if (direct) return direct
+  if (edit.after && fenceIsOpen(edit.after)) {
+    const closed = commit({ ...edit, after: closeOpenFence(edit.after, edit.before) })
+    if (closed) return closed
+  }
+  if (applyDocBodyEdit(content, edit) === null) return fail('the doc changed under this op; read the artifact again', 'guard_mismatch')
+  return fail('this edit changes surrounding blocks; use complete Markdown blocks', 'guard_mismatch')
+}
+
 /**
  * The body after `edit`; with `keep`, the block id `keep.id` follows the edited block (its first
  * block of new text), so an op by id can address it again after it changed.
  */
 function edited(ctx: Ctx, edit: DocBlockEdit, keep?: { id: string }): DocOpResult {
-  const next = applyDocBodyEdit(ctx.content, edit)
-  if (next === null) return fail('the doc changed under this op; read the artifact again', 'guard_mismatch')
-  const records = carryDocBlockIds(ctx.content, ctx.records, edit, next, keep?.id)
-  if (records === null) return fail('this edit changes surrounding blocks; use complete Markdown blocks', 'guard_mismatch')
-  return { ok: true, body: joinDocSuggestions(next, records) }
+  const applied = applyCarried(ctx.content, ctx.records, edit, keep?.id)
+  if (isResult(applied)) return applied
+  return { ok: true, body: joinDocSuggestions(applied.content, applied.records) }
 }
 
 /** Block `target` rewritten to `after` (one or more blocks), keeping its id. */
@@ -223,12 +385,10 @@ function tabChange(ctx: Ctx, change: TabChange, extra?: (body: string) => DocOpR
   let content = ctx.content
   let records = ctx.records
   for (const edit of change.edits) {
-    const next = applyDocBodyEdit(content, edit)
-    if (next === null) return fail('the doc changed under this op; read the artifact again', 'guard_mismatch')
-    const carried = carryDocBlockIds(content, records, edit, next)
-    if (carried === null) return fail('this edit changes surrounding blocks; use complete Markdown blocks', 'guard_mismatch')
-    records = carried
-    content = next
+    const applied = applyCarried(content, records, edit)
+    if (isResult(applied)) return applied
+    records = applied.records
+    content = applied.content
   }
   const body = joinDocSuggestions(content, records)
   return extra ? extra(body) : { ok: true, body }
@@ -257,10 +417,7 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
   insertAfterBlock(ctx, op) {
     const markdown = markdownField(op)
     if (isResult(markdown)) return markdown
-    if (op.block === -1 && op.id === undefined) {
-      if (op.hash !== undefined) return fail('block -1 (the top of the doc) takes no hash')
-      return insertAt(ctx, op, 0, markdown)
-    }
+    if (op.block === -1 && op.id === undefined) return insertAt(ctx, op, 0, markdown)
     const target = guardedBlock(ctx, op)
     if (isResult(target)) return target
     return insertAt(ctx, op, target.index + 1, markdown)
@@ -318,33 +475,66 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
     if (isResult(suggest)) return suggest
     const find = op.find
     const nth = op.nth as number | undefined
-    const count = (text: string) => text.split(find).length - 1
+    // Exact text wins. When `find` misses every block, match the way doc edits do
+    // (whitespaceFlexibleMatches): tokens stay adjacent, and only spaces and line
+    // breaks between them may differ. That is an outline line against a wrapped
+    // paragraph or a pretty-printed fence. A match still cannot cross a block
+    // boundary. Several matches refuse unless `all` or `nth` names which.
+    const flexible = !ctx.blocks.some((block) => block.source.includes(find))
+    const ignored = flexible ? ' once spaces and line breaks are ignored' : ''
+    const count = (text: string) =>
+      flexible ? whitespaceFlexibleMatches(text, find).length : text.split(find).length - 1
     /** `text` with occurrence `which` (1-based; 0: every one) of find replaced. */
     const swapAt = (text: string, which: number) => {
-      const parts = text.split(find)
-      if (which === 0) return parts.join(replace)
-      return parts.slice(0, which).join(find) + replace + parts.slice(which).join(find)
+      if (!flexible) {
+        const parts = text.split(find)
+        if (which === 0) return parts.join(replace)
+        return parts.slice(0, which).join(find) + replace + parts.slice(which).join(find)
+      }
+      const hits = whitespaceFlexibleMatches(text, find)
+      const chosen = which === 0 ? hits : hits.filter((_, index) => index === which - 1)
+      let out = text
+      for (const hit of [...chosen].reverse()) out = out.slice(0, hit.start) + replace + out.slice(hit.end)
+      return out
     }
     if (op.block !== undefined || op.id !== undefined) {
-      const target = guardedBlock(ctx, op, false)
+      const target = guardedBlock(ctx, op)
       if (isResult(target)) return target
       const found = count(target.block.source)
-      if (found === 0) return fail(`find text is not in block ${target.index}`, 'find_none')
-      if (nth !== undefined && nth > found) return fail(`find text is in block ${target.index} only ${found} times`, 'find_none')
-      if (found > 1 && !op.all && nth === undefined)
-        return fail(`find text is in block ${target.index} ${found} times; add surrounding text, nth or all: true`, 'find_ambiguous')
-      const after = swapAt(target.block.source, op.all ? 0 : nth ?? 1)
-      if (suggest) return propose(ctx, op, { kind: 'replace', before: target.block.source, after, hint: target.index })
-      if (!after.trim()) return fail('the block would be empty; use removeBlock')
-      return rewrite(ctx, target, after)
+      if (found > 0) {
+        if (nth !== undefined && nth > found) return fail(`find text is in block ${target.index} only ${found} times`, 'find_none')
+        if (found > 1 && !op.all && nth === undefined)
+          return fail(`find text is in block ${target.index} ${found} times${ignored}; add surrounding text, nth or all: true`, 'find_ambiguous')
+        const after = swapAt(target.block.source, op.all ? 0 : nth ?? 1)
+        if (suggest) return propose(ctx, op, { kind: 'replace', before: target.block.source, after, hint: target.index })
+        if (!after.trim()) return fail('the block would be empty; use removeBlock')
+        return rewrite(ctx, target, after)
+      }
+      // The named block does not hold `find`. Exactly one match elsewhere still applies.
+      // `all` and `nth` stay on the named block: they do not widen the edit to other blocks.
+      // A suggestion stays on the block it named.
+      if (suggest) return fail(`find text is not in block ${target.index}.${nearestNote(ctx, find)}`, 'find_none')
+      const elsewhere = ctx.blocks.flatMap((block, index) => (count(block.source) ? [{ block, index }] : []))
+      const outside = elsewhere.reduce((sum, hit) => sum + count(hit.block.source), 0)
+      const only = elsewhere[0]
+      if (outside !== 1 || !only) {
+        if (outside === 0)
+          return fail(`find text is not in block ${target.index}, and was not found in any other block (it cannot span two blocks).${nearestNote(ctx, find)}`, 'find_none')
+        return fail(`find text is not in block ${target.index} and appears ${outside} times in other blocks${ignored}; name the block that holds it`, 'find_ambiguous')
+      }
+      const onlyAfter = swapAt(only.block.source, 1)
+      if (!onlyAfter.trim()) return fail('the block would be empty; use removeBlock')
+      const carried = applyCarried(ctx.content, ctx.records, { index: only.index, before: only.block.source, after: onlyAfter })
+      if (isResult(carried)) return carried
+      return { ok: true, body: joinDocSuggestions(carried.content, pruneBlockIds(carried.content, carried.records)) }
     }
     if (suggest) return fail('suggest with replaceText needs block, the one block it changes')
     const hits = ctx.blocks.flatMap((block, index) => (count(block.source) ? [{ block, index }] : []))
     const total = hits.reduce((sum, hit) => sum + count(hit.block.source), 0)
-    if (total === 0) return fail('find text was not found in any block (it cannot span two blocks)', 'find_none')
+    if (total === 0) return fail(`find text was not found in any block (it cannot span two blocks).${nearestNote(ctx, find)}`, 'find_none')
     if (nth !== undefined && nth > total) return fail(`find text appears only ${total} times`, 'find_none')
     if (total > 1 && !op.all && nth === undefined)
-      return fail(`find text appears ${total} times; pass block, more surrounding text, nth or all: true`, 'find_ambiguous')
+      return fail(`find text appears ${total} times${ignored}; pass block, more surrounding text, nth or all: true`, 'find_ambiguous')
     let content = ctx.content
     let records = ctx.records
     // The nth occurrence counted through the doc in order; the rest untouched.
@@ -363,12 +553,10 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
     })
     for (const hit of [...plan].reverse()) {
       const after = swapAt(hit.block.source, hit.which)
-      const next = applyDocBodyEdit(content, { index: hit.index, before: hit.block.source, after })
-      if (next === null) return fail('the doc changed under this op; read the artifact again', 'guard_mismatch')
-      const carried = carryDocBlockIds(content, records, { index: hit.index, before: hit.block.source, after }, next)
-      if (carried === null) return fail('this edit changes surrounding blocks; use complete Markdown blocks', 'guard_mismatch')
-      records = carried
-      content = next
+      const applied = applyCarried(content, records, { index: hit.index, before: hit.block.source, after })
+      if (isResult(applied)) return applied
+      records = applied.records
+      content = applied.content
     }
     return { ok: true, body: joinDocSuggestions(content, pruneBlockIds(content, records)) }
   },
@@ -545,11 +733,9 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
       if (!markdown.trim()) return { ok: true, body }
       const split = splitDocSuggestions(body)
       const edit = { index: docBodyLayout(split.content).length, span: 0, before: '', after: markdown }
-      const next = applyDocBodyEdit(split.content, edit)
-      if (next === null) return fail('the doc changed under this op')
-      const records = carryDocBlockIds(split.content, split.suggestions, edit, next)
-      if (records === null) return fail('this edit changes surrounding blocks; use complete Markdown blocks', 'guard_mismatch')
-      return { ok: true, body: joinDocSuggestions(next, records) }
+      const applied = applyCarried(split.content, split.suggestions, edit)
+      if (isResult(applied)) return applied
+      return { ok: true, body: joinDocSuggestions(applied.content, applied.records) }
     })
   },
   renameTab(ctx, op) {
@@ -654,19 +840,166 @@ function tableOp(change: (table: Table, op: Fields) => string | null) {
   }
 }
 
+const BLOCK_ID = /^b-[0-9a-z]+(?:\.\d+)?$/i
+/** An outline token: `3`, `3:`, `[3]`, `#3`, with an optional trailing colon. */
+const OUTLINE_INDEX = /^(?:\[(-?\d+)\]|#(-?\d+)|(-?\d+)):?$/
+const WHOLE_FLOAT = /^(-?\d+)\.0+$/
+
+/** A finite number that is a whole block index, including a float a hair off an integer. */
+function wholeBlockIndex(value: number): number | undefined {
+  if (!Number.isFinite(value)) return undefined
+  const rounded = Math.round(value)
+  if (!Number.isSafeInteger(rounded)) return undefined
+  if (Number.isInteger(value)) return value
+  return Math.abs(value - rounded) < 1e-8 ? rounded : undefined
+}
+
+function blockIndexToken(value: string): number | undefined {
+  const token = OUTLINE_INDEX.exec(value)
+  if (token) {
+    const block = Number(token[1] ?? token[2] ?? token[3])
+    return Number.isSafeInteger(block) ? block : undefined
+  }
+  const float = WHOLE_FLOAT.exec(value)
+  if (!float) return undefined
+  const block = Number(float[1])
+  return Number.isSafeInteger(block) ? block : undefined
+}
+
+/**
+ * Block indexes models copy off the outline, and a block id sent in `block`.
+ * `"3"`, `"3:"`, `"[3]"`, `"#3"` and a whole-number float become that index.
+ * `b-…` is read as `id`. Anything else is left to the op.
+ */
+function coerceBlockIndex(op: Fields): Fields {
+  const block = op.block
+  if (typeof block === 'number') {
+    const index = wholeBlockIndex(block)
+    if (index === undefined || index === block) return op
+    return { ...op, block: index }
+  }
+  if (typeof block !== 'string') return op
+  const trimmed = block.trim()
+  if (BLOCK_ID.test(trimmed)) {
+    const id = `b-${trimmed.slice(2).toLowerCase()}`
+    if (op.id === undefined || (typeof op.id === 'string' && op.id.toLowerCase() === id)) {
+      const { block: _block, ...rest } = op
+      return { ...rest, id }
+    }
+    return op
+  }
+  const index = blockIndexToken(trimmed)
+  return index === undefined ? op : { ...op, block: index }
+}
+
 /** One doc op applied to a body, or why not. `now` stamps a suggestion (ISO). */
-export function applyDocOp(body: string, op: Fields, now = new Date().toISOString()): DocOpResult {
+export function applyDocOp(body: string, op: Fields, now = new Date().toISOString(), batch?: Batch): DocOpResult {
   const name = typeof op.op === 'string' ? op.op : ''
   const handler = OPS[name]
   if (!handler) return fail(`unknown op "${name}"`)
-  const extra = Object.keys(op).filter((key) => key !== 'op' && !allowed[name].includes(key))
-  // `id` is a suggestion id for the suggestion ops, a block id for the rest.
-  if (extra.length) return fail(`unknown field ${extra.map((key) => `"${key}"`).join(', ')} (fields: ${allowed[name].join(', ')})`)
+  // Extra fields are ignored. Models add expectedRevision, a note to themselves, or a copy of
+  // a sibling field; the op's own fields are what it reads. A hash is optional for the same
+  // reason: the edit's expectedRevision already rejects a save that raced a collaborator.
+  const fields = coerceBlockIndex(op)
   const { content, suggestions: records } = splitDocSuggestions(body)
+  const blocks = docBodyLayout(content)
   return handler(
-    { content, records, suggestions: records.filter(isProposal), blocks: docBodyLayout(content), ids: docBlockIds(content, records), now },
-    op,
+    {
+      content,
+      records,
+      suggestions: records.filter(isProposal),
+      blocks,
+      ids: docBlockIds(content, records),
+      now,
+      batch: batch && batch.tracks.length === blocks.length ? batch : undefined,
+    },
+    fields,
   )
+}
+
+function contentSources(body: string): string[] {
+  return docBodyLayout(splitDocSuggestions(body).content).map((block) => block.source)
+}
+
+function freshTrack(source: string): Track {
+  const hash = docBlockHash(source)
+  return { accepted: new Set([hash]), aliases: new Set([`b-${hash}`]) }
+}
+
+function initialTracks(sources: readonly string[], ids: readonly string[]): Track[] {
+  return sources.map((source, index) => {
+    const track = freshTrack(source)
+    if (ids[index]) track.aliases.add(ids[index])
+    return track
+  })
+}
+
+/** Pair blocks that kept their text, so a rewritten block keeps the hashes that named it. */
+function realign(before: readonly string[], after: readonly string[], tracks: readonly Track[]): Track[] {
+  if (tracks.length !== before.length) return initialTracks(after, [])
+  const n = before.length
+  const m = after.length
+  const dp: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0))
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = before[i] === after[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+    }
+  }
+  const pairs: Array<[number, number]> = []
+  for (let i = 0, j = 0; i < n && j < m; ) {
+    if (before[i] === after[j] && dp[i][j] === dp[i + 1][j + 1] + 1) {
+      pairs.push([i, j])
+      i++
+      j++
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++
+    else j++
+  }
+  const next: Track[] = []
+  let prevI = 0
+  let prevJ = 0
+  const inherit = (oldAt: number, source: string): Track => {
+    const hash = docBlockHash(source)
+    const accepted = new Set(tracks[oldAt].accepted)
+    accepted.add(hash)
+    const aliases = new Set(tracks[oldAt].aliases)
+    aliases.add(`b-${hash}`)
+    return { accepted, aliases }
+  }
+  for (const [atI, atJ] of [...pairs, [n, m] as [number, number]]) {
+    const removed = atI - prevI
+    const added = atJ - prevJ
+    const paired = Math.min(removed, added)
+    for (let k = 0; k < paired; k++) next.push(inherit(prevI + k, after[prevJ + k]))
+    for (let k = paired; k < added; k++) next.push(freshTrack(after[prevJ + k]))
+    if (atI < n) next.push(tracks[atI])
+    prevI = atI + 1
+    prevJ = atJ + 1
+  }
+  return next
+}
+
+/**
+ * A doc patch: every op in order, all or nothing. Hashes are remembered from the body each
+ * op started from, so a later op may still carry the hash it read at the start of the patch.
+ */
+export function applyDocOps(body: string, ops: readonly Fields[], now = new Date().toISOString()): DocOpResult & { index?: number } {
+  const split = splitDocSuggestions(body)
+  const batch: Batch = { tracks: initialTracks(contentSources(body), docBlockIds(split.content, split.suggestions)) }
+  const names = Object.keys(OPS)
+  let doc = body
+  for (const [index, raw] of ops.entries()) {
+    const op = canonicalizePatchOp(raw, names)
+    const result = applyDocOp(doc, op, now, batch)
+    if (!result.ok) return { ...result, index }
+    if (result.body !== doc) {
+      batch.tracks = realign(contentSources(doc), contentSources(result.body), batch.tracks)
+      const next = splitDocSuggestions(result.body)
+      const ids = docBlockIds(next.content, next.suggestions)
+      ids.forEach((id, at) => batch.tracks[at]?.aliases.add(id))
+    }
+    doc = result.body
+  }
+  return { ok: true, body: doc }
 }
 
 /** Blocks the outline lists before "+N more". */

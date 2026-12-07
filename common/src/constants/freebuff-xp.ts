@@ -13,13 +13,23 @@ export const XP_INVITED_BONUS = 1_000
 /** The XP that unlocks custom themes, like a friend or a subscription does. */
 export const XP_THEMES_UNLOCK = 1_000
 
-/** One-time XP, each awarded once per account. */
+/**
+ * One-time XP, each awarded once per account. `desktop` and `mobile` are the
+ * first sign-in to the Desktop app and to either phone app (iOS or Android).
+ */
 export const XP_ONE_TIME = {
   discord: 500,
   site: 500,
   github: 250,
+  /** Proving a work address with an emailed code. */
+  work_email: 500,
+  desktop: 750,
+  mobile: 750,
 } as const
 export type XpOneTimeKey = keyof typeof XP_ONE_TIME
+
+/** Whether the "Verify work email" quest is offered: `false` hides its row and unregisters its two calls. */
+export const WORK_EMAIL_QUEST = true
 
 /**
  * When every new GitHub connection began writing its own award
@@ -40,16 +50,17 @@ export function dailyStreakXp(streakDay: number): number {
 }
 
 /**
- * Limited access earns a tenth of every XP amount here, rounded up to a
- * whole XP (a first-week streak day is 1); each level needs the same XP at
- * either tier. Applied to each amount as it is earned, never to a sum, and at
- * the tier of the request that reads it.
+ * Limited access earns a fortieth of every XP amount here, rounded to the
+ * nearest 5 and never under 1 (an invite is 25, a streak day 1); each level
+ * needs the same XP at either tier. Applied to each amount as it is earned,
+ * never to a sum, and at the tier of the request that reads it.
  */
 export function xpAtTier(
   xp: number,
   tier: 'full' | 'limited' | null | undefined,
 ): number {
-  return tier === 'limited' ? Math.ceil(xp / 10) : xp
+  if (tier !== 'limited' || xp <= 0) return xp
+  return Math.max(1, Math.round(xp / 200) * 5)
 }
 
 /** One-time XP for reaching a streak of `days`. */

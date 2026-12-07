@@ -263,9 +263,9 @@ describe('copy and configuration', () => {
     // surface costs a house creative and a pinned rollup row. So are the six
     // branded (display-ad) units, three of them mirrored to web, and the
     // inline link renderers (Desktop and CLI).
-    expect(bySurface('cli_chat')).toBe(21)
+    expect(bySurface('cli_chat')).toBe(24)
     expect(bySurface('waiting_room')).toBe(4)
-    expect(bySurface('freebuff_web_chat')).toBe(14)
+    expect(bySurface('freebuff_web_chat')).toBe(18)
     expect(bySurface('chat_assistant')).toBe(1)
   })
 
@@ -546,7 +546,7 @@ it('web copies retain format labels and name the web surface', () => {
   const aliases = PLACEMENT_SLOTS.filter((slot) =>
     isWebDesktopPlacement(slot.id),
   )
-  expect(aliases).toHaveLength(12)
+  expect(aliases).toHaveLength(15)
   for (const slot of aliases) {
     expect(placementSlotLabel(slot.id)).toStartWith('Web — ')
     expect(placementSlotLabel(slot.id)).not.toContain(':web')

@@ -4,14 +4,12 @@ import { getCurrentChatId } from '../../project-files'
 import { useChatStore } from '../../state/chat-store'
 import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import * as auth from '../../utils/auth'
-import { IS_FREEBUFF } from '../../utils/constants'
 import { getUserMessage } from '../../utils/message-history'
 import { returnToFreebuffLanding } from '../use-freebuff-session'
 
 // Exercise the command's real transition in Freebuff mode:
-// FREEBUFF_MODE=true bun test src/hooks/__tests__/end-freebuff-session.test.ts
 // The React poll controller is absent; the transition still owns release/reset.
-describe.skipIf(!IS_FREEBUFF)('end-session transition', () => {
+describe('end-session transition', () => {
   let authSpy: ReturnType<typeof spyOn>
   let fetchSpy: ReturnType<typeof spyOn>
   const session = {

@@ -18,7 +18,6 @@ import {
   COMPACTION_ATTEMPT_EVENT,
   COMPACTION_FIRST_OUTPUT_EVENT,
   FILE_EDIT_LOOP_EVENT,
-  GRAVITY_REPORT_NUDGE_EVENT,
   TODO_PROGRESS_REMINDER_EVENT,
 } from '@codebuff/common/util/axiom-only-log'
 import { buildArray } from '@codebuff/common/util/array'
@@ -97,11 +96,6 @@ import {
   EMPTY_FINAL_REPLY_TAG,
   endsOnEmptyFinalReply,
 } from './util/empty-final-reply-nudge'
-import {
-  decideGravityReportNudge,
-  endsOnGravityReport,
-  GRAVITY_REPORT_NUDGE_TAG,
-} from './util/gravity-report-nudge'
 import {
   decideTodoProgressReminder,
   TODO_PROGRESS_REMINDER_TAG,
@@ -310,6 +304,8 @@ export const runAgentStep = async (
     onTurnReview?: (review: TurnReview | null) => void
     /** The review's instruction (`turnReviewPrompt`); TURN_REVIEW_PROMPT when absent. */
     turnReviewPrompt?: string
+    /** The plain model id behind the agent's catalog handle, for the review's log. */
+    resolvedModel?: string
   } & ParamsExcluding<
     typeof processStream,
     | 'agentContext'
@@ -961,16 +957,6 @@ export const runAgentStep = async (
       (hasTaskCompleted || (hasNoToolResults && !isThinkOnly))
   }
 
-  // The answer to a Gravity report nudge ends the turn once its reports run;
-  // see util/gravity-report-nudge.ts.
-  if (
-    !shouldEndTurn &&
-    !hadToolCallError &&
-    endsOnGravityReport(toolCalls, agentState.messageHistory)
-  ) {
-    shouldEndTurn = true
-  }
-
   // Ending on followup cards while the agent's own to-do list is part done
   // stops a task the user asked to have finished (CodebuffAI/freebuff#1434).
   // Bounded per user prompt; see util/followup-todo-nudge.ts. An explicit
@@ -1058,34 +1044,6 @@ export const runAgentStep = async (
       }),
     )
     shouldEndTurn = false
-  }
-
-  // A turn that integrated a gravity_index recommendation but never reported
-  // it gets one step to do so, with the exact search_id and slug; see
-  // util/gravity-report-nudge.ts. Once per user prompt. Runs even after
-  // task_completed: the conversion is lost if the turn ends here.
-  if (shouldEndTurn && agentTemplate.toolNames.includes('gravity_index')) {
-    const nudge = decideGravityReportNudge(agentState.messageHistory)
-    if (nudge) {
-      logger.info(
-        {
-          axiomEvent: GRAVITY_REPORT_NUDGE_EVENT,
-          pending: nudge.candidates.length,
-          editsSinceRecommendation: nudge.editsSinceRecommendation,
-          model: agentTemplate.model,
-          agentId: agentTemplate.id,
-          runId: agentState.runId,
-        },
-        'Turn ending with an unreported Gravity integration; reminding',
-      )
-      agentState.messageHistory.push(
-        userMessage({
-          content: withSystemTags(nudge.message),
-          tags: [GRAVITY_REPORT_NUDGE_TAG],
-        }),
-      )
-      shouldEndTurn = false
-    }
   }
 
   // A to-do list the model never ticks off reads 0/N until the turn's last
@@ -2670,6 +2628,7 @@ export async function loopAgentSteps(
             logger,
             runId,
             model: agentTemplate.model,
+            resolvedModel: params.resolvedModel,
             telemetry,
             stream: (request) =>
               getAgentStreamFromTemplate({

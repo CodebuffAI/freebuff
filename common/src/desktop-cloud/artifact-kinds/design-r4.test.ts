@@ -330,7 +330,7 @@ describe('clipboard', () => {
 
 describe('guide', () => {
   test('names every round-4 field', () => {
-    for (const word of ['"breakpoints"', '"responsive"', '"constraints"', '"styles"', '"textStyle"', '"fillStyle"', '"startBoard"', '"guides"', '"layoutGrid"', '"rowGap"', '"vertices"', '"fontSize"']) {
+    for (const word of ['"breakpoints"', '"responsive"', '"constraints"', '"styles"', '"textStyle"', '"fillStyle"', '"startBoard"', '"guides"', '"layoutGrid"', '"rowGap"', '"vertices"', '"fontSize"', '"backdropBlur"', '"stops"', '"center"', '"colSpan"', '"rowSpan"', '"rows"', '"rotate"', '"mono"', 'ShadowLayer', '300|400', 'inter-tight', 'vt323']) {
       expect(DESIGN_GUIDE).toContain(word)
     }
   })

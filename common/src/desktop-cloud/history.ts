@@ -1,5 +1,14 @@
 /** Shared history and attachment contract for the Postgres-backed Cloud service. */
 export type CloudHistoryPage<T> = { items: T[]; nextCursor: string | null }
+/**
+ * A page of a chat search. `items` is this page of history (newest first) narrowed to the chats
+ * that match. `titleMatches`, on the first page only, is the account's chats whose title holds
+ * every word of the search, from all of history: a title is found however old its chat is,
+ * while what was said is read a page at a time. Absent from older servers.
+ */
+export type CloudHistoryChatSearchPage = CloudHistoryPage<CloudHistoryChat> & {
+  titleMatches?: CloudHistoryChat[]
+}
 export type CloudHistoryProject = {
   /** Multiplayer: set when another account shared this project, or a chat in it, with the caller. */
   sharedBy?: CloudHistorySharer | null
@@ -43,8 +52,9 @@ export type CloudHistoryRun = {
   chatId: string
   status: string
   model: string | null
-  /** Claude Code or Codex ran this turn (`./agents`); absent for the Freebuff agent and older servers. */
-  agent?: import('./agents').CloudCliAgent | null
+  /** Claude Code, Codex or (on the user's computer only) Antigravity ran this turn (`./agents`);
+   *  absent for the Freebuff agent and older servers. */
+  agent?: import('./agents').NativeCliAgent | null
   agentMode: 'plan' | 'build'
   effort: string | null
   promptPreview: string
@@ -91,6 +101,11 @@ export type CloudHistoryChat = {
   id: string
   projectId: string | null
   title: string
+  /**
+   * On a search's results only: the words around the match, on one line, for a chat found by
+   * what was said in it. Absent for a chat found by its title, and from older servers.
+   */
+  snippet?: string
   archivedAt: string | null
   /** Continue locally (COD-878): when the chat moved to a computer, or null. Absent from older servers. */
   handedBackAt?: string | null
@@ -377,7 +392,7 @@ export function createCloudHistoryClient(
       ),
     /** `archived`: the chats Settings > Archived lists, archived alone or with their project. */
     listChats: (page: CloudHistoryOptions & CloudHistoryArchivedFilter & { projectId?: string; search?: string } = {}) =>
-      get<CloudHistoryPage<CloudHistoryChat>>('chats', page, page.projectId, undefined, page.search, 'GET', page.archived),
+      get<CloudHistoryChatSearchPage>('chats', page, page.projectId, undefined, page.search, 'GET', page.archived),
     getChat: (chatId: string, signal?: AbortSignal) =>
       get<CloudHistoryChat>(`chats/${id(chatId)}`, { signal }),
     forkChat: (chatId: string, fork: CloudHistoryChatFork, signal?: AbortSignal) =>

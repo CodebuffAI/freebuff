@@ -358,6 +358,32 @@ describe('withTimeout', () => {
     await expect(withTimeout(failAfter(1, 'boom'), 50)).rejects.toThrow('boom')
   })
 
+  it('rejects from the timers it is given, not the process clock', async () => {
+    let fire: (() => void) | undefined
+    const pending = withTimeout(
+      new Promise<string>(() => {}),
+      1,
+      'from the clock',
+      {
+        setTimeout: (fn) => {
+          fire = fn
+          return 1
+        },
+        clearTimeout: () => {},
+      },
+    )
+    const rejected = pending.then(
+      () => false,
+      () => true,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await Promise.race([rejected, Promise.resolve('still')])).toBe(
+      'still',
+    )
+    fire!()
+    await expect(pending).rejects.toThrow('from the clock')
+  })
+
   it('clears its timer once the promise settles', async () => {
     const clear = spyOn(globalThis, 'clearTimeout')
     try {

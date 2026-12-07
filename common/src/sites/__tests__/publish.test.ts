@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test'
+import { statSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import { bundleSite } from '../local-files'
 import {
   operationFailureMessage,
@@ -153,11 +154,11 @@ test('an existing site gets auth, declared storage and republishing, never a dup
 test('a refused tool call or a rejected deployment ends with an explanation', async () => {
   const refused = await publishSite({
     environment: 'preview',
-    tool: async () => ({ error: 'sites_request_failed', message: 'Your free hosting allowance includes 6 published sites.' }),
+    tool: async () => ({ error: 'sites_request_failed', message: 'Your free hosting allowance includes 20 published sites.' }),
     prepare: async () => prepared(),
     onEvent: () => {},
   })
-  expect(refused).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Your free hosting allowance includes 6 published sites.' })
+  expect(refused).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Your free hosting allowance includes 20 published sites.' })
 
   const rejected = fakeSites({}, {
     operation: {
@@ -231,7 +232,7 @@ test('publishing preserves a newer Unpublish made during the upload', async () =
         }
       if (name === 'sites_set_published') {
         publications++
-        return { error: 'sites_request_failed', message: 'Your free hosting allowance includes 6 published sites.' }
+        return { error: 'sites_request_failed', message: 'Your free hosting allowance includes 20 published sites.' }
       }
       return sites.tool(name, args)
     },
@@ -249,12 +250,12 @@ test('publishing an unpublished environment reports the publication limit', asyn
     environment: 'production',
     siteId: SITE,
     tool: async (name, args) => name === 'sites_set_published'
-      ? { error: 'sites_request_failed', message: 'Your free hosting allowance includes 6 published sites.' }
+      ? { error: 'sites_request_failed', message: 'Your free hosting allowance includes 20 published sites.' }
       : sites.tool(name, args),
     prepare: async () => prepared(),
     onEvent: () => {},
   })
-  expect(result).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Your free hosting allowance includes 6 published sites.' })
+  expect(result).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Your free hosting allowance includes 20 published sites.' })
 })
 
 test('a successful publication receipt cannot announce done if the environment is now unpublished', async () => {
@@ -288,10 +289,68 @@ test('failure messages come from receipt codes, never vendor prose', () => {
     'Cloudflare rejected the deployment.',
   )
   // Ours, not Cloudflare's: never reported as a rejection.
-  for (const error of ['request_interrupted', 'operation_deadline'])
+  for (const error of ['request_interrupted', 'operation_deadline', 'sites_data_unavailable'])
     expect(
       operationFailureMessage({ id: 'a', state: 'failed', result: { error } }),
     ).toContain('Publish again')
+  expect(
+    operationFailureMessage({
+      id: 'a',
+      state: 'failed',
+      result: {
+        error: 'cloudflare_rejected',
+        provider: { status: 400, codes: [100324], stage: 'worker_upload' },
+      },
+    }),
+  ).toContain('_redirects')
+  expect(
+    operationFailureMessage({
+      id: 'a',
+      state: 'failed',
+      result: {
+        error: 'cloudflare_rejected',
+        provider: { status: 400, codes: [10068], stage: 'worker_upload' },
+      },
+    }),
+  ).toContain('`fetch` handler')
+})
+
+test('a refused Worker startup says what to fix, from its label alone', () => {
+  const startup = (label?: { cause?: string; nodeBuiltin?: string; moduleKind?: string }) =>
+    operationFailureMessage({
+      id: 'a',
+      state: 'failed',
+      result: {
+        error: 'cloudflare_rejected',
+        provider: { status: 400, codes: [10021], stage: 'worker_upload', startup: label },
+      },
+    })
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'fs' })).toContain(
+    'imports the Node.js module "fs"',
+  )
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'fs/promises' })).toContain('"fs/promises"')
+  expect(startup({ cause: 'missing_module' })).toContain('not in the bundle')
+  // A missing non-builtin module gets the fix for its shape.
+  expect(startup({ cause: 'missing_module', moduleKind: 'file' })).toContain('not uploaded with it')
+  expect(startup({ cause: 'missing_module', moduleKind: 'package' })).toContain('left out of the bundle')
+  expect(startup({ cause: 'missing_module', moduleKind: 'static_manifest' })).toContain('env.ASSETS.fetch(request)')
+  expect(startup({ cause: 'missing_module', moduleKind: 'cloudflare' })).toContain('`cloudflare:` module')
+  // A shape this side doesn't know falls back to the general missing-module fix.
+  expect(startup({ cause: 'missing_module', moduleKind: 'later' })).toContain('not in the bundle')
+  for (const moduleKind of ['file', 'package', 'static_manifest', 'cloudflare'])
+    expect(startup({ cause: 'missing_module', moduleKind })).toMatch(/^Cloudflare could not start the built Worker: .*publish again\.$/)
+  expect(startup({ cause: 'syntax_error' })).toContain('syntax error')
+  expect(startup({ cause: 'reference_error' })).toContain('request handler')
+  expect(startup({ cause: 'global_scope_io' })).toContain('top level')
+  expect(startup({ cause: 'startup_cpu' })).toContain('too much CPU')
+  // Receipts from before the label, and labels this side doesn't know.
+  const generic = 'it failed startup validation'
+  expect(startup()).toContain(generic)
+  expect(startup({ cause: 'unrecognized' })).toContain(generic)
+  // Only a builtin-shaped name is ever quoted back.
+  expect(startup({ cause: 'missing_module', nodeBuiltin: '"; rm -rf /' })).not.toContain('rm -rf')
+  for (const label of ['missing_module', 'syntax_error', 'type_error', 'uncaught_other', 'startup_memory'])
+    expect(startup({ cause: label })).toMatch(/^Cloudflare could not start the built Worker: .*publish again\.$/)
 })
 
 test('Windows package shims use only fixed words', () => {
@@ -433,6 +492,31 @@ test('Next.js is left to sites_prepare_next with its declared storage', async ()
     storage: { d1: ['DB'], r2: ['FILES'] },
   })
   await expect(readFile(join(root, '.gitignore'))).rejects.toThrow()
+
+  const openNextScript = await project({
+    'package.json': JSON.stringify({
+      name: 'n-opennext',
+      dependencies: { next: '16.4.1', '@opennextjs/cloudflare': '^1' },
+      scripts: { build: 'opennextjs-cloudflare build' },
+    }),
+    'wrangler.jsonc': '{"name":"n-opennext","d1_databases":[{"binding":"DB"}]}',
+  })
+  expect(await prepareSiteLocally(openNextScript)).toMatchObject({
+    kind: 'next',
+    storage: { d1: ['DB'], r2: [] },
+  })
+
+  const chainedNextBuild = await project({
+    'package.json': JSON.stringify({
+      name: 'n-chained',
+      dependencies: { next: '16.4.1' },
+      scripts: { build: 'next build&&echo done' },
+    }),
+  })
+  expect(await prepareSiteLocally(chainedNextBuild)).toMatchObject({
+    kind: 'next',
+    storage: { d1: [], r2: [] },
+  })
 })
 
 test('preparation output is validated before it is trusted', () => {
@@ -469,4 +553,70 @@ test('a refusal to replace another chat’s deploy reaches the button with what 
     onEvent({ type: 'error', message: 'Replace?', replace: { chatId: 1 } as never })
   }, new AbortController().signal)
   expect(await readSitePublishStream(malformed)).toEqual({ type: 'error', message: 'Replace?' })
+})
+
+test.skipIf(process.platform === 'win32')(
+  'a Bun project builds locally even when Bun is not on PATH by using bundled FREEBUFF_BUN',
+  async () => {
+  const root = await project({
+    'index.html': '<div id="app"></div>',
+    'bun.lock': '',
+    'node_modules/.keep': '',
+    'package.json': JSON.stringify({
+      name: 'bun-app',
+      devDependencies: { vite: '^6.0.0' },
+      scripts: {
+        build:
+          "node -e \"const f=require('fs');f.mkdirSync('dist',{recursive:true});f.writeFileSync('dist/index.html','bun-built')\" # vite build",
+      },
+    }),
+  })
+  const nodeExe = process.platform === 'win32' ? 'node.exe' : 'node'
+  const nodeDir = resolve(
+    process.env.PATH?.split(delimiter).find((dir) => {
+      try {
+        return dir && statSync(join(dir, nodeExe)).isFile()
+      } catch {
+        return false
+      }
+    }) ?? '/usr/local/bin',
+  )
+  const prevPath = process.env.PATH
+  const prevHome = process.env.HOME
+  const prevUserProfile = process.env.USERPROFILE
+  const prevBunInstall = process.env.BUN_INSTALL
+  process.env.PATH = nodeDir
+  process.env.HOME = root
+  process.env.USERPROFILE = root
+  delete process.env.BUN_INSTALL
+  try {
+    const result = await prepareSiteLocally(root)
+    expect(result).toMatchObject({ kind: 'static', name: 'bun-app' })
+    expect(await readFile(join(root, 'freebuff-sites-build/assets/index.html'), 'utf8')).toBe('bun-built')
+  } finally {
+    process.env.PATH = prevPath
+    if (prevHome === undefined) delete process.env.HOME
+    else process.env.HOME = prevHome
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = prevUserProfile
+    if (prevBunInstall === undefined) delete process.env.BUN_INSTALL
+    else process.env.BUN_INSTALL = prevBunInstall
+  }
+},
+)
+
+test('a failing build records its failure detail in freebuff-sites-build/build.log', async () => {
+  const root = await project({
+    'index.html': '<div id="app"></div>',
+    'node_modules/.keep': '',
+    'package.json': JSON.stringify({
+      name: 'broken-app',
+      devDependencies: { vite: '^6.0.0' },
+      scripts: { build: 'node -e "process.exit(1)" # vite build' },
+    }),
+  })
+  await expect(prepareSiteLocally(root)).rejects.toThrow('running the build script')
+  const log = await readFile(join(root, 'freebuff-sites-build/build.log'), 'utf8')
+  expect(log).toContain('Publishing failed at running the build script')
+  expect(log).toContain('command failed')
 })

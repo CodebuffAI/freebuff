@@ -104,6 +104,8 @@ function outlineFor(kind: ArtifactKind, body: string, selection: ArtifactSpeechS
       return whiteboardOutline(body)
     case 'design':
       return designOutline(body, selection)
+    case 'pdf':
+      return null
     default:
       return null
   }

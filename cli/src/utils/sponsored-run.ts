@@ -150,7 +150,6 @@ import { useSponsoredRunStore } from '../state/sponsored-run-store'
 import { getAuthToken } from './auth'
 import { getConfigDir } from './config-dir'
 import { getSystemProcessEnv } from './env'
-import { IS_FREEBUFF } from './constants'
 import {
   getAgentIdForMode,
   getFreebuffCliAgentIdForModel,
@@ -1322,7 +1321,7 @@ export class SponsoredRun {
       (() =>
         isFreebuffCatalogMode()
           ? getFreebuffCliAgentIdForModel(grant.modelId)
-          : getAgentIdForMode('LITE'))
+          : getAgentIdForMode())
     )()
     return {
       runId: active.runId,
@@ -1342,7 +1341,6 @@ export class SponsoredRun {
       agent: sponsoredAgentDefinition({
         agentId,
         model: grant.modelId,
-        isFreebuff: IS_FREEBUFF,
         reportFriction: !!this.deps.reportFriction,
         requestSignup: !!accountStep,
         installTool: !!installTool,

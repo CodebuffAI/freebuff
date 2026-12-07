@@ -34,14 +34,12 @@ import { freebuffSessionMetadata } from '../../utils/freebuff-session-identity'
 import { consumeFreebuffSessionRelaunch } from '../../utils/freebuff-session-relaunch'
 import * as cli from '../use-freebuff-session'
 
-// IS_FREEBUFF is a build-time constant. Run the controller in its own Freebuff
-// process instead of mocking an already-imported constant in other CLI suites.
+// Run the controller in its own process, so its module state is fresh.
 if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
   test('multi-instance CLI lifecycle (isolated Freebuff build)', async () => {
     const child = Bun.spawn([process.execPath, 'test', import.meta.path], {
       env: {
         ...process.env,
-        FREEBUFF_MODE: 'true',
         CLI_MULTI_SESSION_TEST: '1',
       },
       stdout: 'pipe',

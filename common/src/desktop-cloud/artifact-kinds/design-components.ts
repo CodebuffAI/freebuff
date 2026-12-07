@@ -11,7 +11,7 @@ import { allIds, findNode, freshId, getBoard, insertNode, removeBoard, removeNod
  * Components. A MAIN component is a frame with `component: true`, anywhere in the design. An
  * INSTANCE is a frame with `instanceOf: <main id>` and no children of its own: it draws a copy of
  * the main, so editing the main restyles every instance. An instance keeps its own place and
- * size (x, y, w, h, grow, hidden, name, linkTo) and may override CONTENT only: a text's `text`,
+ * size (x, y, w, h, grow, hidden, name, linkTo, colSpan, rowSpan, rotate) and may override CONTENT only: a text's `text`,
  * a button's `label`, an image's `src`/`placeholder`/`alt`, keyed by the main's node id. A stale
  * override (its node gone from the main) is ignored, never an error.
  *
@@ -103,6 +103,9 @@ export function resolveInstance(
     maxW: instance.maxW ?? main.maxW,
     minH: instance.minH ?? main.minH,
     maxH: instance.maxH ?? main.maxH,
+    colSpan: instance.colSpan ?? main.colSpan,
+    rowSpan: instance.rowSpan ?? main.rowSpan,
+    rotate: instance.rotate ?? main.rotate,
     linkTo: instance.linkTo ?? main.linkTo,
     // The transition goes with whichever link is drawn.
     transition: instance.linkTo !== undefined ? instance.transition : main.transition,
@@ -224,7 +227,7 @@ function detachedCopy(instance: FrameNode, main: FrameNode, taken: Set<string>):
     id: instance.id,
     children: main.children.map(copy),
   }
-  for (const key of ['name', 'hidden', 'x', 'y', 'w', 'h', 'grow', 'linkTo', 'minW', 'maxW', 'minH', 'maxH'] as const) {
+  for (const key of ['name', 'hidden', 'x', 'y', 'w', 'h', 'grow', 'linkTo', 'minW', 'maxW', 'minH', 'maxH', 'colSpan', 'rowSpan', 'rotate'] as const) {
     const value = instance[key] ?? main[key]
     if (value !== undefined) (out as Record<string, unknown>)[key] = value
     else delete (out as Record<string, unknown>)[key]

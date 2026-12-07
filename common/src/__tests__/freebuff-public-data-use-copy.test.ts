@@ -5,11 +5,9 @@ import { resolve } from 'node:path'
 import {
   FREEBUFF_AI_TRAINING_NOTICE,
   FREEBUFF_DATA_USE_GENERATED_MARKDOWN_BLOCK,
-  FREEBUFF_DATA_USE_GENERATED_MDX_BLOCK,
   FREEBUFF_POLICY_METADATA,
   FREEBUFF_PUBLIC_DATA_USE_COPY,
   renderFreebuffDataUseFaqMarkdown,
-  renderFreebuffDataUseFaqMdx,
 } from '../constants/freebuff-data-use'
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..')
@@ -55,16 +53,6 @@ describe('public Freebuff data-use copy', () => {
       'freebuff/cli/release/README.md',
       FREEBUFF_DATA_USE_GENERATED_MARKDOWN_BLOCK,
       renderFreebuffDataUseFaqMarkdown(),
-    ],
-    [
-      'web/src/content/advanced/privacy.mdx',
-      FREEBUFF_DATA_USE_GENERATED_MDX_BLOCK,
-      renderFreebuffDataUseFaqMdx(),
-    ],
-    [
-      'web/src/content/help/faq.mdx',
-      FREEBUFF_DATA_USE_GENERATED_MDX_BLOCK,
-      renderFreebuffDataUseFaqMdx(),
     ],
   ] as const)('%s matches canonical generated copy', (path, markers, copy) => {
     expect(generatedBlock(readRepoFile(path), markers)).toBe(copy)

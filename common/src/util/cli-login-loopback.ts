@@ -6,7 +6,7 @@
  * sight would hand the signed-in person's session to whoever minted it. The
  * Connect click guards that. The same-place rule
  * (`@codebuff/auth/cli-login-network`) skips it when the app and the browser
- * are in the same country and neither is on a VPN or other anonymizing
+ * are on the same network and neither is on a VPN or other anonymizing
  * network; this skips it on any network, VPN included, because the proof
  * travels through the app itself:
  *

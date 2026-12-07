@@ -243,7 +243,7 @@ export async function getUserInfoFromApiKey<T extends UserColumn>(
   ) as Awaited<GetUserInfoFromApiKeyOutput<T>>
 }
 
-/** Publisher and agent ids as the registry assigns them (`common/src/types/publisher.ts`, `dynamic-agent-template.ts`). */
+/** Publisher and agent ids as the registry assigns them (`dynamic-agent-template.ts`). */
 const PUBLISHED_ID_SEGMENT = /^[a-z0-9-]+$/
 /** Published versions are always `major.minor.patch` (`stringifyVersion`). */
 const PUBLISHED_VERSION = /^(latest|\d+\.\d+\.\d+)$/
