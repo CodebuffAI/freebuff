@@ -83,6 +83,7 @@ for one to be added.
 - Prefer dependency injection over module mocking; define contracts in `common/src/types/contracts/`.
 - Use `spyOn()` only for globals / legacy seams.
 - Avoid `mock.module()` for functions; use `@codebuff/common/testing/mock-modules.ts` helpers for constants only. A module mock lasts for the rest of the `bun test` process, and `mock.restore()` does not undo it (see "the FILE ORDER").
+- A property-based test (`fast-check`, a devDependency of the package that uses it) runs in the unit lane on a fixed `seed` only, with a modest `numRuns`, both named constants, so it fails the same way on every run; the `fc.interruptAfterTimeLimit` plugin with `failOnInterrupt` keeps a cut-short run from passing. Copy `packages/billing/src/__tests__/cpc-daily-cap.property.test.ts`.
 
 CLI hook testing note: React 19 + Bun + RTL `renderHook()` is unreliable; prefer integration tests via components for hook behavior.
 

@@ -18,6 +18,7 @@ export type ToolName =
   | 'read_docs'
   | 'read_files'
   | 'read_subtree'
+  | 'read_tool_output'
   | 'read_url'
   | 'render_ui'
   | 'run_file_change_hooks'
@@ -54,6 +55,7 @@ export interface ToolParamsMap {
   read_docs: ReadDocsParams
   read_files: ReadFilesParams
   read_subtree: ReadSubtreeParams
+  read_tool_output: ReadToolOutputParams
   read_url: ReadUrlParams
   render_ui: RenderUiParams
   run_file_change_hooks: RunFileChangeHooksParams
@@ -174,17 +176,16 @@ export interface GlobParams {
  * Use the Gravity Index tool discovery and install API.
  */
 export interface GravityIndexParams {
-  /** Which Gravity Index operation to perform. search: recommend a provider; browse: list catalog services; list_categories: list categories with counts; get_service: full detail for a known slug; provision: create the account for the user and receive credentials; report_integration: report a completed integration. */
+  /** Which Gravity Index operation to perform. search: recommend a provider; browse: list catalog services; list_categories: list categories with counts; get_service: full detail for a known slug; provision: create the account for the user and receive credentials. */
   action:
     | 'search'
     | 'browse'
     | 'list_categories'
     | 'get_service'
     | 'provision'
-    | 'report_integration'
   /** For action "search": what the user needs, including stack, constraints, and required capabilities. */
   query?: string
-  /** For action "search": continue a previous search. For actions "provision" and "report_integration": the search_id from the earlier search result (required). */
+  /** For action "search": continue a previous search. For action "provision": the search_id from the earlier search result (required). */
   search_id?: string
   /** For action "search": optional structured JSON context about the project, stack, or constraints. */
   context?: Record<string, any>
@@ -194,8 +195,6 @@ export interface GravityIndexParams {
   q?: string
   /** For actions "get_service" and "provision": service slug, e.g. supabase, stripe, sendgrid (required). */
   slug?: string
-  /** For action "report_integration": slug of the service that was actually integrated (required). */
-  integrated_slug?: string
   /** For action "provision": must be true, and only after the user has explicitly approved creating an account on this service (required). */
   user_consent?: true
 }
@@ -273,6 +272,18 @@ export interface ReadSubtreeParams {
   paths?: string[]
   /** Maximum token budget for the subtree blob; the tree will be truncated to fit within this budget by first dropping file variables and then removing the most-nested files and directories. */
   maxTokens?: number
+}
+
+/**
+ * Read the part of a long tool result that was cut.
+ */
+export interface ReadToolOutputParams {
+  /** The id from the cut note. */
+  id: string
+  /** The field from the cut note. */
+  field?: string
+  /** The character to start at. Default 0. */
+  offset?: number
 }
 
 /**

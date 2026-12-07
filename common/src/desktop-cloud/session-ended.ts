@@ -36,3 +36,33 @@ export const DEVICE_AWAY_CONTINUE_PROMPT =
  *  label (`automaticTurn`, freebuff/web history-transcript.ts), as a background
  *  wake by its flag. */
 export const DEVICE_AWAY_CONTINUE_LABEL = 'Continued after your computer reconnected'
+
+/** The message that continues a turn that paused because its session ended (web worker.ts
+ *  `sessionPause`: it ends `completed` with the reason as its message). Like the away continue,
+ *  its progress is in the chat's saved state, and Retry would start the task over. */
+export const SESSION_PAUSED_CONTINUE_PROMPT =
+  'Continue from where the last turn stopped. My session ended, so it paused partway. Check where the task stands, then go on without redoing steps that are already done.'
+
+/** What the transcript shows for that continue (`SESSION_PAUSED_CONTINUE_PROMPT`). */
+export const SESSION_PAUSED_CONTINUE_LABEL = 'Continued after your session ended'
+
+/** A continue the window sends for the user, by its prompt: the label the transcript shows. */
+const CONTINUE_LABELS: Readonly<Record<string, string>> = {
+  [DEVICE_AWAY_CONTINUE_PROMPT]: DEVICE_AWAY_CONTINUE_LABEL,
+  [SESSION_PAUSED_CONTINUE_PROMPT]: SESSION_PAUSED_CONTINUE_LABEL,
+}
+
+/** The quiet line a window-sent continue shows in place of `prompt`, or undefined for any other. */
+export function continueLabel(prompt: string): string | undefined {
+  return Object.hasOwn(CONTINUE_LABELS, prompt) ? CONTINUE_LABELS[prompt] : undefined
+}
+
+/** Whether a turn's shown prompt is a window-sent continue's label. */
+export function isContinueLabel(shown: string | null | undefined): boolean {
+  return shown === DEVICE_AWAY_CONTINUE_LABEL || shown === SESSION_PAUSED_CONTINUE_LABEL
+}
+
+/** A turn that paused because its session ended: completed, with the reason as its message. */
+export function pausedOnSession(run: { status: string; error: string | null | undefined }): boolean {
+  return run.status === 'completed' && !!run.error
+}

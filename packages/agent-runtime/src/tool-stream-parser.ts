@@ -91,7 +91,8 @@ export async function* processStreamWithTools(params: {
   // the last flush, never new text: message history is built from it, and the
   // cloud agent skips persisting it once those chunks were written
   // (web/src/server/desktop-cloud/agent.ts; pinned by
-  // __tests__/tool-stream-parser-dup-text.test.ts).
+  // __tests__/tool-stream-parser-dup-text.test.ts). processStream forwards it
+  // only once its think split has released those chunks (tools/stream-parser.ts).
   async function flush() {
     if (buffer) {
       await onResponseChunk({

@@ -57,6 +57,26 @@ test('history client targets new Cloud and keeps transcript and trace endpoints 
     'runs/r/traces',
   ])
 })
+// 2026-12-07: Chrome 109 read `URLSearchParams#size` (Chrome 113, Safari 17) as undefined and
+// sent no cursor, so a turn past its first 50 events never loaded further.
+test('history client sends its query where URLSearchParams has no size', async () => {
+  const size = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, 'size')
+  Object.defineProperty(URLSearchParams.prototype, 'size', { configurable: true, get: () => undefined })
+  try {
+    const urls: string[] = []
+    const client = createCloudHistoryClient({
+      fetch: async (url) => {
+        urls.push(url)
+        return Response.json({ items: [], nextCursor: null, endCursor: null })
+      },
+    })
+    await client.listEvents('r', { cursor: 'opaque', limit: 500 })
+    expect(urls).toEqual(['/api/v1/cloud/history/runs/r/events?cursor=opaque&limit=500'])
+  } finally {
+    if (size) Object.defineProperty(URLSearchParams.prototype, 'size', size)
+    else delete (URLSearchParams.prototype as { size?: number }).size
+  }
+})
 test('history client encodes IDs and surfaces HTTP failures', async () => {
   const client = createCloudHistoryClient({
     fetch: async (url) => {

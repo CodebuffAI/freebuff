@@ -107,6 +107,12 @@ const MAX_UPLOAD_WAIT_MS = 60_000
 const TRANSIENT_GET_STATUSES = new Set([502, 503, 504])
 const DEFAULT_GET_RETRY_DELAY_MS = 300
 
+function callerAbortError(signal: AbortSignal): Error {
+  return signal.reason instanceof Error
+    ? signal.reason
+    : new DOMException('The operation was aborted.', 'AbortError')
+}
+
 function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
   if (ms <= 0) {
     if (signal?.aborted) return Promise.reject(signal.reason)
@@ -179,6 +185,7 @@ export class SitesClient {
         'sites_sign_in_required',
         'Sign in to Freebuff to view and deploy sites.',
       )
+    if (signal?.aborted) throw callerAbortError(signal)
     const canRetryGet = method === 'GET'
     const retryDelayMs =
       this.options.getRetryDelayMs ?? DEFAULT_GET_RETRY_DELAY_MS
@@ -208,13 +215,14 @@ export class SitesClient {
           },
         )
       } catch (error) {
+        if (signal?.aborted) throw callerAbortError(signal)
         const isTimeout = error instanceof Error && error.name === 'TimeoutError'
-        if (canRetryGet && attempt === 0 && !signal?.aborted && !isTimeout) {
+        if (canRetryGet && attempt === 0 && !isTimeout) {
           try {
             await waitForRetry(retryDelayMs, signal)
             continue
           } catch {
-            // Caller aborted while waiting to retry.
+            if (signal?.aborted) throw callerAbortError(signal)
           }
         }
         throw new SitesClientError(
@@ -235,6 +243,7 @@ export class SitesClient {
           await waitForRetry(retryDelayMs, signal)
           continue
         } catch {
+          if (signal?.aborted) throw callerAbortError(signal)
           throw new SitesClientError(
             502,
             'sites_connection_failed',
@@ -254,13 +263,14 @@ export class SitesClient {
           operation?: unknown
         }
       } catch {
+        if (signal?.aborted) throw callerAbortError(signal)
         if (response.ok) {
-          if (canRetryGet && attempt === 0 && !signal?.aborted) {
+          if (canRetryGet && attempt === 0) {
             try {
               await waitForRetry(retryDelayMs, signal)
               continue
             } catch {
-              // Caller aborted while waiting to retry.
+              if (signal?.aborted) throw callerAbortError(signal)
             }
           }
           throw new SitesClientError(
@@ -476,10 +486,16 @@ export class SitesClient {
       )
     }
   }
-  async read(parts: string[], query = new URLSearchParams()) {
-    if (parts.length === 0) return this.request('')
+  async read(
+    parts: string[],
+    query = new URLSearchParams(),
+    signal?: AbortSignal,
+  ) {
+    if (parts.length === 0)
+      return this.request('', 'GET', undefined, undefined, signal)
     uuid.parse(parts[0])
-    if (parts.length === 1) return this.request('/' + parts[0])
+    if (parts.length === 1)
+      return this.request('/' + parts[0], 'GET', undefined, undefined, signal)
     if (parts[1] !== 'environments') throw invalid('Unknown Sites path.')
     environment.parse(parts[2])
     const suffix = parts.slice(3)
@@ -510,6 +526,10 @@ export class SitesClient {
       '/' +
         parts.map(encodeURIComponent).join('/') +
         (search.size ? '?' + search : ''),
+      'GET',
+      undefined,
+      undefined,
+      signal,
     )
   }
   /** Reads static files by asset path and checks each against its hash. */
@@ -824,6 +844,12 @@ export class SitesClient {
       }
       throw invalid('Unknown Sites tool.')
     } catch (error) {
+      if (signal?.aborted) {
+        return {
+          error: 'sites_cancelled',
+          message: 'The Sites operation was cancelled.',
+        }
+      }
       // People read the connection message; an agent also needs to know an
       // unanswered mutation may have landed and is only safe to repeat by key.
       if (error instanceof SitesClientError)

@@ -18,6 +18,7 @@ import { repairCustomToolInput } from '../util/repair-custom-tool-input'
 import { resolveGravityIndexLink } from './gravity-index-cta'
 import { ensureZodSchema } from './prompts'
 import { boundToolResult } from '../util/context-size-guard'
+import { capToolResult } from '../util/tool-output-cap'
 import {
   extractPathFromPartialArguments,
   isTruncatedJsonPrefix,
@@ -681,7 +682,10 @@ export async function executeToolCall<T extends ToolName>(
 
     if (!excludeToolFromMessageHistory) {
       toolResultsToAddToMessageHistory.push(
-        boundToolResult(toolResult, agentTemplate),
+        boundToolResult(
+          capToolResult(toolResult, agentState, agentTemplate.toolNames),
+          agentTemplate,
+        ),
       )
     }
   })
@@ -904,7 +908,10 @@ export async function executeCustomToolCall(
 
       if (!excludeToolFromMessageHistory) {
         toolResultsToAddToMessageHistory.push(
-          boundToolResult(toolResult, agentTemplate),
+          boundToolResult(
+            capToolResult(toolResult, agentState, agentTemplate.toolNames),
+            agentTemplate,
+          ),
         )
       }
 

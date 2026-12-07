@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
@@ -14,6 +14,8 @@ import {
 } from '../publish'
 import {
   readSitePublishStream,
+  sitePublishFailureReason,
+  sitePublishName,
   sitePublishResponse,
   type SitePublishEvent,
 } from '../publish-events'
@@ -186,6 +188,26 @@ test('a refused tool call or a rejected deployment ends with an explanation', as
     errorMessage: () => undefined,
   })
   expect(broken).toEqual({ type: 'error', code: 'unknown', message: 'Publishing failed. Try again, or ask the agent to publish.' })
+
+  // A Next.js build that fails is a build failure, not a refused Sites request.
+  const nextBuild = await publishSite({
+    environment: 'preview',
+    tool: async (name) =>
+      name === 'sites_prepare_next'
+        ? { error: 'next_prepare_failed', message: 'Next.js preparation failed while building Next.js for Workers. Inspect freebuff-sites-build/build.log for the build error.' }
+        : { ok: true },
+    prepare: async () => prepared({ kind: 'next', manifestPath: undefined }),
+    onEvent: () => {},
+  })
+  expect(nextBuild).toMatchObject({ type: 'error', code: 'build_failed' })
+})
+
+test('a failure reason names the step in Publish’s own messages and nothing else', () => {
+  expect(sitePublishFailureReason('Next.js preparation failed while building Next.js for Workers. Inspect freebuff-sites-build/build.log for the build error.')).toBe('next_failed_build')
+  expect(sitePublishFailureReason('Next.js preparation needs Node.js 20.19 or newer in the workspace PATH.')).toBe('next_no_node')
+  expect(sitePublishFailureReason("Error invoking remote method 'hosted-workspace:sites-publish': Error: Workspace closed during the request")).toBe('workspace_closed')
+  expect(sitePublishFailureReason('Publishing failed while doing something new. Inspect freebuff-sites-build/build.log for the build error.')).toBe('failed_other_step')
+  expect(sitePublishFailureReason('Your free hosting allowance includes 20 published sites.')).toBe('other')
 })
 
 test('a deployment still running is polled by its operation id', async () => {
@@ -527,6 +549,22 @@ test('preparation output is validated before it is trusted', () => {
   ).toThrow()
 })
 
+// Projects allow 100 characters; installed Desktops' Electron and both Publish
+// routes refuse a site name over 80, so a longer project could not publish.
+test('a project name of up to 100 characters becomes a site name every Publish route accepts', () => {
+  const names = {
+    ['A'.repeat(79) + ' ' + 'B'.repeat(20)]: 'A'.repeat(79),
+    ['x'.repeat(79) + '\u{1F600}' + 'y'.repeat(19)]: 'x'.repeat(79),
+    ['  My project  ']: 'My project',
+  }
+  for (const [name, expected] of Object.entries(names)) {
+    expect(name.length).toBeLessThanOrEqual(100)
+    expect(sitePublishName(name)).toBe(expected)
+  }
+  expect(sitePublishName('   ')).toBeUndefined()
+  expect(sitePublishName(undefined)).toBeUndefined()
+})
+
 test('the progress stream round-trips and a stream that ends early is an error', async () => {
   const events: SitePublishEvent[] = []
   const response = sitePublishResponse(async (onEvent) => {
@@ -581,28 +619,77 @@ test.skipIf(process.platform === 'win32')(
       }
     }) ?? '/usr/local/bin',
   )
-  const prevPath = process.env.PATH
-  const prevHome = process.env.HOME
-  const prevUserProfile = process.env.USERPROFILE
-  const prevBunInstall = process.env.BUN_INSTALL
-  process.env.PATH = nodeDir
-  process.env.HOME = root
-  process.env.USERPROFILE = root
-  delete process.env.BUN_INSTALL
-  try {
+  await withoutInstalledBun(root, nodeDir, async () => {
     const result = await prepareSiteLocally(root)
     expect(result).toMatchObject({ kind: 'static', name: 'bun-app' })
     expect(await readFile(join(root, 'freebuff-sites-build/assets/index.html'), 'utf8')).toBe('bun-built')
-  } finally {
-    process.env.PATH = prevPath
-    if (prevHome === undefined) delete process.env.HOME
-    else process.env.HOME = prevHome
-    if (prevUserProfile === undefined) delete process.env.USERPROFILE
-    else process.env.USERPROFILE = prevUserProfile
-    if (prevBunInstall === undefined) delete process.env.BUN_INSTALL
-    else process.env.BUN_INSTALL = prevBunInstall
-  }
+  })
 },
+)
+
+/** PATH is only `path`, and HOME has no ~/.bun: the Bun running this test is Desktop's bundled one. */
+async function withoutInstalledBun(home: string, path: string, run: () => Promise<void>) {
+  const keys = ['PATH', 'HOME', 'USERPROFILE', 'BUN_INSTALL'] as const
+  const previous = keys.map((key) => process.env[key])
+  Object.assign(process.env, { PATH: path, HOME: home, USERPROFILE: home })
+  delete process.env.BUN_INSTALL
+  try {
+    await run()
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key]
+      else process.env[key] = previous[index]
+    })
+  }
+}
+
+test.skipIf(process.platform === 'win32')(
+  'with no Node.js, Desktop’s Bun installs and builds an npm project and leaves its package files alone',
+  async () => {
+    const root = await project({
+      'index.html': '<div id="app"></div>',
+      'vendor/vite/package.json': JSON.stringify({ name: 'vite', version: '6.0.0' }),
+      'package.json': JSON.stringify({
+        name: 'npm-app',
+        devDependencies: { vite: 'file:./vendor/vite' },
+        scripts: {
+          build:
+            "node -e \"const f=require('fs');f.mkdirSync('dist',{recursive:true});f.writeFileSync('dist/index.html','npm-built')\" # vite build",
+        },
+      }),
+    })
+    const packageJson = await readFile(join(root, 'package.json'), 'utf8')
+    await withoutInstalledBun(root, await project({}), async () => {
+      expect(await prepareSiteLocally(root)).toMatchObject({ kind: 'static', name: 'npm-app' })
+    })
+    expect(await readFile(join(root, 'freebuff-sites-build/assets/index.html'), 'utf8')).toBe('npm-built')
+    expect(statSync(join(root, 'node_modules/vite/package.json')).isFile()).toBe(true)
+    expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(packageJson)
+    expect(existsSync(join(root, 'bun.lock'))).toBe(false)
+  },
+  60_000,
+)
+
+test.skipIf(process.platform === 'win32')(
+  'with no Node.js, a Wrangler Worker is bundled on Desktop’s Bun',
+  async () => {
+    const root = await project({
+      'package.json': JSON.stringify({ name: 'edge', devDependencies: { wrangler: '4' } }),
+      'src/index.ts': 'export default { fetch: () => new Response("ok") }\n',
+      'wrangler.jsonc': `{
+        // A comment the parser must tolerate.
+        "name": "edge", "main": "src/index.ts", "compatibility_date": "2026-09-01",
+        "d1_databases": [{ "binding": "DB", "database_name": "x", "database_id": "00000000-0000-0000-0000-000000000000" }],
+      }`,
+    })
+    await symlink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'))
+    await withoutInstalledBun(root, await project({}), async () => {
+      const result = await prepareSiteLocally(root)
+      expect(result).toMatchObject({ kind: 'worker', storage: { d1: ['DB'], r2: [] } })
+      expect((await bundleSite(root, result.manifestPath!)).entrypoint).toBe('index.js')
+    })
+  },
+  60_000,
 )
 
 test('a failing build records its failure detail in freebuff-sites-build/build.log', async () => {
@@ -615,7 +702,10 @@ test('a failing build records its failure detail in freebuff-sites-build/build.l
       scripts: { build: 'node -e "process.exit(1)" # vite build' },
     }),
   })
-  await expect(prepareSiteLocally(root)).rejects.toThrow('running the build script')
+  const failure = await prepareSiteLocally(root).catch((error: Error) => error)
+  expect(failure).toBeInstanceOf(Error)
+  expect((failure as Error).message).toContain('running the build script')
+  expect(sitePublishFailureReason((failure as Error).message)).toBe('failed_build_script')
   const log = await readFile(join(root, 'freebuff-sites-build/build.log'), 'utf8')
   expect(log).toContain('Publishing failed at running the build script')
   expect(log).toContain('command failed')

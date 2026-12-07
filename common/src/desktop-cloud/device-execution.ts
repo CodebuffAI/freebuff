@@ -507,6 +507,8 @@ const PICK_FREEBUFF = 'choose a Freebuff model from the model picker to keep goi
  *  user (harness/claude-code.ts, codex-errors.ts, codex.ts). */
 /** Desktop's refusal of a chat whose checkout (a worktree, or a chat moved there) is another chat's. */
 export const CHECKOUT_OTHER_CHAT_REFUSAL = 'This checkout belongs to another chat'
+/** Desktop's refusal of a chat another of its local projects holds (device-context.ts `assertConnected`). */
+export const CHAT_IN_OTHER_PROJECT_REFUSAL = 'Cloud chat belongs to another local project'
 
 const DESKTOP_WORDED = [
   /^This agent runs your local (Claude Code|Codex CLI|Antigravity CLI), which is signed out\./,
