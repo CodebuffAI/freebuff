@@ -31,6 +31,18 @@ export type XpOneTimeKey = keyof typeof XP_ONE_TIME
 /** Whether the "Verify work email" quest is offered: `false` hides its row and unregisters its two calls. */
 export const WORK_EMAIL_QUEST = true
 
+/** A post about Freebuff, once per platform (`xp_social_post`). */
+export const XP_SOCIAL_POST = 1_000
+
+/** Where a post about Freebuff earns XP. */
+export const SOCIAL_POST_PLATFORMS = [
+  'tiktok',
+  'x',
+  'instagram',
+  'facebook',
+] as const
+export type SocialPostPlatform = (typeof SOCIAL_POST_PLATFORMS)[number]
+
 /**
  * When every new GitHub connection began writing its own award
  * (`awardGitHubXp`, #12041). A legacy `github_connection` made before it
