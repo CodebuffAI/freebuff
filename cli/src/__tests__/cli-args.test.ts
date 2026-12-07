@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
 import { Command } from 'commander'
 
-import { parseArgs } from '../cli-args'
+import { createCliProgram, parseArgs } from '../cli-args'
 
 describe('CLI Argument Parsing', () => {
   let originalArgv: string[]
@@ -194,6 +194,22 @@ describe('Freebuff CLI Argument Parsing', () => {
         version: '1.0.0',
       }).trustAgents,
     ).toBe(false)
+  })
+
+  test('help output documents --mcp usage without referencing codebuff', () => {
+    let help = ''
+    const program = createCliProgram({ isFreebuff: true, version: '1.0.0' })
+    program.configureOutput({
+      writeOut: (str) => {
+        help += str
+      },
+    })
+    program.outputHelp()
+    expect(help).toContain('--mcp')
+    expect(help).toContain('freebuff --mcp')
+    expect(help).toContain('run_worker_task')
+    expect(help).not.toContain('src/entry.ts')
+    expect(help).not.toMatch(/\bcodebuff\b/i)
   })
 })
 

@@ -6,15 +6,19 @@ import {
   serveTerminalCommandBroker,
 } from './utils/terminal-command-broker'
 
+const cliArgs = process.argv.slice(2)
+const wantsHelp = cliArgs.includes('--help') || cliArgs.includes('-h')
+
 if (isTerminalCommandBrokerInvocation(process.argv)) {
   await serveTerminalCommandBroker()
 } else if (isCodebuffShutdown(process.argv)) {
   process.exitCode = await runCodebuffShutdown()
-} else if (process.argv.slice(2).includes('--mcp')) {
+} else if (cliArgs.includes('--mcp') && !wantsHelp) {
+  process.env.FREEBUFF_MODE ??= 'true'
   const { main } = await import('./mcp-server')
   await main()
 } else if (
-  process.argv.slice(2).includes('/import') &&
+  cliArgs.includes('/import') &&
   (await import('./utils/env')).getCliEnv().FREEBUFF_MODE === 'true' &&
   (await import('./cli-args')).parseArgs().command === '/import'
 ) {

@@ -15,6 +15,9 @@ fixed list of writable files. The orchestrator plans and reviews; the worker edi
 - Run from **your own clone** of this repository. Use the source launcher, not the npm
   `freebuff` on `PATH` (that is a self-updating release wrapper and does not contain the
   `--mcp` server).
+- Running from source requires the `NEXT_PUBLIC_*` environment variables (in `cli/.env` or the
+  process environment): `NEXT_PUBLIC_CODEBUFF_APP_URL=https://www.codebuff.com` for the API and
+  `NEXT_PUBLIC_FREEBUFF_APP_URL=https://freebuff.com` for login (plus `FREEBUFF_MODE=true`).
 - `bun` must be available (Freebuff Desktop ships its own).
 
 No build step is required for the worker: it runs straight from `cli/src`.
@@ -147,7 +150,7 @@ Additional sections when relevant:
 | Symptom | Cause | Action |
 | --- | --- | --- |
 | `No Freebuff credentials found` | Not logged in, no `CODEBUFF_API_KEY` | `freebuff login` on that machine, or set the key for the server process |
-| stdout is garbled / client cannot handshake | A log line reached stdout | Start via `freebuff-dev --mcp` (redirects logging to stderr); never wrap it in a command that echoes to stdout |
+| stdout is garbled / client cannot handshake | A log line reached stdout | Start via `bun --cwd <path-to-this-repo>/cli src/entry.ts --mcp` (redirects logging to stderr); never wrap it in a command that echoes to stdout |
 | Every edit refused | `target_files` does not match the real path | Paths are resolved against `cwd`; use repo-relative paths and check case on Windows |
 | `Unknown tool` | Client called something other than `run_worker_task` | List tools; the server exposes exactly one |
 | Task fails repeatedly | Scope too small or task too big | Split it, or widen the target list |
@@ -159,7 +162,7 @@ Additional sections when relevant:
 Without `--mcp`, the launcher starts the normal Freebuff TUI in the current directory:
 
 ```bash
-bash <path-to-this-repo>/cli/bin/freebuff-dev
+bun --cwd <path-to-this-repo>/cli src/entry.ts
 ```
 
 Use it for a human-driven session only. An orchestrator must use `--mcp`: it cannot drive the

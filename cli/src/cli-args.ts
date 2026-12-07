@@ -38,15 +38,13 @@ export function loadPackageVersion(): string {
   return 'dev'
 }
 
-export function parseArgs({
-  argv = process.argv,
+export function createCliProgram({
   isFreebuff = IS_FREEBUFF,
   version = loadPackageVersion(),
 }: {
-  argv?: string[]
   isFreebuff?: boolean
   version?: string
-} = {}): ParsedArgs {
+} = {}): Command {
   const program = new Command()
 
   if (isFreebuff) {
@@ -69,6 +67,10 @@ export function parseArgs({
       )
       .addArgument(
         new Argument('[command]', 'Command to run: login, doctor, or /import to review your local setup').choices(['login', 'doctor', '/import']),
+      )
+      .addHelpText(
+        'after',
+        '\nMCP Worker:\n  freebuff --mcp                 Start stdio MCP worker (exposes run_worker_task)',
       )
       .helpOption('-h, --help', 'Show this help message')
   } else {
@@ -109,6 +111,25 @@ export function parseArgs({
       .argument('[prompt...]', 'Initial prompt to send to the agent')
       .allowExcessArguments(true)
   }
+
+  program.option(
+    '--mcp',
+    'Start a headless stdio MCP worker server exposing run_worker_task',
+  )
+
+  return program
+}
+
+export function parseArgs({
+  argv = process.argv,
+  isFreebuff = IS_FREEBUFF,
+  version = loadPackageVersion(),
+}: {
+  argv?: string[]
+  isFreebuff?: boolean
+  version?: string
+} = {}): ParsedArgs {
+  const program = createCliProgram({ isFreebuff, version })
 
   program.parse(argv)
 
