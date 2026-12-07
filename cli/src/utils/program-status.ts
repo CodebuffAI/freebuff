@@ -21,7 +21,6 @@
  * escape sequences written to /dev/tty are dropped there.
  */
 
-import { IS_FREEBUFF } from './constants'
 import { wrapForMultiplexer, writeTerminalControlSync } from './terminal-io'
 
 import type { MultiplexerEnv } from './terminal-io'
@@ -48,7 +47,7 @@ export type ProgramStatusUpdate =
   | { state: 'idle' | 'working' | 'done' | 'error' }
   | { state: 'blocked'; kind: BlockedKind }
 
-export const PROGRAM_STATUS_APP = IS_FREEBUFF ? 'freebuff' : 'codebuff'
+export const PROGRAM_STATUS_APP = 'freebuff'
 
 /** Record id, so our `clear` never touches records written by other programs. */
 export const PROGRAM_STATUS_ID = PROGRAM_STATUS_APP
