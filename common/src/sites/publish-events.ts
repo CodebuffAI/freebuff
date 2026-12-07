@@ -74,6 +74,19 @@ export const SITE_PUBLISH_STAGE_LABELS: Record<SitePublishStage, string> = {
 }
 
 export const SITE_PUBLISH_HEARTBEAT_MS = 15_000
+
+/**
+ * A project's name as Publish's site name: trimmed and cut to the 80 UTF-16
+ * units `sites_create` and every Publish route accept (installed Desktops'
+ * Electron included), never inside a character. Projects allow 100.
+ */
+export function sitePublishName(
+  name: string | null | undefined,
+): string | undefined {
+  let cut = name?.trim().slice(0, 80) ?? ''
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
+  return cut.trim() || undefined
+}
 const STOPPED: SitePublishResult = {
   type: 'error',
   code: 'stopped',

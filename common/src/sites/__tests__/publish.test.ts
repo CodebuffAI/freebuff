@@ -14,6 +14,7 @@ import {
 } from '../publish'
 import {
   readSitePublishStream,
+  sitePublishName,
   sitePublishResponse,
   type SitePublishEvent,
 } from '../publish-events'
@@ -525,6 +526,22 @@ test('preparation output is validated before it is trusted', () => {
       'FREEBUFF_SITE_RESULT:' + JSON.stringify({ kind: 'static', usesAuth: false, storage: { d1: ['lower'], r2: [] }, manifestPath: 'm' }),
     ),
   ).toThrow()
+})
+
+// Projects allow 100 characters; installed Desktops' Electron and both Publish
+// routes refuse a site name over 80, so a longer project could not publish.
+test('a project name of up to 100 characters becomes a site name every Publish route accepts', () => {
+  const names = {
+    ['A'.repeat(79) + ' ' + 'B'.repeat(20)]: 'A'.repeat(79),
+    ['x'.repeat(79) + '\u{1F600}' + 'y'.repeat(19)]: 'x'.repeat(79),
+    ['  My project  ']: 'My project',
+  }
+  for (const [name, expected] of Object.entries(names)) {
+    expect(name.length).toBeLessThanOrEqual(100)
+    expect(sitePublishName(name)).toBe(expected)
+  }
+  expect(sitePublishName('   ')).toBeUndefined()
+  expect(sitePublishName(undefined)).toBeUndefined()
 })
 
 test('the progress stream round-trips and a stream that ends early is an error', async () => {

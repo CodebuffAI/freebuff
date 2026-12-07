@@ -6,11 +6,12 @@ import {
   stopPreparation,
 } from './next-prepare'
 import { SITE_DEPLOY_MANIFEST_FILES } from './project-context'
-import type {
-  SitePublishEvent,
-  SitePublishFailureCode,
-  SitePublishReplace,
-  SitePublishResult,
+import {
+  sitePublishName,
+  type SitePublishEvent,
+  type SitePublishFailureCode,
+  type SitePublishReplace,
+  type SitePublishResult,
 } from './publish-events'
 
 /**
@@ -485,8 +486,7 @@ export async function publishSite(options: {
     if (!siteId) {
       siteId = id()
       const name =
-        (options.siteName ?? prepared.name ?? '').trim().slice(0, 80) ||
-        'My site'
+        sitePublishName(options.siteName ?? prepared.name) ?? 'My site'
       await call('sites_create', { siteId, name })
     }
     const target = { siteId, environment }
