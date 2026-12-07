@@ -213,7 +213,7 @@ export function freebucksShortfallLine(params: {
   const suggestion = !cheaperModelFits
     ? ''
     : params.modelPickerHidden
-      ? ` To keep going, turn on Advanced Mode in Settings → General and pick ${pick}.`
+      ? ` To keep going, turn on Legacy mode in Settings → General and pick ${pick}.`
       : ` Pick ${pick} to keep going.`
   if (params.sharedDevice) {
     return {

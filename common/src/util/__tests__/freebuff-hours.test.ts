@@ -150,7 +150,7 @@ describe('freebucksShortfallLine', () => {
       balance: 10,
       modelPickerHidden: true,
     })
-    expect(line).toContain('turn on Advanced Mode')
+    expect(line).toContain('turn on Legacy mode')
     expect(line).not.toContain('Pick a model')
   })
 

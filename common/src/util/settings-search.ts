@@ -23,9 +23,9 @@ const topics: Record<PageLabel, Topic[]> = {
   ],
   General: [
     {
-      label: 'Advanced Mode',
+      label: 'Legacy mode',
       keywords:
-        'composer mode buttons skills context usage slash commands model picker show all models',
+        'advanced mode composer mode buttons skills context usage slash commands model picker show all models',
     },
     {
       label: 'Show all models',
@@ -36,11 +36,6 @@ const topics: Record<PageLabel, Topic[]> = {
     {
       label: 'Include AGENTS.md',
       keywords: 'agent instructions claude.md context rules',
-    },
-    {
-      label: 'Account instructions',
-      keywords: 'agent preferences personal rules edit',
-      surface: 'web',
     },
     {
       label: 'Automatically start the next session',
