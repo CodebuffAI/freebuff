@@ -52,6 +52,10 @@ export const productFunnelStageSchema = z.enum([
   'preview',
   /** the Publish button's own build and deploy: succeeded or failed */
   'publish',
+  /** a chat's move between this computer and Cloud (the run-location control, or a send that
+   *  moves it): succeeded or failed, `project_kind` the destination (`cloud`, `local`),
+   *  `duration_ms` from asking for the move to its answer (the Project KPIs' Cloud card) */
+  'runtime_move',
   /** a user action on a finished turn: undo, redo, rollback, edit, retry or copy (`source`).
    *  Stop is `turn:cancelled`. The server's outcome of an undo or redo is
    *  `freebuff.turn_action_outcome` (docs/product-analytics.md, "Turn actions"). */
