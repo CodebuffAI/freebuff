@@ -134,8 +134,8 @@ ${truncationNote}
 /**
  * Windows runs whose commands go through Git Bash: the CLI, and Desktop chats
  * on a connected Windows computer (web/src/server/desktop-cloud/agent.ts).
- * The second to fourth points are the failures the daily trace report files under
- * C5 (docs/daily-trace-report.md): PowerShell in bash double quotes, which
+ * The second to fourth points are the failures the daily trace report filed under
+ * C5 (the daily trace report, retired 2026-12): PowerShell in bash double quotes, which
  * bash rewrites before PowerShell runs it (`$_` became `/usr/bin/bash`);
  * native `/switch` arguments turned into paths; long scripts broken in a
  * heredoc. Windows-only tasks (services, scheduled tasks, the registry) still

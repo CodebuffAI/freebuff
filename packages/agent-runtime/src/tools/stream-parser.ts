@@ -11,6 +11,7 @@ import { generateCompactId } from '@codebuff/common/util/string'
 import { processStreamWithTools } from '../tool-stream-parser'
 import { createToolInputStream } from './tool-input-stream'
 import { INCLUDE_REASONING_IN_MESSAGE_HISTORY } from '../constants'
+import { noteTurnFirstToken } from '../turn-kpis'
 import {
   executeCustomToolCall,
   executeToolCall,
@@ -623,6 +624,9 @@ export async function processStream(
         }
         break
       }
+
+      // The turn's first token, whatever kind (turn-kpis.ts).
+      if (chunk.type !== 'error') noteTurnFirstToken(agentState)
 
       if (chunk.type === 'reasoning') {
         if (

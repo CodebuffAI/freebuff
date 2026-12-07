@@ -143,7 +143,7 @@ End with what you built and the two or three most obvious next additions as sugg
  * WORKSPACE_SCOPE_GUIDANCE, outside base3's core.
  *
  * Why it exists: the daily trace report's A4 "risky or unrequested actions"
- * (docs/daily-trace-report.md) was 15% of sampled sessions on 2026-11-25, and
+ * (retired 2026-12) was 15% of sampled sessions on 2026-11-25, and
  * half of that day's examples were the agent driving the person's real desktop
  * while they used it: SendKeys and Alt+Tab landing in other windows and a
  * screen reader restarted again and again, XTest clicks raising a system
