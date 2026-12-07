@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
@@ -581,28 +581,77 @@ test.skipIf(process.platform === 'win32')(
       }
     }) ?? '/usr/local/bin',
   )
-  const prevPath = process.env.PATH
-  const prevHome = process.env.HOME
-  const prevUserProfile = process.env.USERPROFILE
-  const prevBunInstall = process.env.BUN_INSTALL
-  process.env.PATH = nodeDir
-  process.env.HOME = root
-  process.env.USERPROFILE = root
-  delete process.env.BUN_INSTALL
-  try {
+  await withoutInstalledBun(root, nodeDir, async () => {
     const result = await prepareSiteLocally(root)
     expect(result).toMatchObject({ kind: 'static', name: 'bun-app' })
     expect(await readFile(join(root, 'freebuff-sites-build/assets/index.html'), 'utf8')).toBe('bun-built')
-  } finally {
-    process.env.PATH = prevPath
-    if (prevHome === undefined) delete process.env.HOME
-    else process.env.HOME = prevHome
-    if (prevUserProfile === undefined) delete process.env.USERPROFILE
-    else process.env.USERPROFILE = prevUserProfile
-    if (prevBunInstall === undefined) delete process.env.BUN_INSTALL
-    else process.env.BUN_INSTALL = prevBunInstall
-  }
+  })
 },
+)
+
+/** PATH is only `path`, and HOME has no ~/.bun: the Bun running this test is Desktop's bundled one. */
+async function withoutInstalledBun(home: string, path: string, run: () => Promise<void>) {
+  const keys = ['PATH', 'HOME', 'USERPROFILE', 'BUN_INSTALL'] as const
+  const previous = keys.map((key) => process.env[key])
+  Object.assign(process.env, { PATH: path, HOME: home, USERPROFILE: home })
+  delete process.env.BUN_INSTALL
+  try {
+    await run()
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key]
+      else process.env[key] = previous[index]
+    })
+  }
+}
+
+test.skipIf(process.platform === 'win32')(
+  'with no Node.js, Desktop’s Bun installs and builds an npm project and leaves its package files alone',
+  async () => {
+    const root = await project({
+      'index.html': '<div id="app"></div>',
+      'vendor/vite/package.json': JSON.stringify({ name: 'vite', version: '6.0.0' }),
+      'package.json': JSON.stringify({
+        name: 'npm-app',
+        devDependencies: { vite: 'file:./vendor/vite' },
+        scripts: {
+          build:
+            "node -e \"const f=require('fs');f.mkdirSync('dist',{recursive:true});f.writeFileSync('dist/index.html','npm-built')\" # vite build",
+        },
+      }),
+    })
+    const packageJson = await readFile(join(root, 'package.json'), 'utf8')
+    await withoutInstalledBun(root, await project({}), async () => {
+      expect(await prepareSiteLocally(root)).toMatchObject({ kind: 'static', name: 'npm-app' })
+    })
+    expect(await readFile(join(root, 'freebuff-sites-build/assets/index.html'), 'utf8')).toBe('npm-built')
+    expect(statSync(join(root, 'node_modules/vite/package.json')).isFile()).toBe(true)
+    expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(packageJson)
+    expect(existsSync(join(root, 'bun.lock'))).toBe(false)
+  },
+  60_000,
+)
+
+test.skipIf(process.platform === 'win32')(
+  'with no Node.js, a Wrangler Worker is bundled on Desktop’s Bun',
+  async () => {
+    const root = await project({
+      'package.json': JSON.stringify({ name: 'edge', devDependencies: { wrangler: '4' } }),
+      'src/index.ts': 'export default { fetch: () => new Response("ok") }\n',
+      'wrangler.jsonc': `{
+        // A comment the parser must tolerate.
+        "name": "edge", "main": "src/index.ts", "compatibility_date": "2026-09-01",
+        "d1_databases": [{ "binding": "DB", "database_name": "x", "database_id": "00000000-0000-0000-0000-000000000000" }],
+      }`,
+    })
+    await symlink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'))
+    await withoutInstalledBun(root, await project({}), async () => {
+      const result = await prepareSiteLocally(root)
+      expect(result).toMatchObject({ kind: 'worker', storage: { d1: ['DB'], r2: [] } })
+      expect((await bundleSite(root, result.manifestPath!)).entrypoint).toBe('index.js')
+    })
+  },
+  60_000,
 )
 
 test('a failing build records its failure detail in freebuff-sites-build/build.log', async () => {
