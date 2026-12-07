@@ -451,11 +451,13 @@ export function stopFreebuffModelCatalog(): void {
  * null when there is nothing to wait for (no controller, or it already
  * answered) so callers can stay synchronous in the common case.
  */
-export function freebuffModelCatalogInitialLoad(): Promise<void> | null {
+export function freebuffModelCatalogInitialLoad(
+  waitMs: number = FREEBUFF_CATALOG_INITIAL_WAIT_MS,
+): Promise<void> | null {
   if (!active || active.settled) return null
   const initial = active.initial
   return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, FREEBUFF_CATALOG_INITIAL_WAIT_MS)
+    const timer = setTimeout(resolve, waitMs)
     timer.unref?.()
     void initial.finally(() => {
       clearTimeout(timer)

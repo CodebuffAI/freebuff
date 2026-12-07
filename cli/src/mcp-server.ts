@@ -15,7 +15,11 @@ import {
 
 import { runWorkerTask } from './mcp/worker-agent'
 
-import type { WorkerResult } from './mcp/worker-agent'
+import type {
+  WorkerProgressCallback,
+  WorkerResult,
+  WorkerRunOptions,
+} from './mcp/worker-agent'
 
 const TOOL_NAME = 'run_worker_task'
 
@@ -99,10 +103,52 @@ function readStringArray(value: unknown): string[] | null {
   return out.some((item) => !item.trim()) ? null : out
 }
 
+export function createProgressReporter(target: {
+  progressToken?: string | number
+  sendNotification: (notification: {
+    method: 'notifications/progress'
+    params: {
+      progressToken: string | number
+      progress: number
+      total?: number
+      message?: string
+    }
+  }) => Promise<void>
+  sendLoggingMessage: (params: {
+    level: 'info' | 'warning' | 'error'
+    logger: string
+    data: string
+  }) => Promise<void>
+}): WorkerProgressCallback {
+  return (update) => {
+    if (target.progressToken !== undefined) {
+      void target
+        .sendNotification({
+          method: 'notifications/progress',
+          params: {
+            progressToken: target.progressToken,
+            progress: update.progress,
+            ...(update.total !== undefined ? { total: update.total } : {}),
+            message: update.message,
+          },
+        })
+        .catch(() => {})
+    }
+    void target
+      .sendLoggingMessage({
+        level: update.level ?? 'info',
+        logger: 'freebuff-worker',
+        data: update.message,
+      })
+      .catch(() => {})
+  }
+}
+
 export async function handleCallTool(
   name: string,
   rawArgs: Record<string, unknown> = {},
   runTask: typeof runWorkerTask = runWorkerTask,
+  signalOrOptions?: AbortSignal | WorkerRunOptions,
 ) {
   if (name !== TOOL_NAME) {
     return fail(`Unknown tool: ${name}`)
@@ -128,14 +174,26 @@ export async function handleCallTool(
       : undefined
   const cwd = typeof rawArgs.cwd === 'string' && rawArgs.cwd ? rawArgs.cwd : process.cwd()
 
+  const runOptions: WorkerRunOptions =
+    signalOrOptions && 'aborted' in signalOrOptions
+      ? { signal: signalOrOptions }
+      : (signalOrOptions ?? {})
+  const forwardedOptions: WorkerRunOptions = {
+    ...(runOptions.signal ? { signal: runOptions.signal } : {}),
+    ...(runOptions.onProgress ? { onProgress: runOptions.onProgress } : {}),
+  }
+
   try {
-    const result = await runTask({
-      task,
-      targetFiles,
-      allowedTools: allowedTools ?? undefined,
-      maxSteps,
-      cwd,
-    })
+    const result = await runTask(
+      {
+        task,
+        targetFiles,
+        allowedTools: allowedTools ?? undefined,
+        maxSteps,
+        cwd,
+      },
+      ...(Object.keys(forwardedOptions).length > 0 ? [forwardedOptions] : []),
+    )
     return {
       content: [{ type: 'text' as const, text: formatResult(result) }],
       isError: result.status === 'failed',
@@ -155,17 +213,26 @@ export async function main() {
 
   const server = new Server(
     { name: 'freebuff-worker', version: '1.0.0' },
-    { capabilities: { tools: {} } },
+    { capabilities: { tools: {}, logging: {} } },
   )
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
     tools: [TOOL_DEFINITION],
   }))
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) =>
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) =>
     handleCallTool(
       request.params.name,
       (request.params.arguments ?? {}) as Record<string, unknown>,
+      runWorkerTask,
+      {
+        signal: extra.signal,
+        onProgress: createProgressReporter({
+          progressToken: extra._meta?.progressToken,
+          sendNotification: (notification) => extra.sendNotification(notification),
+          sendLoggingMessage: (params) => server.sendLoggingMessage(params),
+        }),
+      },
     ),
   )
 

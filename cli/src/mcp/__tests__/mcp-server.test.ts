@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'bun:test'
 
-import { formatResult, handleCallTool } from '../../mcp-server'
+import {
+  createProgressReporter,
+  formatResult,
+  handleCallTool,
+} from '../../mcp-server'
 
-import type { WorkerResult } from '../worker-agent'
+import type { WorkerProgressUpdate, WorkerResult } from '../worker-agent'
 
 function makeResult(overrides: Partial<WorkerResult> = {}): WorkerResult {
   return {
@@ -70,8 +74,10 @@ describe('handleCallTool', () => {
     expect(badTools.content[0].text).toContain('allowed_tools must be an array')
   })
 
-  it('forwards valid arguments to runTask and maps failed status to isError', async () => {
+  it('forwards valid arguments and optional signal to runTask and maps failed status to isError', async () => {
     let seenOpts: unknown
+    let seenRunOpts: unknown
+    const controller = new AbortController()
     const ok = await handleCallTool(
       'run_worker_task',
       {
@@ -81,10 +87,12 @@ describe('handleCallTool', () => {
         max_steps: 4.9,
         cwd: '/repo',
       },
-      async (opts) => {
+      async (opts, runOpts) => {
         seenOpts = opts
+        seenRunOpts = runOpts
         return makeResult()
       },
+      controller.signal,
     )
 
     expect(ok.isError).toBe(false)
@@ -95,6 +103,7 @@ describe('handleCallTool', () => {
       maxSteps: 4,
       cwd: '/repo',
     })
+    expect(seenRunOpts).toEqual({ signal: controller.signal })
 
     const failed = await handleCallTool(
       'run_worker_task',
@@ -115,5 +124,79 @@ describe('handleCallTool', () => {
     )
     expect(res.isError).toBe(true)
     expect(res.content[0].text).toBe('network down')
+  })
+
+  it('forwards onProgress alongside signal when options object is provided', async () => {
+    const updates: WorkerProgressUpdate[] = []
+    let seenRunOpts: unknown
+    const controller = new AbortController()
+
+    await handleCallTool(
+      'run_worker_task',
+      { task: 'edit a.ts', target_files: ['a.ts'] },
+      async (_req, runOpts) => {
+        seenRunOpts = runOpts
+        await runOpts?.onProgress?.({ message: 'reading a.ts', progress: 1 })
+        return makeResult()
+      },
+      {
+        signal: controller.signal,
+        onProgress: (update) => {
+          updates.push(update)
+        },
+      },
+    )
+
+    expect(seenRunOpts).toEqual({
+      signal: controller.signal,
+      onProgress: expect.any(Function),
+    })
+    expect(updates).toEqual([{ message: 'reading a.ts', progress: 1 }])
+  })
+})
+
+describe('createProgressReporter', () => {
+  it('emits progress notifications (when token present) and logging messages without throwing on failures', async () => {
+    const notifications: unknown[] = []
+    const logs: unknown[] = []
+
+    const reportWithToken = createProgressReporter({
+      progressToken: 'tok-1',
+      sendNotification: async (n) => {
+        notifications.push(n)
+      },
+      sendLoggingMessage: async (l) => {
+        logs.push(l)
+      },
+    })
+    reportWithToken({ message: 'Session active', progress: 1, total: 6 })
+    await Promise.resolve()
+
+    expect(notifications).toEqual([
+      {
+        method: 'notifications/progress',
+        params: {
+          progressToken: 'tok-1',
+          progress: 1,
+          total: 6,
+          message: 'Session active',
+        },
+      },
+    ])
+    expect(logs).toEqual([
+      { level: 'info', logger: 'freebuff-worker', data: 'Session active' },
+    ])
+
+    const reportWithoutToken = createProgressReporter({
+      sendNotification: async () => {
+        throw new Error('should not be called')
+      },
+      sendLoggingMessage: async () => {
+        throw new Error('disconnected')
+      },
+    })
+    expect(() =>
+      reportWithoutToken({ message: 'step 2', progress: 2, level: 'warning' }),
+    ).not.toThrow()
   })
 })
