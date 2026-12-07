@@ -1225,6 +1225,25 @@ export function isFreebuffRootAgent(fullAgentId: string): boolean {
  * prompt edit breaks CI rather than 403ing every free user in prod. If that
  * test fails, update BOTH the prompt and this list in the same change.
  */
+/** base3's first sentence in the old agent (agents/base3.ts), which every
+ *  root but an admin's sends until the new agent's release. */
+export const BASE3_CODEBUFF_OPENING =
+  'You are Buffy, the coding agent behind Codebuff.'
+/** base3's first sentence in the new agent (agents/base3-v2.ts), which only
+ *  admins get until its release. */
+export const BASE3_FREEBUFF_OPENING =
+  'You are Buffy, the coding agent behind Freebuff.'
+/** Every base3 opening. Every gate accepts both. */
+export const BASE3_OPENINGS = [
+  BASE3_FREEBUFF_OPENING,
+  BASE3_CODEBUFF_OPENING,
+] as const
+
+/** The base3 opening `text` starts with, if any. */
+export function base3OpeningOf(text: string): string | undefined {
+  return BASE3_OPENINGS.find((opening) => text.startsWith(opening))
+}
+
 export const FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS = [
   // agents/base2/base2.ts createBase2('free', …) — every `base2-free-*` CLI
   // root.
@@ -1232,7 +1251,10 @@ export const FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS = [
   // agents/base3.ts createBase3(…) — the desktop thread agents and the
   // `base3-free-*` Web/Cloud roots both compose their prompt onto it, so it
   // stays at position 0 for all of them.
-  'You are Buffy, the coding agent behind Codebuff.',
+  // The new agent opens with the Freebuff wording (admins only until its
+  // release); the old agent and released clients send the Codebuff one.
+  BASE3_FREEBUFF_OPENING,
+  BASE3_CODEBUFF_OPENING,
   // freebuff_bundled_agents.ts CLOUD_PLANNER_SYSTEM_PROMPT — planner roots.
   'You are Buffy, the Freebuff Cloud project planner.',
   // freebuff-desktop/.../services/mission.ts — the Desktop mission decider.

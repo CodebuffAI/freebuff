@@ -18,6 +18,7 @@ export type ToolName =
   | 'read_docs'
   | 'read_files'
   | 'read_subtree'
+  | 'read_tool_output'
   | 'read_url'
   | 'render_ui'
   | 'run_file_change_hooks'
@@ -54,6 +55,7 @@ export interface ToolParamsMap {
   read_docs: ReadDocsParams
   read_files: ReadFilesParams
   read_subtree: ReadSubtreeParams
+  read_tool_output: ReadToolOutputParams
   read_url: ReadUrlParams
   render_ui: RenderUiParams
   run_file_change_hooks: RunFileChangeHooksParams
@@ -270,6 +272,18 @@ export interface ReadSubtreeParams {
   paths?: string[]
   /** Maximum token budget for the subtree blob; the tree will be truncated to fit within this budget by first dropping file variables and then removing the most-nested files and directories. */
   maxTokens?: number
+}
+
+/**
+ * Read the part of a long tool result that was cut.
+ */
+export interface ReadToolOutputParams {
+  /** The id from the cut note. */
+  id: string
+  /** The field from the cut note. */
+  field?: string
+  /** The character to start at. Default 0. */
+  offset?: number
 }
 
 /**
