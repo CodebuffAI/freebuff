@@ -322,17 +322,22 @@ export function operationFailureCode(
 }
 
 /**
- * A `site_prepare_failed` refusal's code, from the messages this file and the
- * preparation program write: the build itself failing, its time limit, or
- * one of Publish's own checks on the project and its output.
+ * A `site_prepare_failed` or `next_prepare_failed` refusal's code, from the
+ * messages this file, next-prepare.ts and their programs write: the build
+ * itself failing, its time limit, or one of Publish's own checks on the
+ * project and its output.
  */
 export function preparationFailureCode(
   message: string,
 ): SitePublishFailureCode {
-  if (message.startsWith('Publishing was cancelled or the build exceeded'))
+  if (
+    message.startsWith('Publishing was cancelled or the build exceeded') ||
+    message.startsWith('Next.js preparation was cancelled or exceeded')
+  )
     return 'timeout'
   if (
     message.startsWith('Publishing failed while ') ||
+    message.startsWith('Next.js preparation failed') ||
     message.startsWith('The site build failed') ||
     message.startsWith('The site build did not finish')
   )
@@ -588,7 +593,8 @@ export async function publishSite(options: {
     if (error instanceof SitesClientError)
       return fail(
         error.message,
-        error.code === 'site_prepare_failed'
+        error.code === 'site_prepare_failed' ||
+          error.code === 'next_prepare_failed'
           ? preparationFailureCode(error.message)
           : 'deploy_rejected',
       )

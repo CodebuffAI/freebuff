@@ -435,6 +435,16 @@ export const productFunnelPropertiesSchema = z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
       .optional(),
+    /** `publish:failed`: the last progress step the page saw, `none` when it saw none. */
+    failure_stage: z
+      .enum(['none', 'building', 'deploying', 'publishing'])
+      .optional(),
+    /** `publish:failed`: the step or check one of Publish's own fixed messages
+     *  names (`sitePublishFailureReason`), `other` for any other, never its text. */
+    failure_reason: z
+      .string()
+      .regex(/^[a-z0-9_]{1,40}$/)
+      .optional(),
     /** `preview:failed`: an expected state, not a fault (no app running yet). */
     expected: z.boolean().optional(),
     /** `turn_review`: the review's verdict, `none` when it judged no change. */

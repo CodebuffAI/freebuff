@@ -14,6 +14,7 @@ import {
 } from '../publish'
 import {
   readSitePublishStream,
+  sitePublishFailureReason,
   sitePublishName,
   sitePublishResponse,
   type SitePublishEvent,
@@ -187,6 +188,26 @@ test('a refused tool call or a rejected deployment ends with an explanation', as
     errorMessage: () => undefined,
   })
   expect(broken).toEqual({ type: 'error', code: 'unknown', message: 'Publishing failed. Try again, or ask the agent to publish.' })
+
+  // A Next.js build that fails is a build failure, not a refused Sites request.
+  const nextBuild = await publishSite({
+    environment: 'preview',
+    tool: async (name) =>
+      name === 'sites_prepare_next'
+        ? { error: 'next_prepare_failed', message: 'Next.js preparation failed while building Next.js for Workers. Inspect freebuff-sites-build/build.log for the build error.' }
+        : { ok: true },
+    prepare: async () => prepared({ kind: 'next', manifestPath: undefined }),
+    onEvent: () => {},
+  })
+  expect(nextBuild).toMatchObject({ type: 'error', code: 'build_failed' })
+})
+
+test('a failure reason names the step in Publish’s own messages and nothing else', () => {
+  expect(sitePublishFailureReason('Next.js preparation failed while building Next.js for Workers. Inspect freebuff-sites-build/build.log for the build error.')).toBe('next_failed_build')
+  expect(sitePublishFailureReason('Next.js preparation needs Node.js 20.19 or newer in the workspace PATH.')).toBe('next_no_node')
+  expect(sitePublishFailureReason("Error invoking remote method 'hosted-workspace:sites-publish': Error: Workspace closed during the request")).toBe('workspace_closed')
+  expect(sitePublishFailureReason('Publishing failed while doing something new. Inspect freebuff-sites-build/build.log for the build error.')).toBe('failed_other_step')
+  expect(sitePublishFailureReason('Your free hosting allowance includes 20 published sites.')).toBe('other')
 })
 
 test('a deployment still running is polled by its operation id', async () => {
@@ -681,7 +702,10 @@ test('a failing build records its failure detail in freebuff-sites-build/build.l
       scripts: { build: 'node -e "process.exit(1)" # vite build' },
     }),
   })
-  await expect(prepareSiteLocally(root)).rejects.toThrow('running the build script')
+  const failure = await prepareSiteLocally(root).catch((error: Error) => error)
+  expect(failure).toBeInstanceOf(Error)
+  expect((failure as Error).message).toContain('running the build script')
+  expect(sitePublishFailureReason((failure as Error).message)).toBe('failed_build_script')
   const log = await readFile(join(root, 'freebuff-sites-build/build.log'), 'utf8')
   expect(log).toContain('Publishing failed at running the build script')
   expect(log).toContain('command failed')
