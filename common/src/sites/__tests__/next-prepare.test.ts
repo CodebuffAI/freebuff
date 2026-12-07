@@ -293,6 +293,58 @@ test.skipIf(process.platform === 'win32' || !node)(
   },
 )
 
+// Desktop publishes from computers without Node.js on the Bun its orchestrator runs on (as static
+// sites do since #13295); before, every Next.js publish there failed with "needs Node.js".
+async function withoutNode<T>(root: string, run: () => Promise<T>) {
+  const empty = join(root, 'empty-bin')
+  await mkdir(empty)
+  const previous = process.env.PATH
+  try {
+    process.env.PATH = empty
+    return await run()
+  } finally {
+    if (previous === undefined) delete process.env.PATH
+    else process.env.PATH = previous
+  }
+}
+
+test.skipIf(process.platform === 'win32')(
+  'without Node.js a Bun project prepares on the host Bun, never loading .env or seeding the preview cache',
+  async () => {
+    const root = await fixture()
+    await writeFile(join(root, 'bun.lock'), '{}\n')
+    await writeFile(join(root, '.env'), 'FREEBUFF_ENV_PROBE=leaked\n')
+    const adapter = join(root, 'node_modules/@opennextjs/cloudflare/dist/cli/index.js')
+    await writeFile(
+      adapter,
+      `import {appendFileSync} from 'node:fs'; appendFileSync('adapter-runs.txt', JSON.stringify({bun: !!process.versions.bun, env: process.env.FREEBUFF_ENV_PROBE ?? null, args: process.argv.slice(2, 3)}) + '\\n');\n` +
+        (await readFile(adapter, 'utf8')),
+    )
+    const result = await withoutNode(root, () => prepareNextSite(root))
+    expect(result.runtime).toBe('opennext')
+    expect(
+      (await readFile(join(root, 'adapter-runs.txt'), 'utf8')).trim().split('\n'),
+    ).toEqual([JSON.stringify({ bun: true, env: null, args: ['build'] })])
+    const local = await readFile(join(root, result.localWranglerConfigPath), 'utf8')
+    expect(local).toContain('NOTES')
+    expect(local).toContain('http://localhost:8787')
+    const bundle = await bundleSite(root, result.manifestPath)
+    expect(bundle.cache?.length).toBe(2)
+  },
+)
+
+test.skipIf(process.platform === 'win32')(
+  'without Node.js an npm project asks for Node.js before installing anything',
+  async () => {
+    const root = await fixture()
+    await writeFile(join(root, 'package-lock.json'), '{}\n')
+    await rm(join(root, 'node_modules/wrangler'), { recursive: true })
+    await expect(withoutNode(root, () => prepareNextSite(root))).rejects.toThrow(
+      'Next.js preparation needs Node.js 20.19 or newer in the workspace PATH to build a project that installs with npm.',
+    )
+  },
+)
+
 test('refuses to overwrite an existing deployment config or unrelated output directory', async () => {
   const root = await fixture()
   await writeFile(
