@@ -23,8 +23,8 @@ export const XP_ONE_TIME = {
   github: 250,
   /** Proving a work address with an emailed code. */
   work_email: 500,
-  desktop: 750,
-  mobile: 750,
+  desktop: 1_000,
+  mobile: 1_000,
 } as const
 export type XpOneTimeKey = keyof typeof XP_ONE_TIME
 
