@@ -14,6 +14,7 @@ import { ContentWithMarkdown } from './content-with-markdown'
 import { ImplementorGroup } from './implementor-row'
 import { ThinkingBlock } from './thinking-block'
 import { ToolBlockGroup } from './tool-block-group'
+import { ToolInputPreview } from './tool-input-preview'
 import { useTheme } from '../../hooks/use-theme'
 import { useChatStore } from '../../state/chat-store'
 import { isTextBlock } from '../../types/chat'
@@ -110,9 +111,6 @@ interface AgentBodyProps {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   isLastMessage?: boolean
 }
 
@@ -125,9 +123,6 @@ interface AgentBodyPropsRef {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   isLastMessage?: boolean
   theme: ReturnType<typeof useTheme>
   getAgentMarkdownOptions: (indent: number) => {
@@ -144,9 +139,6 @@ const AgentBody = memo(
     availableWidth,
     markdownPalette,
     onToggleCollapsed,
-    onBuildFast,
-    onBuildMax,
-    onBuildLite,
     isLastMessage,
   }: AgentBodyProps): ReactNode[] => {
     const theme = useTheme()
@@ -181,9 +173,6 @@ const AgentBody = memo(
       availableWidth,
       markdownPalette,
       onToggleCollapsed,
-      onBuildFast,
-      onBuildMax,
-      onBuildLite,
       isLastMessage,
       theme,
       getAgentMarkdownOptions,
@@ -251,9 +240,6 @@ const AgentBody = memo(
                   availableWidth={width}
                   markdownPalette={p.markdownPalette}
                   onToggleCollapsed={p.onToggleCollapsed}
-                  onBuildFast={p.onBuildFast}
-                  onBuildMax={p.onBuildMax}
-                  onBuildLite={p.onBuildLite}
                   siblingBlocks={p.nestedBlocks}
                   isLastMessage={p.isLastMessage}
                 />
@@ -316,6 +302,16 @@ const AgentBody = memo(
             )
           }
 
+          if (block.type === 'tool-input') {
+            return (
+              <ToolInputPreview
+                key={`${p.keyPrefix}-tool-input-${block.inputId}`}
+                toolName={block.toolName}
+                text={block.text}
+              />
+            )
+          }
+
           // Fallback for unknown block types
           return null
         },
@@ -333,9 +329,6 @@ export interface AgentBranchWrapperProps {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   siblingBlocks?: ContentBlock[]
   isLastMessage?: boolean
 }
@@ -347,9 +340,6 @@ export const AgentBranchWrapper = memo(
     availableWidth,
     markdownPalette,
     onToggleCollapsed,
-    onBuildFast,
-    onBuildMax,
-    onBuildLite,
     siblingBlocks,
     isLastMessage,
   }: AgentBranchWrapperProps) => {
@@ -479,9 +469,6 @@ export const AgentBranchWrapper = memo(
             availableWidth={availableWidth}
             markdownPalette={markdownPalette}
             onToggleCollapsed={onToggleCollapsed}
-            onBuildFast={onBuildFast}
-            onBuildMax={onBuildMax}
-            onBuildLite={onBuildLite}
             isLastMessage={isLastMessage}
           />
         </AgentBranchItem>

@@ -31,9 +31,9 @@ import { sanitizeTerminalStrings } from '@codebuff/common/util/terminal-safe-tex
 import { AnalyticsEvent } from '@codebuff/common/constants/analytics-events'
 import { WEBSITE_URL } from '@codebuff/sdk'
 
+import { isAdExpired, noteAdDrawn } from './ad-expiry-clock'
 import { buildAdAuctionRequest } from './ad-request'
 import { timedAdFetch } from './ad-signals'
-import { getAdsEnabled } from '../commands/ads'
 import {
   getSessionPartnerPlacementIds,
   resetAdPolicySession,
@@ -137,13 +137,12 @@ type PartnerAuctionBody = {
 /**
  * The seams, injected rather than mocked (`docs/testing.md`).
  *
- * The hold, the dedupe and the four refusals below are the whole behaviour of
+ * The hold, the dedupe and the three refusals below are the whole behaviour of
  * this module and every one of them is a timing or an ordering rule --
  * exactly the kind that a test has to drive a clock and a request count
  * through, and exactly the kind that module mocking makes unreadable.
  */
 export interface PartnerAdDeps {
-  adsEnabled: () => boolean
   authToken: () => string | null
   /** The partner slots the policy named, or `[]` if it named none. */
   announcedPlacements: () => Promise<readonly string[]>
@@ -199,7 +198,6 @@ async function requestPartnerAuction(
 }
 
 const productionDeps: PartnerAdDeps = {
-  adsEnabled: getAdsEnabled,
   authToken: () => getAuthToken() ?? null,
   announcedPlacements: announcedPartnerPlacements,
   fetchAuction: requestPartnerAuction,
@@ -209,15 +207,12 @@ const productionDeps: PartnerAdDeps = {
 /**
  * One partner slot's ad, or null.
  *
- * FOUR REFUSALS, all of them the same answer to the caller -- null, draw
+ * THREE REFUSALS, all of them the same answer to the caller -- null, draw
  * nothing -- because a partner slot has no fallback. Every other slot in the
  * CLI can fall back to another network, our own book or the house promo; this
  * one is one advertiser's chrome, and the only honest thing to put there when
  * the deal is not serving is nothing at all.
  *
- *  - ADS ARE OFF for this session (`/ads:disable`, a subscription, BYOK). The
- *    caller gates on this too; it is re-checked here because a held answer
- *    must not outlive the setting that allowed it.
  *  - THE POLICY did not name this placement. The deal is not live for this
  *    session and the server would refuse the request anyway, so asking would
  *    spend a round trip to be told so.
@@ -232,13 +227,19 @@ export async function getPartnerAd(
   placementId: string,
   deps: PartnerAdDeps = productionDeps,
 ): Promise<AdResponse | null> {
-  if (!deps.adsEnabled()) return null
   const authToken = deps.authToken()
   if (!authToken) return null
   syncCacheOwner(authToken)
 
   const answer = held.get(placementId)
-  if (answer && deps.now() < answer.expiresAt) return answer.ad
+  // A held fill that has been on screen too long is not served again: the
+  // slot asks for a new one (`ad-expiry-clock.ts`).
+  if (
+    answer &&
+    deps.now() < answer.expiresAt &&
+    !(answer.ad && isAdExpired(answer.ad.impUrl))
+  )
+    return answer.ad
   const pending = inFlight.get(placementId)
   if (pending) return pending
 
@@ -285,7 +286,6 @@ const CLI_COMPOSER_INTENT_PLACEMENTS: ReadonlySet<string> = new Set(
 
 /** The seams of {@link getComposerIntentAd}, injected like {@link PartnerAdDeps}. */
 export interface ComposerIntentDeps {
-  adsEnabled: () => boolean
   authToken: () => string | null
   /** The partner placements the policy named, or `[]` if it named none. */
   announcedPlacements: () => Promise<readonly string[]>
@@ -317,7 +317,6 @@ async function requestComposerIntent(
 }
 
 const composerIntentDeps: ComposerIntentDeps = {
-  adsEnabled: getAdsEnabled,
   authToken: () => getAuthToken() ?? null,
   announcedPlacements: announcedPartnerPlacements,
   fetchIntent: requestComposerIntent,
@@ -338,7 +337,6 @@ export async function getComposerIntentAd(
   draft: string,
   deps: ComposerIntentDeps = composerIntentDeps,
 ): Promise<AdResponse | null> {
-  if (!deps.adsEnabled()) return null
   const authToken = deps.authToken()
   if (!authToken) return null
   syncCacheOwner(authToken)
@@ -369,6 +367,8 @@ export async function getComposerIntentAd(
  * measures itself with.
  */
 export function recordPartnerImpression(ad: AdResponse): void {
+  // Called on insertion: the row's expiry clock starts at its first draw.
+  noteAdDrawn(ad.impUrl)
   if (!ad.impUrl || ackedImpressions.has(ad.impUrl)) return
   const authToken = getAuthToken()
   if (!authToken) return

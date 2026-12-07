@@ -40,52 +40,7 @@ function project(origin?: string): string {
   return root
 }
 
-describe('ensureSponsoredProjectIdentity', () => {
-  test('does not create a fallback marker in an origin-backed repository', () => {
-    const root = project('git@github.com:acme/app.git')
-
-    expect(ensureSponsoredProjectIdentity(root)).toBeNull()
-    expect(existsSync(join(root, '.freebuff'))).toBe(false)
-  })
-
-  test('resolves an origin supplied through Git config includes', () => {
-    const root = project()
-    writeFileSync(
-      join(root, 'origin.config'),
-      '[remote "origin"]\n\turl = git@github.com:acme/included.git\n',
-    )
-    const included = spawnSync(
-      'git',
-      ['-C', root, 'config', 'include.path', '../origin.config'],
-      { stdio: 'ignore' },
-    )
-    if (included.status !== 0) throw new Error('could not include Git fixture')
-
-    expect(ensureSponsoredProjectIdentity(root)).toBeNull()
-    expect(existsSync(join(root, '.freebuff'))).toBe(false)
-  })
-
-  test('creates a fallback marker only for a remote-less Git project', () => {
-    const root = project()
-
-    const identity = ensureSponsoredProjectIdentity(root)
-
-    expect(identity).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-    )
-    expect(ensureSponsoredProjectIdentity(root)).toBe(identity)
-  })
-
-  test('keeps the fallback for an origin that cannot be a sponsored repo target', () => {
-    const root = project('../local-mirror')
-
-    expect(ensureSponsoredProjectIdentity(root)).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
-    )
-  })
-})
-
-describe('in Freebuff: every repository, without dirtying it (#3989)', () => {
+describe('ensureSponsoredProjectIdentity: every repository, without dirtying it (#3989)', () => {
   const UUID =
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
   const status = (root: string) =>
@@ -96,19 +51,17 @@ describe('in Freebuff: every repository, without dirtying it (#3989)', () => {
   test('an origin-backed repository gets the folder id an in-place offer is keyed to', () => {
     const root = project('git@github.com:acme/app.git')
 
-    const identity = ensureSponsoredProjectIdentity(root, {
-      everyRepository: true,
-    })
+    const identity = ensureSponsoredProjectIdentity(root)
 
     expect(identity).toMatch(UUID)
     expect(
-      ensureSponsoredProjectIdentity(root, { everyRepository: true }),
+      ensureSponsoredProjectIdentity(root),
     ).toBe(identity)
   })
 
   test('the marker never shows in git status, and the exclude is local', () => {
     const root = project('git@github.com:acme/app.git')
-    ensureSponsoredProjectIdentity(root, { everyRepository: true })
+    ensureSponsoredProjectIdentity(root)
 
     expect(status(root)).toBe('')
     expect(
@@ -121,7 +74,7 @@ describe('in Freebuff: every repository, without dirtying it (#3989)', () => {
   test('the exclude is written once, however many times the CLI starts', () => {
     const root = project('git@github.com:acme/app.git')
     for (let launch = 0; launch < 3; launch += 1) {
-      ensureSponsoredProjectIdentity(root, { everyRepository: true })
+      ensureSponsoredProjectIdentity(root)
     }
     const exclude = readFileSync(join(root, '.git', 'info', 'exclude'), 'utf8')
     expect(exclude.split('/.freebuff/').length - 1).toBe(1)
@@ -131,13 +84,11 @@ describe('in Freebuff: every repository, without dirtying it (#3989)', () => {
     // `git check-ignore` calls a tracked path "not ignored" whatever the
     // exclude says, so deciding on it alone appended once per launch.
     const root = project('git@github.com:acme/app.git')
-    const identity = ensureSponsoredProjectIdentity(root, {
-      everyRepository: true,
-    })
+    const identity = ensureSponsoredProjectIdentity(root)
     expect(identity).toMatch(UUID)
     spawnSync('git', ['-C', root, 'add', '-f', '.freebuff/project-id'])
     for (let launch = 0; launch < 3; launch += 1) {
-      ensureSponsoredProjectIdentity(root, { everyRepository: true })
+      ensureSponsoredProjectIdentity(root)
     }
     const exclude = readFileSync(join(root, '.git', 'info', 'exclude'), 'utf8')
     expect(exclude.split('/.freebuff/').length - 1).toBe(1)
@@ -148,18 +99,25 @@ describe('in Freebuff: every repository, without dirtying it (#3989)', () => {
     writeFileSync(join(root, '.gitignore'), '.freebuff/\n')
     const before = readFileSync(join(root, '.git', 'info', 'exclude'), 'utf8')
 
-    ensureSponsoredProjectIdentity(root, { everyRepository: true })
+    ensureSponsoredProjectIdentity(root)
 
     expect(readFileSync(join(root, '.git', 'info', 'exclude'), 'utf8')).toBe(
       before,
     )
   })
 
+  test('a remote-less Git project gets a stable marker', () => {
+    const root = project()
+    const identity = ensureSponsoredProjectIdentity(root)
+    expect(identity).toMatch(UUID)
+    expect(ensureSponsoredProjectIdentity(root)).toBe(identity)
+  })
+
   test('a directory that is not a repository still gets nothing', () => {
     const root = mkdtempSync(join(tmpdir(), 'sponsored-project-identity-'))
     roots.push(root)
     expect(
-      ensureSponsoredProjectIdentity(root, { everyRepository: true }),
+      ensureSponsoredProjectIdentity(root),
     ).toBeNull()
     expect(existsSync(join(root, '.freebuff'))).toBe(false)
   })

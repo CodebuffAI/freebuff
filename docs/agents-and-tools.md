@@ -73,16 +73,6 @@ Trust is per directory, not per file content: a trusted repository that later
 pulls a malicious agent file is loaded without a new prompt, the same trade-off
 other coding agents make for their project-level config.
 
-### Shell Shims
-
-Direct commands without `codebuff` prefix:
-
-```bash
-codebuff shims install codebuff/base-lite@1.0.0
-eval "$(codebuff shims env)"
-base-lite "fix this bug"
-```
-
 ### How a turn ends on its own
 
 A turn that keeps calling tools has two limits of its own, and the first to bind
@@ -100,6 +90,23 @@ ends it.
   it. The root's has to stay under `MAX_AGENT_STEP_ROWS`, or a run stops persisting
   its later steps. It is a backstop for what the no-progress check cannot see, such
   as output that changes on every step, or edits that undo each other.
+
+### Root-only spawning (`rootOnlySpawning`)
+
+An SDK run option, off by default. With it, only the agent the run starts may
+spawn: any agent with a `parentId` that asks for one gets a tool result telling
+it to hand the work back to the main agent. Hosted Freebuff chats set it
+(`runCloudAgent`); the CLI and other SDK callers do not, so their subagents nest
+as before. One check, `rootOnlySpawnRefusal`
+(`packages/agent-runtime/src/tools/handlers/tool/spawn-agent-utils.ts`), is
+called by both spawn handlers and by `executeToolCall`, which every route to a
+spawn passes through: the model's `spawn_agents` or `spawn_agent_inline` call,
+an agent called by name, the SDK's repair of an unknown tool name, and a
+`handleSteps` yield. The option reaches subagents through
+`extractSubagentContextParams`; a new way to start an agent must carry it too.
+The repo's own context pruner run inline (`context-pruner`, bare or under the
+`codebuff` publisher) is exempt, since that is how an agent compacts its own
+history; another publisher's agent of that name is refused.
 
 ## Tools
 

@@ -1,7 +1,7 @@
 /**
  * The review a root agent's own model writes once a turn ends
  * (packages/agent-runtime/src/turn-review.ts): a few one-click next prompts
- * and, when the turn made a change, a verdict on it. It is one request after
+ * and, when the conversation made a change, a verdict on it as it stands. It is one request after
  * the same system prompt, tools and history the agent's own requests send, so
  * the provider serves the conversation from its prompt cache. The request and
  * its reply never join the conversation.
@@ -19,9 +19,19 @@ export type TurnReviewVerdict = (typeof TURN_REVIEW_VERDICTS)[number]
 /**
  * In the order the pills show. `fix`: improves this change (a cut, a missing
  * piece, a better approach). `review`: the "Code review" pill, asking the
- * agent to review its own change. `next`: work beyond it.
+ * agent to review its own change. `challenge`: the "Challenge the change"
+ * pill, asking whether the change is worth it at all. `next`: work beyond it.
+ * `brainstorm`: the "Brainstorm follow-ups" pill once the work reaches a
+ * stopping point. The pills have their own kinds so analytics count them
+ * whatever the model labels them.
  */
-export const TURN_REVIEW_ACTION_KINDS = ['fix', 'review', 'next'] as const
+export const TURN_REVIEW_ACTION_KINDS = [
+  'fix',
+  'review',
+  'challenge',
+  'next',
+  'brainstorm',
+] as const
 export type TurnReviewActionKind = (typeof TURN_REVIEW_ACTION_KINDS)[number]
 
 export type TurnReviewAction = {
@@ -31,7 +41,7 @@ export type TurnReviewAction = {
 }
 
 export type TurnReview = {
-  /** null when the turn made no change to judge. */
+  /** null when the conversation made no change to judge. */
   verdict: TurnReviewVerdict | null
   /** Why, in one short line; null without a verdict. */
   reason: string | null
@@ -41,14 +51,30 @@ export type TurnReview = {
 }
 
 /**
- * The Cloud A/B (docs/experiments.md): `review` turns get the review in place
- * of `suggest_prompts` cards; `control` is the agent as it was. Inert until
- * its `experiment` row is running.
+ * A review's fields on the Axiom `turn_review` row, shared by every path that
+ * logs one (agent-runtime turn-review.ts, a Claude Code or Codex fork in
+ * web worker.ts) so the rows stay comparable.
  */
-export const TURN_REVIEW_EXPERIMENT_KEY = 'turn_review_2026_11'
+export function turnReviewLogFields(review: TurnReview | null) {
+  const offers = (kind: TurnReviewActionKind) =>
+    review?.actions.some((action) => action.kind === kind) ?? false
+  return {
+    verdict: review?.verdict ?? undefined,
+    action_count: review?.actions.length ?? 0,
+    offers_code_review: offers('review'),
+    offers_brainstorm: offers('brainstorm'),
+    offers_challenge: offers('challenge'),
+  }
+}
 
 /** The run event that carries a review to the workspace. */
 export const TURN_REVIEW_EVENT_KIND = 'turn_review'
+
+/**
+ * Sent with a run by a phone app that draws a review. A phone build without it
+ * keeps its `suggest_prompts` instead; older servers ignore it.
+ */
+export const CLOUD_TURN_REVIEW_HEADER = 'x-freebuff-cloud-turn-review'
 
 /** `codebuff_metadata` key that marks a review request. */
 export const TURN_REVIEW_METADATA_KEY = 'turn_review'
@@ -62,6 +88,7 @@ export const TURN_REVIEW_METADATA_KEY = 'turn_review'
 export const TURN_REVIEW_TIMEOUT_MS = 10 * 60_000
 
 export const MAX_TURN_REVIEW_ACTIONS = 5
+
 const MAX_LABEL_CHARS = 60
 const MAX_PROMPT_CHARS = 1_000
 const MAX_REASON_CHARS = 160
@@ -73,22 +100,25 @@ Consider these questions. Not every one makes sense for every turn: for a code c
 2. If we keep this approach, what could we cut that is not worth its complexity?
 3. What else should this change include before it is done?
 4. What follow-ups would be most valuable?
-5. Is the change on track to merge? "ready": useful and a net positive after the complexity it adds, nothing important left. "needs_changes": a good direction with a few things to fix first. "not_promising": the wrong change, or not worth it. Use null when the turn made no change to judge. The assistant who did the work is biased toward it, so do not rubber-stamp it.
+5. Is the change on track to merge? "ready": useful and a net positive after the complexity it adds, nothing important left. "needs_changes": a good direction with a few things to fix first. "not_promising": the wrong change, or not worth it. Judge the change as it stands now, not only this turn's part: this verdict replaces every earlier one, so give one even when this turn only answered a question about it or committed, pushed or deployed it. Use null when the conversation made no change to judge. The assistant who did the work is biased toward it, so do not rubber-stamp it.
 
-With a verdict, give its "reason": one plain sentence of at most 15 words that a non-expert understands, saying what makes it ready or what is wrong, like "Does what you asked with one small, clean change." or "The retry wrapper isn't needed, and empty input isn't handled." Use null with no verdict.
+With a verdict, give its "reason": one plain sentence of at most 10 words that a non-expert understands, saying what makes it ready or what is wrong, like "Does what you asked with one small, clean change." or "Drop the retry wrapper; handle empty input." It shares one line with the verdict, so keep it short. Use null with no verdict.
 
 Turn the answers into at most ${MAX_TURN_REVIEW_ACTIONS} actions, the most valuable first. Each is a button the user can click to send its prompt as their next message:
 - "kind": "fix" for anything that improves this change itself (a cut, a missing piece, a better approach), or "next" for a follow-up beyond it. A "needs_changes" or "not_promising" verdict should come with the fixes it names.
-- "label": two to five words that say what the button does, like "Cut the retry wrapper" or "Try a single query".
+- "label": two to four words that say what the button does, like "Cut retry wrapper" or "Try one query". The buttons share one row, so shorter is better.
 - "prompt": what the user would send, in their voice. It must stand alone, because the agent that receives it never sees this review: name what to change or try and why, in one or two sentences, and leave the how to the agent.
-When the turn changed code, include an action of kind "review" labeled "Code review" whose prompt asks the agent to review its own change with fresh eyes: switch to a better alternative where there is one, simplify the code, remove unnecessary cases, and cut anything not needed, for the cleanest, most maintainable result.
-Every action, and "nextPrompt", must be something the user could sensibly send as their very next message, right now. Never offer a step that has to wait on something that has not happened yet, such as a merge, a deploy, a release, a review, or data arriving, like "Re-measure after deploy" while the pull request is still open: no one clicks it now. Offer only what the agent can start on as soon as it is sent.
+When the turn changed code that has not been reviewed yet, include an action of kind "review" labeled "Code review" whose prompt asks the agent to review its own change with fresh eyes: switch to a better alternative where there is one, simplify the code, remove unnecessary cases, and cut anything not needed, for the cleanest, most maintainable result. Leave it out when the change is already done, such as merged or pushed, or when this turn or a recent one already reviewed it and little has changed since.
+Less often than "Code review", include an action of kind "challenge" labeled "Challenge the change" whose prompt asks the agent to step back and question the change as a whole: is it worth its complexity, is there a simpler or better alternative, could something else make a much bigger difference, and should we keep it, adjust it first, or scrap it. Offer it only for a substantial, unmerged change open to doubt, such as a lot of new machinery, a fix to a symptom rather than the cause, alternatives never weighed, or an unclear benefit. Leave it out for small, clearly right changes, and when this turn or a recent one already questioned the change.
+When the work is at a stopping point, such as a feature or fix just finished, committed or merged, include an action of kind "brainstorm" labeled "Brainstorm follow-ups" whose prompt asks the agent to use the whole conversation as context and think up the most valuable follow-up ideas, including new ones no one has mentioned yet rather than only restating what was already discussed, each with why it is worth doing, ranked by value, without starting on any of them. Leave it out in the middle of a change.
+Every action, and "nextPrompt", must be something the user could sensibly send as their very next message, right now. Neither may put a fact in the user's mouth (something they have, did or want) that this conversation does not show. Never offer a step that has to wait on something that has not happened yet, such as a merge, a deploy, a release, a review, or data arriving, like "Re-measure after deploy" while the pull request is still open: no one clicks it now. Offer only what the agent can start on as soon as it is sent.
+When the turn left work running in the background, such as a watcher, a build or a test run, that work has not stopped or failed: it is still running, and you cannot see its result. That holds even when a notice says it stopped or "didn't finish before the previous session ended": you are reading a copy of the conversation, and the notice only means the copy does not own the work. When it finishes, the agent takes a new turn to act on it, and this review runs again after that. So do not judge or act on its outcome now, and do not offer to restart it, recheck it or wait for it. Use a null verdict when it would depend on that result. Offer only what the user would want to send while it runs, and use a null nextPrompt when nothing is worth sending until it finishes.
 Do not offer what was already done or declined, or two buttons that do the same thing.
 
 Last, write "nextPrompt": the single message you would recommend the user send next, taking all of the above into account. It is offered in their empty message box, where one key fills it in for them to send. It may combine several instructions, such as the fixes the change needs and one valuable follow-up, but keep it concise: one to three short sentences in the user's voice that stand alone. Use null when nothing is worth sending.
 
 Reply with only this JSON, and no other text:
-{"verdict": "ready" | "needs_changes" | "not_promising" | null, "reason": "..." | null, "actions": [{"kind": "fix" | "review" | "next", "label": "...", "prompt": "..."}], "nextPrompt": "..." | null}`
+{"verdict": "ready" | "needs_changes" | "not_promising" | null, "reason": "..." | null, "actions": [{"kind": "fix" | "review" | "challenge" | "next" | "brainstorm", "label": "...", "prompt": "..."}], "nextPrompt": "..." | null}`
 
 /**
  * A Chat-mode turn's review (docs/freebuff-workspace-modes.md): its user is not
@@ -98,9 +128,9 @@ Reply with only this JSON, and no other text:
 export const TURN_REVIEW_CHAT_PROMPT = `Stop working on the task. The turn is over, and the user has not replied yet. Look back at the conversation and help the user decide what to ask next. The user never sees this message or your reply, only the buttons you return. Do not call any tools.
 
 Offer at most ${MAX_TURN_REVIEW_ACTIONS} follow-ups, the most valuable first: the natural next questions or requests that build on this conversation and move the user toward what they are trying to get done. Each is a button the user can click to send its prompt as their next message:
-- "label": two to five words that say what the button does, like "Make it shorter" or "Compare the two options".
+- "label": two to four words that say what the button does, like "Make it shorter" or "Compare both options". The buttons share one row, so shorter is better.
 - "prompt": what the user would send, in their voice and their language. It must stand alone in one or two sentences, saying what they want and why.
-Do not offer what was already done or declined, or two buttons that do the same thing. Offer nothing rather than something weak; an answer that settles the matter needs no buttons.
+No button or "nextPrompt" may put a fact in the user's mouth (something they have, did or want) that this conversation does not show. Do not offer what was already done or declined, or two buttons that do the same thing. Offer nothing rather than something weak; an answer that settles the matter needs no buttons.
 
 Last, write "nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box, where one key fills it in for them to send. Keep it to one or two short sentences in the user's voice that stand alone. Use null when nothing is worth sending.
 

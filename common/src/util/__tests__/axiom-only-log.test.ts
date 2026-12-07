@@ -1011,6 +1011,17 @@ describe('getAxiomOnlyLogEvent', () => {
         ...modern,
       }),
     ).toEqual({ event: ADS_FIRST_PARTY_VIEW_ACK_EVENT, data: modern })
+    // COD-2257: hybrid Desktop renders the web surface, so the ack names
+    // the serving app.
+    for (const clientApp of ['desktop', 'web'] as const) {
+      const tagged = { ...modern, client_app: clientApp }
+      expect(
+        getAxiomOnlyLogEvent({
+          axiomEvent: ADS_FIRST_PARTY_VIEW_ACK_EVENT,
+          ...tagged,
+        }),
+      ).toEqual({ event: ADS_FIRST_PARTY_VIEW_ACK_EVENT, data: tagged })
+    }
     for (const payload of [
       { ...modern, client_event_id: 'not an id' },
       { ...modern, client_event_id: 'x'.repeat(129) },
@@ -1018,6 +1029,8 @@ describe('getAxiomOnlyLogEvent', () => {
       { ...modern, sample_rate: 0 },
       { ...modern, sample_rate: 1.5 },
       { ...modern, sample_rate: '1' },
+      { ...modern, client_app: 'cli' },
+      { ...modern, client_app: 42 },
     ]) {
       expect(
         getAxiomOnlyLogEvent({
@@ -1025,6 +1038,31 @@ describe('getAxiomOnlyLogEvent', () => {
           ...payload,
         }),
       ).toBeNull()
+    }
+  })
+
+  // COD-2257: the ads-performance board classifies platform by `client_app`
+  // first, so hybrid Desktop's Web slots count as Desktop.
+  test('keeps client_app on the completion and first-party tracking events', () => {
+    for (const event of [
+      ADS_FETCH_COMPLETED_EVENT,
+      ADS_FIRST_PARTY_IMPRESSION_RECORDED_EVENT,
+      ADS_FIRST_PARTY_CLICK_RECORDED_EVENT,
+    ]) {
+      expect(
+        getAxiomOnlyLogEvent({
+          axiomEvent: event,
+          placement_id: 'Above-Input-Web',
+          client_app: 'desktop',
+        })?.data,
+      ).toEqual({ placement_id: 'Above-Input-Web', client_app: 'desktop' })
+      expect(
+        getAxiomOnlyLogEvent({
+          axiomEvent: event,
+          placement_id: 'Above-Input-Web',
+          client_app: null,
+        })?.data,
+      ).toEqual({ placement_id: 'Above-Input-Web' })
     }
   })
 
@@ -1198,6 +1236,39 @@ describe('getAxiomOnlyLogEvent', () => {
     })
     expect(result?.data).not.toHaveProperty('click_id_shape')
     expect(JSON.stringify(result)).not.toContain('private')
+  })
+
+  test('keeps replay-mismatch field names and drops anything outside the vocabulary', () => {
+    const base = {
+      axiomEvent: ADS_EXTERNAL_CONVERSION_POSTBACK_EVENT,
+      channel: 's2s',
+      outcome: 'replay_mismatch',
+      rejection_reason: 'none',
+    }
+    expect(
+      getAxiomOnlyLogEvent({
+        ...base,
+        replay_mismatch_fields: 'value,occurred_at',
+      })?.data,
+    ).toEqual({
+      channel: 's2s',
+      outcome: 'replay_mismatch',
+      rejection_reason: 'none',
+      replay_mismatch_fields: 'value,occurred_at',
+    })
+    for (const leaked of [
+      'value=4900',
+      'value,private-event',
+      ['value'],
+      4900,
+    ]) {
+      const result = getAxiomOnlyLogEvent({
+        ...base,
+        replay_mismatch_fields: leaked,
+      })
+      expect(result?.data).not.toHaveProperty('replay_mismatch_fields')
+      expect(result?.data).toMatchObject({ outcome: 'replay_mismatch' })
+    }
   })
 
   test('accepts only closed selected rails and boolean identity presence flags', () => {

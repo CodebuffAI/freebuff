@@ -1,19 +1,17 @@
-import { execFile } from 'child_process'
-
 import { resetTerminalTitle } from './terminal-title'
 import { stopActiveRun } from './active-run'
-import { IS_FREEBUFF } from './constants'
 import { getCliEnv } from './env'
 import { exitCliCleanly, registerExitCleanup } from './exit-cleanly'
 import { recordFatalCrashSync } from './fatal-crash-report'
 import { holdsLiveFreebuffSlot } from './freebuff-session-api'
+import { isProcessAlive } from './freebuff-session-relaunch'
 import { isLauncherUpdateTermination } from './launcher-update-restart'
 import { logger } from './logger'
-import { trackHelperProcess } from './helper-process-telemetry'
 import { reportClear } from './program-status'
 import { flushLiveChatState } from './run-state-storage'
 import { reportFatalErrorSync, writeTerminalControlSync } from './terminal-io'
 import { TERMINAL_RESET_SEQUENCES } from './terminal-reset-sequences'
+import { isTerminalGoneError } from './terminal-gone'
 import { stopTerminalWatchdog } from './terminal-watchdog'
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 
@@ -40,45 +38,29 @@ export const CLI_RENDERER_EXIT_SIGNALS: NodeJS.Signals[] = [
 ]
 
 let renderer: CliRenderer | null = null
-let handlersInstalled = false
-let cleanupStarted = false
 
-function isProcessRunningSync(pid: number): boolean {
+/** Give a local terminal workflow exclusive input (including masked credential prompts). */
+export async function withSuspendedRenderer<T>(run: () => Promise<T>): Promise<T> {
+  const active = renderer
+  active?.suspend()
   try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
+    return await run()
+  } finally {
+    if (active && !active.isDestroyed) active.resume()
   }
 }
 
-function isProcessRunning(pid: number, onResult: (running: boolean) => void) {
-  if (process.platform === 'win32') {
-    const probe = execFile(
-      'tasklist',
-      ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'],
-      // Bounded: a probe hung on a saturated machine would otherwise stall the
-      // (non-overlapping) monitor forever, silently ending launcher watching.
-      { windowsHide: true, timeout: 15_000 },
-      (error, stdout) => {
-        // A failed probe should never terminate a healthy CLI.
-        if (error) {
-          onResult(true)
-          return
-        }
-        onResult(new RegExp(`(?:^|\\D)${pid}(?:\\D|$)`).test(stdout))
-      },
-    )
-    trackHelperProcess('launcher_probe', probe)
-    return
-  }
+let handlersInstalled = false
+let cleanupStarted = false
+let stdoutErrorsIgnored = false
 
-  try {
-    process.kill(pid, 0)
-    onResult(true)
-  } catch (error) {
-    onResult((error as NodeJS.ErrnoException).code === 'EPERM')
-  }
+/** The reset's fallback write is best-effort: on a terminal that is gone the
+ *  stream reports EIO a tick later, which with no listener is an uncaught
+ *  exception. We are exiting; there is nothing to do about it. */
+function ignoreStdoutErrors(): void {
+  if (stdoutErrorsIgnored) return
+  stdoutErrorsIgnored = true
+  process.stdout.on('error', () => {})
 }
 
 /**
@@ -110,6 +92,7 @@ function resetTerminalState(): boolean {
     if (!resetCompletedSynchronously) {
       // Best-effort immediate reset. Keep the watchdog armed below so it can
       // retry after this process exits if the buffered write is lost.
+      ignoreStdoutErrors()
       process.stdout.write(TERMINAL_RESET_SEQUENCES)
     }
     return resetCompletedSynchronously
@@ -188,9 +171,9 @@ export function exitCliWithFatalError(label: string, error: unknown): never {
   // next launch ships this as `cli.fatal_crash` (see fatal-crash-report.ts).
   let heldFreebuffSession = false
   try {
-    heldFreebuffSession =
-      IS_FREEBUFF &&
-      holdsLiveFreebuffSlot(useFreebuffSessionStore.getState().session)
+    heldFreebuffSession = holdsLiveFreebuffSlot(
+      useFreebuffSessionStore.getState().session,
+    )
   } catch {}
   recordFatalCrashSync(label, error, { heldFreebuffSession })
   const resetCompletedSynchronously = cleanup() || resetTerminalState()
@@ -199,6 +182,35 @@ export function exitCliWithFatalError(label: string, error: unknown): never {
   }
   reportFatalErrorSync(label, error)
   process.exit(1)
+}
+
+// A signal from OUTSIDE the app — the terminal window closed (SIGHUP), a
+// kill/shutdown (SIGTERM), the npm launcher gone — is not the user choosing
+// to end their Freebuff hour. It is usually how they get out of a CLI that
+// froze or went blank. Ending the hour there was a pure loss: no early-end
+// refund settles, and a multi-session (`cli:`) relaunch is never covered by
+// the earlier debit, so the next launch bought the same hour again ("the CLI
+// crashed ... when manually opened again the Freebucks are deducted"). Keep
+// the hour exactly as a crash does: the live record survives, and the next
+// launch resumes it (consumeCrashedFreebuffSession). Quitting from inside
+// the app (Ctrl+C, /exit) still ends it.
+function handleExternalExit(): void {
+  try {
+    useFreebuffSessionStore.getState().keepSlotForResume()
+  } catch {
+    // Never let session bookkeeping block the exit.
+  }
+  void exitCliCleanly()
+}
+
+/**
+ * The terminal went away (window closed, SSH dropped): a write or read on it
+ * fails. Not a crash. Mid-exit, let the exit already running finish;
+ * otherwise leave as a closed window does, keeping the hour for resume.
+ */
+export function exitAfterTerminalGone(): void {
+  if (cleanupStarted) return
+  handleExternalExit()
 }
 
 /**
@@ -225,46 +237,22 @@ export function installProcessCleanupHandlers(cliRenderer: CliRenderer): void {
     void exitCliCleanly()
   }
 
-  // A signal from OUTSIDE the app — the terminal window closed (SIGHUP), a
-  // kill/shutdown (SIGTERM), the npm launcher gone — is not the user choosing
-  // to end their Freebuff hour. It is usually how they get out of a CLI that
-  // froze or went blank. Ending the hour there was a pure loss: no early-end
-  // refund settles, and a multi-session (`cli:`) relaunch is never covered by
-  // the earlier debit, so the next launch bought the same hour again ("the CLI
-  // crashed ... when manually opened again the Freebucks are deducted"). Keep
-  // the hour exactly as a crash does: the live record survives, and the next
-  // launch resumes it (consumeCrashedFreebuffSession). Quitting from inside
-  // the app (Ctrl+C, /exit) still ends it.
-  const handleExternalExit = () => {
-    if (IS_FREEBUFF) {
-      try {
-        useFreebuffSessionStore.getState().keepSlotForResume()
-      } catch {
-        // Never let session bookkeeping block the exit.
-      }
-    }
-    handleExitRequest()
-  }
-
   // A broad `taskkill node.exe` can kill the package's Node launcher without
   // killing its Bun child. Polling avoids Bun's Windows behavior of terminating
   // before JavaScript can handle a broken IPC channel or inherited pipe.
+  // Signal 0 starts no process (on Windows it is libuv's OpenProcess exit-code
+  // check). The `tasklist` this replaced spawned twice a second, and its spawn
+  // failures were 87% of Windows fatal crashes on 0.2.38.
   const launcherPid = Number(getCliEnv().CODEBUFF_LAUNCHER_PID)
   if (
     Number.isInteger(launcherPid) &&
     launcherPid > 0 &&
     launcherPid !== process.pid
   ) {
-    let launcherCheckInFlight = false
     const launcherMonitor = setInterval(() => {
-      if (launcherCheckInFlight) return
-      launcherCheckInFlight = true
-      isProcessRunning(launcherPid, (running) => {
-        launcherCheckInFlight = false
-        if (running) return
-        clearInterval(launcherMonitor)
-        handleExternalExit()
-      })
+      if (isProcessAlive(launcherPid)) return
+      clearInterval(launcherMonitor)
+      handleExternalExit()
     }, 500)
     launcherMonitor.unref()
   }
@@ -274,12 +262,11 @@ export function installProcessCleanupHandlers(cliRenderer: CliRenderer): void {
   // have just paid for so the relaunched binary resumes it.
   process.on('SIGTERM', () => {
     if (
-      IS_FREEBUFF &&
       process.platform !== 'win32' &&
       isLauncherUpdateTermination({
         launcherPid,
         parentPid: process.ppid,
-        isProcessRunning: isProcessRunningSync,
+        isProcessRunning: isProcessAlive,
       })
     ) {
       const { session } = useFreebuffSessionStore.getState()
@@ -332,11 +319,13 @@ export function installProcessCleanupHandlers(cliRenderer: CliRenderer): void {
 
   // uncaughtException - Safety net for unhandled errors
   process.on('uncaughtException', (error) => {
+    if (isTerminalGoneError(error)) return exitAfterTerminalGone()
     exitCliWithFatalError('Uncaught exception', error)
   })
 
   // unhandledRejection - Safety net for unhandled promise rejections
   process.on('unhandledRejection', (reason) => {
+    if (isTerminalGoneError(reason)) return exitAfterTerminalGone()
     exitCliWithFatalError('Unhandled rejection', reason)
   })
 }

@@ -197,6 +197,16 @@ export const FREEBUFF_BASE3_FAST_WORKER_AGENT_ID =
 export const FREEBUFF_PROJECTS_SUBAGENT_ID = 'freebuff-projects-subagent'
 
 /**
+ * The auditor the Cloud root of an account allowed Ultra may spawn: on a turn
+ * at Ultra effort, one at a time, up to three times, or whenever the user asks
+ * for an audit (web/src/server/desktop-cloud/ultra.ts). It runs its root's
+ * model with the root's prompt and history, may read and run but not edit,
+ * and reports the four-dimension audit back to the root, which makes the
+ * fixes.
+ */
+export const FREEBUFF_AUDITOR_AGENT_ID = 'freebuff-auditor'
+
+/**
  * Most Projects subagents one root run may have running at once, nested ones
  * included (Owen, 2026-10-10: "a cap of like 10-15, not actually unlimited"; then "even for admin we should cap at like 20").
  * The agent runtime refuses a spawn past it (spawn-agents.ts); every
@@ -1066,6 +1076,8 @@ export const FREE_MODE_AGENT_MODELS: Record<string, Set<string>> = {
   // root's set. This entry only lets it bill as the session it belongs to;
   // who may run it at all is the completions route's Projects check.
   [FREEBUFF_PROJECTS_SUBAGENT_ID]: FREEBUFF_DESKTOP_MODELS,
+  // The auditor runs its root's model too, as the session it belongs to.
+  [FREEBUFF_AUDITOR_AGENT_ID]: FREEBUFF_DESKTOP_MODELS,
 
   // File exploration agents. file-picker and file-lister run GPT-6 Luna since
   // 2026-10-05; their Gemini models stay for released clients, which ship
@@ -1074,7 +1086,6 @@ export const FREE_MODE_AGENT_MODELS: Record<string, Set<string>> = {
     'google/gemini-2.5-flash-lite',
     FREEBUFF_GPT_6_LUNA_MODEL_ID,
   ]),
-  'file-picker-max': GEMINI_HELPER_MODELS,
   'file-lister': new Set([
     ...GEMINI_HELPER_MODELS,
     FREEBUFF_GPT_6_LUNA_MODEL_ID,
@@ -1131,18 +1142,17 @@ export const FREE_MODE_AGENT_MODELS: Record<string, Set<string>> = {
   'code-reviewer-muse-spark-1-3': new Set([
     FREEBUFF_MUSE_SPARK_13_CONTRIBUTOR_MODEL_ID,
   ]),
-  // Wire compatibility only — NOT a freebuff agent. `code-reviewer-lite` now
-  // belongs to Codebuff's paid lite mode and is spawned by no freebuff root and
+  // Wire compatibility only — NOT a freebuff agent. `code-reviewer-lite` was
+  // Codebuff's paid lite reviewer and is spawned by no freebuff root and
   // shipped in no freebuff bundle. Released clients from before the
   // provider-specific reviewer IDs existed still spawn the id with one of the
   // free models below pinned in their own definitions, and this entry is what
   // keeps those sessions working.
   //
-  // Never add lite's model (GPT-5.6 Luna) here. Freebuff now offers that model
-  // too, but it reaches it through its OWN agents — base2-free-luna and
-  // code-reviewer-luna — which carry Freebuff's pinned OpenAI routing and
-  // effort. This entry exists only for pre-provider-reviewer clients; widening
-  // it would let a free session run the PAID product's reviewer.
+  // Never add GPT-5.6 Luna here: Freebuff reaches it through its OWN agents —
+  // base2-free-luna and code-reviewer-luna — which carry Freebuff's pinned
+  // OpenAI routing and effort. This entry exists only for
+  // pre-provider-reviewer clients.
   'code-reviewer-lite': new Set([
     FREEBUFF_DEEPSEEK_V4_PRO_MODEL_ID,
     FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID,
@@ -1182,7 +1192,6 @@ export const FREE_TIER_AGENT_MODELS: Record<string, ReadonlySet<string>> = {
     ...LUNA_AND_GEMINI_HELPER_MODELS,
     'google/gemini-2.5-flash-lite',
   ]),
-  'file-picker-max': LUNA_AND_GEMINI_HELPER_MODELS,
   'file-lister': LUNA_AND_GEMINI_HELPER_MODELS,
   'researcher-web': GEMINI_HELPER_MODELS,
   'researcher-docs': GEMINI_HELPER_MODELS,

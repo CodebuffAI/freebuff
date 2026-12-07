@@ -4,15 +4,12 @@ import {
 } from '@codebuff/common/project-file-tree'
 import React from 'react'
 
-import { AgentModeToggle } from './agent-mode-toggle'
 import { Button } from './button'
 import { ClickableTitleBox } from './clickable-title-box'
 import { MultipleChoiceForm } from './ask-user'
 import { FeedbackContainer } from './feedback-container'
 import { InputModeBanner } from './input-mode-banner'
 import { MultilineInput, type MultilineInputHandle } from './multiline-input'
-import { OutOfCreditsBanner } from './out-of-credits-banner'
-import { PublishContainer } from './publish-container'
 import { SponsoredAccountPrompt } from './sponsored-account-prompt'
 import { SuggestionMenu, type SuggestionItem } from './suggestion-menu'
 import { useAskUserBridge } from '../hooks/use-ask-user-bridge'
@@ -34,7 +31,6 @@ import { BORDER_CHARS } from '../utils/ui-constants'
 
 import type { useTheme } from '../hooks/use-theme'
 import type { InputValue } from '../types/store'
-import type { AgentMode } from '../utils/constants'
 import type { MouseEvent } from '@opentui/core'
 
 type Theme = ReturnType<typeof useTheme>
@@ -50,11 +46,6 @@ interface ChatInputBarProps {
   inputRef: React.MutableRefObject<MultilineInputHandle | null>
   inputPlaceholder: string
   lastEditDueToNav: boolean
-
-  // Agent mode
-  agentMode: AgentMode
-  toggleAgentMode: () => void
-  setAgentMode: (mode: AgentMode) => void
 
   // Suggestion menus
   hasSlashSuggestions: boolean
@@ -76,16 +67,10 @@ interface ChatInputBarProps {
   inputBoxTitle: string | undefined
   onQueuePreviewClick?: () => void
   isCompactHeight: boolean
-  isNarrowWidth: boolean
 
   // Feedback mode
   feedbackMode: boolean
   handleExitFeedback: () => void
-
-  // Publish mode
-  publishMode: boolean
-  handleExitPublish: () => void
-  handlePublish: (agentIds: string[]) => Promise<void>
 
   // Handlers
   handleSubmit: () => Promise<void>
@@ -101,9 +86,6 @@ export const ChatInputBar = ({
   inputRef,
   inputPlaceholder,
   lastEditDueToNav,
-  agentMode,
-  toggleAgentMode,
-  setAgentMode,
   hasSlashSuggestions,
   hasMentionSuggestions,
   hasSuggestionMenu,
@@ -121,12 +103,8 @@ export const ChatInputBar = ({
   inputBoxTitle,
   onQueuePreviewClick,
   isCompactHeight,
-  isNarrowWidth,
   feedbackMode,
   handleExitFeedback,
-  publishMode,
-  handleExitPublish,
-  handlePublish,
   handleSubmit,
   onPaste,
   onInterruptStream,
@@ -160,9 +138,7 @@ export const ChatInputBar = ({
   const composerVisible =
     !sponsoredAccountAsk &&
     !feedbackMode &&
-    !publishMode &&
-    !askUserState &&
-    !['outOfCredits', 'subscriptionLimit'].includes(inputMode)
+    !askUserState
   React.useEffect(() => {
     if (composerVisible)
       captureCliFunnel(
@@ -260,27 +236,6 @@ export const ChatInputBar = ({
         width={separatorWidth}
       />
     )
-  }
-
-  if (publishMode) {
-    return (
-      <PublishContainer
-        inputRef={inputRef}
-        onExitPublish={handleExitPublish}
-        onPublish={handlePublish}
-        width={separatorWidth}
-      />
-    )
-  }
-
-  // Out of credits mode: replace entire input with out-of-credits banner
-  if (inputMode === 'outOfCredits') {
-    return <OutOfCreditsBanner />
-  }
-
-  // Subscription limit mode: show only the limit banner (no input box)
-  if (inputMode === 'subscriptionLimit') {
-    return <InputModeBanner />
   }
 
   const handleFormSubmit = (
@@ -572,20 +527,6 @@ export const ChatInputBar = ({
                 cursorPosition={cursorPosition}
               />
             </box>
-            {modeConfig.showAgentModeToggle && !isNarrowWidth && (
-              <box
-                style={{
-                  flexShrink: 0,
-                  paddingLeft: 2,
-                }}
-              >
-                <AgentModeToggle
-                  mode={agentMode}
-                  onToggle={toggleAgentMode}
-                  onSelectMode={setAgentMode}
-                />
-              </box>
-            )}
           </box>
         </box>
       </ClickableTitleBox>

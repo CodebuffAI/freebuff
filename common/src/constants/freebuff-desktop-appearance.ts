@@ -20,13 +20,6 @@ export const DESKTOP_APPEARANCE_PRESET_IDS = [
  * unlock it; it is earned by using Freebuff seven days in a row.
  */
 export const STREAK_THEME_PRESET_ID = 'streak-fire'
-/** The streak display experiment (docs/experiments.md, "Streaks"): its
- *  `streak` arm is shown the streak and offered Streak Fire. */
-export const STREAK_EXPERIMENT_KEY = 'streak_display_2026_11'
-/** The split of the display experiment's `control` arm (docs/experiments.md,
- *  "Streak UI"): its `classic` arm is shown the classic seven-day streak on
- *  web and Desktop and offered Streak Fire too. */
-export const STREAK_UI_EXPERIMENT_KEY = 'streak_ui_2026_11'
 /** The streak that unlocks it: the reward interval, whose grant is the unlock. */
 export const STREAK_THEME_REQUIRED_DAYS = FREEBUFF_STREAK_REWARD_INTERVAL_DAYS
 
@@ -40,16 +33,16 @@ export const STREAK_THEME_REQUIRED_DAYS = FREEBUFF_STREAK_REWARD_INTERVAL_DAYS
  */
 export const STREAK_THEME_TIERS = [
   { id: STREAK_THEME_PRESET_ID, name: 'Streak Fire', days: STREAK_THEME_REQUIRED_DAYS },
-  { id: 'gold-streak-fire', name: 'Gold Streak Fire', days: 14 },
-  { id: 'white-streak-fire', name: 'White Streak Fire', days: 21 },
-  { id: 'blue-streak-fire', name: 'Blue Streak Fire', days: 28 },
-  { id: 'plasma-streak-fire', name: 'Plasma Streak Fire', days: 50 },
-  { id: 'rainbow-streak-fire', name: 'Rainbow Streak Fire', days: 100 },
+  { id: 'gold-streak-fire', name: 'Gold Streak', days: 14 },
+  { id: 'white-streak-fire', name: 'White Streak', days: 21 },
+  { id: 'blue-streak-fire', name: 'Blue Streak', days: 28 },
+  { id: 'plasma-streak-fire', name: 'Plasma Streak', days: 50 },
+  { id: 'rainbow-streak-fire', name: 'Rainbow Streak', days: 100 },
 ] as const
 export type StreakThemeTier = (typeof STREAK_THEME_TIERS)[number]
 
 /** The highest streak theme a streak of `days` has reached, or undefined
- *  below 7: the streak's own colours (`workspace-streak.css`). */
+ *  below 7: the streak's own colours (`streak/streak-tones.ts`). */
 export function streakThemeTierForDays(days: number): StreakThemeTier | undefined {
   return [...STREAK_THEME_TIERS].reverse().find((tier) => days >= tier.days)
 }

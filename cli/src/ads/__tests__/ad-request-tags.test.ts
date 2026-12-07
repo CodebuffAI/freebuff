@@ -62,4 +62,34 @@ describe('convertToAdMessages source tags (COD-692)', () => {
       { role: 'assistant', content: 'x' },
     ])
   })
+
+  // A wake carries a command and file paths nobody typed, and its turn's
+  // injected messages can quote program output. Neither may reach an ad
+  // network, and the typed prompt before it must stay the newest one.
+  test('a background wake and what the runtime injects into its turn are dropped', () => {
+    const history = [
+      { role: 'user', content: text('typed'), tags: ['USER_PROMPT'] },
+      { role: 'assistant', content: text('Started.') },
+      {
+        role: 'user',
+        content: text('wake: command and paths'),
+        tags: ['USER_PROMPT', 'CONTINUATION_PROMPT'],
+      },
+      {
+        role: 'user',
+        content: text('error quoting program output'),
+        tags: ['TOOL_CALL_ERROR'],
+      },
+      { role: 'assistant', content: text('Fixed.') },
+      { role: 'user', content: text('steered'), tags: ['USER_PROMPT'] },
+      { role: 'user', content: text('step'), tags: ['STEP_PROMPT'] },
+    ] as unknown as Message[]
+    expect(convertToAdMessages(history)).toEqual([
+      { role: 'user', content: 'typed', tags: ['USER_PROMPT'] },
+      { role: 'assistant', content: 'Started.' },
+      { role: 'assistant', content: 'Fixed.' },
+      { role: 'user', content: 'steered', tags: ['USER_PROMPT'] },
+      { role: 'user', content: 'step', tags: ['STEP_PROMPT'] },
+    ])
+  })
 })

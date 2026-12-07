@@ -527,6 +527,21 @@ export const FREEBUFF_GPT_61_TERRA_MAX_PRICE = {
   prompt: 1.25,
   completion: 6.25,
 } as const
+/**
+ * GPT-6.1 Terra on OpenAI's `fast` tier ($2/$10 per M, OpenRouter's
+ * `openai/fast` endpoint, read 2026-11-14): the first-thread A/B's one chat
+ * (web/src/server/free-session/first-thread-model-experiment.ts). Standard
+ * behind it, so a fast-tier capacity refusal is a slower turn, not a dead one.
+ */
+export const FREEBUFF_GPT_61_TERRA_FAST_UPSTREAM_ORDER = [
+  'openai/fast',
+  'openai',
+] as const
+/** Its ceiling: strictly above the fast card, so it admits `openai/fast`. */
+export const FREEBUFF_GPT_61_TERRA_FAST_MAX_PRICE = {
+  prompt: 2.5,
+  completion: 12.5,
+} as const
 /** Reasoning effort a GPT-6.1 Terra turn runs at unless the user picks one:
  *  `medium`, as on Sol, because reasoning bills as output. */
 export const FREEBUFF_GPT_61_TERRA_REASONING_EFFORT = 'medium' as const
@@ -591,6 +606,13 @@ export const FREEBUFF_GEMINI_4_ARGON_REASONING_EFFORT = 'medium' as const
 /** Upstage's requested non-ZDR route for debugging. Pair with
  *  `allow_fallbacks: false` in applyOpenRouterProviderRouting. */
 export const SOLAR_PRO_4_OPENROUTER_ENDPOINT = 'upstage'
+
+/** OpenRouter's slug for Solar Mini 4.5, which replaced Solar Mini 4 behind
+ *  `upstage/solar-mini4` on 2026-12-03. The catalog id stays
+ *  FREEBUFF_SOLAR_MINI_4_MODEL_ID (saved picks, agents and shipped clients
+ *  key on it); the request to OpenRouter, and so the usage it reports, name
+ *  this slug. */
+export const SOLAR_MINI_4_5_OPENROUTER_MODEL = 'upstage/solar-mini-4-5'
 
 /**
  * Gemini 3.8 Flash (Google), served through OpenRouter. The id is OpenRouter's
@@ -1069,8 +1091,14 @@ export const EFFORTS_THROUGH_MAX = [
  * 200 (verified against the live API, 2026-08-12) — so a rung being accepted
  * proves nothing about it being distinct, and a ladder can never be derived by
  * probing.
+ *
+ * `minimal` below them is not a DeepSeek effort: it is thinking OFF, the
+ * Instant stop (product, 2026-11-24, Victor). `low` still thinks. The server
+ * turns `minimal` on a DeepSeek V4 model into `reasoning.enabled: false`
+ * (applyFreebuffReasoningDefaults), which every DeepSeek lane honours, and the
+ * pickers name the ladder Instant, Balanced, High, Max (reasoningEffortLabel).
  */
-const DEEPSEEK_V4_REASONING_EFFORTS = ['low', 'high', 'max'] as const
+const DEEPSEEK_V4_REASONING_EFFORTS = ['minimal', 'low', 'high', 'max'] as const
 /** Ox Alpha's native ladder, read off the endpoint's `supported_efforts`.
  *  The same three rungs as DeepSeek V4 and, like it, no distinct medium — so
  *  it is a separate constant rather than a shared one only because the two
@@ -2758,7 +2786,7 @@ const SOLAR_PRO_4_MODEL = {
  */
 const SOLAR_MINI_4_MODEL = {
   id: FREEBUFF_SOLAR_MINI_4_MODEL_ID,
-  displayName: 'Solar Mini 4',
+  displayName: 'Solar Mini 4.5',
   tagline: 'Fast and light',
   availability: 'always',
   // As Pro 4: labelled for AI training, and traced.
@@ -3870,6 +3898,9 @@ export const FREEBUFF_SESSION_UNSUPPORTED_MESSAGE =
 export const FREEBUFF_ACTING_USER_HEADER = 'x-freebuff-acting-user-id'
 /** Server-to-server header; honoured only from the Freebuff Web service account. */
 export const FREEBUFF_PRIVILEGED_USER_HEADER = 'x-freebuff-privileged-user'
+/** Server-to-server header, sent only by the Freebuff Web admin proxy after
+ *  `checkGodAuth` passed; honoured only from the Freebuff Web service account. */
+export const FREEBUFF_GOD_USER_HEADER = 'x-freebuff-god-user'
 /**
  * The house-ad click id (`bfcid`) lifted out of its first-party freebuff.com
  * cookie and carried to the Stripe checkout route on codebuff.com, which
@@ -3920,6 +3951,10 @@ export const FREEBUFF_SESSION_HEARTBEAT_INTERVAL_MS = 45_000
  *  a click on a stale card can never end a tab the user was never shown. */
 export const FREEBUFF_TAKEOVER_INSTANCE_HEADER =
   'x-freebuff-takeover-instance-id'
+/** `1` on the workspace's admission for a Cloud run (not on the user's
+ *  computer, not sponsored): past a limited account's daily Cloud hours the
+ *  admission refuses before it buys an hour that no run could use. */
+export const FREEBUFF_CLOUD_RUN_HEADER = 'x-freebuff-cloud-run'
 /** Drain window after a session's `expires_at`: the gate still serves an
  *  in-flight agent run, but no new prompt should start. Shared because the
  *  client has to know it too — a tab keeps beating until its row is past this,
@@ -4618,7 +4653,7 @@ export function getFreebuffModelsForAccessTier(
   // limited viewer is FREEBUFF_LIMITED_TIER_PLAN_ONLY_MODEL_IDS, which is
   // every row appended below. They were hidden until then, which gave the
   // plans page nothing to point at from the CLI and Desktop pickers (the Web
-  // picker already listed them, LIMITED_TIER_PLAN_LOCKED_MODELS).
+  // picker already listed them).
   // `hasPaidSubscription` no longer changes WHICH rows are listed, only
   // whether they are locked; it stays in the signature for its callers.
   void hasPaidSubscription

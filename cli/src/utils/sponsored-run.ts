@@ -133,7 +133,10 @@ import { codeSearch } from '../../../sdk/src/tools/code-search'
 import { glob } from '../../../sdk/src/tools/glob'
 import { listDirectory } from '../../../sdk/src/tools/list-directory'
 import { getFiles } from '../../../sdk/src/tools/read-files'
-import { runTerminalCommand } from '../../../sdk/src/tools/run-terminal-command'
+import {
+  logTerminalCommandTiming,
+  runTerminalCommand,
+} from '../../../sdk/src/tools/run-terminal-command'
 import { createSponsoredRootedFileSystem } from '../../../sdk/src/tools/sponsored-rooted-filesystem'
 import {
   assertSponsoredReadPath,
@@ -147,7 +150,6 @@ import { useSponsoredRunStore } from '../state/sponsored-run-store'
 import { getAuthToken } from './auth'
 import { getConfigDir } from './config-dir'
 import { getSystemProcessEnv } from './env'
-import { IS_FREEBUFF } from './constants'
 import {
   getAgentIdForMode,
   getFreebuffCliAgentIdForModel,
@@ -1319,7 +1321,7 @@ export class SponsoredRun {
       (() =>
         isFreebuffCatalogMode()
           ? getFreebuffCliAgentIdForModel(grant.modelId)
-          : getAgentIdForMode('LITE'))
+          : getAgentIdForMode())
     )()
     return {
       runId: active.runId,
@@ -1339,7 +1341,6 @@ export class SponsoredRun {
       agent: sponsoredAgentDefinition({
         agentId,
         model: grant.modelId,
-        isFreebuff: IS_FREEBUFF,
         reportFriction: !!this.deps.reportFriction,
         requestSignup: !!accountStep,
         installTool: !!installTool,
@@ -2466,6 +2467,7 @@ export function sponsoredOverrideTools(
         // so scrubbing anywhere but inside the broker would be scrubbing
         // something that is put back.
         terminalCommandBroker: processBroker,
+        onTiming: logTerminalCommandTiming(logger),
       })
     },
   }

@@ -82,7 +82,6 @@ function runBinaryResult(args: string[]) {
     timeout: 10_000,
     env: {
       ...process.env,
-      FREEBUFF_MODE: 'true',
       NO_COLOR: '1',
       NEXT_PUBLIC_CB_ENVIRONMENT: 'test',
       NEXT_PUBLIC_CODEBUFF_APP_URL: 'http://127.0.0.1:9',

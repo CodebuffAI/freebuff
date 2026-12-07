@@ -1,4 +1,5 @@
 import { MAX_LOG_DATA_BYTES } from '../schemas/logs'
+import { isFreebuffModelHandle } from '../types/freebuff-model-catalog'
 import { redactErrorFieldForLog, redactQueryErrorForLog } from './log-redaction'
 
 import type { LogLevel } from '../types/contracts/logs'
@@ -74,17 +75,38 @@ function errorToJson(original: Error): Record<string, unknown> {
   }
 }
 
+export function modelSelectorForLog<T extends string | null | undefined>(
+  value: T,
+): T | 'catalog' {
+  return isFreebuffModelHandle(value) ? 'catalog' : value
+}
+
+function redactModelSelector(key: string, value: unknown): unknown {
+  if (typeof value !== 'string') return value
+  if (
+    key === 'model' ||
+    key === 'requestedModel' ||
+    key === 'compaction_root_model'
+  ) {
+    return modelSelectorForLog(value)
+  }
+  if (key === 'requestBodyValues') {
+    return value.replace(/("model"\s*:\s*")fbm1\.[\w-]*/g, '$1catalog')
+  }
+  return value
+}
+
 /** Stringify a log payload, tolerating circular refs and unwrapping Errors. */
 export function stringifyLogData(data: unknown): string | undefined {
   try {
     const seen = new WeakSet()
-    return JSON.stringify(data, (_k, v) => {
+    return JSON.stringify(data, (key, v) => {
       if (typeof v === 'object' && v !== null) {
         if (seen.has(v)) return '[Circular]'
         seen.add(v)
         if (v instanceof Error) return errorToJson(v)
       }
-      return v
+      return redactModelSelector(key, v)
     })
   } catch {
     return undefined
@@ -128,7 +150,7 @@ function fitLogDataToCap(data: unknown, originalBytes: number): string {
   const sized: { key: string; value: unknown; bytes: number }[] = []
   for (const [key, value] of Object.entries(data)) {
     if (value === undefined) continue
-    const serialized = stringifyLogData(value)
+    const serialized = stringifyLogData(redactModelSelector(key, value))
     if (serialized === undefined) continue
     // `"key":` plus a separator, so the budget counts what the row will cost.
     sized.push({ key, value, bytes: serialized.length + key.length + 4 })

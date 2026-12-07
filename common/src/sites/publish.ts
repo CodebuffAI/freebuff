@@ -1,12 +1,18 @@
-import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { SitesClientError } from './errors'
 import {
   NEXT_WRANGLER_VERSION,
   nextPreparationEnvironment,
+  stopPreparation,
 } from './next-prepare'
 import { SITE_DEPLOY_MANIFEST_FILES } from './project-context'
-import type { SitePublishEvent, SitePublishResult } from './publish-events'
+import {
+  sitePublishName,
+  type SitePublishEvent,
+  type SitePublishFailureCode,
+  type SitePublishReplace,
+  type SitePublishResult,
+} from './publish-events'
 
 /**
  * Deterministic publishing for the chat Publish button: no agent turn. The
@@ -144,57 +150,100 @@ const preparationFailed = (message?: string) =>
       'The site build failed. Inspect freebuff-sites-build/build.log in the project.',
   )
 
-/** Run the preparation program in a local workspace, as `prepareNextSite` does. */
+/**
+ * Run the preparation program in a local workspace, as `prepareNextSite` does.
+ * Desktop ships Bun, not Node.js: with no `node` on PATH the program runs on
+ * the Bun this process runs on, which then also installs and builds.
+ */
 export async function prepareSiteLocally(
   cwd: string,
   signal?: AbortSignal,
 ): Promise<SitePreparationResult> {
-  const stdout = await new Promise<string>((resolve, reject) => {
-    const buildSignal = AbortSignal.any([
-      AbortSignal.timeout(15 * 60 * 1000),
-      ...(signal ? [signal] : []),
-    ])
-    const child = spawn(
-      'node',
-      ['--input-type=module', '-e', sitePreparationScript()],
-      {
+  // This program comes from stdin, not a file to bundle. Keep the native
+  // import at runtime so Turbopack does not trace Node's flags as file paths.
+  const { execFile, spawn } = await import(
+    /* webpackIgnore: true */ /* turbopackIgnore: true */ 'node:child_process'
+  )
+  const buildSignal = AbortSignal.any([
+    AbortSignal.timeout(15 * 60 * 1000),
+    ...(signal ? [signal] : []),
+  ])
+  const cancelled = () =>
+    preparationFailed(
+      'Publishing was cancelled or the build exceeded its 15-minute limit.',
+    )
+  const noRuntime = () =>
+    preparationFailed(
+      'Publishing needs Node.js 20.19 or newer in the workspace PATH.',
+    )
+  // Resolves null when `command` is not installed.
+  const attempt = (command: string, args: string[]) =>
+    new Promise<string | null>((resolve, reject) => {
+      if (buildSignal.aborted) return reject(cancelled())
+      // Stream the script over stdin (avoids Windows argv limits) and avoid
+      // passing `signal` to spawn so stopPreparation can end the full tree first.
+      const child = spawn(command, args, {
         cwd,
-        signal: buildSignal,
         detached: process.platform !== 'win32',
-        env: nextPreparationEnvironment(process.env),
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    )
-    const stop = () => {
-      if (process.platform !== 'win32' && child.pid) {
-        try {
-          process.kill(-child.pid, 'SIGTERM')
-        } catch {
-          /* Already exited. */
-        }
+        env: {
+          ...nextPreparationEnvironment(process.env),
+          ...(process.versions.bun ? { FREEBUFF_BUN: process.execPath } : {}),
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      const stop = () => {
+        if (child.pid)
+          stopPreparation(child.pid, process.platform, {
+            kill: process.kill.bind(process),
+            taskkill: (pid, done) =>
+              execFile(
+                'taskkill',
+                ['/PID', String(pid), '/T', '/F'],
+                { windowsHide: true, timeout: 5_000 },
+                () => done(),
+              ),
+            killRoot: () => child.kill(),
+          })
+        reject(cancelled())
       }
-    }
-    buildSignal.addEventListener('abort', stop, { once: true })
-    let output = ''
-    child.stdout.on('data', (data: Buffer) => {
-      output = (output + data.toString()).slice(-64 * 1024)
+      buildSignal.addEventListener('abort', stop, { once: true })
+      let output = ''
+      child.stdout.on('data', (data: Buffer) => {
+        output = (output + data.toString()).slice(-64 * 1024)
+      })
+      child.stderr.on('data', () => {})
+      child.once('error', (error: NodeJS.ErrnoException) => {
+        buildSignal.removeEventListener('abort', stop)
+        if (buildSignal.aborted) reject(cancelled())
+        else if (error.code === 'ENOENT') resolve(null)
+        else reject(noRuntime())
+      })
+      child.once('close', (code) => {
+        buildSignal.removeEventListener('abort', stop)
+        if (buildSignal.aborted) return reject(cancelled())
+        if (code === 0) resolve(output)
+        else reject(preparationFailed(parseSitePreparationError(output)))
+      })
+      child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+        // A runtime that never started is reported by 'error' above.
+        if (error.code === 'EPIPE' || !child.pid) return
+        child.kill()
+        reject(
+          preparationFailed(
+            'Could not send the site preparation program to its runtime.',
+          ),
+        )
+      })
+      child.stdin.end(sitePreparationScript())
     })
-    child.stderr.on('data', () => {})
-    child.once('error', () =>
-      reject(
-        preparationFailed(
-          buildSignal.aborted
-            ? 'Publishing was cancelled or the build exceeded its 15-minute limit.'
-            : 'Publishing needs Node.js 20.19 or newer in the workspace PATH.',
-        ),
-      ),
-    )
-    child.once('close', (code) => {
-      buildSignal.removeEventListener('abort', stop)
-      if (code === 0) resolve(output)
-      else reject(preparationFailed(parseSitePreparationError(output)))
-    })
-  })
+  // --no-env-file: Bun would otherwise load the project's .env into the
+  // program, which Node never does.
+  const stdout =
+    (await attempt('node', ['--input-type=module', '-'])) ??
+    (process.versions.bun
+      ? await attempt(process.execPath, ['--no-env-file', 'run', '-'])
+      : null)
+  if (stdout === null) throw noRuntime()
   try {
     return parseSitePreparationOutput(stdout)
   } catch {
@@ -202,7 +251,20 @@ export async function prepareSiteLocally(
   }
 }
 
-type ToolRefusal = { error: string; message?: string }
+type ToolRefusal = {
+  error: string
+  message?: string
+  url?: string
+  deployedFromChat?: { id?: string; title?: string }
+}
+/** Cloud's refusal to deploy over another chat's live deploy (desktop-cloud/sites.ts). */
+class OtherChatDeployError extends Error {
+  constructor(public replace: SitePublishReplace) {
+    super(
+      `This site was last published from another chat in this project, "${replace.chatTitle}". Publishing here would replace it with this chat's version.`,
+    )
+  }
+}
 function refusal(value: unknown): ToolRefusal | null {
   const error = (value as { error?: unknown } | null)?.error
   return typeof error === 'string' ? (value as ToolRefusal) : null
@@ -213,7 +275,13 @@ type Operation = {
   result?: {
     url?: string
     error?: string
-    provider?: { codes?: number[]; stage?: string; status?: number }
+    provider?: {
+      codes?: number[]
+      stage?: string
+      status?: number
+      /** A refused startup's fixed label (web cloudflare.ts), never Cloudflare's text. */
+      startup?: { cause?: string; nodeBuiltin?: string; moduleKind?: string }
+    }
   } | null
 }
 type SiteEnvironment = {
@@ -233,6 +301,100 @@ function isPublished(environment: SiteEnvironment): boolean {
   )
 }
 
+/** `operationFailureMessage`'s branches as a stable analytics code. */
+export function operationFailureCode(
+  operation: Operation,
+): SitePublishFailureCode {
+  const result = operation.result
+  if (
+    operation.state === 'unknown' ||
+    result?.error === 'cloudflare_outcome_unknown' ||
+    result?.error === 'request_interrupted'
+  )
+    return 'cloudflare_unconfirmed'
+  if (result?.error === 'operation_deadline') return 'timeout'
+  const provider = result?.provider
+  if (provider?.stage === 'worker_upload' && provider.codes?.includes(10021))
+    return 'cloudflare_startup_failed'
+  if (provider?.status === 429) return 'cloudflare_rate_limited'
+  if (result?.error === 'opennext_manifest_required') return 'deploy_rejected'
+  return 'cloudflare_rejected'
+}
+
+/**
+ * A `site_prepare_failed` refusal's code, from the messages this file and the
+ * preparation program write: the build itself failing, its time limit, or
+ * one of Publish's own checks on the project and its output.
+ */
+export function preparationFailureCode(
+  message: string,
+): SitePublishFailureCode {
+  if (message.startsWith('Publishing was cancelled or the build exceeded'))
+    return 'timeout'
+  if (
+    message.startsWith('Publishing failed while ') ||
+    message.startsWith('The site build failed') ||
+    message.startsWith('The site build did not finish')
+  )
+    return 'build_failed'
+  return 'precheck_failed'
+}
+
+const STARTUP_FIX: Record<string, string> = {
+  missing_module:
+    'it imports a module that is not in the bundle. Install the missing dependency or fix the import path, then publish again.',
+  syntax_error:
+    'its JavaScript has a syntax error. Fix the server code (or the build step that produced it), then publish again.',
+  reference_error:
+    'code that runs at startup uses something Workers do not have, often `window`, `document` or a Node.js global. Move it inside a request handler or guard it, then publish again.',
+  type_error:
+    'code that runs at startup threw a TypeError. Fix the code that runs when the server module is imported, then publish again.',
+  global_scope_io:
+    'it makes a request, sets a timer or generates random values at the top level, which Workers allow only inside a request handler. Move that code into a handler, then publish again.',
+  startup_cpu:
+    'it takes too much CPU to start. Do less work when the server module is imported, or make the bundle smaller, then publish again.',
+  startup_memory:
+    'it uses too much memory to start. Do less work when the server module is imported, or make the bundle smaller, then publish again.',
+  uncaught_other:
+    'code that runs at startup threw an error. Fix the code that runs when the server module is imported, then publish again.',
+}
+
+/** A missing module that is not a builtin, by the shape of its name. */
+const MISSING_MODULE_FIX: Record<string, string> = {
+  file: 'it imports a file that was not uploaded with it. Include every file the entry module imports in the deploy (or bundle the server code into one file), then publish again.',
+  package:
+    'it imports a package that was left out of the bundle. Bundle the server code together with its dependencies instead of leaving bare package imports, then publish again.',
+  static_manifest:
+    'it uses Workers Sites (`__STATIC_CONTENT_MANIFEST`, from @cloudflare/kv-asset-handler or a wrangler `[site]` config), which Freebuff Sites does not provide. Serve static files with `env.ASSETS.fetch(request)` instead, then publish again.',
+  cloudflare:
+    'it imports a `cloudflare:` module that this Worker cannot load. Remove that import (or the package that pulls it in), then publish again.',
+}
+
+/** A refused Worker startup (10021), from its fixed label alone. */
+function workerStartupMessage(startup?: {
+  cause?: string
+  nodeBuiltin?: string
+  moduleKind?: string
+}): string {
+  const prefix = 'Cloudflare could not start the built Worker: '
+  // The web side names only Node's own builtins; check the shape anyway.
+  const builtin = startup?.nodeBuiltin
+  if (
+    startup?.cause === 'missing_module' &&
+    builtin &&
+    /^[a-z_]+(\/[a-z_]+)?$/.test(builtin)
+  )
+    return `${prefix}it imports the Node.js module "${builtin}", which Workers cannot load. Remove that import (or the package that pulls it in) from the server code, then publish again.`
+  const moduleFix =
+    startup?.cause === 'missing_module' && startup.moduleKind
+      ? MISSING_MODULE_FIX[startup.moduleKind]
+      : undefined
+  if (moduleFix) return prefix + moduleFix
+  const fix = startup?.cause ? STARTUP_FIX[startup.cause] : undefined
+  if (fix) return prefix + fix
+  return `${prefix}it failed startup validation. This usually means code that cannot run on Workers, such as a Node.js-only module.`
+}
+
 /** Receipts keep only codes; say what each means without vendor prose. */
 export function operationFailureMessage(operation: Operation): string {
   const result = operation.result
@@ -249,9 +411,15 @@ export function operationFailureMessage(operation: Operation): string {
     return 'The deployment ran out of time and was stopped before it went live. Publish again.'
   const provider = result?.provider
   if (provider?.stage === 'worker_upload' && provider.codes?.includes(10021))
-    return 'Cloudflare could not start the built Worker: it failed startup validation. This usually means code that cannot run on Workers, such as a Node.js-only module.'
+    return workerStartupMessage(provider.startup)
+  if (provider?.stage === 'worker_upload' && provider.codes?.includes(100324))
+    return 'Cloudflare rejected the site\'s `_redirects` file (infinite redirect loop, cross-host target, or more than 100 dynamic rules). Fix or remove `_redirects` — for SPA fallback, Freebuff Sites handles it automatically for built apps (or set `assets.not_found_handling` to `"single-page-application"` in Wrangler) instead of `/* /index.html 200` — then publish again.'
+  if (provider?.stage === 'worker_upload' && provider.codes?.includes(10068))
+    return 'Cloudflare rejected the built Worker: its entry module exports no `fetch` handler. Export `default { fetch(request, env, ctx) { ... } }` from the Worker entry, then publish again.'
   if (provider?.status === 429)
     return 'Cloudflare is rate limiting deployments. Try again in a minute.'
+  if (result?.error === 'sites_data_unavailable')
+    return 'Cloudflare usage data was temporarily unavailable while preparing the deployment. Publish again in a minute.'
   if (result?.error === 'opennext_manifest_required')
     return 'This environment hosts a Next.js app. Publish the Next.js project to it.'
   return 'Cloudflare rejected the deployment.'
@@ -276,14 +444,25 @@ export async function publishSite(options: {
   const { environment } = options
   const sleep =
     options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
-  const fail = (message: string) => {
-    const event = { type: 'error' as const, message }
+  const fail = (message: string, code: SitePublishFailureCode) => {
+    const event = { type: 'error' as const, message, code }
     options.onEvent(event)
     return event
   }
   const call = async <T>(name: string, args: Record<string, unknown>) => {
     const value = await options.tool(name, args)
     const refused = refusal(value)
+    const owner = refused?.deployedFromChat
+    if (
+      refused?.error === 'site_deployed_from_another_chat' &&
+      typeof owner?.id === 'string' &&
+      typeof refused.url === 'string'
+    )
+      throw new OtherChatDeployError({
+        chatId: owner.id,
+        chatTitle: owner.title ?? '',
+        url: refused.url,
+      })
     if (refused)
       throw new SitesClientError(
         400,
@@ -300,15 +479,14 @@ export async function publishSite(options: {
       manifestPath = (
         await call<{ manifestPath: string }>('sites_prepare_next', {})
       ).manifestPath
-    if (!manifestPath) return fail('The build did not produce a deployment.')
+    if (!manifestPath) return fail('The build did not produce a deployment.', 'build_failed')
 
     options.onEvent({ type: 'stage', stage: 'deploying' })
     let siteId = options.siteId
     if (!siteId) {
       siteId = id()
       const name =
-        (options.siteName ?? prepared.name ?? '').trim().slice(0, 80) ||
-        'My site'
+        sitePublishName(options.siteName ?? prepared.name) ?? 'My site'
       await call('sites_create', { siteId, name })
     }
     const target = { siteId, environment }
@@ -329,6 +507,7 @@ export async function publishSite(options: {
         if (added.operation && added.operation.state !== 'succeeded')
           return fail(
             `Could not create the ${kind === 'd1' ? 'database' : 'storage bucket'} ${name}. Check deployment activity in Manage site.`,
+            'deploy_rejected',
           )
       }
 
@@ -354,9 +533,13 @@ export async function publishSite(options: {
     if (operation.state === 'running')
       return fail(
         'The deployment is still running. Check deployment activity in Manage site.',
+        'timeout',
       )
     if (operation.state !== 'succeeded')
-      return fail(operationFailureMessage(operation))
+      return fail(
+        operationFailureMessage(operation),
+        operationFailureCode(operation),
+      )
 
     // A successful upload is not publication. Republish only when this request
     // started with an unpublished environment; preserve a newer Unpublish.
@@ -374,12 +557,14 @@ export async function publishSite(options: {
       if (publication.operation.state !== 'succeeded')
         return fail(
           'Publication was not confirmed. Check deployment activity in Manage site.',
+          'deploy_rejected',
         )
       current = (await inspect()).environment
     }
     if (!isPublished(current))
       return fail(
         'The deployment succeeded, but this environment is unpublished. Check Publication in Manage site.',
+        'deploy_rejected',
       )
     const event = {
       type: 'done' as const,
@@ -390,12 +575,30 @@ export async function publishSite(options: {
     options.onEvent(event)
     return event
   } catch (error) {
-    return fail(
-      error instanceof SitesClientError
-        ? error.message
-        : (options.errorMessage?.(error) ??
-            'Publishing failed. Try again, or ask the agent to publish.'),
-    )
+    if (error instanceof OtherChatDeployError) {
+      const event = {
+        type: 'error' as const,
+        message: error.message,
+        code: 'other_chat_deploy' as const,
+        replace: error.replace,
+      }
+      options.onEvent(event)
+      return event
+    }
+    if (error instanceof SitesClientError)
+      return fail(
+        error.message,
+        error.code === 'site_prepare_failed'
+          ? preparationFailureCode(error.message)
+          : 'deploy_rejected',
+      )
+    const own = options.errorMessage?.(error)
+    return own !== undefined
+      ? fail(own, 'workspace_unavailable')
+      : fail(
+          'Publishing failed. Try again, or ask the agent to publish.',
+          'unknown',
+        )
   }
 }
 
@@ -404,8 +607,8 @@ export async function publishSite(options: {
 // Next.js preparation program's output directory, log and safety rules.
 const SITE_PREPARATION_PROGRAM = String.raw`
 import { readFile, writeFile, mkdir, readdir, realpath, lstat, copyFile, open, rm } from 'node:fs/promises';
-import { readFileSync } from 'node:fs';
-import { resolve, relative, join, dirname, basename, isAbsolute, sep } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { resolve, relative, join, dirname, basename, isAbsolute, sep, delimiter } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { spawn } from 'node:child_process';
@@ -434,7 +637,7 @@ try {
   const first = async (names) => { for (const name of names) if (await exists(join(project, name))) return name; return null; };
   const manifestFile = await first(input.manifestFiles);
   const wranglerFile = await first(['wrangler.jsonc', 'wrangler.json', 'wrangler.toml']);
-  const nextApp = !!pkg && has('next') && [build, scripts.dev].some((command) => typeof command === 'string' && /(?:^|[\s;&])next\s+(?:build|dev)(?:\s|$)/.test(command));
+  const nextApp = !!pkg && has('next') && [build, scripts.dev].some((command) => typeof command === 'string' && /(?:^|[\s;&])(?:next\s+(?:build|dev)|opennextjs-cloudflare\s+build)(?:[\s;&]|$)/.test(command));
   const adapter = !!build && ['@opennextjs/cloudflare', '@sveltejs/adapter-cloudflare', '@astrojs/cloudflare', '@cloudflare/vite-plugin'].some(has);
   const viteBuild = has('vite') && /(?:^|\s)vite\s+build(?:\s|$)/.test(build);
   const staticSite = await exists(join(project, 'index.html')) && (!pkg || viteBuild);
@@ -489,10 +692,34 @@ try {
   if (!manager) for (const [lock, name] of [['bun.lock','bun'], ['bun.lockb','bun'], ['pnpm-lock.yaml','pnpm'], ['yarn.lock','yarn'], ['package-lock.json','npm']]) if (await exists(join(project, lock))) { manager = name; break; }
   manager ||= 'npm';
   if (pkg && !['bun','npm','pnpm','yarn'].includes(manager)) throw safeError('Use npm, Bun, pnpm or Yarn to install this project.');
-  const packageManager = (action) => {
+  // This program runs on Bun only when the computer has no Node.js (prepareSiteLocally), so npm, pnpm and
+  // Yarn cannot run their builds: Bun installs and builds in their place. --no-save leaves package.json
+  // alone, and the bun.lock Bun migrates from their lockfile anyway is removed.
+  const standIn = !!pkg && !!process.versions.bun && manager !== 'bun';
+  if (standIn) manager = 'bun';
+  const bunLock = join(project, 'bun.lock');
+  const hadBunLock = await exists(bunLock);
+  let bun = 'bun';
+  if (pkg && manager === 'bun') {
+    const name = process.platform === 'win32' ? 'bun.exe' : 'bun';
+    const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
+    if (!(childEnv.PATH || '').split(delimiter).some((dir) => dir && isFile(join(dir, name)))) {
+      const homes = [process.env.USERPROFILE, process.env.HOME].filter(Boolean).map((home) => join(home, '.bun', 'bin', name));
+      const found = [process.env.BUN_INSTALL && join(process.env.BUN_INSTALL, 'bin', name), ...homes, process.env.FREEBUFF_BUN].find((path) => path && isAbsolute(path) && basename(path).toLowerCase() === name && isFile(path));
+      if (!found) throw safeError('This project installs with Bun, but Bun was not found on PATH or in ~/.bun/bin. Install Bun, then publish again.');
+      bun = found;
+      childEnv.PATH = childEnv.PATH ? childEnv.PATH + delimiter + dirname(found) : dirname(found);
+    }
+  }
+  const packageManager = async (action) => {
     const invocation = input.commands[process.platform === 'win32' ? 'win32' : 'posix'][manager][action];
-    return run(invocation.command === 'cmd.exe' ? (childEnv.ComSpec || 'cmd.exe') : invocation.command, invocation.args, invocation.windowsVerbatimArguments);
+    const command = invocation.command === 'cmd.exe' ? (childEnv.ComSpec || 'cmd.exe') : invocation.command === 'bun' ? bun : invocation.command;
+    if (!standIn || action === 'build') return run(command, invocation.args, invocation.windowsVerbatimArguments);
+    try { await run(command, [...invocation.args, '--no-save'], invocation.windowsVerbatimArguments); }
+    finally { if (!hadBunLock) await rm(bunLock, { force: true }); }
   };
+  // The runtime this program runs on, for the programs it starts itself.
+  const runSelf = (args) => run(process.execPath, process.versions.bun ? ['--no-env-file', ...args] : args);
   if (pkg && !await exists(join(project, 'node_modules'))) { stage = 'installing dependencies'; await packageManager('install'); }
   if (build) { stage = 'running the build script'; await packageManager('build'); }
 
@@ -507,7 +734,7 @@ try {
         const path = join(folder, entry.name);
         if (entry.isDirectory()) { await walk(path, depth + 1); continue; }
         if (!entry.isFile()) continue;
-        if (++count > 1000) throw safeError('A site may contain at most 1,000 files.');
+        if (++count > 20000) throw safeError('A site may contain at most 20,000 files.');
         const destination = join(target, relative(source, path));
         await mkdir(dirname(destination), { recursive: true });
         await copyFile(path, destination);
@@ -539,13 +766,15 @@ try {
   } else {
     stage = 'reading the Wrangler configuration';
     const requireFrom = () => createRequire(pkg ? pkgPath : join(project, 'package.json'));
+    // Walk node_modules directly on disk: calling createRequire().resolve before
+    // Wrangler is installed poisons Node 20/24/26's resolution cache so the lookup
+    // still fails after the install step succeeds.
     const packageRoot = (name) => {
-      let directory = dirname(requireFrom().resolve(name));
-      while (dirname(directory) !== directory) {
-        try { if (JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')).name === name) return directory; } catch {}
-        directory = dirname(directory);
+      for (let directory = project; ; directory = dirname(directory)) {
+        const candidate = join(directory, 'node_modules', name);
+        if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
+        if (dirname(directory) === directory) throw new Error('Package not found: ' + name);
       }
-      throw new Error('Package not found');
     };
     const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
     if (!installed('wrangler')) {
@@ -554,8 +783,21 @@ try {
       await packageManager('wrangler');
     }
     const wranglerRoot = packageRoot('wrangler');
-    const { unstable_readConfig } = await import(pathToFileURL(requireFrom().resolve('wrangler')).href);
-    const config = await unstable_readConfig(wranglerFile ? { config: join(project, wranglerFile) } : {});
+    const configOptions = wranglerFile ? { config: join(project, wranglerFile) } : {};
+    let config;
+    if (process.versions.bun) {
+      // Bun's resolver keeps node_modules as this run first saw it, so Wrangler installed above cannot be
+      // imported here: a fresh Bun reads the configuration.
+      const configPath = join(out, 'wrangler-config.json');
+      await runSelf(['-e', 'const { createRequire } = await import("node:module"); const { writeFileSync } = await import("node:fs"); const { pathToFileURL } = await import("node:url");'
+        + ' const { unstable_readConfig } = await import(pathToFileURL(createRequire(' + JSON.stringify(join(project, 'package.json')) + ').resolve("wrangler")).href);'
+        + ' writeFileSync(' + JSON.stringify(configPath) + ', JSON.stringify(await unstable_readConfig(' + JSON.stringify(configOptions) + ')));']);
+      config = JSON.parse(await readFile(configPath, 'utf8'));
+      await rm(configPath, { force: true });
+    } else {
+      const { unstable_readConfig } = await import(pathToFileURL(requireFrom().resolve('wrangler')).href);
+      config = await unstable_readConfig(configOptions);
+    }
     const configDir = config.configPath ? dirname(config.configPath) : project;
     const count = (value) => Array.isArray(value) ? value.length : value && typeof value === 'object' ? Object.keys(value).length : 0;
     const unsupported = [
@@ -590,7 +832,7 @@ try {
       stage = 'bundling the Worker with Wrangler';
       const workerDir = join(out, 'worker');
       await rm(workerDir, { recursive: true, force: true });
-      await run(process.execPath, [join(wranglerRoot, 'bin/wrangler.js'), 'deploy', '--dry-run', '--outdir', workerDir, ...(wranglerFile ? ['--config', join(project, wranglerFile)] : [])]);
+      await runSelf([join(wranglerRoot, 'bin/wrangler.js'), 'deploy', '--dry-run', '--outdir', workerDir, ...(wranglerFile ? ['--config', join(project, wranglerFile)] : [])]);
       const modules = [];
       const walk = async (folder, prefix) => {
         for (const entry of (await readdir(folder, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -621,7 +863,7 @@ try {
   }
   }
 } catch (error) {
-  if (log) { await log.write('\nPublishing failed at ' + stage + '\n'); await log.close(); }
+  if (log) { try { await log.write('\nPublishing failed at ' + stage + '\n' + (error?.stack || String(error)) + '\n'); await log.close(); } catch {} }
   const message = (error?.safe ? error.message : 'Publishing failed while ' + stage + '. Inspect ' + logPath + ' for the build error.').slice(0, 4096);
   process.stdout.write('FREEBUFF_SITE_ERROR:' + message + '\n');
   process.exitCode = 1;

@@ -16,12 +16,23 @@ test('finds controls on unopened pages using their names and everyday terms', ()
     ['buy freebucks', 'billing', 'Buy hours'],
     ['unarchive', 'archived', 'Archived chats'],
     ['claude.md', 'general', 'Include AGENTS.md'],
-    ['invite friends', 'earn', 'Referrals'],
   ]) {
     const result = search(query!)[0]
     expect(result?.page.id).toBe(page)
     expect(result?.detail).toBe(detail)
   }
+})
+
+test('MCP on the web finds Integrations, where its remote servers live', () => {
+  expect(search('mcp')[0]).toMatchObject({
+    page: { id: 'integrations' },
+    detail: 'Custom MCP servers',
+  })
+  expect(search('model context protocol')[0]?.page.id).toBe('integrations')
+  // Desktop lists its own MCP page, so Integrations does not claim the word.
+  expect(search('mcp', 'desktop').map(({ page }) => page.id)).not.toContain(
+    'integrations',
+  )
 })
 
 test('normalizes case, punctuation and whitespace, and tolerates a mistyped letter', () => {
@@ -68,4 +79,9 @@ test('skips controls the caller hides', () => {
   expect(
     searchSettings('auto start', SHARED_SETTINGS_PAGES, 'desktop', [label]),
   ).toEqual([])
+})
+
+test('Hooks is not a shared page, so search never offers it', () => {
+  expect(SHARED_SETTINGS_PAGES.map(({ label }) => label)).not.toContain('Hooks')
+  expect(search('hooks').map(({ page }) => page.label)).not.toContain('Hooks')
 })

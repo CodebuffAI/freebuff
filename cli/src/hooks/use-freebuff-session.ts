@@ -23,7 +23,6 @@ import { useChatStore } from '../state/chat-store'
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import { getAuthTokenDetails } from '../utils/auth'
 import { stopActiveRun } from '../utils/active-run'
-import { IS_FREEBUFF } from '../utils/constants'
 import {
   deadLegacyFreebuffOwner,
   forgetFreebuffInstanceOwner,
@@ -228,7 +227,6 @@ async function restartFreebuffSession(
   mode: RestartMode,
   opts: RestartOpts = {},
 ): Promise<void> {
-  if (!IS_FREEBUFF) return
   // A reset changes chat ownership. Stop and checkpoint the old run before
   // resetting its store so late deltas cannot land in the next session.
   if (opts.resetChat || (opts.releaseSlot && !opts.preserveQueue)) {
@@ -367,7 +365,6 @@ export function startFreebuffSession(
   model: string,
   opts: { preserveQueue?: boolean; persistSelection?: boolean } = {},
 ): Promise<void> {
-  if (!IS_FREEBUFF) return Promise.resolve()
   // Chat already persists explicit picker choices. Its send path opts out of
   // persistence so an automatic access-tier fallback cannot replace that choice.
   const current = useFreebuffSessionStore.getState().session
@@ -386,7 +383,6 @@ export function startFreebuffSession(
 let takeoverInFlight: Promise<void> | null = null
 
 export function takeOverFreebuffSession(): Promise<void> {
-  if (!IS_FREEBUFF) return Promise.resolve()
   if (takeoverInFlight) return takeoverInFlight
 
   const { session } = useFreebuffSessionStore.getState()
@@ -402,7 +398,6 @@ export function takeOverFreebuffSession(): Promise<void> {
 }
 
 export function markFreebuffSessionSuperseded(): void {
-  if (!IS_FREEBUFF) return
   controller?.abort()
   controller?.apply({ status: 'superseded' })
 }
@@ -418,7 +413,6 @@ export function markFreebuffSessionCountryBlocked(params: {
   countryBlockReason?: FreebuffCountryBlockReason
   ipPrivacySignals?: FreebuffIpPrivacySignal[]
 }): void {
-  if (!IS_FREEBUFF) return
   controller?.abort()
   controller?.apply({ status: 'country_blocked', ...params })
   // Best-effort DELETE so we don't hold a session row the server is already
@@ -434,7 +428,6 @@ export function markFreebuffSessionCountryBlocked(params: {
  *  Preserves any `rateLimitsByModel` snapshot from the prior session so the
  *  banner can show today's session count without an extra fetch. */
 export function markFreebuffSessionEnded(): void {
-  if (!IS_FREEBUFF) return
   controller?.abort()
   const current = useFreebuffSessionStore.getState().session
   const rateLimitsByModel = getRateLimitsByModel(current)
@@ -497,9 +490,8 @@ export function useFreebuffSession({
   useEffect(() => {
     const { setSession, setFailure } = useFreebuffSessionStore.getState()
 
-    if (!IS_FREEBUFF || !enabled) {
-      // Non-freebuff (Codebuff) builds never gate on a free session; leave the
-      // store empty (app.tsx's session routing is all behind IS_FREEBUFF).
+    if (!enabled) {
+      // BYOK never gates on a free session; leave the store empty.
       setSession(null)
       return
     }

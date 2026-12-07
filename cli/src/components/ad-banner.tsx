@@ -22,7 +22,9 @@ import { isOpenableWebUrl, safeOpen } from '../utils/open-url'
 import React, { useState, useMemo, useEffect } from 'react'
 
 import { greptileTerminalColors } from '../ads/partner-brand'
+import { inlineLinkText, CLI_INLINE_LINK_MAX_CHARS } from '../ads/inline-link-ad'
 import { layoutTruncated } from '../ads/ad-engagement'
+import { noteAdDrawn } from '../ads/ad-expiry-clock'
 import {
   reportInlineCardDrawn,
   reportInlineCardVisibility,
@@ -30,7 +32,6 @@ import {
 import { useAdEngagement } from '../ads/use-ad-engagement'
 
 import { Button } from './button'
-import { AdReportButton, AD_REPORT_CONTROL_COLUMNS } from './ad-report-button'
 import { useTerminalDimensions } from '../hooks/use-terminal-dimensions'
 import { useTheme } from '../hooks/use-theme'
 import { BORDER_CHARS, INVERTED_CTA_FG } from '../utils/ui-constants'
@@ -50,6 +51,8 @@ interface ChoiceAdBannerProps {
 // subtracts this from the model picker's height budget.
 export const AD_CARD_HEIGHT = 5
 export const INLINE_AD_CARD_HEIGHT = 4 // border-top + header row + detail row + border-bottom
+/** The disclosure after the inline link ad's copy. */
+const INLINE_LINK_DISCLOSURE = ` ${INLINE_AD_DISCLOSURE}`
 
 // Layout lives in `common` so the advertiser campaign builder's creative
 // preview fits copy exactly the way this renderer does. Re-exported here
@@ -196,11 +199,16 @@ function columnWidths(count: number, availableWidth: number): number[] {
  * inline transcript card reports it only once its rows have stayed inside the
  * transcript viewport for the dwell (`useAdEngagement`'s `onSeen`), or on a
  * click, whichever comes first.
+ *
+ * The `link` variant is the one-line inline link ad (`inlineStyle: 'link'`,
+ * placement `Inline-Link-After-Agent-CLI`): the copy underlined, then a dim
+ * "Ad". It is measured, seen, yielded to and clicked exactly as the inline
+ * card is; only the drawing differs.
  */
 export const AdCard: React.FC<{
   ad: AdResponse
   width: number
-  variant?: 'card' | 'inline'
+  variant?: 'card' | 'inline' | 'link'
   onClick?: (ad: AdResponse) => void
   onImpression?: (ad: AdResponse) => void
 }> = ({ ad, width, variant = 'card', onClick, onImpression }) => {
@@ -211,7 +219,8 @@ export const AdCard: React.FC<{
     : baseTheme
   const [isHovered, setIsHovered] = useState(false)
 
-  const isInline = variant === 'inline'
+  // Both transcript variants: the card and the link.
+  const isInline = variant === 'inline' || variant === 'link'
   useEffect(() => {
     if (isInline) return
     onImpression?.(ad)
@@ -220,6 +229,8 @@ export const AdCard: React.FC<{
   useEffect(() => {
     if (!isInline) return
     const drawn = { impUrl: ad.impUrl, provider: ad.provider }
+    // Its expiry clock starts at the first draw (`ad-expiry-clock.ts`).
+    noteAdDrawn(ad.impUrl)
     reportInlineCardDrawn(drawn, true)
     return () => reportInlineCardDrawn(drawn, false)
   }, [ad.impUrl, ad.provider, isInline])
@@ -228,24 +239,27 @@ export const AdCard: React.FC<{
   // truncation from exactly what is drawn.
   const inlineLayout =
     variant === 'inline' ? getInlineAdLayout(ad, width) : null
-  if (inlineLayout) {
-    inlineLayout.title = truncateToWidth(
-      inlineLayout.title,
-      Math.max(0, width - 8 - AD_REPORT_CONTROL_COLUMNS),
-    )
-  }
-  const card = variant === 'inline' ? null : getCardAdLayout(ad, width)
-  if (card?.headline) {
-    card.headline = truncateToWidth(
-      card.headline,
-      Math.max(0, width - 8 - AD_REPORT_CONTROL_COLUMNS),
-    )
-  }
+  // The link's text, fitted to the row beside its " Ad".
+  const linkText =
+    variant === 'link'
+      ? inlineLinkText(
+          ad,
+          Math.min(
+            CLI_INLINE_LINK_MAX_CHARS,
+            width - INLINE_LINK_DISCLOSURE.length,
+          ),
+        )
+      : null
+  const card = variant === 'card' ? getCardAdLayout(ad, width) : null
   // An inline card scrolls with the transcript and is measured; the dock and
   // the landing screen's columns sit outside any scrollbox.
   const engagement = useAdEngagement(ad.impUrl, {
-    placement: variant === 'inline' ? 'measured' : 'pinned',
-    truncated: inlineLayout
+    placement: isInline ? 'measured' : 'pinned',
+    truncated: linkText !== null
+      ? layoutTruncated([
+          [inlineLinkText(ad, Number.MAX_SAFE_INTEGER), linkText],
+        ])
+      : inlineLayout
       ? layoutTruncated([
           [
             (ad.title ?? '').trim() ||
@@ -291,6 +305,37 @@ export const AdCard: React.FC<{
     },
   }
 
+  if (linkText !== null) {
+    return (
+      <Button
+        {...buttonProps}
+        style={{
+          width,
+          height: 1,
+          flexDirection: 'row',
+          overflow: 'hidden',
+        }}
+      >
+        <text
+          style={{
+            fg: isHovered ? theme.primary : theme.link,
+            flexShrink: 1,
+            wrapMode: 'none',
+          }}
+          attributes={TextAttributes.UNDERLINE}
+        >
+          {linkText}
+        </text>
+        <text
+          style={{ fg: theme.muted, flexShrink: 0, wrapMode: 'none' }}
+          attributes={TextAttributes.DIM}
+        >
+          {INLINE_LINK_DISCLOSURE}
+        </text>
+      </Button>
+    )
+  }
+
   if (inlineLayout) {
     const accentColor = isHovered ? theme.primary : theme.muted
     return (
@@ -328,12 +373,9 @@ export const AdCard: React.FC<{
           >
             {inlineLayout.title}
           </text>
-          <box style={{ flexDirection: 'row', flexShrink: 0 }}>
-            <text style={{ fg: theme.muted, wrapMode: 'none' }}>
-              {INLINE_AD_DISCLOSURE}
-            </text>
-            <AdReportButton ad={{ ...ad, surface: 'cli' }} color={theme.muted} />
-          </box>
+          <text style={{ fg: theme.muted, flexShrink: 0, wrapMode: 'none' }}>
+            {INLINE_AD_DISCLOSURE}
+          </text>
         </box>
         <box
           style={{
@@ -404,10 +446,7 @@ export const AdCard: React.FC<{
           >
             {card.headline}
           </text>
-          <box style={{ flexDirection: 'row', flexShrink: 0 }}>
-            <text style={{ fg: theme.muted }}>{' Ad'}</text>
-            <AdReportButton ad={{ ...ad, surface: 'cli' }} color={theme.muted} />
-          </box>
+          <text style={{ fg: theme.muted, flexShrink: 0 }}>{' Ad'}</text>
         </box>
       ) : null}
       <box
@@ -423,10 +462,7 @@ export const AdCard: React.FC<{
           {card.description}
         </text>
         {card.headline ? null : (
-          <box style={{ flexDirection: 'row', flexShrink: 0 }}>
-            <text style={{ fg: theme.muted }}>{' Ad'}</text>
-            <AdReportButton ad={{ ...ad, surface: 'cli' }} color={theme.muted} />
-          </box>
+          <text style={{ fg: theme.muted, flexShrink: 0 }}>{' Ad'}</text>
         )}
       </box>
       <box style={{ flexGrow: 1 }} />
@@ -621,7 +657,6 @@ export const DockAdCard: React.FC<{
               {layout.chordHint}
             </text>
           ) : null}
-          <AdReportButton ad={{ ...ad, surface: 'cli' }} color={theme.muted} />
         </box>
         {layout.headline ? (
           <text
@@ -746,12 +781,9 @@ export const DockDetailPanel: React.FC<{
         >
           {panel.brand}
         </text>
-        <box style={{ flexDirection: 'row', flexShrink: 0 }}>
-          <text style={{ fg: theme.primary, wrapMode: 'none' }}>
-            {DOCK_SPONSORED_LABEL}
-          </text>
-          <AdReportButton ad={{ ...ad, surface: 'cli' }} color={theme.muted} />
-        </box>
+        <text style={{ fg: theme.primary, flexShrink: 0, wrapMode: 'none' }}>
+          {DOCK_SPONSORED_LABEL}
+        </text>
       </box>
       <box style={{ height: 1 }} />
       <text

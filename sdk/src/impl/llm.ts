@@ -1,5 +1,6 @@
 import { models, PROFIT_MARGIN } from '@codebuff/common/old-constants'
 import { buildArray } from '@codebuff/common/util/array'
+import { withoutGravityEndUserMetadata } from '@codebuff/common/types/gravity-index'
 import {
   STREAM_RECOVERY_EVENT,
   TOOL_CALL_REPAIR_EVENT,
@@ -29,6 +30,7 @@ import {
   TypeValidationError,
 } from 'ai'
 
+import { isExpectedFreeSessionStreamError } from './free-session-stream-error'
 import { getModelForRequest } from './model-provider'
 import type { CodebuffRequestHeadersProvider } from './model-provider'
 import { byokModelLimits } from '../byok'
@@ -132,8 +134,10 @@ export function getProviderOptions(params: {
       // All values here get appended to the request body
       codebuff_metadata: {
         // Caller-supplied keys go first so they can't override reserved
-        // identifiers the SDK sets, like run_id/client_id/cost_mode.
-        ...(extraCodebuffMetadata ?? {}),
+        // identifiers the SDK sets, like run_id/client_id/cost_mode. The end
+        // user's IP/UA/ad session are for the gravity_index tool only and
+        // never ride a completion (common/src/types/gravity-index.ts).
+        ...withoutGravityEndUserMetadata(extraCodebuffMetadata ?? {}),
         run_id: runId,
         client_id: clientSessionId,
         ...(n && { n }),
@@ -224,6 +228,7 @@ export async function* promptAiSdkStream(
   params: ParamsOf<PromptAiSdkStreamFn> & {
     byok?: ResolvedByokConnection
     requestHeaders?: CodebuffRequestHeadersProvider
+    compressRequestBodies?: boolean
   },
   /** Internal: this is the one repeat of a request that timed out silently. */
   idleTimeoutRetried = false,
@@ -256,6 +261,7 @@ export async function* promptAiSdkStream(
     userId: params.userId,
     byok: params.byok,
     requestHeaders: params.requestHeaders,
+    compressRequestBodies: params.compressRequestBodies,
   })
 
   const response = streamText({
@@ -486,6 +492,9 @@ export async function* promptAiSdkStream(
   // Tool calls tracked separately: a step that produced tool calls is
   // actionable even with no text, so it is never a silent stop.
   let hasYieldedToolCall = false
+  // Names of the tool calls whose arguments are streaming, by provider id.
+  // Their deltas are for display; neither flag above counts them.
+  const streamingToolNames = new Map<string, string>()
 
   // A healthy stream always delivers a finish part with a real finishReason
   // (and usage) before ending; its absence after the loop can mean a cut
@@ -688,13 +697,18 @@ export async function* promptAiSdkStream(
         break
       }
 
-      logger.error(
+      // The free hour ending (410/428/409) is the gate doing its job. The CLI
+      // already stops the turn and says so. It is not a stream failure.
+      const sessionEnded = isExpectedFreeSessionStreamError(chunkValue.error)
+      ;(sessionEnded ? logger.warn : logger.error)(
         {
           chunk: { ...chunkValue, error: undefined },
           error: getErrorObject(chunkValue.error),
           model: params.model,
         },
-        'Error in AI SDK stream',
+        sessionEnded
+          ? 'Free session ended in AI SDK stream'
+          : 'Error in AI SDK stream',
       )
 
       // For all other errors, throw them -- they are fatal.
@@ -746,6 +760,26 @@ export async function* promptAiSdkStream(
           type: 'text',
           text: stopSequenceResult.text,
           ...(agentChunkMetadata ?? {}),
+        }
+      }
+    }
+    if (chunkValue.type === 'tool-input-start') {
+      streamingToolNames.set(chunkValue.id, chunkValue.toolName)
+      yield {
+        type: 'tool-input',
+        id: chunkValue.id,
+        toolName: chunkValue.toolName,
+        delta: '',
+      }
+    }
+    if (chunkValue.type === 'tool-input-delta' && chunkValue.delta) {
+      const toolName = streamingToolNames.get(chunkValue.id)
+      if (toolName !== undefined) {
+        yield {
+          type: 'tool-input',
+          id: chunkValue.id,
+          toolName,
+          delta: chunkValue.delta,
         }
       }
     }
@@ -880,6 +914,7 @@ export async function promptAiSdk(
   params: ParamsOf<PromptAiSdkFn> & {
     byok?: ResolvedByokConnection
     requestHeaders?: CodebuffRequestHeadersProvider
+    compressRequestBodies?: boolean
   },
 ): ReturnType<PromptAiSdkFn> {
   const { logger } = params
@@ -902,6 +937,7 @@ export async function promptAiSdk(
     userId: params.userId,
     byok: params.byok,
     requestHeaders: params.requestHeaders,
+    compressRequestBodies: params.compressRequestBodies,
   })
 
   const response = await generateText({
@@ -964,6 +1000,7 @@ export async function promptAiSdkStructured<T>(
   params: PromptAiSdkStructuredInput<T> & {
     byok?: ResolvedByokConnection
     requestHeaders?: CodebuffRequestHeadersProvider
+    compressRequestBodies?: boolean
   },
 ): PromptAiSdkStructuredOutput<T> {
   const { logger } = params
@@ -985,6 +1022,7 @@ export async function promptAiSdkStructured<T>(
     userId: params.userId,
     byok: params.byok,
     requestHeaders: params.requestHeaders,
+    compressRequestBodies: params.compressRequestBodies,
   })
 
   const response = await generateText({

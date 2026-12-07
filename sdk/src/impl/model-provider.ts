@@ -4,6 +4,7 @@
  */
 
 import path from 'path'
+import { gzip } from 'node:zlib'
 
 import { BYOK_OPENROUTER_HEADER } from '@codebuff/common/constants/byok'
 import { isFreeMode } from '@codebuff/common/constants/free-agents'
@@ -65,6 +66,8 @@ export interface ModelRequestParams {
   byok?: ResolvedByokConnection
   /** Host-supplied headers per backend request; see CodebuffRequestHeadersProvider. */
   requestHeaders?: CodebuffRequestHeadersProvider
+  /** Gzip backend request bodies; see `CodebuffClientOptions.compressRequestBodies`. */
+  compressRequestBodies?: boolean
 }
 
 /**
@@ -337,6 +340,12 @@ export const BYOK_CONNECTION_FAILURE_MESSAGE =
  *   session", which only bought another session into the same cap (Discord
  *   #787: 29 Cloud runs in 2 hours on the daily window). A shorter wait is
  *   still retried: the AI SDK sits it out first.
+ * - `session_limit_reached` (409): the account is over its tab ceiling. The
+ *   same shape as the daily window: on a model start the refusal refunds the
+ *   purchase and ends its row, so every retry met `session_superseded` and the
+ *   user read "This model purchase was refunded … Start a new session" instead
+ *   of "close another tab", and each new chat bought and refunded another hour
+ *   (11-14..17: ~85% of those Cloud failures).
  */
 const FINAL_REFUSALS: readonly {
   status: number
@@ -370,6 +379,12 @@ const FINAL_REFUSALS: readonly {
       'You have reached a free-model request limit. Try again later.',
     when: (response) =>
       retryAfterMsOf(response) >= AI_SDK_MAX_HONOURED_RETRY_AFTER_MS,
+  },
+  {
+    status: FREEBUFF_GATE_CODES.session_limit_reached.status,
+    error: 'session_limit_reached',
+    fallbackMessage:
+      'Too many Freebuff tabs are running at once. Close another tab and try again.',
   },
 ]
 
@@ -498,6 +513,86 @@ export function withCodebuffRequestHeaders(
   }
 }
 
+/** Smaller bodies go plain: gzip's frame and the CPU would buy nothing. */
+const MIN_GZIP_REQUEST_BODY_BYTES = 1024
+/** zlib's default: ~3.8x on a text-only history at ~7-9 ms CPU per MB (Bun). */
+const GZIP_REQUEST_LEVEL = 6
+/** After a backend refuses a gzip body, bodies go plain for this long. */
+const GZIP_REFUSED_COOLDOWN_MS = 10 * 60_000
+
+let gzipRefusedUntil = 0
+
+/** Test-only: forget a refusal. */
+export function resetGzipRequestBodyRefusalForTests(): void {
+  gzipRefusedUntil = 0
+}
+
+function gzipAsync(input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  return new Promise((resolve, reject) => {
+    gzip(input, { level: GZIP_REQUEST_LEVEL }, (error, result) => {
+      if (error) reject(error)
+      else resolve(new Uint8Array(result.buffer, result.byteOffset, result.byteLength))
+    })
+  })
+}
+
+/**
+ * A backend without gzip support (before web's request-body-encoding.ts)
+ * parses the compressed bytes as JSON and answers exactly this. Nothing else
+ * has run by then: parsing is the handler's first step.
+ */
+async function isGzipUnsupportedRefusal(response: Response): Promise<boolean> {
+  if (response.status !== 400) return false
+  const text = await response.clone().text().catch(() => '')
+  try {
+    return JSON.parse(text)?.message === 'Invalid JSON in request body'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * `send`, with each request body gzipped and marked `Content-Encoding: gzip`.
+ * Only for the Codebuff backend, which decodes it before anything reads the
+ * body (web/src/server/request-body-encoding.ts); never for a third party.
+ *
+ * Compressed off the event loop (zlib's thread pool), once per attempt: the
+ * AI SDK hands every retry the same string. A body that is not a string or
+ * bytes, is under {@link MIN_GZIP_REQUEST_BODY_BYTES}, or already names a
+ * coding goes out unchanged. A host's signing headers
+ * (`withCodebuffRequestHeaders`) wrap this, so they see the plain body, as
+ * the backend does after decoding.
+ *
+ * A backend that cannot decode it (a rollback past gzip support, or a
+ * deploy order gone wrong) gets that request again plain, and every body for
+ * {@link GZIP_REFUSED_COOLDOWN_MS} after, instead of failing the turn.
+ */
+export function withGzipRequestBody(
+  send: (...args: Parameters<typeof globalThis.fetch>) => ReturnType<typeof globalThis.fetch>,
+  now: () => number = Date.now,
+): (...args: Parameters<typeof globalThis.fetch>) => ReturnType<typeof globalThis.fetch> {
+  return async (input, init) => {
+    const raw = init?.body
+    if (typeof raw !== 'string' && !(raw instanceof Uint8Array)) return send(input, init)
+    const bytes = typeof raw === 'string' ? new TextEncoder().encode(raw) : raw
+    if (bytes.byteLength < MIN_GZIP_REQUEST_BODY_BYTES || now() < gzipRefusedUntil)
+      return send(input, init)
+    const headers = plainHeaders(init?.headers)
+    if (Object.keys(headers).some((name) => name.toLowerCase() === 'content-encoding'))
+      return send(input, init)
+    // No Content-Length: fetch sets it from the compressed body.
+    const response = await send(input, {
+      ...init,
+      body: await gzipAsync(bytes),
+      headers: { ...headers, 'content-encoding': 'gzip' },
+    })
+    if (!(await isGzipUnsupportedRefusal(response))) return response
+    gzipRefusedUntil = now() + GZIP_REFUSED_COOLDOWN_MS
+    await response.body?.cancel().catch(() => {})
+    return send(input, init)
+  }
+}
+
 /**
  * Get the model for a request: one that routes through the Codebuff backend,
  * which forwards to OpenRouter.
@@ -509,6 +604,7 @@ export function getModelForRequest({
   userId,
   byok,
   requestHeaders,
+  compressRequestBodies,
 }: ModelRequestParams): LanguageModel {
   if (byok?.provider === CHATGPT_BYOK_PROVIDER) return chatGptModel(byok)
   if (byok) {
@@ -623,6 +719,9 @@ export function getModelForRequest({
   const openrouterApiKey = isFreeMode(costMode)
     ? undefined
     : getByokOpenrouterApiKeyFromEnv()
+  const send = compressRequestBodies
+    ? withGzipRequestBody(fetchWithRetryableNetworkErrors)
+    : fetchWithRetryableNetworkErrors
 
   return new OpenAICompatibleChatLanguageModel(model, {
     provider: 'codebuff',
@@ -680,11 +779,8 @@ export function getModelForRequest({
     // Cast: Bun's fetch type also declares a `preconnect` helper, but the AI
     // SDK only ever invokes fetch as a plain function.
     fetch: (requestHeaders
-      ? withCodebuffRequestHeaders(
-          requestHeaders,
-          fetchWithRetryableNetworkErrors,
-        )
-      : fetchWithRetryableNetworkErrors) as typeof globalThis.fetch,
+      ? withCodebuffRequestHeaders(requestHeaders, send)
+      : send) as typeof globalThis.fetch,
     includeUsage: undefined,
     supportsStructuredOutputs: true,
   })

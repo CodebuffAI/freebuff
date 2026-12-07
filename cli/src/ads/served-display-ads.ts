@@ -32,14 +32,15 @@ import { isDisplayAdPlacementId } from '@codebuff/common/ads/display-ads/serving
 import { sanitizeTerminalStrings } from '@codebuff/common/util/terminal-safe-text'
 import { useEffect, useState } from 'react'
 
+import { isAdExpired, noteAdDrawn, useAdExpired } from './ad-expiry-clock'
 import { buildAdAuctionRequest } from './ad-request'
 import { timedAdFetch } from './ad-signals'
 import { recordPartnerClick, recordPartnerImpression } from './partner-ads'
-import { getAdsEnabled } from '../commands/ads'
 import {
   getSessionDisplayPlacementIds,
   resolveAdPolicy,
 } from '../hooks/use-dock-panel'
+import { subscribeToActivity } from '../utils/activity-tracker'
 import { getAuthToken } from '../utils/auth'
 import { logger } from '../utils/logger'
 
@@ -70,7 +71,6 @@ export const DISPLAY_AD_TTL_MS = 30 * 60_000
 type AuctionBody = { ads?: unknown[]; provider?: unknown }
 
 export interface DisplayAdDeps {
-  adsEnabled: () => boolean
   authToken: () => string | null
   /** The display ids the policy announced, or `[]`. */
   announcedPlacements: () => Promise<readonly string[]>
@@ -147,7 +147,6 @@ async function requestDisplayAuction(
 }
 
 const productionDeps: DisplayAdDeps = {
-  adsEnabled: getAdsEnabled,
   authToken: () => getAuthToken() ?? null,
   announcedPlacements: announcedDisplayPlacements,
   fetchAuction: requestDisplayAuction,
@@ -155,7 +154,7 @@ const productionDeps: DisplayAdDeps = {
 }
 
 /**
- * One display placement's served ad, or null: ads off, signed out, the policy
+ * One display placement's served ad, or null: signed out, the policy
  * did not announce the id (no request is made), no fill, or a fill that does
  * not parse as a first-party display ad for this id.
  */
@@ -164,13 +163,19 @@ export async function getDisplayAd(
   deps: DisplayAdDeps = productionDeps,
 ): Promise<CliServedSponsor | null> {
   if (!isDisplayAdPlacementId(placementId)) return null
-  if (!deps.adsEnabled()) return null
   const authToken = deps.authToken()
   if (!authToken) return null
   syncCacheOwner(authToken)
 
   const answer = held.get(placementId)
-  if (answer && deps.now() < answer.expiresAt) return answer.sponsor
+  // A held fill that has been on screen too long is not served again: the
+  // slot asks for a new one (`ad-expiry-clock.ts`).
+  if (
+    answer &&
+    deps.now() < answer.expiresAt &&
+    !(answer.sponsor && isAdExpired(answer.sponsor.served.impUrl))
+  )
+    return answer.sponsor
   const pending = inFlight.get(placementId)
   if (pending) return pending
 
@@ -246,6 +251,7 @@ export function setServedDisplayAdBillingForTests(
 /** Billed impression, on insertion. The helper dedupes by `impUrl`. */
 export function recordServedDisplayImpression(sponsor: CliServedSponsor): void {
   drawn.add(sponsor.served.impUrl)
+  noteAdDrawn(sponsor.served.impUrl)
   billing.impression(sponsor)
 }
 
@@ -261,6 +267,9 @@ export type GetDisplayAd = (
 /**
  * The served sponsor for one placement while `active`, else null. Requests
  * nothing while inactive (the mock flag is on, or the unit is hidden).
+ *
+ * A drawn sponsor that expires (`ad-expiry-clock.ts`) is taken off; the unit
+ * asks again on the person's next input, for a new fill.
  */
 export function useServedDisplayAd(
   placementId: string,
@@ -268,6 +277,8 @@ export function useServedDisplayAd(
   get: GetDisplayAd = getDisplayAd,
 ): CliServedSponsor | null {
   const [sponsor, setSponsor] = useState<CliServedSponsor | null>(null)
+  const [round, setRound] = useState(0)
+  const expired = useAdExpired(sponsor?.served.impUrl)
   useEffect(() => {
     if (!active) return
     let live = true
@@ -277,8 +288,12 @@ export function useServedDisplayAd(
     return () => {
       live = false
     }
-  }, [placementId, active, get])
-  return active ? sponsor : null
+  }, [placementId, active, get, round])
+  useEffect(() => {
+    if (!active || !expired) return
+    return subscribeToActivity(() => setRound((r) => r + 1))
+  }, [active, expired])
+  return active && !expired ? sponsor : null
 }
 
 /** The billed impression for a drawn served unit, on insertion. */

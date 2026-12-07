@@ -10,7 +10,6 @@ import {
 import { noteAdTurnFailure } from '../../ads/ad-signals'
 import { getProjectRoot } from '../../project-files'
 import { useChatStore } from '../../state/chat-store'
-import { IS_FREEBUFF } from '../../utils/constants'
 import { processBashContext } from '../../utils/bash-context-processor'
 import { markRunningAgentsAsCancelled } from '../../utils/block-operations'
 import {
@@ -19,12 +18,13 @@ import {
   getFreebuffGateErrorKind,
   getFreebuffRateLimitErrorMessage,
   getFreebuffSupersededReason,
-  isOutOfCreditsError,
+  getWakeFailureMessage,
   isFreebuffProviderUsageError,
   isFreeModeUnavailableError,
   FREEBUFF_MODEL_UNAVAILABLE_MESSAGE,
   FREEBUFF_REFUNDED_START_HINT,
-  OUT_OF_CREDITS_MESSAGE,
+  WAKE_SESSION_ENDED_MESSAGE,
+  WAKE_TURN_FAILED_MESSAGE,
 } from '../../utils/error-handling'
 import { formatElapsedTime } from '../../utils/format-elapsed-time'
 import { processImagesForMessage } from '../../utils/image-processor'
@@ -35,10 +35,7 @@ import {
   createBatchedMessageUpdater,
   type BatchedMessageUpdater,
 } from '../../utils/message-updater'
-import { createModeDividerMessage } from '../../utils/send-message-helpers'
 import { yieldToEventLoop } from '../../utils/yield-to-event-loop'
-import { invalidateActivityQuery } from '../use-activity-query'
-import { usageQueryKeys } from '../use-usage-query'
 
 import type {
   PendingAttachment,
@@ -47,7 +44,6 @@ import type {
   PendingTextAttachment,
 } from '../../types/store'
 import type { ChatMessage } from '../../types/chat'
-import type { AgentMode } from '../../utils/constants'
 import type { FreebuffGateErrorKind } from '../../utils/error-handling'
 import type { SendMessageTimerController } from '../../utils/send-message-timer'
 import type { StreamController } from '../stream-state'
@@ -118,15 +114,11 @@ const DEFAULT_RUN_OUTPUT_ERROR_MESSAGE = 'No output from agent run'
 
 export type PrepareUserMessageDeps = {
   setMessages: (update: SetStateAction<ChatMessage[]>) => void
-  lastMessageMode: AgentMode | null
-  setLastMessageMode: (mode: AgentMode | null) => void
   scrollToLatest: () => void
-  setHasReceivedPlanResponse: (value: boolean) => void
 }
 
 export const prepareUserMessage = async (params: {
   content: string
-  agentMode: AgentMode
   postUserMessage?: (prev: ChatMessage[]) => ChatMessage[]
   attachments?: PendingAttachment[]
   signal?: AbortSignal
@@ -137,10 +129,8 @@ export const prepareUserMessage = async (params: {
   bashContextForPrompt: string
   finalContent: string
 }> => {
-  const { content, agentMode, postUserMessage, attachments, signal, deps } =
-    params
-  const { setMessages, lastMessageMode, setLastMessageMode, scrollToLatest } =
-    deps
+  const { content, postUserMessage, attachments, signal, deps } = params
+  const { setMessages, scrollToLatest } = deps
 
   const { pendingBashMessages, clearPendingBashMessages } =
     useChatStore.getState()
@@ -211,9 +201,6 @@ export const prepareUserMessage = async (params: {
     throw new Error('Message preparation aborted')
   }
 
-  const shouldInsertDivider =
-    lastMessageMode === null || lastMessageMode !== agentMode
-
   // Convert pending text attachments to stored text attachments for display
   const textAttachmentsForMessage = pendingTextAttachments.map((att) => ({
     id: att.id,
@@ -245,11 +232,7 @@ export const prepareUserMessage = async (params: {
   }
 
   setMessages((prev) => {
-    let next = [...prev]
-    if (shouldInsertDivider) {
-      next.push(createModeDividerMessage(agentMode))
-    }
-    next.push(userMessage)
+    let next = [...prev, userMessage]
     if (postUserMessage) {
       next = postUserMessage(next)
     }
@@ -259,7 +242,6 @@ export const prepareUserMessage = async (params: {
     return next
   })
 
-  setLastMessageMode(agentMode)
   await yieldToEventLoop()
   setTimeout(() => scrollToLatest(), 0)
 
@@ -341,7 +323,6 @@ export const setupStreamingContext = (params: {
 export const handleRunCompletion = (params: {
   runState: RunState
   actualCredits: number | undefined
-  agentMode: AgentMode
   timerController: SendMessageTimerController
   updater: BatchedMessageUpdater
   aiMessageId: string
@@ -352,10 +333,11 @@ export const handleRunCompletion = (params: {
    *  rejection with no content means the prompt was consumed unprocessed —
    *  surfaced as an inline error instead of silently looking sent. */
   hasReceivedContent?: boolean
+  /** An event turn: its errors never ask the user to resend anything. */
+  isWake?: boolean
   setStreamStatus: (status: StreamStatus) => void
   setCanProcessQueue: (can: boolean) => void
   updateChainInProgress: (value: boolean) => void
-  setHasReceivedPlanResponse: (value: boolean) => void
   resumeQueue?: () => void
   isProcessingQueueRef?: MutableRefObject<boolean>
   isQueuePausedRef?: MutableRefObject<boolean>
@@ -363,7 +345,6 @@ export const handleRunCompletion = (params: {
   const {
     runState,
     actualCredits,
-    agentMode,
     timerController,
     updater,
     wasAbortedByUser,
@@ -371,7 +352,6 @@ export const handleRunCompletion = (params: {
     setStreamStatus,
     setCanProcessQueue,
     updateChainInProgress,
-    setHasReceivedPlanResponse,
     resumeQueue,
     isProcessingQueueRef,
     isQueuePausedRef,
@@ -408,29 +388,19 @@ export const handleRunCompletion = (params: {
   if (output.type === 'error') {
     // COD-757: the failure's class and time only, never its text.
     noteAdTurnFailure(output.message)
-    if (IS_FREEBUFF && !isByokRun && isFreebuffProviderUsageError(output)) {
+    if (!isByokRun && isFreebuffProviderUsageError(output)) {
       updater.setError(FREEBUFF_PROVIDER_USAGE_MESSAGE)
-      finalizeAfterError()
-      return
-    }
-
-    if (!isByokRun && isOutOfCreditsError(output)) {
-      updater.setError(OUT_OF_CREDITS_MESSAGE)
-      useChatStore.getState().setInputMode('outOfCredits')
-      invalidateActivityQuery(usageQueryKeys.current())
       finalizeAfterError()
       return
     }
 
     if (!isByokRun && isFreeModeUnavailableError(output)) {
       updater.setError(getFreeModeUnavailableErrorMessage(output))
-      if (IS_FREEBUFF) {
-        markFreebuffSessionCountryBlocked(
-          getCountryBlockFromFreeModeError(output) ?? {
-            countryCode: 'UNKNOWN',
-          },
-        )
-      }
+      markFreebuffSessionCountryBlocked(
+        getCountryBlockFromFreeModeError(output) ?? {
+          countryCode: 'UNKNOWN',
+        },
+      )
       finalizeAfterError()
       return
     }
@@ -439,17 +409,25 @@ export const handleRunCompletion = (params: {
     if (!isByokRun && gateKind) {
       handleFreebuffGateError(gateKind, updater, {
         messageWasDropped: params.hasReceivedContent === false,
+        isWake: params.isWake,
         serverMessage: output.message,
       })
       finalizeAfterError()
       return
     }
 
-    const freebuffRateLimitMessage = IS_FREEBUFF && !isByokRun
+    const freebuffRateLimitMessage = !isByokRun
       ? getFreebuffRateLimitErrorMessage(output)
       : null
-    if (freebuffRateLimitMessage) {
+    if (freebuffRateLimitMessage && !params.isWake) {
       updater.setError(freebuffRateLimitMessage)
+      finalizeAfterError()
+      return
+    }
+
+    if (params.isWake) {
+      logger.warn({ output }, 'Background wake turn failed')
+      updater.setError(getWakeFailureMessage(output))
       finalizeAfterError()
       return
     }
@@ -461,8 +439,6 @@ export const handleRunCompletion = (params: {
     return
   }
 
-  invalidateActivityQuery(usageQueryKeys.current())
-
   finalizeQueueState({
     setStreamStatus,
     setCanProcessQueue,
@@ -472,10 +448,6 @@ export const handleRunCompletion = (params: {
     resumeQueue,
   })
   const timerResult = timerController.stop('success')
-
-  if (agentMode === 'PLAN') {
-    setHasReceivedPlanResponse(true)
-  }
 
   const elapsedMs = timerResult?.elapsedMs ?? 0
   const elapsedSeconds = Math.floor(elapsedMs / 1000)
@@ -504,6 +476,8 @@ export const handleRunError = (params: {
   hasReceivedContent?: boolean
   /** Immutable inference source captured when this run started. */
   isByokRun?: boolean
+  /** See handleRunCompletion. */
+  isWake?: boolean
 }) => {
   const {
     error,
@@ -536,27 +510,18 @@ export const handleRunError = (params: {
   })
   timerController.stop('error')
 
-  if (IS_FREEBUFF && !isByokRun && isFreebuffProviderUsageError(error)) {
+  if (!isByokRun && isFreebuffProviderUsageError(error)) {
     updater.setError(FREEBUFF_PROVIDER_USAGE_MESSAGE)
-    return
-  }
-
-  if (!isByokRun && isOutOfCreditsError(error)) {
-    updater.setError(OUT_OF_CREDITS_MESSAGE)
-    useChatStore.getState().setInputMode('outOfCredits')
-    invalidateActivityQuery(usageQueryKeys.current())
     return
   }
 
   if (!isByokRun && isFreeModeUnavailableError(error)) {
     updater.setError(getFreeModeUnavailableErrorMessage(error))
-    if (IS_FREEBUFF) {
-      markFreebuffSessionCountryBlocked(
-        getCountryBlockFromFreeModeError(error) ?? {
-          countryCode: 'UNKNOWN',
-        },
-      )
-    }
+    markFreebuffSessionCountryBlocked(
+      getCountryBlockFromFreeModeError(error) ?? {
+        countryCode: 'UNKNOWN',
+      },
+    )
     return
   }
 
@@ -564,12 +529,18 @@ export const handleRunError = (params: {
   if (!isByokRun && gateKind) {
     handleFreebuffGateError(gateKind, updater, {
       messageWasDropped: hasReceivedContent === false,
+      isWake: params.isWake,
       serverMessage: errorInfo.message,
     })
     return
   }
 
-  const freebuffRateLimitMessage = IS_FREEBUFF && !isByokRun
+  if (params.isWake) {
+    updater.setError(getWakeFailureMessage(error))
+    return
+  }
+
+  const freebuffRateLimitMessage = !isByokRun
     ? getFreebuffRateLimitErrorMessage(error)
     : null
   if (freebuffRateLimitMessage) {
@@ -590,7 +561,11 @@ export const handleRunError = (params: {
 function handleFreebuffGateError(
   kind: FreebuffGateErrorKind,
   updater: BatchedMessageUpdater,
-  opts: { messageWasDropped?: boolean; serverMessage?: string } = {},
+  opts: {
+    messageWasDropped?: boolean
+    serverMessage?: string
+    isWake?: boolean
+  } = {},
 ) {
   switch (kind) {
     case 'session_expired':
@@ -608,7 +583,9 @@ function handleFreebuffGateError(
       // next send's admission prompt reads as the CLI refusing it. A prompt
       // rejected before producing anything is not re-queued, so say that too.
       updater.setError(
-        opts.messageWasDropped
+        opts.isWake
+          ? WAKE_SESSION_ENDED_MESSAGE
+          : opts.messageWasDropped
           ? 'Your free session ended before this message was processed. Send it again after starting a new session.'
           : 'Your free session ended, so the agent stopped here. Send a message to start a new session and continue.',
       )
@@ -621,7 +598,9 @@ function handleFreebuffGateError(
       // Legacy error code: sessions are admitted immediately now, so this is
       // only reachable in a transient race with a concurrent session request.
       updater.setError(
-        'Your free session is still being set up. Try again in a moment.',
+        opts.isWake
+          ? WAKE_TURN_FAILED_MESSAGE
+          : 'Your free session is still being set up. Try again in a moment.',
       )
       // Re-sync without resetting chat — this is a "we'll wait", not a
       // "let's start fresh".
@@ -638,7 +617,9 @@ function handleFreebuffGateError(
         updater.markComplete()
         const serverMessage = (opts.serverMessage ?? '').trim()
         updater.setError(
-          reason === 'refunded_start'
+          opts.isWake
+            ? WAKE_SESSION_ENDED_MESSAGE
+            : reason === 'refunded_start'
             ? `${serverMessage} ${FREEBUFF_REFUNDED_START_HINT}`
             : serverMessage,
         )
@@ -659,14 +640,18 @@ function handleFreebuffGateError(
       // nor re-admit — that is the re-admission loop the code exists to avoid.
       // The server's message names the replacement model.
       updater.setError(
-        opts.serverMessage?.trim() || FREEBUFF_MODEL_UNAVAILABLE_MESSAGE,
+        opts.isWake
+          ? WAKE_TURN_FAILED_MESSAGE
+          : opts.serverMessage?.trim() || FREEBUFF_MODEL_UNAVAILABLE_MESSAGE,
       )
       return
     default: {
       // A new gate code must get its own case, never a silent no-op.
       const unhandled: never = kind
       updater.setError(
-        opts.serverMessage?.trim() ||
+        opts.isWake
+          ? WAKE_TURN_FAILED_MESSAGE
+          : opts.serverMessage?.trim() ||
           'Freebuff could not run this turn on your free session.',
       )
       logger.warn({ kind: unhandled }, 'Unhandled freebuff gate error kind')

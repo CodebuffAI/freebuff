@@ -243,6 +243,50 @@ export const freebuffModelCatalogSchema = z.object({
    *  viewer flips it; off, the picker lists one model
    *  (`pickerFreebuffCatalog`). Absent: no switch, and every row is listed. */
   showAllModels: z.object({ default: z.boolean() }).optional(),
+  /** True for every account since 2026-11-16 except the model picker A/B's
+   *  `control` arm (web/src/server/free-session/model-picker-experiment.ts):
+   *  Freebuff's own models are listed only with Settings → Advanced Mode on,
+   *  and the picker then lists every model. Without Advanced Mode, Freebuff
+   *  Web and hosted Desktop still show a picker when Claude Code or Codex is
+   *  usable, with Freebuff as a bare harness choice. Absent: today's picker. */
+  hideModelPicker: z.boolean().optional(),
+  /** The effort slider A/B's `effort_slider` arm (new tier 1/2 full-access
+   *  accounts; web/src/server/free-session/model-picker-experiment.ts), sent
+   *  with `hideModelPicker`: without Advanced Mode, Freebuff Web and hosted
+   *  Desktop keep the default model's own reasoning slider (Low / High /
+   *  Max) and nothing else, and the trigger names the level alone. Absent:
+   *  no slider. */
+  effortSlider: z.boolean().optional(),
+  /** The hybrid picker A/B's `hybrid_picker` arm (new limited and tier-3
+   *  accounts; web/src/server/free-session/model-picker-experiment.ts), sent
+   *  with `hideModelPicker`: without Advanced Mode, Freebuff Web and hosted
+   *  Desktop show the account's default as "Powerful" behind one switch, and
+   *  turning it off (the account's `manualModels` preference) lists every
+   *  model. A client that does not read it shows no picker. Absent: no
+   *  switch. */
+  hybridModelPicker: z.boolean().optional(),
+  /** The new picker (every arm of `powerful_toggle_2026_12`, and tier 1/2
+   *  full access's slider alone; same module): whichever picker the other
+   *  flags draw, its reasoning slider is the filled one (Instant, Balanced,
+   *  High), shown wherever the model has more than one level. A client that
+   *  does not read it draws that picker with its old slider. */
+  filledSlider: z.boolean().optional(),
+  /** `powerful_toggle_2026_12`'s `no_toggle` arm, sent with
+   *  `hybridModelPicker`: the Powerful, Balanced, Free sequence with no
+   *  switch, so the account cannot turn it off to list every model. A client
+   *  that does not read it draws the switch. */
+  powerfulFixed: z.boolean().optional(),
+  /** Who has Ultra (web/src/server/free-session/ultra-effort.ts): the
+   *  hosted workspace's reasoning slider has Ultra past the model's top
+   *  level, where the agent audits its own work with subagents. `default`
+   *  (`ultra_default_2026_12`'s `ultra_default` arm): the slider also starts
+   *  there until the user picks a level. Absent: no Ultra. */
+  ultraEffort: z.enum(['option', 'default']).optional(),
+  /** False on a phone's read while `FREEBUFF_APP_MODEL_PICKER`
+   *  (constants/freebuff-model-picker.ts) is off: the iOS and Android apps
+   *  draw no Freebuff model picker, whatever `hideModelPicker` or Advanced
+   *  Mode say. Web ignores it. Absent: the apps follow `hideModelPicker`. */
+  appModelPicker: z.boolean().optional(),
 })
 export type FreebuffModelCatalog = z.infer<typeof freebuffModelCatalogSchema>
 

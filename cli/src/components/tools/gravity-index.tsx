@@ -49,13 +49,6 @@ export const getGravityIndexParts = (input: unknown): GravityIndexParts => {
         name: 'Fetch service',
         description: asTrimmedString(params.slug),
       }
-    case 'report_integration': {
-      const slug = asTrimmedString(params.integrated_slug)
-      return {
-        name: 'Report integration',
-        description: slug ? `${slug} integration` : 'integration',
-      }
-    }
     default:
       return { name: DEFAULT_NAME, description: '' }
   }

@@ -6,6 +6,8 @@ import {
 import {
   useFreebuffChatStore,
   freebuffChatNeedsAdmission,
+  freebuffBackgroundWakes,
+  freebuffWakeSession,
   requestFreebuffChatAdmission,
 } from '../state/freebuff-chat-store'
 import {
@@ -26,19 +28,20 @@ import {
   type StreamStatus,
 } from '../hooks/use-message-queue'
 import { useSendMessage } from '../hooks/use-send-message'
-import {
-  useSubscriptionQuery,
-  type SubscriptionResponse,
-} from '../hooks/use-subscription-query'
 import { useChatStore } from '../state/chat-store'
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import {
   sponsoredTurnHoldsQueue,
   useSponsoredRunStore,
 } from '../state/sponsored-run-store'
+import {
+  buildWakePrompt,
+  createWakeTurnLimiter,
+  wakeLabel,
+} from '../utils/background-wake'
 import { useByokSelectionStore } from '../utils/byok'
-import { IS_FREEBUFF } from '../utils/constants'
 import { logger } from '../utils/logger'
+import { setTerminalStopsOnSignal } from '../utils/terminal-command-broker'
 import { getSystemMessage } from '../utils/message-history'
 import { setPendingSponsoredBrief } from '../utils/sponsored-brief'
 import {
@@ -85,8 +88,12 @@ export interface ChatRuntime {
   registerScrollToLatest: (callback: () => void) => () => void
   sendMessage: SendMessageFn
   clearMessages: () => void
-  subscriptionData: SubscriptionResponse | null | undefined
 }
+
+setTerminalStopsOnSignal(freebuffBackgroundWakes)
+
+/** Per process, not per chat: `/new` must not refill it. */
+const takeWakeTurn = createWakeTurnLimiter()
 
 const ChatRuntimeContext = createContext<ChatRuntime | null>(null)
 
@@ -95,13 +102,11 @@ const ChatRuntimeContext = createContext<ChatRuntime | null>(null)
  * history and Freebuff session-gate views replace the Chat surface.
  */
 export const ChatRuntimeProvider = ({
-  agentId,
   inputRef,
   continueChat,
   continueChatId,
   children,
 }: {
-  agentId?: string
   inputRef: MutableRefObject<MultilineInputHandle | null>
   continueChat: boolean
   continueChatId?: string
@@ -144,7 +149,6 @@ export const ChatRuntimeProvider = ({
   const nextModel = useFreebuffChatStore((s) => s.nextModel)
   const pickerOpen = useFreebuffChatStore((s) => s.pickerOpen)
   const freebuffSessionOver =
-    IS_FREEBUFF &&
     !hasSelectedByokConnection &&
     (!holdsLiveFreebuffSlot(freebuffSession) ||
       chatAdmission !== null ||
@@ -177,7 +181,33 @@ export const ChatRuntimeProvider = ({
       }) ?? Promise.resolve(),
     isChainInProgressRef,
     activeAgentStreamsRef,
-    { sendBlocked },
+    {
+      sendBlocked,
+      wakes: {
+        send: (wakes) => {
+          const exits = wakes.map((wake) => wake.exit)
+          return (
+            sendMessageRef.current?.({
+              content: buildWakePrompt(exits),
+              agentMode,
+              attachments: [],
+              wake: {
+                anchor: {
+                  ...getSystemMessage(wakeLabel(exits)),
+                  id: `wake-${crypto.randomUUID()}`,
+                },
+              },
+            }) ?? Promise.resolve()
+          )
+        },
+        // No wakes on the user's own key: nothing unattended spends it.
+        session: () =>
+          useByokSelectionStore.getState().selected !== undefined
+            ? { key: null, ready: false }
+            : freebuffWakeSession(),
+        takeTurn: takeWakeTurn,
+      },
+    },
   )
 
   // The module-level stop entry point keeps this callback for the runtime's
@@ -221,16 +251,12 @@ export const ChatRuntimeProvider = ({
   }, [])
 
   const { validate: validateAgents } = useAgentValidation()
-  const { data: subscriptionData } = useSubscriptionQuery({
-    refetchInterval: 60 * 1000,
-  })
   const { sendMessage, clearMessages } = useSendMessage({
     inputRef,
     activeSubagentsRef,
     isChainInProgressRef,
     setStreamStatus: queue.setStreamStatus,
     setCanProcessQueue: queue.setCanProcessQueue,
-    agentId,
     onBeforeMessageSend: validateAgents,
     mainAgentTimer,
     scrollToLatest,
@@ -241,9 +267,10 @@ export const ChatRuntimeProvider = ({
     requeueMessageAtFront: queue.addToQueueFront,
     pauseQueue: queue.pauseQueue,
     dropQueuedCopies: queue.dropQueuedCopies,
+    onBackgroundWake: queue.addWake,
+    onUserTurnSettled: queue.releaseInterruptHold,
     continueChat,
     continueChatId,
-    subscriptionData,
   })
 
   const turnRunning = freebuffTurnRunning({
@@ -251,8 +278,7 @@ export const ChatRuntimeProvider = ({
     streamStatus: queue.streamStatus,
   })
   useFreebuffChatAdmission(
-    IS_FREEBUFF &&
-      !hasSelectedByokConnection &&
+    !hasSelectedByokConnection &&
       freebuffChatAdmissionMayStart({
         turnRunning,
         queuedCount: queue.queuedMessages.length,
@@ -321,11 +347,7 @@ export const ChatRuntimeProvider = ({
     streamMessageIdRef: queue.streamMessageIdRef,
     addToQueue: (content, attachments) => {
       queue.addToQueue(content, attachments)
-      if (
-        IS_FREEBUFF &&
-        !hasSelectedByokConnection &&
-        freebuffChatNeedsAdmission()
-      )
+      if (!hasSelectedByokConnection && freebuffChatNeedsAdmission())
         requestFreebuffChatAdmission()
     },
     addToQueueFront: queue.addToQueueFront,
@@ -343,7 +365,6 @@ export const ChatRuntimeProvider = ({
     registerScrollToLatest,
     sendMessage,
     clearMessages,
-    subscriptionData,
   }
 
   return (

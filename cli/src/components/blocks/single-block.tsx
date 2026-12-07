@@ -7,6 +7,7 @@ import { AskUserBranch } from './ask-user-branch'
 import { trimNewlines, isReasoningTextBlock } from './block-helpers'
 import { ContentWithMarkdown } from './content-with-markdown'
 import { ImageBlock } from './image-block'
+import { ToolInputPreview } from './tool-input-preview'
 import { UserBlockTextWithInlineCopy } from './user-content-copy'
 import { useTheme } from '../../hooks/use-theme'
 import { PlanBox } from '../renderers/plan-box'
@@ -30,9 +31,6 @@ interface SingleBlockProps {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   isLastMessage?: boolean
   contentToCopy?: string
 }
@@ -50,9 +48,6 @@ export const SingleBlock = memo(
     availableWidth,
     markdownPalette,
     onToggleCollapsed,
-    onBuildFast,
-    onBuildMax,
-    onBuildLite,
     isLastMessage,
     contentToCopy,
   }: SingleBlockProps): ReactNode => {
@@ -118,9 +113,6 @@ export const SingleBlock = memo(
               planContent={block.content}
               availableWidth={availableWidth}
               markdownPalette={markdownPalette}
-              onBuildFast={onBuildFast}
-              onBuildMax={onBuildMax}
-              onBuildLite={onBuildLite}
             />
           </box>
         )
@@ -146,6 +138,16 @@ export const SingleBlock = memo(
 
       case 'tool': {
         return null
+      }
+
+      case 'tool-input': {
+        return (
+          <ToolInputPreview
+            key={`${messageId}-tool-input-${block.inputId}`}
+            toolName={block.toolName}
+            text={block.text}
+          />
+        )
       }
 
       case 'ask-user': {
@@ -183,9 +185,6 @@ export const SingleBlock = memo(
             availableWidth={availableWidth}
             markdownPalette={markdownPalette}
             onToggleCollapsed={onToggleCollapsed}
-            onBuildFast={onBuildFast}
-            onBuildMax={onBuildMax}
-            onBuildLite={onBuildLite}
             siblingBlocks={blocks}
             isLastMessage={isLastMessage}
           />

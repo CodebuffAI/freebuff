@@ -134,6 +134,29 @@ describe('compactContext in loopAgentSteps', () => {
     },
   ]
 
+  /** The turn is under way: the agent answered its prompt with a read. */
+  const midTurn = (history: Message[]): Message[] => [
+    ...history,
+    {
+      role: 'assistant',
+      content: [
+        {
+          type: 'tool-call',
+          toolCallId: 'live-read',
+          toolName: 'read_files',
+          input: { paths: ['live.ts'] },
+        },
+      ],
+      sentAt: 1_000_000,
+    },
+    {
+      role: 'tool',
+      toolName: 'read_files',
+      toolCallId: 'live-read',
+      content: [{ type: 'json', value: [{ path: 'live.ts', content: 'x' }] }],
+    },
+  ]
+
   /** The provider's count for the last response, as the saved state holds it. */
   const measured = (tokens: number) => ({
     contextTokenBaseline: {
@@ -745,12 +768,13 @@ describe('compactContext in loopAgentSteps', () => {
       compactContext: { maxContextLength: 4096 },
     } as AgentTemplate
 
-    it('makes a summary now when none is ready, then swaps it in', async () => {
-      const result = await runLoop(smallBudget, idleHistory(0), {
+    it('makes a summary now mid-turn when none is ready, then swaps it in', async () => {
+      const result = await runLoop(smallBudget, midTurn(idleHistory(0)), {
         state: measured(60_000),
       })
       expect(result.output.type).not.toBe('error')
       expect(summaryRequests).toHaveLength(1)
+      expect(order[0]).toBe('summary')
       // It summarized the full history...
       expect(JSON.stringify(summaryRequests[0])).toContain('BULKY FILE BODY')
       // ...and the agent's request carries only the summary.
@@ -759,15 +783,14 @@ describe('compactContext in loopAgentSteps', () => {
       expect(sent).not.toContain('BULKY FILE BODY')
     })
 
-    it("keeps the turn's own request after a summary made for it", async () => {
+    it("keeps the turn's own request after compacting for it", async () => {
       // Without this, the request lived only inside the summary, and an edit
       // of it later could not find it and cleared the whole chat.
       const result = await runLoop(smallBudget, idleHistory(0).slice(0, -1), {
         prompt: 'THE NEW REQUEST',
         state: measured(60_000),
       })
-      expect(summaryRequests).toHaveLength(1)
-      expect(JSON.stringify(summaryRequests[0])).toContain('THE NEW REQUEST')
+      expect(order[0]).toBe('agent')
       const sent = seenMessages[0]
       expect(textOf(sent[1])).toContain('<conversation_summary>')
       expect(textOf(sent[2])).toBe('THE NEW REQUEST')
@@ -833,7 +856,7 @@ describe('compactContext in loopAgentSteps', () => {
       it('points a hosted run at a larger-context model', async () => {
         summaryFails = true
         const logged: any[] = []
-        const result = await runLoop(smallBudget, idleHistory(0), {
+        const result = await runLoop(smallBudget, midTurn(idleHistory(0)), {
           logged,
           state: measured(60_000),
         })
@@ -856,7 +879,7 @@ describe('compactContext in loopAgentSteps', () => {
 
       it('keeps the context window hint for a BYOK run', async () => {
         summaryFails = true
-        const result = await runLoop(smallBudget, idleHistory(0), {
+        const result = await runLoop(smallBudget, midTurn(idleHistory(0)), {
           state: measured(60_000),
           runtimeOverrides: {
             startAgentRun: async () => `${BYOK_RUN_ID_PREFIX}test-run`,
@@ -891,6 +914,157 @@ describe('compactContext in loopAgentSteps', () => {
       const history = result.agentState.messageHistory
       expect(textOf(history.at(-1)!)).toContain(USER_PROMPT_REFUSED_NOTE)
       expect(JSON.stringify(history)).not.toContain('REFUSED STEERING')
+    })
+  })
+
+  // COD-1817: web turns waited p50 109-234 s for a summary before their first
+  // token (6 h to 12:21 PT, 2026-11-28). A turn's first request never waits
+  // on a summary it has to make.
+  describe("before the turn's first response", () => {
+    const smallBudget = {
+      ...baseTemplate,
+      compactContext: { maxContextLength: 4096 },
+    } as AgentTemplate
+    const attemptOf = (logged: any[]) =>
+      logged.find((row) => row.axiomEvent === 'context_compaction.attempt')
+
+    it('answers first, without a summary, when none is ready', async () => {
+      const logged: any[] = []
+      const budget = {
+        ...baseTemplate,
+        compactContext: { maxContextLength: 60_000 },
+      } as AgentTemplate
+      const result = await runLoop(budget, idleHistory(0), {
+        logged,
+        state: measured(55_000),
+      })
+      expect(result.output.type).not.toBe('error')
+      expect(order[0]).toBe('agent')
+      expect(JSON.stringify(seenMessages[0])).toContain('BULKY FILE BODY')
+      expect(attemptOf(logged)).toMatchObject({
+        trigger_reason: 'context_limit',
+        outcome: 'noop',
+        generated_foreground: false,
+        mechanical: false,
+      })
+    })
+
+    it('applies a ready summary over the hard budget before shrinking', async () => {
+      const logged: any[] = []
+      const history = idleHistory(0)
+      await runLoop(smallBudget, history, {
+        logged,
+        state: {
+          compactionSummary: readySummary(history),
+          ...measured(60_000),
+        },
+      })
+      expect(order[0]).toBe('agent')
+      expect(joined(seenMessages[0])).toContain('MODEL SUMMARY')
+      expect(attemptOf(logged)).toMatchObject({
+        outcome: 'applied',
+        summary_id: 'ready-summary',
+        mechanical: false,
+      })
+    })
+
+    it("keeps the turn's own request after a mid-turn summary", async () => {
+      // Without this, the request lived only inside the summary, and an edit
+      // of it later could not find it and cleared the whole chat.
+      summaryDelayMs = 30
+      const multiStep = {
+        ...optedIn,
+        toolNames: ['read_files', 'end_turn'],
+      } as AgentTemplate
+      let call = 0
+      const result = await runLoop(multiStep, idleHistory(0).slice(0, -1), {
+        prompt: 'THE NEW REQUEST',
+        reportedInput: (n) => [250_000, 330_000, 20_000][n - 1] ?? 20_000,
+        state: { stepsRemaining: 10 },
+        step: () => {
+          call++
+          return [
+            call >= 3
+              ? createToolCallChunk('end_turn', {})
+              : createToolCallChunk('read_files', { paths: [`f${call}.ts`] }),
+          ]
+        },
+      })
+      expect(order).toEqual(['agent', 'agent', 'summary', 'agent'])
+      const sent = seenMessages[2]
+      const summaryAt = sent.findIndex((m) =>
+        textOf(m).includes('<conversation_summary>'),
+      )
+      expect(summaryAt).toBeGreaterThanOrEqual(0)
+      expect(textOf(sent[summaryAt + 1])).toBe('THE NEW REQUEST')
+      expect(
+        result.agentState.messageHistory.filter((m) =>
+          m.tags?.includes('USER_PROMPT'),
+        ),
+      ).toHaveLength(1)
+    })
+
+    it('shrinks a turn over the hard budget without a model call', async () => {
+      const logged: any[] = []
+      const result = await runLoop(smallBudget, idleHistory(0), {
+        logged,
+        state: measured(60_000),
+      })
+      expect(result.output.type).not.toBe('error')
+      expect(order[0]).toBe('agent')
+      const sent = JSON.stringify(seenMessages[0])
+      expect(sent).toContain('the live question')
+      expect(sent).not.toContain('BULKY FILE BODY')
+      expect(attemptOf(logged)).toMatchObject({
+        outcome: 'applied',
+        generated_foreground: false,
+        mechanical: true,
+      })
+      expect(
+        logged.filter(
+          (row) => row.axiomEvent === 'context_compaction_completed',
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          trigger_reason: 'context_limit',
+          mid_turn: false,
+          mechanical: true,
+        }),
+      ])
+    })
+
+    it('shrinks a new prompt that takes the request over the budget', async () => {
+      // The last response was small; what was added since is not.
+      const result = await runLoop(smallBudget, idleHistory(0), {
+        state: measured(1_000),
+      })
+      expect(result.output.type).not.toBe('error')
+      expect(order[0]).toBe('agent')
+      expect(JSON.stringify(seenMessages[0])).not.toContain('BULKY FILE BODY')
+    })
+
+    it('ends every turn clearly when the fixed prompt alone is over the budget', async () => {
+      const oversized = {
+        ...smallBudget,
+        systemPrompt: 'Follow the project conventions. '.repeat(1_000),
+      } as AgentTemplate
+      const overBudget =
+        "Agent run error: Compaction could not bring this conversation under the model's 4,096-token context budget."
+      const first = await runLoop(oversized, idleHistory(0), {
+        state: measured(60_000),
+      })
+      expect((first.output as { message?: string }).message).toStartWith(
+        overBudget,
+      )
+      const second = await runLoop(oversized, first.agentState.messageHistory, {
+        prompt: 'try again',
+        state: first.agentState,
+      })
+      expect((second.output as { message?: string }).message).toStartWith(
+        overBudget,
+      )
+      await settle()
+      expect(order).toEqual([])
     })
   })
 
@@ -1293,7 +1467,7 @@ describe('compactContext in loopAgentSteps', () => {
 
       it('leaves an automatic summary\'s refusal as it was', async () => {
         summaryRefusal = sessionEnded()
-        const result = await runLoop(optedIn, idleHistory(0), {
+        const result = await runLoop(optedIn, midTurn(idleHistory(0)), {
           state: measured(10_000_000),
         })
         expect(summaryRequests).toHaveLength(1)
@@ -1310,7 +1484,7 @@ describe('compactContext in loopAgentSteps', () => {
         { ...assistantMessage('hello'), sentAt: 1_000_000 },
         { ...userMessage('next'), tags: ['USER_PROMPT'], sentAt: 1_000_000 },
       ]
-      await runLoop(optedIn, history, {
+      await runLoop(optedIn, midTurn(history), {
         state: measured(10_000_000),
       })
       expect(summaryRequests).toHaveLength(1)

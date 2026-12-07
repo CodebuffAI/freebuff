@@ -45,6 +45,10 @@ export async function* processStreamWithTools(params: {
     toolName: string
     input: Record<string, unknown>
   }) => Promise<void>
+  /** A native tool call arrived whole, before it runs. */
+  onToolCallChunk?: (
+    chunk: Extract<StreamChunk, { type: 'tool-call' }>,
+  ) => Promise<void>
 }): AsyncGenerator<StreamChunk, PromptResult<string | null>> {
   const {
     stream,
@@ -52,6 +56,7 @@ export async function* processStreamWithTools(params: {
     defaultProcessor,
     onResponseChunk,
     executeXmlToolCall,
+    onToolCallChunk,
   } = params
   let streamCompleted = false
   let buffer = ''
@@ -144,6 +149,7 @@ export async function* processStreamWithTools(params: {
     }
 
     if (chunk.type === 'tool-call') {
+      await onToolCallChunk?.(chunk)
       await processToolCallObject(chunk)
     }
 

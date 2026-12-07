@@ -13,11 +13,16 @@ import {
 } from '@codebuff/common/project-file-tree'
 import { getInitialSessionState } from '@codebuff/common/types/session-state'
 import { getErrorObject } from '@codebuff/common/util/error'
+import { buildGitIdentity } from '@codebuff/common/util/git-identity'
 import { cloneDeep } from 'lodash'
 import z from 'zod/v4'
 
 import { getUserAgentDir, loadLocalAgents } from './agents/load-agents'
 import { loadSkills } from './skills/load-skills'
+import {
+  defaultSymbolIndexCacheDir,
+  openSymbolIndexCache,
+} from './symbol-index-cache'
 
 // Re-export for SDK consumers
 export {
@@ -40,6 +45,7 @@ import type {
   CustomToolDefinitions,
   FileTreeNode,
 } from '@codebuff/common/util/file'
+import type { GitIdentity } from '@codebuff/common/util/git-identity'
 import type * as fsType from 'fs'
 
 /**
@@ -121,6 +127,12 @@ export type InitialSessionStateOptions = {
    *  `tokenCallers` empty. Only the file-picker's tree prompt, `read_subtree`
    *  and `read_files`' `referencedBy` read them. */
   skipSymbolIndex?: boolean
+  /** Where the symbol index keeps each file's parse, so a new chat re-parses
+   *  only the files changed since the last one. Defaults to
+   *  `<config dir>/cache/symbol-index`. Used only for a project discovered from
+   *  `cwd` through this process's own `fs`: with an injected `fs` or with
+   *  `projectFiles`, nothing is written to this machine's disk. */
+  symbolIndexCacheDir?: string
   knowledgeFiles?: Record<string, string>
   /** User-provided knowledge files that will be merged with home directory files */
   userKnowledgeFiles?: Record<string, string>
@@ -203,6 +215,9 @@ type ProjectIndexInput = {
   fileTree: FileTreeNode[]
   filePaths: string[]
   readFile?: (filePath: string) => string | null | Promise<string | null>
+  /** Set only when `readFile` reads this machine's disk. */
+  cacheDir?: string
+  logger?: Logger
 }
 
 const MAX_DISCOVERED_PROJECT_READ_BYTES = 1_000_000
@@ -214,6 +229,10 @@ const MAX_SUBPROCESS_OUTPUT_CHARS = 10_000_000
 const MAX_GIT_PATH_OUTPUT_CHARS = 500_000
 const MAX_CHANGED_FILES = 25
 const REPOSITORY_VISIBILITY_TIMEOUT_MS = 1_000
+const GIT_IDENTITY_TIMEOUT_MS = 2_000
+/** A host process can stay open for days (Desktop). */
+const GIT_IDENTITY_TTL_MS = 60 * 60 * 1_000
+const GIT_IDENTITY_MAX_ROOTS = 200
 const SUBPROCESS_TRUNCATION_MARKER = '\n[output truncated]'
 
 const KNOWN_BOT_PATTERN =
@@ -341,16 +360,40 @@ async function computeProjectIndex(params: ProjectIndexInput): Promise<{
   fileTokenScores: Record<string, any>
   tokenCallers: Record<string, any>
 }> {
-  const { cwd, fileTree, filePaths, readFile } = params
+  const { cwd, fileTree, filePaths, readFile, cacheDir, logger } = params
   let fileTokenScores = {}
   let tokenCallers = {}
 
   if (filePaths.length > 0) {
     try {
-      const { getFileTokenScores } = await import('@codebuff/code-map/parse')
-      const tokenData = await getFileTokenScores(cwd, filePaths, readFile)
+      const startedAt = Date.now()
+      const { getFileTokenScores, getParseCacheVersion } =
+        await import('@codebuff/code-map/parse')
+      const cache = cacheDir
+        ? await openSymbolIndexCache({
+            dir: cacheDir,
+            projectRoot: cwd,
+            getVersion: getParseCacheVersion,
+          })
+        : undefined
+      const tokenData = await getFileTokenScores(
+        cwd,
+        filePaths,
+        readFile,
+        cache?.parseCache,
+      )
       fileTokenScores = tokenData.tokenScores
       tokenCallers = tokenData.tokenCallers
+      await cache?.save()
+      logger?.debug?.(
+        {
+          files: filePaths.length,
+          cacheHits: cache?.hits(),
+          cacheMisses: cache?.misses(),
+          durationMs: Date.now() - startedAt,
+        },
+        'Built the symbol index',
+      )
     } catch (error) {
       // If token scoring fails, continue with empty scores
       console.warn('Failed to generate parsed symbol scores:', error)
@@ -385,8 +428,16 @@ function getProjectIndexInput(params: {
   logger?: Logger
   projectFiles?: Record<string, string>
   discoveredProject?: { fileTree: FileTreeNode[]; filePaths: string[] }
+  symbolIndexCacheDir?: string
 }): ProjectIndexInput | undefined {
-  const { cwd, fs, logger, projectFiles, discoveredProject } = params
+  const {
+    cwd,
+    fs,
+    logger,
+    projectFiles,
+    discoveredProject,
+    symbolIndexCacheDir,
+  } = params
 
   if (projectFiles) {
     const filePaths = Object.keys(projectFiles).sort()
@@ -401,11 +452,18 @@ function getProjectIndexInput(params: {
   if (discoveredProject) {
     if (!fs || !logger) return undefined
 
+    // An injected fs may read another machine (a Cloud sandbox), whose files
+    // must not leave a trace on this one.
+    const readsThisDisk = fs === (require('fs') as typeof fsType).promises
     return {
       cwd,
       fileTree: discoveredProject.fileTree,
       filePaths: discoveredProject.filePaths.sort(),
       readFile: createDiscoveredProjectReader({ cwd, fs, logger }),
+      cacheDir: readsThisDisk
+        ? (symbolIndexCacheDir ?? defaultSymbolIndexCacheDir())
+        : undefined,
+      logger,
     }
   }
 
@@ -700,6 +758,68 @@ export async function getGitChanges(params: {
   }
 }
 
+const gitIdentityByRoot = new Map<
+  string,
+  { at: number; identity: Promise<GitIdentity | undefined> }
+>()
+
+/**
+ * `codebuff_metadata.git_identity` for this checkout. WHAT IS SENT, and nothing
+ * else: the host and owner of the `origin` remote (`github.com` and `acme` for
+ * `git@github.com:acme/api.git`) and the domain of `git config user.email`
+ * (`acme.com`). Never the repository's name, a path, a branch, or the part of
+ * the address before the `@`, which is dropped in this process
+ * (`common/src/util/git-identity.ts`).
+ *
+ * Two bounded local git reads, cached per directory for an hour. Never rejects.
+ */
+export function getGitIdentity(params: {
+  cwd: string
+  spawn: CodebuffSpawn
+}): Promise<GitIdentity | undefined> {
+  const { cwd, spawn } = params
+  const now = Date.now()
+  const cached = gitIdentityByRoot.get(cwd)
+  // `now < cached.at` is a clock that stepped back: read again.
+  if (cached && now >= cached.at && now - cached.at < GIT_IDENTITY_TTL_MS) {
+    return cached.identity
+  }
+
+  let incomplete = false
+  const read = async (args: string[]) => {
+    try {
+      const result = await childProcessToPromise(
+        spawn('git', args, { cwd }),
+        2_000,
+        GIT_IDENTITY_TIMEOUT_MS,
+      )
+      return result.truncated ? undefined : result.stdout
+    } catch (error) {
+      // A nonzero exit is git's answer (no remote, no email configured); a
+      // timeout, a kill or a spawn that threw is no answer and is not cached.
+      if (!(error instanceof Error && /^Command exited with code \d+$/.test(error.message))) {
+        incomplete = true
+      }
+      return undefined
+    }
+  }
+  const identity: Promise<GitIdentity | undefined> = Promise.all([
+    read(['remote', 'get-url', 'origin']),
+    read(['config', 'user.email']),
+  ]).then(([remoteUrl, email]) => {
+    if (incomplete && gitIdentityByRoot.get(cwd)?.identity === identity) {
+      gitIdentityByRoot.delete(cwd)
+    }
+    return buildGitIdentity({ remoteUrl, email })
+  })
+
+  if (gitIdentityByRoot.size >= GIT_IDENTITY_MAX_ROOTS) {
+    gitIdentityByRoot.clear()
+  }
+  gitIdentityByRoot.set(cwd, { at: now, identity })
+  return identity
+}
+
 /**
  * Discovers project paths using .gitignore patterns when projectFiles is undefined.
  * This intentionally does not read every file into memory; large repositories can
@@ -865,6 +985,7 @@ export async function initialSessionState(
     skillsDir,
     skillsLoader,
     includeHomeSkills = false,
+    symbolIndexCacheDir,
   } = params
   let {
     agentDefinitions,
@@ -964,6 +1085,7 @@ export async function initialSessionState(
           logger,
           projectFiles,
           discoveredProject,
+          symbolIndexCacheDir,
         })
       : undefined
     if (projectIndex && params.skipSymbolIndex) {

@@ -293,6 +293,40 @@ export function freebuffSubscriptionBillingInterval(
   return value === 'yearly' ? 'yearly' : 'monthly'
 }
 
+/** The longest calendar month. A longer grant needs monthly allowance windows. */
+const LONGEST_MONTH_MS = 31 * 24 * 60 * 60 * 1000
+
+/**
+ * The cadence a grant is stored with. The allowance code splits only yearly
+ * rows into monthly windows; a monthly row's whole period is one window, so a
+ * year-long grant stored as monthly never resets its monthly session count or
+ * wallet bonus. A grant of one month or less stays monthly.
+ */
+export function freebuffGrantBillingInterval(
+  periodStart: Date,
+  periodEnd: Date,
+): FreebuffSubscriptionBillingInterval {
+  return periodEnd.getTime() - periodStart.getTime() > LONGEST_MONTH_MS
+    ? 'yearly'
+    : 'monthly'
+}
+
+/**
+ * The cadence a subscription reports to clients. A grant is never billed: a
+ * long one is stored 'yearly' only so its allowance resets monthly, and
+ * clients read 'yearly' as a paid annual term that locks plan changes.
+ */
+export function freebuffReportedBillingInterval(subscription: {
+  source: string
+  billingInterval?: string | null
+}): FreebuffSubscriptionBillingInterval {
+  return subscription.source === 'grant'
+    ? 'monthly'
+    : freebuffSubscriptionBillingInterval(
+        subscription.billingInterval ?? 'monthly',
+      )
+}
+
 /**
  * What one subscription adds to MRR, the unit every MRR figure sums: the list
  * price of its NEXT renewal, monthly-normalised (a yearly plan is a twelfth of
@@ -386,7 +420,7 @@ export function freebuffSubscriptionTierDisclaimers(
     // to keep the old name, but this sentence and two account-page labels were
     // left describing a five-day rule that no longer exists.
     `The weekly limit is a rolling ${FREEBUFF_SUBSCRIPTION_FIVE_DAY_WINDOW_DAYS}-day window — it frees up as your oldest sessions age out, rather than resetting on a fixed day`,
-    'Daily hours reset at midnight Pacific; unused ones do not carry over',
+    'Daily hours reset at midnight in your local timezone; unused ones do not carry over',
     'Adds to your free sessions rather than replacing them',
   ]
   out.push('Limits are subject to change')
@@ -416,8 +450,8 @@ export const FREEBUFF_SUBSCRIPTION_FIVE_DAY_WINDOW_DAYS = 7
  * the plan it sells cannot open.
  *
  * The rows are still LISTED to a free account, without a price, and selecting
- * one opens the plans page. That is deliberate and is the same call
- * `LIMITED_TIER_PLAN_LOCKED_MODELS` documents: a row the user cannot start is
+ * one opens the plans page. That is deliberate and is the same call the
+ * limited tier's plan rows make: a row the user cannot start is
  * worth drawing when the only thing in the way is a plan we sell. The price is
  * suppressed because a Freebucks figure beside a row Freebucks cannot buy
  * reads as the way in, and sends the user to spend a balance that will not
@@ -620,10 +654,17 @@ export function freebuffCancelEndsImmediately(subscription: {
 export const FREEBUFF_IMMEDIATE_CANCEL_PHRASE =
   'I understand my plan ends immediately'
 
-/** Case-insensitive, ignoring surrounding and repeated whitespace. */
+/**
+ * Case-insensitive, ignoring surrounding and repeated whitespace, quotation
+ * marks around the sentence, and a trailing `.`, `!` or `…` (phone keyboards
+ * add a full stop on a double space). The words must still match in order.
+ */
 export function freebuffImmediateCancelPhraseMatches(typed: string): boolean {
   const normalize = (value: string) =>
-    value.trim().replace(/\s+/g, ' ').toLowerCase()
+    value
+      .replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».!…]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .toLowerCase()
   return normalize(typed) === normalize(FREEBUFF_IMMEDIATE_CANCEL_PHRASE)
 }
 

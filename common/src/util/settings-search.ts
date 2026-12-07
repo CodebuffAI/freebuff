@@ -1,4 +1,3 @@
-import { FREEBUFF_BOUNTIES_ENABLED } from '../constants/freebuff-bounties'
 import { SHARED_SETTINGS_PAGES } from '../constants/settings-pages'
 
 type Surface = 'desktop' | 'web'
@@ -9,6 +8,8 @@ type PageLabel =
   | 'MCP'
   | 'Updates'
   | 'Account standing'
+  | 'Apps & downloads'
+  | 'Import setup'
 
 // Index the settings themselves, including common names people use for them.
 // Keep this alongside the shared navigation, without mounting inactive pages or
@@ -23,7 +24,8 @@ const topics: Record<PageLabel, Topic[]> = {
   General: [
     {
       label: 'Advanced Mode',
-      keywords: 'composer mode buttons skills context usage slash commands',
+      keywords:
+        'composer mode buttons skills context usage slash commands model picker show all models',
     },
     {
       label: 'Show all models',
@@ -34,6 +36,11 @@ const topics: Record<PageLabel, Topic[]> = {
     {
       label: 'Include AGENTS.md',
       keywords: 'agent instructions claude.md context rules',
+    },
+    {
+      label: 'Account instructions',
+      keywords: 'agent preferences personal rules edit',
+      surface: 'web',
     },
     {
       label: 'Automatically start the next session',
@@ -82,6 +89,30 @@ const topics: Record<PageLabel, Topic[]> = {
       surface: 'web',
     },
   ],
+  'Apps & downloads': [
+    {
+      label: 'Desktop app',
+      keywords: 'download install mac windows linux desktop app',
+      surface: 'web',
+    },
+    {
+      label: 'Command line',
+      keywords: 'cli terminal npm install command line',
+      surface: 'web',
+    },
+    {
+      label: 'Mobile app',
+      keywords: 'phone iphone android ios app store google play qr code mobile',
+      surface: 'web',
+    },
+  ],
+  'Import setup': [
+    {
+      label: 'Claude Code, Codex and Cursor',
+      keywords: 'import migrate setup settings skills agents instructions slash commands hooks mcp servers connectors',
+      surface: 'web',
+    },
+  ],
   'Account standing': [
     {
       label: 'Rules and appeals',
@@ -120,21 +151,17 @@ const topics: Record<PageLabel, Topic[]> = {
     },
     { label: 'Prepaid credits', keywords: 'developer api credit balance' },
   ],
-  Earn: [
-    {
-      label: 'Referrals',
-      keywords: 'invite friends referral link rewards leaderboard',
-    },
-    ...(FREEBUFF_BOUNTIES_ENABLED
-      ? [{ label: 'Bounties', keywords: 'submissions tasks rewards hours freebucks' }]
-      : []),
-    { label: 'Offers', keywords: 'earn rewards hours freebucks' },
-  ],
   Integrations: [
     {
       label: 'Connected apps',
       keywords:
         'connect apps accounts tools gmail email inbox slack notion linear posthog google calendar drive',
+    },
+    // Desktop has its own MCP page; on the web, remote servers live here.
+    {
+      label: 'Custom MCP servers',
+      keywords: 'mcp model context protocol remote http sse servers tools connectors',
+      surface: 'web',
     },
   ],
   'Model Providers': [

@@ -2,9 +2,7 @@ import { castDraft, enableMapSet } from 'immer'
 import { create } from 'zustand'
 import { immer } from 'zustand/middleware/immer'
 
-import { AGENT_MODES, IS_FREEBUFF } from '../utils/constants'
 import { clamp } from '../utils/math'
-import { loadModePreference, saveModePreference } from '../utils/settings'
 
 import type { ChatMessage, ContentBlock } from '../types/chat'
 import type { AgentMode } from '../utils/constants'
@@ -57,6 +55,9 @@ export type ChatStoreState = {
   /** Unique ID for this chat session, regenerated on /new */
   chatSessionId: string
   messages: ChatMessage[]
+  /** The model's title for the chat whose first user message is
+   *  `messageId`; stale once that message is no longer first. */
+  chatTitle: { messageId: string; title: string } | null
   streamingAgents: Set<string>
   focusedAgentId: string | null
   inputValue: string
@@ -69,8 +70,6 @@ export type ChatStoreState = {
   slashSelectedIndex: number
   agentSelectedIndex: number
   agentMode: AgentMode
-  hasReceivedPlanResponse: boolean
-  lastMessageMode: AgentMode | null
   sessionCreditsUsed: number
   runState: RunState | null
   /**
@@ -144,6 +143,7 @@ type ChatStoreActions = {
   setInputValue: (
     value: InputValue | ((prev: InputValue) => InputValue),
   ) => void
+  setChatTitle: (chatTitle: ChatStoreState['chatTitle']) => void
   setInputFocused: (focused: boolean) => void
   setIsFocusSupported: (supported: boolean) => void
   setActiveSubagents: (
@@ -152,10 +152,6 @@ type ChatStoreActions = {
   setIsChainInProgress: (active: boolean) => void
   setSlashSelectedIndex: (value: number | ((prev: number) => number)) => void
   setAgentSelectedIndex: (value: number | ((prev: number) => number)) => void
-  setAgentMode: (mode: AgentMode) => void
-  toggleAgentMode: () => void
-  setHasReceivedPlanResponse: (value: boolean) => void
-  setLastMessageMode: (mode: AgentMode | null) => void
   addSessionCredits: (credits: number) => void
   setRunState: (runState: RunState | null) => void
   /** Advance `adTraceContext` past a run that finished without being adopted. */
@@ -204,6 +200,7 @@ const generateSessionId = () => crypto.randomUUID()
 const initialState: ChatStoreState = {
   chatSessionId: generateSessionId(),
   messages: [],
+  chatTitle: null,
   streamingAgents: new Set<string>(),
   focusedAgentId: null,
   inputValue: '',
@@ -215,9 +212,7 @@ const initialState: ChatStoreState = {
   isChainInProgress: false,
   slashSelectedIndex: 0,
   agentSelectedIndex: 0,
-  agentMode: IS_FREEBUFF ? ('LITE' as const) : loadModePreference(),
-  hasReceivedPlanResponse: false,
-  lastMessageMode: null,
+  agentMode: 'LITE',
   sessionCreditsUsed: 0,
   runState: null,
   adTraceContext: null,
@@ -253,6 +248,11 @@ export const useChatStore = create<ChatStore>()(
       set((state) => {
         state.focusedAgentId =
           typeof value === 'function' ? value(state.focusedAgentId) : value
+      }),
+
+    setChatTitle: (chatTitle) =>
+      set((state) => {
+        state.chatTitle = chatTitle
       }),
 
     setInputValue: (value) =>
@@ -301,32 +301,6 @@ export const useChatStore = create<ChatStore>()(
       set((state) => {
         state.agentSelectedIndex =
           typeof value === 'function' ? value(state.agentSelectedIndex) : value
-      }),
-
-    setAgentMode: (mode) =>
-      set((state) => {
-        if (IS_FREEBUFF) return
-        state.agentMode = mode
-        saveModePreference(mode)
-      }),
-
-    toggleAgentMode: () =>
-      set((state) => {
-        if (IS_FREEBUFF) return
-        const currentIndex = AGENT_MODES.indexOf(state.agentMode)
-        const nextIndex = (currentIndex + 1) % AGENT_MODES.length
-        state.agentMode = AGENT_MODES[nextIndex]
-        saveModePreference(state.agentMode)
-      }),
-
-    setHasReceivedPlanResponse: (value) =>
-      set((state) => {
-        state.hasReceivedPlanResponse = value
-      }),
-
-    setLastMessageMode: (mode) =>
-      set((state) => {
-        state.lastMessageMode = mode
       }),
 
     addSessionCredits: (credits) =>
@@ -565,8 +539,6 @@ export const useChatStore = create<ChatStore>()(
         state.slashSelectedIndex = initialState.slashSelectedIndex
         state.agentSelectedIndex = initialState.agentSelectedIndex
         state.agentMode = initialState.agentMode
-        state.hasReceivedPlanResponse = initialState.hasReceivedPlanResponse
-        state.lastMessageMode = initialState.lastMessageMode
         state.sessionCreditsUsed = initialState.sessionCreditsUsed
         state.runState = initialState.runState
           ? castDraft(initialState.runState)

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:te
 
 import {
   INITIAL_RETRY_DELAY,
+  deadlineSignal,
   withRetry,
   withTimeout,
   withTimeoutOr,
@@ -357,6 +358,32 @@ describe('withTimeout', () => {
     await expect(withTimeout(failAfter(1, 'boom'), 50)).rejects.toThrow('boom')
   })
 
+  it('rejects from the timers it is given, not the process clock', async () => {
+    let fire: (() => void) | undefined
+    const pending = withTimeout(
+      new Promise<string>(() => {}),
+      1,
+      'from the clock',
+      {
+        setTimeout: (fn) => {
+          fire = fn
+          return 1
+        },
+        clearTimeout: () => {},
+      },
+    )
+    const rejected = pending.then(
+      () => false,
+      () => true,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await Promise.race([rejected, Promise.resolve('still')])).toBe(
+      'still',
+    )
+    fire!()
+    await expect(pending).rejects.toThrow('from the clock')
+  })
+
   it('clears its timer once the promise settles', async () => {
     const clear = spyOn(globalThis, 'clearTimeout')
     try {
@@ -413,5 +440,25 @@ describe('withTimeoutOr', () => {
     } finally {
       clear.mockRestore()
     }
+  })
+})
+
+describe('deadlineSignal', () => {
+  it('aborts with a TimeoutError after ms', async () => {
+    const { signal } = deadlineSignal(20)
+    await new Promise((resolve) => signal.addEventListener('abort', resolve))
+    expect((signal.reason as DOMException).name).toBe('TimeoutError')
+  })
+
+  it("aborts with a source signal's reason, and clear() stops the timer", async () => {
+    const source = new AbortController()
+    const deadline = deadlineSignal(20, source.signal)
+    source.abort('caller left')
+    expect(deadline.signal.reason).toBe('caller left')
+
+    const cleared = deadlineSignal(20)
+    cleared.clear()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(cleared.signal.aborted).toBe(false)
   })
 })

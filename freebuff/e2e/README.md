@@ -148,8 +148,9 @@ The `.github/workflows/freebuff-e2e.yml` workflow:
 3. **Uploads tmux session logs** on failure for debugging
 4. **Builds and smoke-boots on Windows** in a separate job (no tmux there)
 
-Triggers: pull requests to `main` or `great-db-merge-v2`, pushes to `main`, manual
-`workflow_dispatch`, and `freebuff-release.yml` before each release.
+Triggers: pull requests to `main`, `great-db-merge-v2`, `great-db-merge-v3`, or
+`agentic-ads-revamp`; pushes to `main`; manual `workflow_dispatch`; and
+`workflow_call` from `freebuff-release.yml` before each release.
 
 ## Utilities Reference
 

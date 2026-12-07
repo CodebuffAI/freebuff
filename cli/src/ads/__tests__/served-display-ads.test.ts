@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from 'bun:test'
 
+import { noteAdDrawn, resetAdExpiryClock } from '../ad-expiry-clock'
 import { buildAdAuctionRequest } from '../ad-request'
 import {
   DISPLAY_AD_TTL_MS,
@@ -33,7 +34,6 @@ function harness(
   let clock = 1_000_000
   const asked: string[] = []
   const deps: DisplayAdDeps = {
-    adsEnabled: () => true,
     authToken: () => 'token-a',
     announcedPlacements: async () => ['CLI-Statusline', 'CLI-Splash'],
     fetchAuction: async (placementId) => {
@@ -48,7 +48,18 @@ function harness(
   return { deps, asked, tick: (ms: number) => (clock += ms) }
 }
 
-beforeEach(resetServedDisplayAds)
+beforeEach(() => {
+  resetServedDisplayAds()
+  resetAdExpiryClock()
+})
+
+test('a held fill that expired on screen is not served again', async () => {
+  const h = harness()
+  await getDisplayAd('CLI-Statusline', h.deps)
+  noteAdDrawn(FILL.impUrl, Date.now() - 6 * 60_000)
+  await getDisplayAd('CLI-Statusline', h.deps)
+  expect(h.asked).toEqual(['CLI-Statusline', 'CLI-Statusline'])
+})
 
 test('the auction asks for this placement on cli_chat with no sponsored route', async () => {
   expect(displayAuctionParams('CLI-Splash')).toEqual({
@@ -91,14 +102,12 @@ test('nothing is requested when the policy did not announce the id', async () =>
   expect(h.asked).toEqual([])
 })
 
-test('nothing is requested with ads off, signed out, or a non-display id', async () => {
-  const off = harness({ adsEnabled: () => false })
-  expect(await getDisplayAd('CLI-Statusline', off.deps)).toBeNull()
+test('nothing is requested signed out, or for a non-display id', async () => {
   const out = harness({ authToken: () => null })
   expect(await getDisplayAd('CLI-Statusline', out.deps)).toBeNull()
   const other = harness({ announcedPlacements: async () => ['CLI-Other'] })
   expect(await getDisplayAd('CLI-Other', other.deps)).toBeNull()
-  expect([...off.asked, ...out.asked, ...other.asked]).toEqual([])
+  expect([...out.asked, ...other.asked]).toEqual([])
 })
 
 test('no fill, a foreign provider, another placement or no impUrl: null', async () => {

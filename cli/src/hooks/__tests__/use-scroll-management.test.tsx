@@ -1,6 +1,6 @@
 import { createTestRenderer } from '@opentui/core/testing'
 import { createRoot, flushSync } from '@opentui/react'
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 import React, { useRef, useState } from 'react'
 
 import { useChatScrollbox } from '../use-scroll-management'
@@ -10,10 +10,14 @@ import type { ScrollBoxRenderable } from '@opentui/core'
 const cleanups: Array<() => void> = []
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
+  jest.useRealTimers()
 })
 
 async function mountChat() {
   const setup = await createTestRenderer({ width: 80, height: 12 })
+  // The scroll animation's frames and the hook's settle timers run on a fake
+  // clock: each settle step renders, then moves the clock 10 ms.
+  jest.useFakeTimers()
   const root = createRoot(setup.renderer)
   let controls!: ReturnType<typeof useChatScrollbox>
   let scrollbox!: ScrollBoxRenderable
@@ -55,7 +59,9 @@ async function mountChat() {
     const until = Date.now() + ms
     do {
       await setup.renderOnce()
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      jest.advanceTimersByTime(10)
+      // `setImmediate` is not faked: let React and OpenTUI settle.
+      await new Promise((resolve) => setImmediate(resolve))
     } while (Date.now() < until)
   }
   flushSync(() => root.render(<Host />))

@@ -103,9 +103,6 @@ const mountChatQueue = async ({
           inputRef={inputRef}
           inputPlaceholder={inputPlaceholder}
           lastEditDueToNav={false}
-          agentMode="DEFAULT"
-          toggleAgentMode={() => {}}
-          setAgentMode={() => {}}
           hasSlashSuggestions={false}
           hasMentionSuggestions={false}
           hasSuggestionMenu={false}
@@ -123,12 +120,8 @@ const mountChatQueue = async ({
             useQueuePanelStore.getState().openQueuePanel()
           }
           isCompactHeight={false}
-          isNarrowWidth
           feedbackMode={false}
           handleExitFeedback={() => {}}
-          publishMode={false}
-          handleExitPublish={() => {}}
-          handlePublish={async () => {}}
           handleSubmit={async () => {}}
           onPaste={() => {}}
           onInterruptStream={() => {}}

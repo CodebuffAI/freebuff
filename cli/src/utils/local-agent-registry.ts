@@ -1,18 +1,22 @@
 import fs from 'fs'
+import { homedir } from 'os'
 import path from 'path'
 
 import {
   getDefaultAgentDirs,
   loadLocalAgents as sdkLoadLocalAgents,
   loadMCPConfigSync,
+  setLocalMcpCredentialResolver,
 } from '@codebuff/sdk'
 
+import { importedMcpOff } from '@codebuff/common/setup-import/local-sinks'
+import { resolveCliImportedMcp } from './imported-mcp'
 import type { MCPConfig } from '@codebuff/common/types/mcp'
 
 import { getFreebuffModelDirectory } from '../state/freebuff-catalog-store'
 import { getSelectedFreebuffModel } from '../state/freebuff-model-store'
 import { getProjectRoot } from '../project-files'
-import { IS_FREEBUFF, type AgentMode } from './constants'
+import { type AgentMode } from './constants'
 import { getAgentIdForMode } from './freebuff-agent-selection'
 import { freebuffCatalogRootAgent } from './freebuff-catalog-agent'
 import { logger } from './logger'
@@ -63,6 +67,7 @@ let mcpServersCache: Record<string, MCPConfig> = {}
 export async function initializeAgentRegistry({
   agentDirs = getDefaultAgentDirs(),
 }: { agentDirs?: string[] } = {}): Promise<void> {
+  setLocalMcpCredentialResolver(resolveCliImportedMcp)
   try {
     userAgentsCache = await sdkLoadLocalAgents({ verbose: false, agentDirs })
     // Build ID-to-filepath map by scanning the same agent directories
@@ -84,6 +89,8 @@ export async function initializeAgentRegistry({
       configDirs: agentDirs,
     })
     mcpServersCache = mcpConfig.mcpServers
+    // Imported servers start off (common/src/setup-import/local-sinks.ts `IMPORTED_MCP_OFF_FILE`).
+    for (const name of await importedMcpOff(homedir())) delete mcpServersCache[name]
     if (Object.keys(mcpServersCache).length > 0) {
       logger.debug(
         {
@@ -161,7 +168,7 @@ const getUserAgentsAsLocalInfo = (): LocalAgentInfo[] => {
 /**
  * Get user agents from the cache as AgentDefinition[]
  */
-const getUserAgentDefinitions = (): AgentDefinition[] => {
+export const getUserAgentDefinitions = (): AgentDefinition[] => {
   return Object.values(userAgentsCache) as AgentDefinition[]
 }
 
@@ -243,7 +250,7 @@ const cachedAgentsByMode: Map<string, LocalAgentInfo[]> = new Map()
 export const loadLocalAgents = (
   currentAgentMode?: AgentMode,
 ): LocalAgentInfo[] => {
-  const selectedFreebuffModel = IS_FREEBUFF ? getSelectedFreebuffModel() : null
+  const selectedFreebuffModel = getSelectedFreebuffModel()
   const cacheKey = selectedFreebuffModel
     ? `${currentAgentMode ?? 'all'}:${selectedFreebuffModel}`
     : (currentAgentMode ?? 'all')
@@ -260,7 +267,7 @@ export const loadLocalAgents = (
   // Filter bundled agents to only include subagents of the current mode's agent
   let filteredBundledAgents: LocalAgentInfo[]
   if (currentAgentMode) {
-    const currentAgentId = getAgentIdForMode(currentAgentMode)
+    const currentAgentId = getAgentIdForMode()
     const currentAgentDef = bundledAgents[currentAgentId]
       ? bundledAgents[currentAgentId]
       : undefined
@@ -331,7 +338,7 @@ export const loadAgentDefinitions = (): AgentDefinition[] => {
   // rebuilt on every load and only exists while a catalog row is selected.
   // Added before the merges below so it gets the same MCP servers and user
   // agents as every bundled root.
-  const catalogRoot = IS_FREEBUFF ? selectedFreebuffCatalogRoot() : undefined
+  const catalogRoot = selectedFreebuffCatalogRoot()
   if (catalogRoot) definitions.push(catalogRoot)
 
   // Get user agents from the SDK-loaded cache
@@ -429,6 +436,14 @@ export const getLoadedAgentsData = (): {
  * Clear cached agent listings. Intended for test scenarios that need to
  * re-evaluate the filesystem state between cases.
  */
+/** Replace the user agents loaded from .agents. Tests only. */
+export const __setUserAgentsForTests = (
+  agents: Record<string, AgentDefinition>,
+): void => {
+  cachedAgentsByMode.clear()
+  userAgentsCache = agents
+}
+
 export const __resetLocalAgentRegistryForTests = (): void => {
   cachedAgentsByMode.clear()
   cachedAgentsDir = null

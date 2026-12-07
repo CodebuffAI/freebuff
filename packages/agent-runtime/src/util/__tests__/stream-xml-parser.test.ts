@@ -5,6 +5,8 @@ import {
   parseStreamChunk,
 } from '../stream-xml-parser'
 
+import type { ParsedToolCall } from '../stream-xml-parser'
+
 describe('stream-xml-parser', () => {
   describe('parseStreamChunk', () => {
     it('should pass through plain text without tool calls', () => {
@@ -218,5 +220,65 @@ Thinking about the task...
       expect(allToolCalls).toHaveLength(1)
       expect(allToolCalls[0].toolName).toBe('x')
     })
+
+    it('emits the tool call on the chunk that completes the end tag, wherever the stream splits', () => {
+      const fullText =
+        'Before <codebuff_tool_call>{"cb_tool_name": "x", "n": 1}</codebuff_tool_call> after'
+      const endOfCall = fullText.indexOf(' after')
+
+      for (let split = 0; split <= fullText.length; split++) {
+        const state = createStreamParserState()
+        const first = parseStreamChunk(fullText.slice(0, split), state)
+        const second = parseStreamChunk(fullText.slice(split), state)
+
+        expect(first.filteredText + second.filteredText).toBe('Before  after')
+        const calls = split < endOfCall ? second.toolCalls : first.toolCalls
+        expect(calls).toEqual([{ toolName: 'x', input: { n: 1 } }])
+        expect([...first.toolCalls, ...second.toolCalls]).toHaveLength(1)
+      }
+    })
+
+    it('extracts consecutive tool calls streamed across chunk boundaries', () => {
+      const fullText =
+        '<codebuff_tool_call>{"cb_tool_name": "a"}</codebuff_tool_call>mid<codebuff_tool_call>{"cb_tool_name": "b"}</codebuff_tool_call>end'
+
+      for (let size = 1; size <= 24; size++) {
+        const { text, toolCalls } = streamInChunks(fullText, size)
+        expect(text).toBe('midend')
+        expect(toolCalls.map((call) => call.toolName)).toEqual(['a', 'b'])
+      }
+    })
+
+    it('keeps start tags and partial end tags that appear inside a tool call body', () => {
+      const body = 'see <codebuff_tool_call> and </codebuff_tool_cal and </'
+      const fullText = `<codebuff_tool_call>${JSON.stringify({ cb_tool_name: 'x', body })}</codebuff_tool_call>`
+
+      for (let size = 1; size <= 24; size++) {
+        expect(streamInChunks(fullText, size).toolCalls).toEqual([
+          { toolName: 'x', input: { body } },
+        ])
+      }
+    })
+
+    it('keeps a 100 KB tool call body intact when streamed in 4-character chunks', () => {
+      const content = 'const x = "<y>"\n'.repeat(6_400)
+      const fullText = `<codebuff_tool_call>${JSON.stringify({ cb_tool_name: 'write_file', content })}</codebuff_tool_call>`
+
+      expect(streamInChunks(fullText, 4).toolCalls).toEqual([
+        { toolName: 'write_file', input: { content } },
+      ])
+    })
   })
 })
+
+function streamInChunks(fullText: string, size: number) {
+  const state = createStreamParserState()
+  let text = ''
+  const toolCalls: ParsedToolCall[] = []
+  for (let i = 0; i < fullText.length; i += size) {
+    const result = parseStreamChunk(fullText.slice(i, i + size), state)
+    text += result.filteredText
+    toolCalls.push(...result.toolCalls)
+  }
+  return { text, toolCalls }
+}

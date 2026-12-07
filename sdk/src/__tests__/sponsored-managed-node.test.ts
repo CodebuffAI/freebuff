@@ -42,7 +42,7 @@ function deps(
     logs,
     async fetch(url) {
       fetched.push(url)
-      return new Response(body, { status: options.status ?? 200 })
+      return new Response(new Uint8Array(body), { status: options.status ?? 200 })
     },
     async extract(_archive, dir) {
       if (options.extractFails) throw new Error('tar exited 2')

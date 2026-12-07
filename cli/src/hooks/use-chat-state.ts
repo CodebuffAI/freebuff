@@ -47,8 +47,6 @@ export interface UseChatStateReturn {
 
   // Mode
   agentMode: AgentMode
-  setAgentMode: (mode: AgentMode) => void
-  toggleAgentMode: () => void
 
   // Retry state
   isRetrying: boolean
@@ -83,8 +81,6 @@ export function useChatState(): UseChatStateReturn {
     messages,
     setMessages,
     agentMode,
-    setAgentMode,
-    toggleAgentMode,
     isRetrying,
     isCapacityWait,
   } = useChatStore(
@@ -105,8 +101,6 @@ export function useChatState(): UseChatStateReturn {
       messages: store.messages,
       setMessages: store.setMessages,
       agentMode: store.agentMode,
-      setAgentMode: store.setAgentMode,
-      toggleAgentMode: store.toggleAgentMode,
       isRetrying: store.isRetrying,
       isCapacityWait: store.isCapacityWait,
     })),
@@ -152,8 +146,6 @@ export function useChatState(): UseChatStateReturn {
 
     // Mode
     agentMode,
-    setAgentMode,
-    toggleAgentMode,
 
     // Retry state
     isRetrying,

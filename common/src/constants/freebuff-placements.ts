@@ -7,6 +7,7 @@ import {
   canonicalPlacementId,
   legacyPlacementId,
 } from '../ads/placement-aliases'
+import { BUFFY_WEB_PLACEMENT_ID } from '../ads/buffy-placements'
 import {
   DISPLAY_AD_SERVING_LIVE,
   isDarkDisplayAdPlacement,
@@ -130,6 +131,7 @@ export const PLACEMENT_FORMATS = [
   'partner',
   'billboard',
   'branded',
+  'bubble',
 ] as const
 export type PlacementFormat = (typeof PLACEMENT_FORMATS)[number]
 
@@ -141,7 +143,7 @@ export type PlacementFormat = (typeof PLACEMENT_FORMATS)[number]
  * `format` unset and `resolveCatalogPlacementFormat` degrades that to the
  * static registry, which says `branded`.
  */
-export type CatalogPlacementFormat = Exclude<PlacementFormat, 'branded'>
+export type CatalogPlacementFormat = Exclude<PlacementFormat, 'branded' | 'bubble'>
 export const CATALOG_PLACEMENT_FORMATS: readonly CatalogPlacementFormat[] =
   PLACEMENT_FORMATS.filter(isCatalogPlacementFormat)
 
@@ -150,6 +152,7 @@ export function isCatalogPlacementFormat(
 ): format is CatalogPlacementFormat {
   return (
     format !== 'branded' &&
+    format !== 'bubble' &&
     (PLACEMENT_FORMATS as readonly string[]).includes(format)
   )
 }
@@ -237,6 +240,16 @@ export function isBrandedFormat(format: PlacementFormat): boolean {
 }
 
 /**
+ * Buffy chat's own ads: a sponsored message drawn as Buffy's message bubble
+ * (`common/src/ads/buffy-bubble.ts`). First-party only, because anything
+ * that fills it speaks in Buffy's voice: no network, backfill or house copy
+ * may, only an advertiser's reviewed creative.
+ */
+export function isBubbleFormat(format: PlacementFormat): boolean {
+  return format === 'bubble'
+}
+
+/**
  * Formats no paid network, CPC backfill or house floor may fill, served by
  * the first-party CPM leg alone.
  */
@@ -244,7 +257,8 @@ export function isFirstPartyOnlyFormat(format: PlacementFormat): boolean {
   return (
     isPartnerFormat(format) ||
     isBillboardFormat(format) ||
-    isBrandedFormat(format)
+    isBrandedFormat(format) ||
+    isBubbleFormat(format)
   )
 }
 
@@ -287,16 +301,16 @@ export function isFirstPartyOnlyFormat(format: PlacementFormat): boolean {
  * canonicalises first and a legacy id resolves exactly as its new name.
  */
 const ORIGINAL_PLACEMENT_SLOTS = [
-  ...IOS_AD_PLACEMENTS.map(({ id }) => ({
-    id,
+  ...IOS_AD_PLACEMENTS.map((slot) => ({
+    id: slot.id,
     surface: IOS_AD_SURFACE,
-    available: true,
+    available: 'available' in slot ? slot.available : true,
     format: 'inline' as const,
   })),
-  ...ANDROID_AD_PLACEMENTS.map(({ id }) => ({
-    id,
+  ...ANDROID_AD_PLACEMENTS.map((slot) => ({
+    id: slot.id,
     surface: ANDROID_AD_SURFACE,
-    available: true,
+    available: 'available' in slot ? slot.available : true,
     format: 'inline' as const,
   })),
   {
@@ -328,6 +342,14 @@ const ORIGINAL_PLACEMENT_SLOTS = [
     id: 'Inline-After-Agent-CLI',
     surface: 'cli_chat',
     available: true,
+    format: 'inline',
+  },
+  // The CLI's one-line link after an answer. Dark until the ad network
+  // approves the format (see #10807); not self-serve.
+  {
+    id: 'Inline-Link-After-Agent-CLI',
+    surface: 'cli_chat',
+    available: false,
     format: 'inline',
   },
   // Desktop's inline slot -- the largest single placement by fill volume.
@@ -365,6 +387,28 @@ const ORIGINAL_PLACEMENT_SLOTS = [
     surface: 'cli_chat',
     available: true,
     format: 'showcase',
+  },
+  // Buffy chat's sponsored message bubble, in three looks an advertiser buys
+  // separately (`common/src/ads/buffy-bubble.ts`). Drawn in the web workspace's
+  // Buffy thread, which hosted Desktop shows; the `Desktop-` source keeps the
+  // name-based surface classifiers right, and each has a `:web` copy.
+  {
+    id: 'Desktop-Buffy-Bubble',
+    surface: 'cli_chat',
+    available: true,
+    format: 'bubble',
+  },
+  {
+    id: 'Desktop-Buffy-Bubble-Image',
+    surface: 'cli_chat',
+    available: true,
+    format: 'bubble',
+  },
+  {
+    id: 'Desktop-Buffy-Bubble-Carousel',
+    surface: 'cli_chat',
+    available: true,
+    format: 'bubble',
   },
   // The partner slots -- two in Desktop, two in the CLI. `available: false`
   // is the exclusivity: the campaign-builder picker reads that flag, so none
@@ -477,6 +521,15 @@ export const PLACEMENT_SLOTS = [
       slot.format === 'branded' ? isDisplayAdServingLive(id) : slot.available
     return [{ ...slot, id, surface: 'freebuff_web_chat' as const, available }]
   }),
+  // Buffy's bubble on web and Desktop (`ads/buffy-placements.ts`). Gravity and
+  // first-party: it inherits the Chat/Code inline slot's campaigns, and is
+  // self-serve on its own.
+  {
+    id: BUFFY_WEB_PLACEMENT_ID,
+    surface: 'freebuff_web_chat',
+    available: true,
+    format: 'inline',
+  },
 ] as const
 
 /**
@@ -677,9 +730,18 @@ const PLACEMENT_FORMAT_LABELS: Record<string, string> = {
   'Desktop-Spotlight': 'Desktop — Spotlight',
   'Desktop-Spotlight:web': 'Web — Spotlight',
   'Desktop-Showcase': 'Desktop — Showcase',
+  'Desktop-Buffy-Bubble': 'Desktop — Buffy chat bubble',
+  'Desktop-Buffy-Bubble-Image': 'Desktop — Buffy chat image',
+  'Desktop-Buffy-Bubble-Carousel': 'Desktop — Buffy chat carousel',
   'Desktop-Intermission': 'Desktop — Intermission',
   'Desktop-Intermission:web': 'Web — Intermission',
   'Inline-Link-After-Agent-Desktop': 'Desktop — Inline link',
+  'Inline-Link-After-Agent-CLI': 'CLI — Inline link',
+  'Inline-Link-After-Agent-iOS': 'iOS — Inline link',
+  'Inline-Link-After-Agent-Android': 'Android — Inline link',
+  'Inline-After-Buffy-Web': 'Web — Buffy',
+  'Inline-After-Buffy-iOS': 'iOS — Buffy',
+  'Inline-After-Buffy-Android': 'Android — Buffy',
   'Above-Input-CLI': 'CLI — Dock',
   // The splitter would render these "Desktop Partner Skill Picker", which
   // names the id rather than the slot. An advertiser reading a breakdown row

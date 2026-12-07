@@ -20,6 +20,12 @@ export enum AnalyticsEvent {
   // (PostHog + Axiom, both direct from Convex — see convex/analytics.ts).
   MESSAGE_SENT = 'message_sent',
   PRODUCT_FUNNEL_STEP = 'freebuff.product_funnel_step',
+  // The standard project KPI event (docs/project-kpis.md): one event for every
+  // project in common/src/kpis/projects.ts, so a project adds tracking with no
+  // enum entry. `project`: a project id; `action`: snake_case verb; `result`:
+  // success | failure | null; `surface`: web | desktop | mobile | cli | server;
+  // plus the caller's bounded properties. Never sampled.
+  PROJECT_EVENT = 'project_event',
 
   // Cross-surface — engaged time
   // Emitted once per minute of *active engagement* on each surface (cli / web /
@@ -95,16 +101,6 @@ export enum AnalyticsEvent {
   ADVISORY_LOCK_CONTENTION = 'backend.advisory_lock_contention',
   TRANSACTION_RETRY_THRESHOLD_EXCEEDED = 'backend.transaction_retry_threshold_exceeded',
 
-  // Backend - Subscription
-  SUBSCRIPTION_CREATED = 'backend.subscription_created',
-  SUBSCRIPTION_CANCELED = 'backend.subscription_canceled',
-  SUBSCRIPTION_PAYMENT_FAILED = 'backend.subscription_payment_failed',
-  SUBSCRIPTION_BLOCK_CREATED = 'backend.subscription_block_created',
-  SUBSCRIPTION_BLOCK_LIMIT_HIT = 'backend.subscription_block_limit_hit',
-  SUBSCRIPTION_WEEKLY_LIMIT_HIT = 'backend.subscription_weekly_limit_hit',
-  SUBSCRIPTION_CREDITS_MIGRATED = 'backend.subscription_credits_migrated',
-  SUBSCRIPTION_TIER_CHANGED = 'backend.subscription_tier_changed',
-
   // Web
   SIGNUP = 'web.signup',
 
@@ -162,7 +158,6 @@ export enum AnalyticsEvent {
   ME_VALIDATION_ERROR = 'api.me_validation_error',
   CHAT_COMPLETIONS_AUTH_ERROR = 'api.chat_completions_auth_error',
   CHAT_COMPLETIONS_VALIDATION_ERROR = 'api.chat_completions_validation_error',
-  CHAT_COMPLETIONS_INSUFFICIENT_CREDITS = 'api.chat_completions_insufficient_credits',
   CHAT_COMPLETIONS_GENERATION_STARTED = 'api.chat_completions_generation_started',
   CHAT_COMPLETIONS_ERROR = 'api.chat_completions_error',
 
@@ -184,9 +179,11 @@ export enum AnalyticsEvent {
   DOCS_SEARCH_REQUEST = 'api.docs_search_request',
   DOCS_SEARCH_AUTH_ERROR = 'api.docs_search_auth_error',
   DOCS_SEARCH_VALIDATION_ERROR = 'api.docs_search_validation_error',
-  DOCS_SEARCH_INSUFFICIENT_CREDITS = 'api.docs_search_insufficient_credits',
   DOCS_SEARCH_ERROR = 'api.docs_search_error',
   DOCS_SEARCH_RATE_LIMITED = 'api.docs_search_rate_limited',
+  // POST /api/v1/client-events (COD-1719): the native apps' event batch.
+  CLIENT_EVENTS_AUTH_ERROR = 'api.client_events_auth_error',
+  CLIENT_EVENTS_VALIDATION_ERROR = 'api.client_events_validation_error',
 
   GRAVITY_INDEX_REQUEST = 'api.gravity_index_request',
   GRAVITY_INDEX_AUTH_ERROR = 'api.gravity_index_auth_error',
@@ -282,6 +279,8 @@ export enum AnalyticsEvent {
   /** Left the builder (navigated away, closed the tab) without saving. */
   ADVERTISER_BUILDER_ABANDONED = 'advertiser.builder_abandoned',
   ADVERTISER_CAMPAIGN_SAVED = 'advertiser.campaign_saved',
+  ADVERTISER_TARGET_COST_GUIDANCE_SHOWN = 'advertiser.target_cost_guidance_shown',
+  ADVERTISER_TARGET_COST_SAVED = 'advertiser.target_cost_saved',
   ADVERTISER_CAMPAIGN_SAVE_FAILED = 'advertiser.campaign_save_failed',
   ADVERTISER_CREATIVE_SAVED = 'advertiser.creative_saved',
   ADVERTISER_CAMPAIGN_LIFECYCLE_ACTION = 'advertiser.campaign_lifecycle_action',
@@ -359,6 +358,80 @@ export enum AnalyticsEvent {
   // local Desktop renderer reports the user actions as desktop.feature_used
   // `theme_referral.*` instead.
   FREEBUFF_THEME_REFERRAL_PROMPT = 'freebuff.theme_referral_prompt',
+  // The workspace streak popup opened from the New tab's chip or the sidebar
+  // row (web and hosted Desktop). `placement`: chip | sidebar; `surface`:
+  // web | desktop; `streak`: the current streak in days (null before the
+  // streak loaded). Who actually looks at the streak.
+  FREEBUFF_ARTIFACT_USAGE = 'freebuff.artifact_usage',
+  // An inline visual in a chat reply (web and hosted Desktop), inline-visual-usage.ts. `action`:
+  // rendered | fallback (shown as text) | saved (as `kind`); `blocks`: the block names drawn;
+  // `originApp`: web | desktop. The server's per-turn sizes are the Axiom event of the same name.
+  FREEBUFF_INLINE_VISUAL = 'freebuff.inline_visual',
+  // Desktop Companions usage: `action` names what happened (companion-usage.ts in the workspace);
+  // counts, ids and small enums only, never message text, file names or window titles.
+  FREEBUFF_COMPANION = 'freebuff.companion',
+  // A Cloud chat's undo or redo as the server ended it (web desktop-cloud/chat-revert.ts):
+  // the click is the browser's `turn_action` funnel step. `action`: undo | redo;
+  // `outcome`: succeeded | failed; `run_id` (the undo's boundary turn; absent for a redo);
+  // `thread_id`; `error_status`: the refusal's HTTP status on a failure (499 the browser left, 500 unknown).
+  FREEBUFF_TURN_ACTION_OUTCOME = 'freebuff.turn_action_outcome',
+  FREEBUFF_STREAK_OPENED = 'freebuff.streak.opened',
+  // Outcome events whose failures were already logged (COD-1727): each is the
+  // denominator its failure line lacked. Bounded values only.
+  // One per signed-in, unbanned dictation request (web/src/app/api/v1/dictation/_post.ts).
+  // `outcome`: succeeded | failed; `reason` (failed only): rate_limited | unavailable |
+  // transcribe_failed | bad_recording | cancelled | error; `duration_bucket`: the recording,
+  // lt_5s | 5_15s | 15_30s | 30_60s | gte_60s | unknown; `latency_bucket`: lt_1s | 1_3s |
+  // 3_10s | gte_10s; `surface`: web | desktop | unknown; `provider` (once transcription
+  // starts): openai | cf_whisper, the one answering or last asked. GPC/DNT: Axiom only, no user.
+  FREEBUFF_DICTATION_OUTCOME = 'freebuff.dictation.outcome',
+  // The bell acted on (notifications/notification-analytics.ts), never per delivery.
+  // `action`: opened | tapped | cleared; `unread`: the unread count, capped at 10;
+  // `trigger` and `was_unread` on tapped; `surface`: web | desktop.
+  FREEBUFF_NOTIFICATION_INBOX = 'freebuff.notification_inbox',
+  // An XP level claimed (fn-registry/entries/xp-rewards.ts), server-side, once per
+  // claim created. `tier`: full | limited; `reward_key`: the XP_LEVELS key.
+  FREEBUFF_XP_CLAIMED = 'freebuff.xp.claimed',
+  // A one-time quest's button on the Rewards page. `quest`: discord | site | github | work_email;
+  // `surface`: web | desktop.
+  FREEBUFF_XP_QUEST_OPENED = 'freebuff.xp.quest_opened',
+  // A ban appeal decided (packages/internal/src/ban-appeal.ts), Axiom only: no user
+  // id, so it never reaches PostHog. `outcome`: reversed | upheld; `stage`: signature
+  // | reinstate; `reason` (upheld): the BanAppealRefusal; `reversed_count`; `appeal_id`.
+  FREEBUFF_BAN_APPEAL_OUTCOME = 'freebuff.ban_appeal.outcome',
+  // Workspace waits (web and hosted Desktop), freebuff/web/src/components/workspace/workspace-timing.ts.
+  // `surface`: web | desktop; `sample_rate`: the share reported, where sampled.
+  // A sampled chat tab switch, from the click, key or sidebar row to the frame after it painted.
+  // `duration_ms`; `tab_count`: tabs open; `start`: warm (shown before, still mounted) |
+  // prerendered (mounted hidden after launch, never shown) | cold (mounted by the switch);
+  // `input`: click | keyboard | sidebar; `scope_changed`: it left another project; `seen_before`: the
+  // tab was shown before in this page load.
+  FREEBUFF_TAB_SWITCHED = 'freebuff.tab_switched',
+  // Once per page load: navigation start to the frame that drew the first chat (or the new-chat
+  // screen) after the saved tabs were restored. `duration_ms`; `screen`: chat | new_chat;
+  // `thread_cache` (chat only): hit (run list from disk at once) | late (from disk once it was read)
+  // | miss (from the network); `nav_type`: navigate | reload | back_forward | prerender (a reload,
+  // a build reload's included, is not a cold launch). Not sent when the window was hidden before
+  // it was ready.
+  FREEBUFF_WORKSPACE_READY = 'freebuff.workspace_ready',
+  // A sampled share of new chats (the button, the shortcut, "ask about"): from asking for one to
+  // the frame after the one that drew it, ready to type in. `duration_ms`.
+  FREEBUFF_NEW_CHAT_READY = 'freebuff.new_chat_ready',
+  // A sampled share of page loads: the visit's slowest interaction (INP, web-vitals), sent when the
+  // page is hidden or left. `inp_ms`; `rating`: good | needs-improvement | poor; `target`: the
+  // element's CSS selector; `interaction`: pointer | keyboard; `input_delay_ms`, `processing_ms`,
+  // `presentation_ms`: its parts; `script_*`: the longest script in it, when the browser says;
+  // `streaming`: a reply was streaming in on the page then.
+  FREEBUFF_WORKSPACE_INP = 'freebuff.workspace_inp',
+  // A sampled share of sends: from the press that sent a message to the frame after the one that
+  // drew the reply's first streamed preview. `duration_ms`.
+  FREEBUFF_FIRST_PREVIEW_PAINT = 'freebuff.first_preview_paint',
+  // The workspace's Integrations page, to rank INTEGRATION_CATEGORIES by what
+  // people want. `action`: category_opened (`category`) | connect_clicked
+  // (`app`, `from`: a category id | search | connected, `position`: 0-based
+  // in that list, absent for connected) | connected (`app`, `from`: the
+  // account appeared while the page waited) | search_more_clicked.
+  FREEBUFF_INTEGRATIONS_PAGE = 'freebuff.integrations_page',
   // Freebuff - Get Started Page (sign-up, then Freebuff Desktop; in order:
   //   viewed → sign_in_clicked → signed_in → eligibility_resolved →
   //   [connect_github_clicked] → web_clicked | freebuff.desktop_download_clicked
@@ -387,6 +460,11 @@ export enum AnalyticsEvent {
   FREEBUFF_START_ANDROID_STORE_CLICKED = 'freebuff.start_android_store_clicked',
   // An iPhone or iPad visitor tapped the handoff's App Store button.
   FREEBUFF_START_IOS_STORE_CLICKED = 'freebuff.start_ios_store_clicked',
+  // A phone visitor tapped "Start in your browser" under the store button.
+  FREEBUFF_START_BROWSER_CLICKED = 'freebuff.start_browser_clicked',
+  // An Android Facebook/Instagram in-app browser's Google tap tried to open
+  // the sign-in in Chrome; `outcome` is `opened` or `stayed` (signed in here).
+  FREEBUFF_START_CHROME_HANDOFF = 'freebuff.start_chrome_handoff',
 
   // Freebuff - Chat
   // Emitted once per new-thread title generation attempt (server-side). The
@@ -395,6 +473,7 @@ export enum AnalyticsEvent {
   // fallback rate and added latency are queryable.
   FREEBUFF_CHAT_TITLE_GENERATED = 'freebuff.chat_title_generated',
   FREEBUFF_TITLE_RATE_LIMITED = 'api.freebuff_title_rate_limited',
+  FREEBUFF_QUICK_STATUS_RATE_LIMITED = 'api.freebuff_quick_status_rate_limited',
 
   // Freebuff - CLI landing page (/cli). Fired when the install command is
   // copied; `location` distinguishes hero vs install section. Lets us measure
@@ -403,11 +482,12 @@ export enum AnalyticsEvent {
   // separate identity space with no key back to the web landing.
   FREEBUFF_CLI_INSTALL_COMMAND_COPIED = 'freebuff.cli_install_command_copied',
 
-  // Freebuff - Enterprise landing page (/enterprise). Fired when the contact
-  // form is submitted successfully; carries `companySize` and whether the
-  // sender self-identified as an AI lab, so inbound demand can be segmented
-  // without reading the emails. The lead itself lands in james@/victor@ inboxes
-  // — this event only measures the funnel into them.
+  // Freebuff - Enterprise seat form (/enterprise). Fired by the server on each
+  // stored submission: `seats`, `monthly_total_usd`, the screening `status`
+  // and `qualified` (shown the booking link or not) with its reason codes,
+  // country, network type and email-domain kind. No company, email or IP.
+  // distinct_id is the browser's PostHog id when it sent one. The lead itself
+  // is in Postgres `enterprise_lead` and the founders' inbox.
   FREEBUFF_ENTERPRISE_CONTACT_SUBMITTED = 'freebuff.enterprise_contact_submitted',
 
   // Freebuff - Desktop download CTAs (home hero, products row, /desktop).
@@ -417,9 +497,26 @@ export enum AnalyticsEvent {
   // click) — a direct read on whether the click feedback is landing.
   FREEBUFF_DESKTOP_DOWNLOAD_CLICKED = 'freebuff.desktop_download_clicked',
 
+  // Freebuff - the Desktop step after signing in from the homepage (every
+  // account) or another landing (new accounts only). `viewed` fires when it
+  // shows, `phone` true for the phone variant; `exited` when the visitor
+  // leaves it for the browser workspace, `via` logo | menu.
+  FREEBUFF_DESKTOP_WELCOME_VIEWED = 'freebuff.desktop_welcome_viewed',
+  FREEBUFF_DESKTOP_WELCOME_EXITED = 'freebuff.desktop_welcome_exited',
+
   // Freebuff - a phone tapped its own app store button on the homepage or the
   // sign-in step. `store` is ios | android, `location` the button.
   FREEBUFF_MOBILE_APP_CLICKED = 'freebuff.mobile_app_clicked',
+
+  // Native iOS/Android app events (COD-1719), ingested by
+  // `POST /api/v1/client-events` (web) with the account id as distinct id and
+  // `platform`/`appVersion` stamped by the server. The names and their props
+  // are the allowlist in common/src/analytics/client-events.ts.
+  MOBILE_APP_OPENED = 'mobile.app_opened',
+  MOBILE_REVIEW_PROMPT = 'mobile.review_prompt',
+  MOBILE_PUSH_TAPPED = 'mobile.push_tapped',
+  MOBILE_FEATURE_USED = 'mobile.feature_used',
+  MOBILE_CRASH_REPORT = 'mobile.crash_report',
 
   // Freebuff Web creation gate: the user's idea was screened as something Web
   // cannot build, and they clicked through to the surface we suggested.

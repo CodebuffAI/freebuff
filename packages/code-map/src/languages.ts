@@ -250,6 +250,13 @@ export function findLanguageConfigByExtension(
   return languageTable.find((c) => c.extensions.includes(ext))
 }
 
+/** When loaded with bun, the query is a path to the file, not its content. */
+export function loadQueryText(cfg: LanguageConfig): string {
+  return path.isAbsolute(cfg.queryPathOrContent)
+    ? fs.readFileSync(cfg.queryPathOrContent, 'utf8')
+    : cfg.queryPathOrContent
+}
+
 /* ------------------------------------------------------------------ */
 /* 10. Language configuration loader                                 */
 /* ------------------------------------------------------------------ */
@@ -273,14 +280,9 @@ export async function createLanguageConfig(
       const parser = new Parser()
       parser.setLanguage(lang)
 
-      // When loaded with bun, the queryText is a path to the file, not the content of the file.
-      const queryContent = path.isAbsolute(cfg.queryPathOrContent)
-        ? fs.readFileSync(cfg.queryPathOrContent, 'utf8')
-        : cfg.queryPathOrContent
-
       cfg.language = lang
       cfg.parser = parser
-      cfg.query = new Query(lang, queryContent)
+      cfg.query = new Query(lang, loadQueryText(cfg))
     } catch (err) {
       // Let the runtime-specific implementation handle error logging
       throw err

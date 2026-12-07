@@ -1,3 +1,4 @@
+import { isTransientNetworkError } from '@codebuff/common/util/error'
 import {
   validateAgents as validateAgentsCommon,
   type DynamicAgentValidationError,
@@ -38,6 +39,13 @@ export interface ValidateAgentsOptions {
    * budget. Defaults to the CODEBUFF_API_KEY environment variable.
    */
   apiKey?: string
+
+  /**
+   * Ids of every agent available locally, including ones not in
+   * `definitions`. Remote validation resolves `spawnableAgents` that name
+   * these without requiring their definitions in the request.
+   */
+  allLocalAgentIds?: string[]
 }
 
 /**
@@ -103,12 +111,24 @@ export async function validateAgents(
       headers['Authorization'] = `Bearer ${apiKey}`
     }
 
-    try {
-      const response = await fetch(`${websiteUrl}/api/agents/validate`, {
+    const post = () =>
+      fetch(`${websiteUrl}/api/agents/validate`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ agentDefinitions: definitions }),
+        body: JSON.stringify({
+          agentDefinitions: definitions,
+          ...(options.allLocalAgentIds
+            ? { allLocalAgentIds: options.allLocalAgentIds }
+            : {}),
+        }),
       })
+
+    try {
+      // A failure here blocks the CLI's send. After the CLI sits idle, Bun can
+      // reuse a socket the server already closed; one fresh attempt fixes it.
+      const response = await post().catch((error) =>
+        isTransientNetworkError(error) ? post() : Promise.reject(error),
+      )
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}))

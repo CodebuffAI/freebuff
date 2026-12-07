@@ -18,37 +18,29 @@ import { useChatHistoryStore } from './state/chat-history-store'
 import { stopActiveRun } from './utils/active-run'
 import { useChatStore } from './state/chat-store'
 import type { TopBannerType } from './types/store'
-import { IS_FREEBUFF } from './utils/constants'
 import { useByokSelectionStore } from './utils/byok'
 import { findGitRoot } from './utils/git'
 
 import type { MultilineInputHandle } from './components/multiline-input'
-import type { AgentMode } from './utils/constants'
 import type { AuthStatus } from './utils/status-indicator-state'
 import type { FileTreeNode } from '@codebuff/common/util/file'
 
 interface AppProps {
-  initialPrompt: string | null
-  agentId?: string
   requireAuth: boolean | null
   hasInvalidCredentials: boolean
   fileTree: FileTreeNode[]
   continueChat: boolean
   continueChatId?: string
-  initialMode?: AgentMode
   showProjectPicker: boolean
   onProjectChange: (projectPath: string) => void
 }
 
 export const App = ({
-  initialPrompt,
-  agentId,
   requireAuth,
   hasInvalidCredentials,
   fileTree,
   continueChat,
   continueChatId,
-  initialMode,
   showProjectPicker,
   onProjectChange,
 }: AppProps) => {
@@ -56,14 +48,6 @@ export const App = ({
     (state) => state.selected !== undefined,
   )
   const inputRef = useRef<MultilineInputHandle | null>(null)
-  const initialPromptConsumedRef = useRef(false)
-  const consumeInitialPrompt = useCallback(() => {
-    if (!initialPrompt || initialPromptConsumedRef.current) {
-      return null
-    }
-    initialPromptConsumedRef.current = true
-    return initialPrompt
-  }, [initialPrompt])
   const {
     setInputFocused,
     setIsFocusSupported,
@@ -101,7 +85,7 @@ export const App = ({
 
   // Get auth query for network status tracking
   const authQuery = useAuthQuery({
-    enabled: !(IS_FREEBUFF && hasSelectedByokConnection),
+    enabled: !hasSelectedByokConnection,
   })
 
   const {
@@ -112,7 +96,7 @@ export const App = ({
     logoutMutation,
   } = useAuthState({
     requireAuth,
-    skipAuth: IS_FREEBUFF && hasSelectedByokConnection,
+    skipAuth: hasSelectedByokConnection,
     inputRef,
     setInputFocused,
     resetChatStore,
@@ -241,7 +225,7 @@ export const App = ({
   if (
     requireAuth !== null &&
     isAuthenticated === false &&
-    !(IS_FREEBUFF && hasSelectedByokConnection) &&
+    !hasSelectedByokConnection &&
     authStatus === 'ok'
   ) {
     return (
@@ -257,8 +241,6 @@ export const App = ({
   return (
     <AuthedSurface
       runtimeKey={chatSessionId}
-      consumeInitialPrompt={consumeInitialPrompt}
-      agentId={agentId}
       fileTree={fileTree}
       inputRef={inputRef}
       setIsAuthenticated={setIsAuthenticated}
@@ -267,7 +249,6 @@ export const App = ({
       continueChat={effectiveContinueChat}
       continueChatId={effectiveContinueChatId}
       authStatus={authStatus}
-      initialMode={initialMode}
       gitRoot={gitRoot}
       onSwitchToGitRoot={handleSwitchToGitRoot}
       showChatHistory={showChatHistory}
@@ -280,8 +261,6 @@ export const App = ({
 
 interface AuthedSurfaceProps {
   runtimeKey: string
-  consumeInitialPrompt: () => string | null
-  agentId?: string
   fileTree: FileTreeNode[]
   inputRef: React.MutableRefObject<MultilineInputHandle | null>
   setIsAuthenticated: React.Dispatch<React.SetStateAction<boolean | null>>
@@ -292,7 +271,6 @@ interface AuthedSurfaceProps {
   continueChat: boolean
   continueChatId: string | undefined
   authStatus: AuthStatus
-  initialMode: AgentMode | undefined
   gitRoot: string | null | undefined
   onSwitchToGitRoot: () => void
   showChatHistory: boolean
@@ -319,7 +297,6 @@ const AuthedSurface = (props: AuthedSurfaceProps) => {
   return (
     <ChatRuntimeProvider
       key={props.runtimeKey}
-      agentId={props.agentId}
       inputRef={props.inputRef}
       continueChat={props.continueChat}
       continueChatId={props.continueChatId}
@@ -335,14 +312,12 @@ const AuthedSurface = (props: AuthedSurfaceProps) => {
 }
 
 export const AuthedSurfaceRoutes = ({
-  consumeInitialPrompt,
   fileTree,
   inputRef,
   setIsAuthenticated,
   setUser,
   logoutMutation,
   authStatus,
-  initialMode,
   gitRoot,
   onSwitchToGitRoot,
   showChatHistory,
@@ -371,14 +346,12 @@ export const AuthedSurfaceRoutes = ({
 
   return (
     <Chat
-      consumeInitialPrompt={consumeInitialPrompt}
       fileTree={fileTree}
       inputRef={inputRef}
       setIsAuthenticated={setIsAuthenticated}
       setUser={setUser}
       logoutMutation={logoutMutation}
       authStatus={authStatus}
-      initialMode={initialMode}
       gitRoot={gitRoot}
       onSwitchToGitRoot={onSwitchToGitRoot}
       freebuffSession={session}

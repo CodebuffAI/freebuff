@@ -1435,7 +1435,7 @@ describe('freebuff model availability', () => {
     expect(LIMITED_FREEBUFF_MODEL_MISMATCH_MESSAGE).toBe(
       // GLM 5.3 Flash is retired from the catalog, so the message leaves it
       // out.
-      'Limited free access is only available with DeepSeek V4.1 Flash 10/17 or MiMo v2.6 Flash Fast or Solar Mini 4 or Solar Pro 4.',
+      'Limited free access is only available with DeepSeek V4.1 Flash 10/17 or MiMo v2.6 Flash Fast or Solar Mini 4.5 or Solar Pro 4.',
     )
     // No row in the tier supersedes another, so no picker may offer a switch
     // that admission would coerce straight back.

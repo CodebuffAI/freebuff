@@ -1,6 +1,10 @@
+import { mkdirSync, mkdtempSync, promises, rmSync, writeFileSync } from 'fs'
+import os from 'os'
+import path from 'path'
+
 import { DEFAULT_MAX_FILES } from '@codebuff/common/project-file-tree'
 import { createMockFs } from '@codebuff/common/testing/mocks/filesystem'
-import { describe, expect, it } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 
 import { glob } from '../tools/glob'
 
@@ -52,6 +56,57 @@ describe('glob', () => {
 
     expect(result.count).toBe(0)
     expect(result.message).toContain(`${DEFAULT_MAX_FILES}-file limit`)
+  })
+
+  describe('on the local disk, past that cap', () => {
+    let root: string
+    const kotlin = 'app/src/main/java/com/example/ui/Inventory.kt'
+    const classFiles = DEFAULT_MAX_FILES + 50
+    beforeAll(() => {
+      root = mkdtempSync(path.join(os.tmpdir(), 'codebuff-glob-'))
+      for (let i = 0; i < classFiles; i++) {
+        const dir = path.join(root, 'app/build', `chunk${Math.floor(i / 500)}`)
+        if (i % 500 === 0) mkdirSync(dir, { recursive: true })
+        writeFileSync(path.join(dir, `f${i}.class`), '')
+      }
+      mkdirSync(path.join(root, path.dirname(kotlin)), { recursive: true })
+      writeFileSync(path.join(root, kotlin), '')
+    })
+    afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+    const globDisk = async (pattern: string, maxResults?: number) => {
+      const [output] = await glob({
+        pattern,
+        projectPath: root,
+        maxResults,
+        fs: promises,
+        useRipgrep: true,
+      })
+      return output.value as { count: number; files: string[]; message: string }
+    }
+
+    it('finds the file the walk never reached', async () => {
+      const result = await globDisk('**/*.kt')
+
+      expect(result).toMatchObject({ files: [kotlin], count: 1 })
+      expect(result.message).not.toContain('limit')
+    })
+
+    it('returns at most 10,000 paths when no maxResults is given', async () => {
+      // A Desktop result over its transport limit fails the whole call.
+      const result = await globDisk('**/*.class')
+
+      expect(result.count).toBe(classFiles)
+      expect(result.files.length).toBe(10_000)
+      expect(result.message).toContain('Showing the first 10000')
+    })
+
+    it('returns past 10,000 paths when maxResults asks for them', async () => {
+      const result = await globDisk('**/*.class', classFiles)
+
+      expect(result.files.length).toBe(classFiles)
+      expect(result.message).not.toContain('Showing the first')
+    })
   })
 
   it('does not warn when the whole project was scanned', async () => {

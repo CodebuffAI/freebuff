@@ -10,7 +10,9 @@ import {
   TURN_REVIEW_METADATA_KEY,
   TURN_REVIEW_PROMPT,
   TURN_REVIEW_TIMEOUT_MS,
+  turnReviewLogFields,
 } from '@codebuff/common/constants/turn-review'
+import { isFreebuffModelHandle } from '@codebuff/common/types/freebuff-model-catalog'
 import { TURN_REVIEW_EVENT } from '@codebuff/common/util/axiom-only-log'
 import { getErrorObject } from '@codebuff/common/util/error'
 import { systemMessage, userMessage } from '@codebuff/common/util/messages'
@@ -33,6 +35,8 @@ export async function reviewTurn(params: {
   logger: Logger
   runId: string
   model: string
+  /** The plain id behind a catalog-handle `model`, which the log names it by. */
+  resolvedModel?: string
   telemetry?: Record<string, string>
 }): Promise<TurnReview | null> {
   const started = Date.now()
@@ -82,10 +86,14 @@ export async function reviewTurn(params: {
           ...params.telemetry,
           agent_run_id: params.runId,
           model: params.model,
+          // A handle is reissued every session: it would key a model per session.
+          ...(params.resolvedModel &&
+          !isFreebuffModelHandle(params.resolvedModel)
+            ? { resolved_model: params.resolvedModel }
+            : {}),
           outcome,
           finish_reason: finishReason,
-          verdict: review?.verdict ?? undefined,
-          action_count: review?.actions.length ?? 0,
+          ...turnReviewLogFields(review),
           duration_ms: Date.now() - started,
           ...(usage
             ? {

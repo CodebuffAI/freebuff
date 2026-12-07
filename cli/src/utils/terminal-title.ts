@@ -9,12 +9,11 @@
  * similar to how clipboard.ts handles OSC52 sequences.
  */
 
-import { IS_FREEBUFF } from './constants'
 import { getCliEnv } from './env'
 import { wrapForMultiplexer, writeTerminalControlSync } from './terminal-io'
 
 const MAX_TITLE_LENGTH = 60
-const TITLE_PREFIX = IS_FREEBUFF ? 'Freebuff: ' : 'Codebuff: '
+const TITLE_PREFIX = 'Freebuff: '
 const OSC_TERMINATOR = '\x07' // BEL
 
 /**

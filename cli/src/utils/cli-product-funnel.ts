@@ -11,7 +11,6 @@ import {
 
 import { loadPackageVersion } from '../cli-args'
 import { trackEvent } from './analytics'
-import { IS_FREEBUFF } from './constants'
 
 export function cliFunnelKey(value: string): string {
   return createHash('sha256').update(`cli-funnel:v1:${value}`).digest('hex')
@@ -63,7 +62,7 @@ export function createCliFunnelCapture(deps: {
 
 /** Native launch identity is unrelated to fingerprints or browser auth flows. */
 export const captureCliFunnel = createCliFunnelCapture({
-  enabled: () => IS_FREEBUFF,
+  enabled: () => true,
   flowId: randomUUID(),
   release: loadPackageVersion,
   platform: process.platform,

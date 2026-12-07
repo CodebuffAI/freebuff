@@ -103,6 +103,10 @@ or `postMessage`; the production webhook stays configured for real submissions.
 
 The same rule covers generated inputs. `cli/src/agents/bundled-agents.generated.ts` is gitignored, and importing it at module scope wiped 17 files (~371 tests) in a fresh worktree; `cli/test/setup-agents-artifact.ts` now builds it on demand instead of relying on everyone knowing to run `bun run prebuild:agents`.
 
+A file a preload generates has one more trap. `bun test` given bare file names (CI and `bun run test` pass them that way) scans the tree for test files before any preload runs, and caches each directory's listing. In a fresh checkout `freebuff/web`'s gitignored `desktop-ui.generated.css` is written after that scan, so an import through a tsconfig alias (`@/design-system/...`) threw "Cannot find module" while relative imports found the file. Only the runner's file order decided whether a relative importer ran first, so it read as a flake (`test-freebuff/web (1/3)`, 2026-11-27). `test/setup-desktop-ui-css.ts` now imports the file once by its path after writing it.
+
+That crash did the real damage through the shared jsdom. A mounted suite that throws at import never releases its `installJsdom()` reference, so the DOM stays installed for the rest of the process. That alone slows every later mounted file, since each one's leftovers stay in the document (`workspace-queue.dom.test.tsx` took 44–64s instead of 18s, and its Doc highlight case timed out). A later file that deleted the `window` or `localStorage` it had stubbed, instead of restoring what it found, then removed that DOM's globals, and every mounted suite after it failed: about 350 `localStorage is not defined` and `window.event` failures from one import error. In `freebuff/web`, stub browser globals with `restoreGlobalsAfterEach` (`test/support/globals.ts`). When the reds run to hundreds, read the first `Unhandled error between tests` above them.
+
 Tests that need a **service** rather than a variable should skip cleanly and say why, but never in CI. `@codebuff/internal/testing/test-db` probes Postgres once, skips the DB suites locally with the docker command to fix it, and throws when `CODEBUFF_GITHUB_ACTIONS=true` — otherwise a broken CI service container would read as a pass. Gate on **reachability**, never on `!process.env.DATABASE_URL`: the fixtures supply a placeholder URL, so presence stopped meaning availability.
 
 A unit test that leaks a database call gets the same answer locally as in CI. `test/setup-db-leak-guard.ts`, the first preload in the bunfig of every package whose tests can reach Postgres (the root, `web`, `freebuff/web`, `packages/{internal,billing,auth,jobs}`, and `scripts`, which preloads nothing else), answers CI's `must-not-reach-a-database` URLs with an instant Postgres error that names the leak. When none of `DATABASE_URL`, `DIRECT_DATABASE_URL` and `SCRIPTS_DATABASE_URL` is set, it supplies that URL itself. Without it, a local run fell through to `setup-env.ts`'s localhost placeholder, where postgres-js's reconnect backoff let a swallowed leak time out some later test (2026-10-13). It must stay ahead of `setup-env.ts` in those lists, and `scripts/__tests__/db-leak-guard.test.ts` fails if it does not. Set any of the three, as an integration run does, and it leaves them all alone. `probeTestDb` reports the sentinel as unreachable without connecting, so integration files skip without tripping the guard.
@@ -142,6 +146,10 @@ turn — run it in the growth lab (`bun lab`, [`growth-lab.md`](./growth-lab.md)
 private stack from your checkout where personas sign up as brand-new users and
 screenshots and video come back as proof.
 
+Which change runs locally against a staging slot (the workspace page, Desktop,
+the CLI) and which needs a slot deploy is
+[Choosing where to test](./staging-environments.md#choosing-where-to-test).
+
 ## Cloud Agent smoke test (no credentials)
 
 A Cloud Agent — or any checkout without Infisical — can confirm the workspace can run a package-local unit test from the placeholder fixture alone. This is one file in `@codebuff/internal`. A pass does not validate the rest of the application, CI, or production runtime.
@@ -170,8 +178,9 @@ cd packages/internal
 
 ## The production-runtime smoke in `build-web`
 
-Everything else in CI runs under Bun. Production `web` runs under Node (Render's
-default, pinned in `.node-version` so CI and Render read the same file), and
+Everything else in CI runs under Bun. Production `web` runs under Node (the AWS
+ECS `backend` image's `NODE_VERSION` in `infra/aws-compute/docker/Dockerfile`,
+kept in step with `.node-version`, which CI and Render's fallback `web` read), and
 the two disagree on which JS built-ins exist: on 2026-09-11 a
 `Promise.withResolvers()` in the completions handler was green everywhere and
 threw on every request in production (#3218). `scripts/check-node-runtime-apis.ts`
@@ -263,12 +272,47 @@ packages had finished and the runner idled on one tsc. So the typecheck job is a
 matrix over *lanes* — `freebuff-web` gets its own runner, `rest` takes the other
 17 — defined in `scripts/ci/typecheck-lanes.ts`.
 
-The `freebuff/web` typecheck allows an 8 GiB Node heap. A cold check measured
-6,239,321 KiB after the October 2026 Desktop/Web changes; the previous 6 GiB
-limit exhausted the heap on both `main` and PR runners. Its dedicated
-`ubicloud-standard-4` runner has 16 GiB RAM, leaving room for Node and the
-runner outside the heap. Keep the full check; incremental caches only reduce
-the work when the prior build info is usable.
+Within a lane the script starts each package's `typecheck` itself, heaviest
+first, as many at once as the runner's CPUs and memory allow (4 GiB per tsc).
+It does not use `bun --filter`, which runs scripts in workspace dependency
+order: the only thing a typecheck needs from another package is the shared
+declarations below, which the lane emits once before any package starts, yet
+that order made `web` wait for internal, billing, auth and jobs and start ~160s
+into the lane. `web` has its own lane too, with
+internal, jobs, auth and billing, which it imports anyway: cold, `rest` was
+~480s of one-at-a-time tsc work, ~255s of it in those five (COD-1899). Unlike
+`rest`, which runs on any code change, the `web` lane runs only on PRs whose
+files web's imports can reach.
+
+`common` and `packages/internal` are type checked once, by their own
+`typecheck`. Every other program reads them as declarations:
+`scripts/emit-shared-dts.ts` emits their `.d.ts` into `common/.types/` and
+`packages/internal/.types/` without checking (`--noCheck`, a few seconds cold),
+and each consumer's `typecheck` script runs `tsc -p tsconfig.typecheck.json`,
+which extends its `tsconfig.json` and references the two `tsconfig.dts.json`
+projects. Each script runs the emit first; the root `bun run typecheck` and
+`typecheck-lanes.ts` run it once and set `SHARED_DTS_READY=1` so the packages
+skip it. Editors, Next and Bun still use `tsconfig.json` and the source.
+
+Type checking runs on TypeScript 7 (`@typescript/native`, an alias of
+`typescript@7.0.2`), which has no JS API. `typescript` stays at 6.0.3 for
+everything that imports it (eslint, dts bundling, our own scripts) and for
+builds that emit, which call `node_modules/typescript/bin/tsc` by path. Both
+packages ship a `tsc`; `typecheck-lanes.ts` fails if a package's `tsc` is not 7.
+
+`freebuff/web` is one program again, at `--checkers 1`: ~17,000 files, 43.6 s
+cold and 7.8 GB RSS on `ubicloud-standard-4`, against 45.3 s and 13.8 GB at the
+default 4 checkers (run 46548665223, 2026-11-30; one run each). At 2 checkers,
+with build info, no change took 9.8 s and one-line edits 13-46 s. It replaced
+24 slices on TypeScript 5.9 (315-436 s cold).
+
+The root `bun run typecheck` (`scripts/typecheck-all.ts`, not used by CI)
+schedules for a developer Mac: programs that read no shared declarations,
+packages/internal's own check included, run during internal's ~5 s emit;
+then `freebuff/web` at 3 checkers (its script's `--checkers 1` is overridden by
+an appended flag, so a standalone run stays at 1) beside the small checks; and
+`web` and `scripts` only after `freebuff/web` exits. The file's header
+has the per-program time and memory table it is built from.
 
 Membership lives in that script rather than in `ci.yml` because both obvious
 ways to write it in YAML fail silently:
@@ -357,26 +401,41 @@ the first gets an empty database of its own (`scripts/ci/fresh-test-database.ts`
 
 Give a suite its own lane when its runtime is a real fraction of the critical
 path (the big four: `freebuff/web`, `freebuff-desktop`, `web`, `cli`), and add
-it to `small` otherwise. The three Windows areas are one `test-windows` job
-for the same reason: setup was 75–95% of each.
+it to `small` otherwise. The Windows suites are one `test-windows` job for
+the same reason (setup was 75–95% of each area), split into two matrix legs,
+`process` and `bash`, once the suites alone outgrew the setup: as one leg it
+ran every step in sequence for ~250s (COD-1870).
 
 ### Big suites are sharded
 
 The opposite case: a suite too slow for one runner gets several lanes, one per
 `shard: i/n`, each naming the same single package. `test-with-guard --shard i/n`
 runs the files `scripts/ci/test-shard.ts` assigns to that shard and guards them
-under the key `<key>#i/n`. Today that is the `freebuff/web` and `web` unit
-suites (three shards each), the `freebuff-desktop` unit suite and `web`'s DB
-integration suite (two each). The `freebuff/web` unit shards are a job of
-their own, `test-freebuff-web`, which does not wait on `changes`: each shard
-runs `affected-lanes.ts` itself and skips its steps when the PR cannot reach
-the package (`ci.yml` has the reasoning).
+under the key `<key>#i/n`. Today the unit suites are `freebuff/web` at five
+shards, `web` at three and `freebuff-desktop` at two, and the DB integration
+suites are `web` at four, `packages/internal` at three and `freebuff/web` at
+two (`ci.yml`, the `test` and `test-db-integration` matrices). The
+`freebuff/web` unit shards are a job of their own, `test-freebuff-web`, which
+does not wait on `changes`: each shard runs `affected-lanes.ts` itself and
+skips its steps when the PR cannot reach the package (`ci.yml` has the
+reasoning).
 
 - **Assignment is a hash of the file's path** (FNV-1a over the path
-  `test:files` prints, modulo n). Adding or deleting a file changes one shard's
-  count and no other. A split by position in the sorted list would move files
-  between shards on every addition, and a healthy shard could fall below its
-  file floor.
+  `test:files` prints, modulo n), unless the suite has measured times. Adding
+  or deleting a file changes one shard's count and no other. A split by
+  position in the sorted list would move files between shards on every
+  addition, and a healthy shard could fall below its file floor.
+- **A suite with times in `scripts/ci/test-timings.json` is packed by them**
+  (today `test:freebuff/web` and the `packages/internal` and `freebuff/web`
+  DB integration suites, `test-db-integration:<package>`): each listed file's median CI time, heaviest
+  first onto the lightest shard. The packing reads the manifest, not the disk,
+  so a new file is hashed and moves nothing else. Refresh it with
+  `bun scripts/ci/update-test-timings.ts` (the last five green `main` runs) when
+  the shards drift apart; that moves files between shards, so the same PR
+  re-records the suite's shard floors from its CI run. A stale manifest costs
+  balance, never coverage. Hand-pinning files was tried first (PR #12381) and
+  did not converge: a file's time is close to stable, but one runner is up to
+  20% faster than another, so one run's numbers mislead.
 - **Each shard has its own baseline**, recorded from a CI log like any other
   (never `--update` locally). Changing n, or the hash, moves files between
   shards, so every shard of that package needs re-recording from the first CI
@@ -388,18 +447,25 @@ the package (`ci.yml` has the reasoning).
   no declared shard or to two. Without that check, dropping the `2/2` lane would
   lose half the suite while every remaining lane passed.
 - **Some files must share a shard.** `SHARD_TOGETHER` in `test-shard.ts`
-  hashes a directory of one suite as one unit (a suite is a guard key, so a
+  treats a listed directory or file as one unit (a suite is a guard key, so a
   package's unit and integration suites are separate). Giving the group a
   shard to itself was tried on 2026-11-11 (PR #10617) to even out web's DB
   shards, 92s and 267s: alone, the directory ran in ~140s, but
   `device-execution/execution.redis.integration.test.ts` then failed in 3 of
   5 attempts ("Device transport unavailable"), which it does not do with the
   rest of its shard around it. Find that dependency before trying again.
-  web's DB suite's `src/server/desktop-cloud/` is one:
-  its suites start and stop local R2 (workerd) in-process, and split by file,
-  `store.integration.test.ts` hung for 60s after `org-invite-store`, `storage`
-  and `github` ran before it, reproducibly in CI. With the rest of the
-  directory between them, as in an unsharded run, it passes. Add a group only
+  web's DB suite (`test-db-integration:web`) is four shards.
+  `SHARD_TOGETHER` lists `store.integration.test.ts` first, then
+  `src/server/desktop-cloud/`, so the file is the whole of shard 3 and the
+  rest of the directory is the whole of shard 4. The other files hash across
+  shards 1 and 2. Split by file, `store.integration.test.ts` hung for 60s
+  after `org-invite-store`, `storage` and `github` ran before it. It now runs
+  in its own process, so it never shares one with workerd;
+  `storage.integration.test.ts`, the file that starts workerd, stays with the
+  rest of the directory. web's unit suite is not grouped: nothing there starts
+  workerd in the test process. The Valkey lane (`test-valkey:web`,
+  `valkey-lane.yml`) is two shards, and its one group is
+  `store.integration.test.ts` alone on shard 2. Add a group only
   for a cross-file hazard you have reproduced, and fix the hazard where you can.
 - **A new file order surfaces leaks.** Sharding's first CI run found two
   freebuff/web tests leaving a fake `window` behind (a later server render then
@@ -407,7 +473,7 @@ the package (`ci.yml` has the reasoning).
   before the killed process had finished exiting. Fix the leaking test; do
   not move files between shards to hide it.
 - **Conditions that mean "this package" test `matrix.packages`**, not
-  `matrix.lane`: a shard's lane is named `web (1/2)`, so `matrix.lane == 'web'`
+  `matrix.lane`: a shard's lane is named `web (1/3)`, so `matrix.lane == 'web'`
   would quietly stop matching (and stop starting its Redis service).
 
 Measured before sharding (8 green main runs, 2026-10-07; median job time):
@@ -420,13 +486,24 @@ split, `test-freebuff-desktop` (164–267s of tests on its pinned Bun, 255s
 median job, 330s in the PR's run) was the slowest job, so it is split too,
 96s/98s by per-file time.
 
-Two shards each, not three: the jobs behind them sit at 220–265s
-(`test-windows`, `build-freebuff-web`, `typecheck-freebuff-web`,
-`typecheck-rest`), so a third shard would buy no wall clock for another ~70s of
-setup. Shard a suite only when it is clearly the long pole. Each extra shard
-costs a full job's setup (~50–70s of runner time), and on this pool runner
-pickup was the larger delay in the slowest runs: up to ~350s before a job
-started, which more concurrent jobs make no better.
+A suite stays at two shards when a third would not shorten the run.
+`freebuff-desktop` is still two. `freebuff/web`'s DB suite is two: one job
+was 181–237s on 2026-11-29, and a third shard would save ~26s of tests for
+another ~72s of setup (`ci.yml`). It went past two where one shard was the
+long pole. `freebuff/web`'s unit suite is five (2026-12-03): a refreshed
+manifest packs three shards to 171s of tests and four to 129s, and setup
+outside the test step is about 50s, so five (103s of tests) is the count that
+keeps the job under 180s. A sixth saves about 17s of tests. `web`'s unit
+suite is three. Its DB suite is four, so
+`store.integration.test.ts` and the rest of `src/server/desktop-cloud/` each
+have a shard: on 2026-11-28 shard 2/2 spent 319s in the test step (run
+46186419277), and as three shards the directory was the whole of shard 3 at
+247s of tests (run 46190530104). `packages/internal`'s DB suite is three: one
+job's test step ran 220s that day (run 46190530104), and two shards would
+still leave ~214s jobs. Each extra shard costs a full job's setup (~50–70s
+of runner time). On the
+October runs above, runner pickup was the larger delay: up to ~350s before a
+job started, which more concurrent jobs make no better.
 
 ### A pull request runs only the lanes it can reach
 
@@ -444,7 +521,8 @@ the backstop for an edge the scanner misses.
   `bun scripts/ci/affected-lanes.ts --files <path>…`, and
   `AFFECTED_LANES_DEBUG=1` prints the import chain to each package.
 - **A matrix row** is picked up from `ci.yml` by its `packages`; nothing to add.
-  Shards share `packages`, so they run or skip together. In `test` and
+  Shards share `packages`, so a lane's shards are selected together (and a
+  shard with no selected file is then dropped; next bullet). In `test` and
   `test-db-integration` the rows are the JSON table inside the matrix's
   `include: ${{ fromJSON(needs.changes.outputs.…_matrix || '[…]') }}`: edit it
   there (no `}}` inside it). `changes` emits the selected rows, every key kept,
@@ -454,15 +532,33 @@ the backstop for an edge the scanner misses.
 - **A new non-matrix job** that should be filtered needs an entry in
   `SINGLE_JOBS` in the script and its output in the `changes` job; a job with no
   `needs: changes` simply always runs.
+- **Inside a selected suite, only the test files that reach the change run.**
+  The same graph, walked backwards from each changed file through imports,
+  whole-directory imports, test reads and deleted imports, gives the test
+  entries that can load it. `changes` emits them as `test_files` (guard key ->
+  paths as `test:files` prints them); ci.yml passes it to `test-with-guard.ts`
+  as `AFFECTED_TEST_FILES` on `pull_request` only, and the guard runs just
+  those files, skips the suite's file and test floors (a partial run cannot
+  meet them; import crashes still fail), and passes a shard left with none. A
+  sharded leg with none of its suite's files is dropped from the matrix
+  (`emptyShards`). A suite runs whole whenever one changed file that selected
+  its lane is a load config (`package.json`, `tsconfig*.json`, `bunfig.toml`,
+  `.d.ts`), reaches a bunfig preload, or reaches none of the lane's tests (a
+  migration, a dev script, a path a test builds at run time); a source file
+  named but not imported by non-test code (tailwind's `content` globs) does not
+  count as a dependent. Main, the merge path and any non-PR event never get the
+  list, so they run and guard every whole suite.
 
 ### Known remaining cost
 
 What is left on the critical path is not test time. `test-windows` used to
 spend ~130s of its ~264s restoring the whole monorepo's `node_modules`; it now
 installs only the workspaces its suites load (see "Windows installs" below).
-`typecheck-freebuff-web` and `typecheck-rest` are one `tsc` each
-(160–220s) behind ~45s of setup; the lever there is incremental `tsc` or a
-larger runner, and both need their own measurement. `build-freebuff-web`'s
+Typecheck is three lanes, `rest`, `web` and `freebuff-web` (see "Typecheck
+runs in lanes"). `web` left `rest` because a cold `rest` was ~480s of
+one-at-a-time `tsc` (COD-1899). `typecheck-freebuff-web` was 24 slices: 5-7
+min cold, 2-4 min with build info and no source change, the latter nearly all
+spent building each slice's program. `build-freebuff-web`'s
 ~110s Turbopack compile now starts from the previous run's persistent cache
 (next section).
 
@@ -512,8 +608,9 @@ change) is the 647s row.
 Keep the caches whose transfer cost is materially smaller than the work they
 avoid. `sdk/dist` is a roughly 17 MB restore instead of an ~18s build.
 `build-freebuff-web` keeps Turbopack's persistent build cache
-(`turbopackFileSystemCacheForBuild`, on in CI and off on Render, where the
-download cost more than the compile it saved): `scripts/render-next-cache.mjs` stashes `.next/cache` in `$RUNNER_TEMP`
+(`turbopackFileSystemCacheForBuild`, on only on GitHub Actions: off on Render,
+where the download cost more than the compile it saved, and in the AWS image
+builds, which never keep it): `scripts/render-next-cache.mjs` stashes `.next/cache` in `$RUNNER_TEMP`
 on GitHub Actions instead of letting the postbuild prune delete it, and main's
 runs save it under a key scoped to `bun.lock` and `next.config.mjs`; pull
 requests restore main's newest. The archive is ~1 GB (1.4 GB unpacked).
@@ -882,9 +979,9 @@ cd freebuff-desktop && bun test \
   src/ui/shell/Tab.rename.test.tsx src/ui/agent/AgentPicker.menu.test.tsx
 ```
 
-Our own components do it too. Freebuff Web's survey cards show once per page load
-and keep that in module state behind a reset seam (`resetWorkspaceProfileSurveySession`,
-`resetWorkspaceOnboardingSurveySession`). Any file that renders `WorkspaceApp` can
+Our own components do it too. Freebuff Web's profile survey card shows once per page load
+and keeps that in module state behind a reset seam (`resetWorkspaceProfileSurveySession`).
+Any file that renders `WorkspaceApp` can
 spend it. So a test that needs the card resets it in `beforeEach`, not only
 `afterEach`. Otherwise its first test renders nothing whenever bun loads it after
 `workspace-app.dom` or `workspace-queue.dom` (2026-10-13, `sponsored-survey.dom`).
@@ -954,3 +1051,39 @@ so the rule stands: **inside `waitFor` (or any retry), prefer
 spot the shape, time the case with `bun test --reporter=junit
 --reporter-outfile=…`: a mounted-React case taking over a second with no real
 I/O is almost always this.
+
+**A ninth shape, and one that is pure CPU: a role query over the whole page.**
+`getByRole('button', { name })` computes the accessible name of every button
+under its container, and each name asks jsdom for at least one computed style.
+jsdom 20 answered each of those by matching the element, and then every
+ancestor (to resolve the inherited `visibility`), against all 120 rules of its
+built-in stylesheet: 450 to 650 µs a call in this package's suites, so a
+page-wide lookup on a page with ~190 buttons cost ~100 ms on a laptop and
+about three times that on CI. Inside `findByRole` or `waitFor` every failed
+attempt pays it again. That was `DataPane` › "authoring: …" timing out at 5 s
+on unrelated PRs (2026-11-18, #11250), and most of what was left of the
+hidden-ads case in `workspace-app.projects-send` (#10286). `hidden: true` does
+not help: the cost is the name, not the inaccessibility check.
+
+`freebuff/web/test/support/jsdom-style-rules.ts` now remembers which of those
+built-in rules matched an element, until jsdom's own mutation counter for its
+tree or the focused element changes. Measured on the eight slowest mounted
+files, `getComputedStyle` went from 450-650 µs to 80-280 µs a call; `DataR3`,
+`DataPane` and `workspace-app.projects-send` run in less than half the time,
+and all 145 mounted files together in 177 s instead of 227 s. What it does not
+cover is the page's own stylesheets: their rules are still matched for the
+element and each ancestor on every call, so a suite that mounts a hundred
+rules of CSS (`CampaignOnboarding`, the file viewer) gains about half as much.
+The rule therefore still stands for a page with many controls: **scope the
+lookup** with `within(toolbar)`, or use `getByText` / `getByLabelText`, which
+compute no styles. jsdom 22 and later cache computed styles themselves (31 is
+50 to 100 times faster per call than 20), so that file is deleted when
+jsdom moves past 20; it says how it fails when that happens.
+
+A faster DOM also removes slack a test was leaning on without saying so.
+`DocTabs` › "a table cell picks up row, column and alignment tools" needed a
+zero-delay editor timer to fire before its click's `act()` resolved. That held
+while the click never took under 3.4 ms, and stopped holding once its fastest
+runs took 0.96 ms, inside the timer's 1 ms. **Wait behind such a timer** (a
+`setTimeout` of your own, created after it, inside the same `act`); do not
+count on the work before it being slow.
