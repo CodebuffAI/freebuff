@@ -51,6 +51,7 @@ export const COST_LADDER_STOP_COPY: Record<
 export const COST_LADDER_PRICED_FREE: ReadonlySet<string> = new Set([
   'fbc/deepseek-flash-slow',
   'fbc/mimo-slow',
+  'fbc/muse-ember-1.1-free',
   'fbc/beam-free',
   'fbc/nemotron-3.5-lightning',
   'fbc/glyph-cluster',
