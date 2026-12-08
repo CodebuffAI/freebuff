@@ -124,7 +124,7 @@ Rules for every action and for "nextPrompt":
 - Do not offer what was already done or declined, or two buttons that do the same thing.
 - Work left running in the background (a watcher, a build, a test run) is still running, and you cannot see its result. That holds even when a notice says it stopped or "didn't finish before the previous session ended": you are reading a copy of the conversation. When it finishes, the agent takes a new turn, and this review runs again. So do not judge its outcome, and do not offer to restart it, recheck it or wait for it. Use a null verdict when it would depend on that result. Offer only what the user would want to send while it runs.
 
-"nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box. It may combine the fixes the change needs and one valuable follow-up, in one to three short sentences in the user's voice that stand alone. Use null when nothing is worth sending.
+"nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box. It may combine the fixes the change needs and one valuable follow-up, but keep it brief: one or two short sentences in the user's voice that stand alone, with no more detail than the agent needs. Use null when nothing is worth sending.
 
 Reply with only this JSON, and no other text:
 {"verdict": "ready" | "needs_changes" | "not_promising" | null, "reason": "..." | null, "actions": [{"kind": "fix" | "review" | "challenge" | "next" | "brainstorm", "label": "...", "prompt": "..."}], "nextPrompt": "..." | null}`
@@ -141,7 +141,7 @@ Offer at most ${MAX_TURN_REVIEW_ACTIONS} follow-ups, the most valuable first: th
 - "prompt": what the user would send, in their voice and their language. It must stand alone in one or two sentences, saying what they want and why.
 No button or "nextPrompt" may put a fact in the user's mouth (something they have, did or want) that this conversation does not show. Do not offer what was already done or declined, or two buttons that do the same thing. Offer nothing rather than something weak; an answer that settles the matter needs no buttons.
 
-Last, write "nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box, where one key fills it in for them to send. Keep it to one or two short sentences in the user's voice that stand alone. Use null when nothing is worth sending.
+Last, write "nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box, where one key fills it in for them to send. Keep it brief: one short sentence, two at most, in the user's voice that stand alone. Use null when nothing is worth sending.
 
 Reply with only this JSON, and no other text:
 {"actions": [{"label": "...", "prompt": "..."}], "nextPrompt": "..." | null}`
