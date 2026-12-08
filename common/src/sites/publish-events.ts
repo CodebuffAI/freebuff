@@ -42,6 +42,19 @@ export const SITE_PUBLISH_FAILURE_CODES = [
 ] as const
 export type SitePublishFailureCode = (typeof SITE_PUBLISH_FAILURE_CODES)[number]
 const FAILURE_CODES = new Set<string>(SITE_PUBLISH_FAILURE_CODES)
+const REASON_TOKEN = /^[a-z0-9_]{1,64}$/
+
+/** `prefix_part`, lower-cased to [a-z0-9_] and cut to 64: a `reason` token. */
+export function sitePublishReasonToken(
+  prefix: string,
+  part: string | number,
+): string | undefined {
+  const token = `${prefix}_${part}`
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .slice(0, 64)
+  return REASON_TOKEN.test(token) ? token : undefined
+}
 export type SitePublishResult =
   | {
       type: 'done'
@@ -54,6 +67,11 @@ export type SitePublishResult =
       message: string
       /** Analytics only; absent from older servers and Desktops. */
       code?: SitePublishFailureCode
+      /**
+       * Analytics only: what refused it, when the server knows (a Sites error
+       * code, Cloudflare's stage and code). A token, never the message.
+       */
+      reason?: string
       /**
        * The environment was last deployed from another chat of the project:
        * publishing again with `replaceChatId: chatId` replaces it.
@@ -242,6 +260,9 @@ function parseEvent(line: string): SitePublishEvent | null {
         message: value.message.slice(0, 4096),
         ...(typeof value.code === 'string' && FAILURE_CODES.has(value.code)
           ? { code: value.code }
+          : {}),
+        ...(typeof value.reason === 'string' && REASON_TOKEN.test(value.reason)
+          ? { reason: value.reason }
           : {}),
         ...(replace &&
         typeof replace.chatId === 'string' &&

@@ -900,6 +900,8 @@ export class SitesClient {
       if (error instanceof SitesClientError)
         return {
           error: error.code,
+          // What the Sites API refused it with (`sites_usage_limit`, …), when it said.
+          ...(error.serverCode ? { serverCode: error.serverCode } : {}),
           message:
             error.code === 'sites_connection_failed' &&
             IDEMPOTENT_TOOLS.has(tool)

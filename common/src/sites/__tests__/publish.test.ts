@@ -3,9 +3,11 @@ import { existsSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
+import { SitesClientError } from '../errors'
 import { bundleSite } from '../local-files'
 import {
   operationFailureMessage,
+  operationFailureReason,
   packageInvocation,
   parseSitePreparationOutput,
   prepareSiteLocally,
@@ -16,6 +18,7 @@ import {
   readSitePublishStream,
   sitePublishFailureReason,
   sitePublishName,
+  sitePublishReasonToken,
   sitePublishResponse,
   type SitePublishEvent,
 } from '../publish-events'
@@ -160,7 +163,7 @@ test('a refused tool call or a rejected deployment ends with an explanation', as
     prepare: async () => prepared(),
     onEvent: () => {},
   })
-  expect(refused).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Your free hosting allowance includes 20 published sites.' })
+  expect(refused).toEqual({ type: 'error', code: 'deploy_rejected', reason: 'sites_request_failed', message: 'Your free hosting allowance includes 20 published sites.' })
 
   const rejected = fakeSites({}, {
     operation: {
@@ -177,6 +180,7 @@ test('a refused tool call or a rejected deployment ends with an explanation', as
     onEvent: () => {},
   })
   expect(result.type === 'error' && result.message).toContain('failed startup validation')
+  expect(result).toMatchObject({ code: 'cloudflare_startup_failed', reason: 'cf_worker_upload_10021' })
 
   const broken = await publishSite({
     environment: 'preview',
@@ -277,7 +281,49 @@ test('publishing an unpublished environment reports the publication limit', asyn
     prepare: async () => prepared(),
     onEvent: () => {},
   })
-  expect(result).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Your free hosting allowance includes 20 published sites.' })
+  expect(result).toEqual({ type: 'error', code: 'deploy_rejected', reason: 'sites_request_failed', message: 'Your free hosting allowance includes 20 published sites.' })
+})
+
+test('a refused or unreachable Sites request names its own code, never its message', async () => {
+  const limited = await publishSite({
+    environment: 'preview',
+    tool: async () => ({ error: 'sites_request_failed', serverCode: 'sites_usage_limit', message: 'Your sites have reached a hosting allowance.' }),
+    prepare: async () => prepared(),
+    onEvent: () => {},
+  })
+  expect(limited).toMatchObject({ type: 'error', code: 'deploy_rejected', reason: 'sites_usage_limit' })
+
+  const lost = await publishSite({
+    environment: 'preview',
+    tool: async () => ({ error: 'sites_connection_failed', message: 'Couldn’t reach Sites. Check your connection and try again.' }),
+    prepare: async () => prepared(),
+    onEvent: () => {},
+  })
+  expect(lost).toMatchObject({ type: 'error', code: 'deploy_rejected', reason: 'sites_connection_failed' })
+
+  // A preparation failure keeps its step from the message (sitePublishFailureReason).
+  const build = await publishSite({
+    environment: 'preview',
+    tool: async () => ({}),
+    prepare: async () => {
+      throw new SitesClientError(400, 'site_prepare_failed', 'The site build failed.')
+    },
+    onEvent: () => {},
+  })
+  expect(build).toEqual({ type: 'error', code: 'build_failed', message: 'The site build failed.' })
+})
+
+test('a failed deployment names Cloudflare’s stage and code, or the startup cause, as its reason', () => {
+  expect(
+    operationFailureReason({ id: 'a', state: 'failed', result: { provider: { stage: 'worker_upload', codes: [10021], startup: { cause: 'node_builtin' } } } }),
+  ).toBe('startup_node_builtin')
+  expect(
+    operationFailureReason({ id: 'a', state: 'failed', result: { error: 'cloudflare_rejected', provider: { stage: 'asset upload', codes: [100324] } } }),
+  ).toBe('cf_asset_upload_100324')
+  expect(operationFailureReason({ id: 'a', state: 'failed', result: { provider: { status: 429 } } })).toBe('cf_status_429')
+  expect(operationFailureReason({ id: 'a', state: 'failed', result: { error: 'operation_deadline' } })).toBe('op_operation_deadline')
+  expect(operationFailureReason({ id: 'a', state: 'unknown' })).toBe('op_unknown')
+  expect(operationFailureReason({ id: 'a', state: 'failed', result: {} })).toBeUndefined()
 })
 
 test('a successful publication receipt cannot announce done if the environment is now unpublished', async () => {
@@ -591,6 +637,19 @@ test('a refusal to replace another chat’s deploy reaches the button with what 
     onEvent({ type: 'error', message: 'Replace?', replace: { chatId: 1 } as never })
   }, new AbortController().signal)
   expect(await readSitePublishStream(malformed)).toEqual({ type: 'error', message: 'Replace?' })
+})
+
+test('a failure’s reason token survives the stream; anything else is dropped', async () => {
+  const response = sitePublishResponse(async (onEvent) => {
+    onEvent({ type: 'error', code: 'deploy_rejected', reason: 'sites_usage_limit', message: 'Limit.' })
+  }, new AbortController().signal)
+  expect(await readSitePublishStream(response)).toEqual({ type: 'error', code: 'deploy_rejected', reason: 'sites_usage_limit', message: 'Limit.' })
+  const prose = sitePublishResponse(async (onEvent) => {
+    onEvent({ type: 'error', code: 'deploy_rejected', reason: 'Your key sk-123 was refused', message: 'Limit.' })
+  }, new AbortController().signal)
+  expect(await readSitePublishStream(prose)).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Limit.' })
+  expect(sitePublishReasonToken('cf_asset upload', 100324)).toBe('cf_asset_upload_100324')
+  expect(sitePublishReasonToken('sites', 'x'.repeat(80))).toHaveLength(64)
 })
 
 test.skipIf(process.platform === 'win32')(

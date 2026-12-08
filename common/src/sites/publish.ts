@@ -8,6 +8,7 @@ import {
 import { SITE_DEPLOY_MANIFEST_FILES } from './project-context'
 import {
   sitePublishName,
+  sitePublishReasonToken,
   type SitePublishEvent,
   type SitePublishFailureCode,
   type SitePublishReplace,
@@ -253,6 +254,8 @@ export async function prepareSiteLocally(
 
 type ToolRefusal = {
   error: string
+  /** The Sites API's own code behind `error` (client.ts runTool). */
+  serverCode?: string
   message?: string
   url?: string
   deployedFromChat?: { id?: string; title?: string }
@@ -319,6 +322,27 @@ export function operationFailureCode(
   if (provider?.status === 429) return 'cloudflare_rate_limited'
   if (result?.error === 'opennext_manifest_required') return 'deploy_rejected'
   return 'cloudflare_rejected'
+}
+
+/**
+ * What refused a failed deployment, as a `reason` token for analytics: a
+ * refused startup's fixed cause, else Cloudflare's stage and first error code,
+ * else the operation's own error code. Never Cloudflare's text.
+ */
+export function operationFailureReason(
+  operation: Operation,
+): string | undefined {
+  const result = operation.result
+  const provider = result?.provider
+  if (provider?.startup?.cause)
+    return sitePublishReasonToken('startup', provider.startup.cause)
+  const code = provider?.codes?.[0]
+  if (typeof code === 'number')
+    return sitePublishReasonToken(`cf_${provider?.stage ?? 'unknown'}`, code)
+  if (typeof provider?.status === 'number')
+    return sitePublishReasonToken('cf_status', provider.status)
+  if (result?.error) return sitePublishReasonToken('op', result.error)
+  return operation.state === 'unknown' ? 'op_unknown' : undefined
 }
 
 /**
@@ -449,8 +473,17 @@ export async function publishSite(options: {
   const { environment } = options
   const sleep =
     options.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
-  const fail = (message: string, code: SitePublishFailureCode) => {
-    const event = { type: 'error' as const, message, code }
+  const fail = (
+    message: string,
+    code: SitePublishFailureCode,
+    reason?: string,
+  ) => {
+    const event = {
+      type: 'error' as const,
+      message,
+      code,
+      ...(reason ? { reason } : {}),
+    }
     options.onEvent(event)
     return event
   }
@@ -473,6 +506,7 @@ export async function publishSite(options: {
         400,
         refused.error,
         refused.message ?? 'The Sites request failed.',
+        typeof refused.serverCode === 'string' ? refused.serverCode : undefined,
       )
     return value as T
   }
@@ -544,6 +578,7 @@ export async function publishSite(options: {
       return fail(
         operationFailureMessage(operation),
         operationFailureCode(operation),
+        operationFailureReason(operation),
       )
 
     // A successful upload is not publication. Republish only when this request
@@ -590,14 +625,22 @@ export async function publishSite(options: {
       options.onEvent(event)
       return event
     }
-    if (error instanceof SitesClientError)
+    if (error instanceof SitesClientError) {
+      const prepare =
+        error.code === 'site_prepare_failed' ||
+        error.code === 'next_prepare_failed'
+      // A refusal's (or a lost connection's) own code: the message alone reads as `other`.
       return fail(
         error.message,
-        error.code === 'site_prepare_failed' ||
-          error.code === 'next_prepare_failed'
-          ? preparationFailureCode(error.message)
-          : 'deploy_rejected',
+        prepare ? preparationFailureCode(error.message) : 'deploy_rejected',
+        prepare
+          ? undefined
+          : sitePublishReasonToken(
+              'sites',
+              (error.serverCode ?? error.code).replace(/^sites_/, ''),
+            ),
       )
+    }
     const own = options.errorMessage?.(error)
     return own !== undefined
       ? fail(own, 'workspace_unavailable')
