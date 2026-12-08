@@ -27,6 +27,7 @@
  */
 import { z } from 'zod/v4'
 
+import { COST_LADDER_STOPS } from '../constants/freebuff-cost-ladder'
 import { REASONING_EFFORTS } from '../constants/reasoning-effort'
 
 /** Sent on every catalog-aware request (`GET /api/v1/freebuff/models`, the
@@ -215,6 +216,38 @@ export const freebuffCatalogRowSchema = z.object({
 })
 export type FreebuffCatalogRow = z.infer<typeof freebuffCatalogRowSchema>
 
+/** One stop of the cost ladder's slider. */
+export const freebuffCostLadderStopSchema = z.object({
+  stop: z.enum(COST_LADDER_STOPS),
+  label: z.string(),
+  tooltip: z.string(),
+  /** The catalog row (`rows[].key`) this stop runs; absent when the viewer
+   *  has no such row (a paid stop's, say). */
+  rowKey: z.string().optional(),
+  /** The reasoning effort sent with it; absent: the row's default. */
+  effort: z.enum(REASONING_EFFORTS).optional(),
+  /** `open`: pickable. `closed`: today's cost closed it. `paid`: a plan's. */
+  state: z.enum(['open', 'closed', 'paid']),
+})
+export type FreebuffCostLadderStop = z.infer<typeof freebuffCostLadderStopSchema>
+
+export const freebuffCostLadderSchema = z.object({
+  stops: z.array(freebuffCostLadderStopSchema),
+  /** The highest open stop: where a chat starts, and where a chat above it
+   *  moves. */
+  top: z.enum(COST_LADDER_STOPS),
+  /** Where a chat on no stop starts (the wire name is older than the rule:
+   *  every new chat, not only a new tab). */
+  newTab: z.enum(COST_LADDER_STOPS),
+  /** Provider cost today, in dollars, as of this read. */
+  spentUsd: z.number(),
+  highUsd: z.number(),
+  efficientUsd: z.number(),
+  /** When the closed stops reopen (ISO). */
+  resetsAt: z.string(),
+})
+export type FreebuffCostLadder = z.infer<typeof freebuffCostLadderSchema>
+
 export const freebuffModelCatalogSchema = z.object({
   protocol: z.literal(1),
   /** Changes whenever anything a client renders changes. */
@@ -287,6 +320,12 @@ export const freebuffModelCatalogSchema = z.object({
    *  draw no Freebuff model picker, whatever `hideModelPicker` or Advanced
    *  Mode say. Web ignores it. Absent: the apps follow `hideModelPicker`. */
   appModelPicker: z.boolean().optional(),
+  /** `cost_ladder_2026_12`'s `cost_ladder` arm (constants/freebuff-cost-
+   *  ladder.ts): Freebuff Web and hosted Desktop draw one slider of these
+   *  stops in place of any picker, whatever the flags above or Advanced Mode
+   *  say, and no Daily hours. The server enforces it; the client only draws
+   *  it. Absent: the flags above decide. */
+  costLadder: freebuffCostLadderSchema.optional(),
 })
 export type FreebuffModelCatalog = z.infer<typeof freebuffModelCatalogSchema>
 
