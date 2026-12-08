@@ -307,9 +307,10 @@ export const freebuffModelCatalogSchema = z.object({
   powerfulFixed: z.boolean().optional(),
   /** Who has Ultra (web/src/server/free-session/ultra-effort.ts): the
    *  hosted workspace's reasoning slider has Ultra past the model's top
-   *  level, where the agent audits its own work with subagents. `default`
-   *  (`ultra_default_2026_12`'s `ultra_default` arm): the slider also starts
-   *  there until the user picks a level. Absent: no Ultra. */
+   *  level, where the agent audits its own work. Absent: no Ultra. The
+   *  server sends only `option` since 2026-12-08 (`ultra_default_2026_12`,
+   *  whose arm started the slider on Ultra, was abandoned); `default` still
+   *  parses, so a catalog from an older build does, and reads as `option`. */
   ultraEffort: z.enum(['option', 'default']).optional(),
   /** False on a phone's read while `FREEBUFF_APP_MODEL_PICKER`
    *  (constants/freebuff-model-picker.ts) is off: the iOS and Android apps
