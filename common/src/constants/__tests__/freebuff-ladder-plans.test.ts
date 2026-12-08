@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   FREEBUFF_LADDER_PLAN_COPY,
+  FREEBUFF_LADDER_PLAN_PERKS,
   FREEBUFF_LADDER_SUBSCRIPTION_TIERS,
   FREEBUFF_SUBSCRIPTION_TIERS,
   freebuffPlanOpensUltra,
@@ -73,6 +74,8 @@ describe("the cost ladder's plans", () => {
       expect(copy.features).toHaveLength(3)
       expect(`${copy.pitch} ${copy.features.join(' ')}`).not.toMatch(/hour/i)
     }
+    expect(FREEBUFF_LADDER_PLAN_PERKS).toHaveLength(3)
+    expect(FREEBUFF_LADDER_PLAN_PERKS.join(' ')).not.toMatch(/hour/i)
     expect(FREEBUFF_LADDER_PLAN_COPY.premium.pitch).toBe('Premium parallel usage all day long')
     expect(FREEBUFF_LADDER_PLAN_COPY.ultra.pitch).toBe('Parallel ultra agents running all day and night')
   })

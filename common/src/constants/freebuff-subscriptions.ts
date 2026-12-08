@@ -347,6 +347,16 @@ export const FREEBUFF_LADDER_PLAN_COPY: Record<
   },
 }
 
+/** What both ladder plans add, listed on each card under its own features.
+ *  Not in the Stripe description (`scripts/lib/freebuff-subscription-description.ts`),
+ *  which is the plan's pitch and features. The Discord role and community
+ *  status follow `entitlingSubscription`, whatever the tier. */
+export const FREEBUFF_LADDER_PLAN_PERKS: readonly string[] = [
+  'All features on all platforms',
+  'Subscriber status on Discord & community',
+  'Exclusive priority channels & support',
+]
+
 /** The classic tier whose pools each ladder plan grants. */
 export const FREEBUFF_LADDER_POOL_TIER: Record<
   FreebuffLadderSubscriptionTierId,
