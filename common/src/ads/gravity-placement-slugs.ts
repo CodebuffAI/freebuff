@@ -1,3 +1,4 @@
+import { BUFFY_WEB_PLACEMENT_ID } from './buffy-placements'
 import {
   gravitySidebarPlacementId,
   internalGravitySidebarPlacementId,
@@ -53,15 +54,26 @@ export function fromGravitySlug(slug: string): string {
  * one. `Desktop-Inline-Chat` and `Desktop-Below-Chat` are what the native Desktop
  * sent before and stay registered. The inline link launched after the hybrid
  * move (#10719), so only its Web slug existed; `Inline-Link-After-Agent-Desktop`
- * was registered in Gravity's dashboard on 2026-12-06. Our own ids, delivery rows
- * and reporting keep the Web id the client asked for; only the slug on the wire
- * changes.
+ * was registered in Gravity's dashboard on 2026-12-06. The sidebar goes as its
+ * Desktop source too, which Gravity knows as `Sidebar-Desktop`
+ * (`gravitySidebarPlacementId`). Our own ids, delivery rows and reporting keep
+ * the Web id the client asked for; only the slug on the wire changes.
  */
 const HOSTED_DESKTOP_GRAVITY_SOURCES: ReadonlySet<string> = new Set([
   'Inline-After-Agent-Desktop',
   'Above-Input-Desktop',
   'Inline-Link-After-Agent-Desktop',
+  'Desktop-Billboard-Sidebar',
 ])
+
+/**
+ * Hosted Desktop slots with no Desktop source to borrow: Buffy's bubble is one
+ * Web id (`BUFFY_WEB_PLACEMENT_ID`), so hosted Desktop sends a Gravity-only
+ * Desktop slug, registered in Gravity's dashboard on 2026-12-06.
+ */
+const HOSTED_DESKTOP_GRAVITY_SLUGS: Readonly<Record<string, string>> = {
+  [BUFFY_WEB_PLACEMENT_ID]: 'Inline-After-Buffy-Desktop',
+}
 
 /** The placement whose slug Gravity is sent for this id from this client. */
 export function gravityPlacementForClient(
@@ -69,6 +81,8 @@ export function gravityPlacementForClient(
   client: AdTargetingClient,
 ): string {
   if (client !== 'hosted_desktop') return id
+  if (Object.hasOwn(HOSTED_DESKTOP_GRAVITY_SLUGS, id))
+    return HOSTED_DESKTOP_GRAVITY_SLUGS[id]
   const source = canonicalPlacementId(desktopPlacementSource(id))
   return HOSTED_DESKTOP_GRAVITY_SOURCES.has(source) ? source : id
 }

@@ -8,9 +8,11 @@ import {
 import { canonicalPlacementId } from '../ads/placement-aliases'
 import { PLACEMENT_SLOTS } from '../constants/freebuff-placements'
 import {
+  FIRST_PARTY_VIEW_ACK_CLIENT_APPS,
   FIRST_PARTY_VIEW_ACK_CLIENT_FAMILIES,
   FIRST_PARTY_VIEW_ACK_MAX_DURATION_MS,
   FIRST_PARTY_VIEW_ACK_OUTCOMES,
+  type FirstPartyViewAckClientApp,
   type FirstPartyViewAckClientFamily,
   type FirstPartyViewAckObservation,
   type FirstPartyViewAckOutcome,
@@ -926,6 +928,12 @@ const ADS_FETCH_COMPLETED_FIELDS = {
   duration_ms: 'number',
   client_ua_product: 'string',
   client_ua_version: 'string',
+  /**
+   * COD-2257: the request's app (`AD_CLIENT_APPS`: desktop, web, cli, ios,
+   * android), from its first placement's targeting surface. Hybrid Desktop's
+   * Web slots read `desktop`. Absent on the CLI rail and older rows.
+   */
+  client_app: 'string',
   /** Each asked provider and its outcome, `gravity:no_fill>first_party:fill`. */
   yield_actual_attempt_chain: 'string',
   /**
@@ -1201,6 +1209,12 @@ const ADS_FIRST_PARTY_TRACKING_FIELDS = {
   client_family: 'string',
   sample_rate: 'number',
   /**
+   * COD-2257: copied off the impression row (`ad_impression.client_app`), so
+   * hybrid Desktop's Web-slot views and clicks count as Desktop. Absent on
+   * rows written before the column, or with no surface match.
+   */
+  client_app: 'string',
+  /**
    * COD-453. On a first-party CLICK only, and only from a sponsor break: how
    * long the break had been on screen. Absent means the client measured none,
    * which is every inline click. Here as well as on `ads.break_clicked` so the
@@ -1236,6 +1250,8 @@ const FIRST_PARTY_VIEW_ACK_FIELDS = [
 const FIRST_PARTY_VIEW_ACK_OPTIONAL_FIELDS = [
   'client_event_id',
   'sample_rate',
+  // COD-2257: `desktop` | `web`, the app the unit was shown in.
+  'client_app',
 ] as const
 const FIRST_PARTY_VIEW_ACK_CLIENT_EVENT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/
 
@@ -1267,6 +1283,15 @@ export function createFirstPartyViewAckTelemetry(
   }
   const clientEventId = record.client_event_id
   const sampleRate = record.sample_rate
+  const clientApp = record.client_app
+  if (
+    clientApp !== undefined &&
+    !FIRST_PARTY_VIEW_ACK_CLIENT_APPS.includes(
+      clientApp as FirstPartyViewAckClientApp,
+    )
+  ) {
+    return null
+  }
   if (
     (clientEventId !== undefined &&
       (typeof clientEventId !== 'string' ||
@@ -1320,6 +1345,9 @@ export function createFirstPartyViewAckTelemetry(
       ? { client_event_id: clientEventId as string }
       : {}),
     ...(sampleRate !== undefined ? { sample_rate: sampleRate as number } : {}),
+    ...(clientApp !== undefined
+      ? { client_app: clientApp as FirstPartyViewAckClientApp }
+      : {}),
   }
 }
 

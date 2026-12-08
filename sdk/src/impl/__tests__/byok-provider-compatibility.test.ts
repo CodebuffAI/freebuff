@@ -6,6 +6,7 @@ import { getModelForRequest } from '../model-provider'
 import type {
   LanguageModelV2,
   LanguageModelV2CallOptions,
+  LanguageModelV2FunctionTool,
 } from '@ai-sdk/provider'
 import type { ResolvedByokConnection } from '../../byok'
 
@@ -636,4 +637,45 @@ describe('isOpenAIReasoningModel', () => {
     for (const m of ['gpt-4o', 'gpt-4.1-mini', 'gpt-4o-mini', 'deepseek-v4', 'llama-3.3-70b', 'omni-moderation'])
       expect(isOpenAIReasoningModel(m)).toBe(false)
   })
+})
+
+describe('BYOK tool schemas', () => {
+  // Desktop's propose_hook `reason` (2026-12-07): a BYOK server that validates
+  // patterns as Python refused every turn that offered it ("Tool 74 function
+  // has invalid 'parameters' schema: '^[^\\p{Cc}…]+$' is not a 'regex'").
+  const hookTool: LanguageModelV2FunctionTool = {
+    type: 'function',
+    name: 'propose_hook',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reason: {
+          type: 'string',
+          maxLength: 300,
+          pattern: '^[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+$',
+        },
+        glob: { type: 'string', pattern: '^[a-z*./]+$' },
+      },
+      required: ['reason'],
+    },
+  }
+
+  for (const mode of ['stream', 'generate'] as const) {
+    test(`${mode}: a Unicode property pattern is dropped, a portable one kept`, async () => {
+      const { body } = await request(
+        mode,
+        { baseUrl: 'http://localhost:8000/v1', model: 'qwen3-coder' },
+        { tools: [hookTool] },
+      )
+      const tools = body.tools as {
+        function: { name: string; parameters: { properties: Record<string, unknown> } }
+      }[]
+      expect(tools[0]!.function.name).toBe('propose_hook')
+      expect(tools[0]!.function.parameters.properties).toEqual({
+        reason: { type: 'string', maxLength: 300 },
+        glob: { type: 'string', pattern: '^[a-z*./]+$' },
+      })
+      expect(JSON.stringify(body)).not.toContain('\\\\p{')
+    })
+  }
 })

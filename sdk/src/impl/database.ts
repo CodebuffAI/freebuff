@@ -484,6 +484,7 @@ export async function finishAgentRun(
     directCredits,
     totalCredits,
     errorMessage,
+    turnKpis,
     logger,
   } = params
   const steps = pendingAgentSteps.get(runId) ?? []
@@ -513,6 +514,7 @@ export async function finishAgentRun(
               ? undefined
               : truncateString(errorMessage, 5000),
           steps,
+          ...(turnKpis ? { turnKpis } : {}),
         }),
       },
       logger,

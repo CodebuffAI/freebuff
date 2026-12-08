@@ -34,6 +34,17 @@ export function phoneUserAgent(userAgent: string | null | undefined): boolean {
   )
 }
 
+/**
+ * Which app a native sign-in came from, by the device id the app minted
+ * (`freebuff-ios-…`, `freebuff-android-…`); undefined for anything else.
+ * Analytics only.
+ */
+export function nativeAppPlatform(
+  fingerprintId: string | null | undefined,
+): MobileClientPlatform | undefined {
+  return mobileClientPlatform(/^freebuff-(ios|android)-/.exec(fingerprintId ?? '')?.[1])
+}
+
 /** `message_sent`'s surface: a native app's platform, else the send's own. */
 export function messageSentSurface<Surface extends string>(
   surface: Surface,

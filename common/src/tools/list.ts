@@ -21,6 +21,7 @@ import { proposeWriteFileParams } from './params/tool/propose-write-file'
 import { readDocsParams } from './params/tool/read-docs'
 import { readFilesParams } from './params/tool/read-files'
 import { readSubtreeParams } from './params/tool/read-subtree'
+import { readToolOutputParams } from './params/tool/read-tool-output'
 import { readUrlParams } from './params/tool/read-url'
 import { renderUIParams } from './params/tool/render-ui'
 import { reportProjectProfileParams } from './params/tool/report-project-profile'
@@ -65,6 +66,7 @@ export const toolParams = {
   read_docs: readDocsParams,
   read_files: readFilesParams,
   read_subtree: readSubtreeParams,
+  read_tool_output: readToolOutputParams,
   read_url: readUrlParams,
   render_ui: renderUIParams,
   report_project_profile: reportProjectProfileParams,

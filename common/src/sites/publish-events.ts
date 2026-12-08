@@ -74,6 +74,90 @@ export const SITE_PUBLISH_STAGE_LABELS: Record<SitePublishStage, string> = {
 }
 
 export const SITE_PUBLISH_HEARTBEAT_MS = 15_000
+
+// The steps the preparation programs name in "… failed while <step>."
+// (publish.ts, next-prepare.ts); Next.js's are reported with a `next_` prefix.
+const PREPARATION_STEPS: Record<string, string> = {
+  'checking the project': 'check_project',
+  'installing dependencies': 'install',
+  'running the build script': 'build_script',
+  'collecting the website files': 'collect_files',
+  'reading the Wrangler configuration': 'wrangler_config',
+  'installing Wrangler': 'install_wrangler',
+  'bundling the Worker with Wrangler': 'bundle_worker',
+  'collecting the static assets': 'collect_assets',
+  'installing the OpenNext adapter': 'install_adapter',
+  'building Next.js for Workers': 'build',
+  'preparing the Worker and public assets': 'prepare_assets',
+  'validating and bundling the Worker with Wrangler': 'bundle_worker',
+  'seeding the local preview cache': 'seed_cache',
+}
+// Publish's own fixed messages, by how each starts: its preparation hosts and
+// programs, `publishSite`, the Desktop route and Electron's bridge.
+const FAILURE_MESSAGES: [start: string, reason: string][] = [
+  ['Publishing needs Node.js', 'no_node'],
+  ['Next.js preparation needs Node.js', 'next_no_node'],
+  ['OpenNext needs Node.js', 'next_node_too_old'],
+  ['This project installs with Bun, but Bun was not found', 'no_bun'],
+  ['Publishing was cancelled or the build exceeded', 'build_time_limit'],
+  ['Next.js preparation was cancelled or exceeded', 'next_time_limit'],
+  ['Could not send the site preparation program', 'program_not_sent'],
+  ['Could not send the Next.js preparation program', 'next_program_not_sent'],
+  ['The site build failed.', 'no_result'],
+  ['The site build did not finish.', 'no_result'],
+  ['Next.js preparation failed.', 'next_no_result'],
+  ['Freebuff could not find a supported website', 'unsupported_project'],
+  ['This OpenNext adapter supports Next.js', 'next_version_unsupported'],
+  ['Use npm, Bun, pnpm or Yarn', 'unsupported_package_manager'],
+  ['freebuff-sites-build already contains files', 'build_folder_taken'],
+  ['The build did not produce dist/index.html', 'no_dist_index'],
+  ['The build produced no website files', 'no_site_files'],
+  ['A site may contain at most 20,000 files', 'too_many_files'],
+  ['This Worker uses ', 'worker_unsupported_bindings'],
+  ['This Worker sets Wrangler vars', 'worker_vars'],
+  ['Freebuff Sites does not support the compatibility flags', 'worker_compat_flags'],
+  ['The build did not produce a deployment.', 'no_manifest'],
+  ['The deployment is still running.', 'deploy_time_limit'],
+  ['Publishing failed. Try again, or ask the agent to publish.', 'exception'],
+  ['Publishing stopped before it finished.', 'stream_ended'],
+  ['This chat is already publishing.', 'already_publishing'],
+  ['This chat’s workspace is unavailable.', 'workspace_unavailable'],
+  ['Sites is unavailable.', 'sites_unavailable'],
+  ['Publishing is unavailable', 'publishing_unavailable'],
+  ['Invalid publish request', 'invalid_request'],
+  ['Workspace closed during the request', 'workspace_closed'],
+  ['The workspace sign-in could not be verified', 'workspace_sign_in'],
+  ['The workspace account changed', 'workspace_account_changed'],
+]
+
+/**
+ * Which step or check a failed publish names, for analytics only
+ * (`failure_reason` on `publish:failed`), never the message itself: one of
+ * Publish's own fixed messages above, else `other` (a Sites refusal's or
+ * Cloudflare's text, or a message this list does not know yet). Unlike
+ * `code`, it also reaches the page from Desktops whose Electron drops the code.
+ */
+export function sitePublishFailureReason(message: string): string {
+  // ipcRenderer.invoke's wrapper around an error Electron's handler threw.
+  const text = message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '')
+  const step = /^(Publishing|Next\.js preparation) failed while (.+?)\. Inspect /.exec(text)
+  if (step)
+    return `${step[1] === 'Publishing' ? '' : 'next_'}failed_${PREPARATION_STEPS[step[2]!] ?? 'other_step'}`
+  return FAILURE_MESSAGES.find(([start]) => text.startsWith(start))?.[1] ?? 'other'
+}
+
+/**
+ * A project's name as Publish's site name: trimmed and cut to the 80 UTF-16
+ * units `sites_create` and every Publish route accept (installed Desktops'
+ * Electron included), never inside a character. Projects allow 100.
+ */
+export function sitePublishName(
+  name: string | null | undefined,
+): string | undefined {
+  let cut = name?.trim().slice(0, 80) ?? ''
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1)
+  return cut.trim() || undefined
+}
 const STOPPED: SitePublishResult = {
   type: 'error',
   code: 'stopped',

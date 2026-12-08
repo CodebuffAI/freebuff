@@ -1,3 +1,4 @@
+import { anySignal } from '../util/abort-signal'
 import { validCloudPreview, type CloudPreview } from './live-preview'
 /** Wire contract shared by the server, native Desktop and hybrid Web UI. */
 export type CloudStreamEvent = { id: string; kind: string; payload: unknown }
@@ -178,7 +179,7 @@ export class CloudRunReader {
       try {
         const response = await this.options.open(
           after,
-          AbortSignal.any([
+          anySignal([
             this.options.signal,
             this.connection.signal,
             AbortSignal.timeout(150_000),

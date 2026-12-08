@@ -437,5 +437,44 @@ describe('a rejected argument says which one', () => {
       code: 'sites_connection_failed',
     })
     expect(timeoutCalls).toBe(1)
+
+    // Caller aborts cancel in-flight reads immediately without retrying or
+    // misreporting the cancellation as a 502 connection error.
+    let abortCalls = 0
+    const controller = new AbortController()
+    const abortClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async (_url, init) => {
+        abortCalls++
+        return await new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener(
+            'abort',
+            () => reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')),
+            { once: true },
+          )
+        })
+      },
+    })
+    const pendingRead = abortClient.read([], undefined, controller.signal)
+    controller.abort(new DOMException('caller timed out', 'AbortError'))
+    await expect(pendingRead).rejects.toMatchObject({ name: 'AbortError' })
+    expect(abortCalls).toBe(1)
+
+    const abortedToolController = new AbortController()
+    abortedToolController.abort(new DOMException('cancelled', 'AbortError'))
+    const toolResult = await abortClient.runToolWithContext(
+      'sites_list',
+      {},
+      '/workspace',
+      'build',
+      abortedToolController.signal,
+    )
+    expect(toolResult).toEqual({
+      error: 'sites_cancelled',
+      message: 'The Sites operation was cancelled.',
+    })
   })
 })

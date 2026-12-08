@@ -6,6 +6,7 @@ import {
   newcombeDifference,
   revenuePerThousand,
   revenueUplift,
+  formatPValue,
   sampleRatioMismatch,
   sampleSizePerArm,
   wilsonInterval,
@@ -49,7 +50,27 @@ describe('newcombeDifference', () => {
   })
 })
 
+describe('formatPValue', () => {
+  test('a value under the cutoff never prints as the cutoff', () => {
+    expect(formatPValue(0.00099999)).toBe('< 0.001')
+    expect(formatPValue(0.001)).toBe('= 0.0010')
+    expect(formatPValue(0.4)).toBe('= 0.400')
+  })
+})
+
 describe('sampleRatioMismatch', () => {
+  test('a 97/3 split just under the cutoff reads under it (p is not rounded)', () => {
+    const srm = sampleRatioMismatch([129_980, 4_232], [9700, 300])!
+    expect(srm.pValue).toBeLessThan(0.001)
+  })
+
+  test('an arm with no weight is left out, not counted against the others', () => {
+    expect(sampleRatioMismatch([9700, 300, 500], [9700, 300, 0])!.pValue).toBe(
+      1,
+    )
+    expect(sampleRatioMismatch([0, 0, 100], [9700, 300, 0])).toBeNull()
+  })
+
   test('a perfect split has p = 1', () => {
     expect(sampleRatioMismatch([5000, 5000], [5000, 5000])).toEqual({
       chiSquare: 0,

@@ -14,6 +14,10 @@ import {
   getProjectFileTreePrompt,
   getSystemInfoPrompt,
 } from '../system-prompt/prompts'
+import {
+  getGitChangesPrompt as getGitChangesPromptV2,
+  getSystemInfoPrompt as getSystemInfoPromptV2,
+} from '../system-prompt/prompts-v2'
 import { parseUserMessage, unwrapSteeringText } from '../util/messages'
 
 import type { AgentTemplate, PlaceholderValue } from './types'
@@ -94,6 +98,8 @@ export async function formatPrompt(
         localAgentTemplates: agentTemplates,
       })
     : null
+  // The new agent's texts (`agentV2`, common/src/types/agent-template.ts).
+  const v2 = agentTemplate?.agentV2 === true
 
   const toInject: Record<PlaceholderValue, () => string | Promise<string>> = {
     [PLACEHOLDER.AGENT_NAME]: () =>
@@ -120,10 +126,12 @@ export async function formatPrompt(
         mode: 'search',
         logger,
       }),
-    [PLACEHOLDER.GIT_CHANGES_PROMPT]: () => getGitChangesPrompt(fileContext),
+    [PLACEHOLDER.GIT_CHANGES_PROMPT]: () =>
+      (v2 ? getGitChangesPromptV2 : getGitChangesPrompt)(fileContext),
     [PLACEHOLDER.REMAINING_STEPS]: () => `${agentState.stepsRemaining!}`,
     [PLACEHOLDER.PROJECT_ROOT]: () => fileContext.projectRoot,
-    [PLACEHOLDER.SYSTEM_INFO_PROMPT]: () => getSystemInfoPrompt(fileContext),
+    [PLACEHOLDER.SYSTEM_INFO_PROMPT]: () =>
+      (v2 ? getSystemInfoPromptV2 : getSystemInfoPrompt)(fileContext),
     [PLACEHOLDER.USER_CWD]: () => fileContext.cwd,
     [PLACEHOLDER.USER_INPUT_PROMPT]: () => escapeString(lastUserInput ?? ''),
     [PLACEHOLDER.INITIAL_AGENT_PROMPT]: () =>

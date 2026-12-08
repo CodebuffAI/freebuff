@@ -52,6 +52,10 @@ export const productFunnelStageSchema = z.enum([
   'preview',
   /** the Publish button's own build and deploy: succeeded or failed */
   'publish',
+  /** a chat's move between this computer and Cloud (the run-location control, or a send that
+   *  moves it): succeeded or failed, `project_kind` the destination (`cloud`, `local`),
+   *  `duration_ms` from asking for the move to its answer (the Project KPIs' Cloud card) */
+  'runtime_move',
   /** a user action on a finished turn: undo, redo, rollback, edit, retry or copy (`source`).
    *  Stop is `turn:cancelled`. The server's outcome of an undo or redo is
    *  `freebuff.turn_action_outcome` (docs/product-analytics.md, "Turn actions"). */
@@ -428,6 +432,16 @@ export const productFunnelPropertiesSchema = z
     /** `publish:failed` and `preview:failed`, beside `reason`: a stable code for
      *  what failed (`SitePublishFailureCode`, `previewFailureCode`), never its text. */
     failure_code: z
+      .string()
+      .regex(/^[a-z0-9_]{1,40}$/)
+      .optional(),
+    /** `publish:failed`: the last progress step the page saw, `none` when it saw none. */
+    failure_stage: z
+      .enum(['none', 'building', 'deploying', 'publishing'])
+      .optional(),
+    /** `publish:failed`: the step or check one of Publish's own fixed messages
+     *  names (`sitePublishFailureReason`), `other` for any other, never its text. */
+    failure_reason: z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
       .optional(),

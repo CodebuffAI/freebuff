@@ -315,6 +315,9 @@ export type RunOptions = {
   apiKeyUserId?: string
   /** Content array for multimodal messages (text + images) */
   content?: MessageContent[]
+  /** User messages sent before the prompt, each its own message (a chat's project instructions,
+   *  the Ultra note). The prompt classifier reads them with the prompt as one turn. */
+  leadMessages?: string[]
   params?: Record<string, any>
   previousRun?: RunState
   /** Explicitly resume this history on the selected inference source. Hosts must
@@ -791,6 +794,7 @@ async function runOnce({
   userId: requestedUserId,
   apiKeyUserId,
   content,
+  leadMessages,
   params,
   previousRun,
   extraToolResults,
@@ -889,6 +893,18 @@ async function runOnce({
     previousRun?.traceSessionId ?? traceSessionIdOption ?? crypto.randomUUID()
   applyHostPlatform(sessionState, hostPlatform)
   applyTerminalShell(sessionState, terminalShell)
+  // Each its own user message, before the prompt's. The prompt classifier reads them with the
+  // prompt as one text (prompt-classifier/turn.ts `isTurnLeadText`).
+  if (leadMessages?.length) {
+    sessionState.mainAgentState.messageHistory = [
+      ...sessionState.mainAgentState.messageHistory,
+      ...leadMessages.map((text, index) => ({
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text }],
+        tags: [`LEAD_MESSAGE_${index}`],
+      })),
+    ]
+  }
 
   if (byok) {
     // The selected connection is a run snapshot. Apply its model to every

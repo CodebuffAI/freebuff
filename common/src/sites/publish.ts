@@ -6,11 +6,12 @@ import {
   stopPreparation,
 } from './next-prepare'
 import { SITE_DEPLOY_MANIFEST_FILES } from './project-context'
-import type {
-  SitePublishEvent,
-  SitePublishFailureCode,
-  SitePublishReplace,
-  SitePublishResult,
+import {
+  sitePublishName,
+  type SitePublishEvent,
+  type SitePublishFailureCode,
+  type SitePublishReplace,
+  type SitePublishResult,
 } from './publish-events'
 
 /**
@@ -149,7 +150,11 @@ const preparationFailed = (message?: string) =>
       'The site build failed. Inspect freebuff-sites-build/build.log in the project.',
   )
 
-/** Run the preparation program in a local workspace, as `prepareNextSite` does. */
+/**
+ * Run the preparation program in a local workspace, as `prepareNextSite` does.
+ * Desktop ships Bun, not Node.js: with no `node` on PATH the program runs on
+ * the Bun this process runs on, which then also installs and builds.
+ */
 export async function prepareSiteLocally(
   cwd: string,
   signal?: AbortSignal,
@@ -159,74 +164,86 @@ export async function prepareSiteLocally(
   const { execFile, spawn } = await import(
     /* webpackIgnore: true */ /* turbopackIgnore: true */ 'node:child_process'
   )
-  const stdout = await new Promise<string>((resolve, reject) => {
-    const buildSignal = AbortSignal.any([
-      AbortSignal.timeout(15 * 60 * 1000),
-      ...(signal ? [signal] : []),
-    ])
-    const cancelled = () =>
-      preparationFailed(
-        'Publishing was cancelled or the build exceeded its 15-minute limit.',
-      )
-    if (buildSignal.aborted) return reject(cancelled())
-    // Stream the script over stdin (avoids Windows argv limits) and avoid
-    // passing `signal` to spawn so stopPreparation can end the full tree first.
-    const child = spawn('node', ['--input-type=module', '-'], {
-      cwd,
-      detached: process.platform !== 'win32',
-      env: {
-        ...nextPreparationEnvironment(process.env),
-        ...(process.versions.bun ? { FREEBUFF_BUN: process.execPath } : {}),
-      },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
-    const stop = () => {
-      if (child.pid)
-        stopPreparation(child.pid, process.platform, {
-          kill: process.kill.bind(process),
-          taskkill: (pid, done) =>
-            execFile(
-              'taskkill',
-              ['/PID', String(pid), '/T', '/F'],
-              { windowsHide: true, timeout: 5_000 },
-              () => done(),
-            ),
-          killRoot: () => child.kill(),
-        })
-      reject(cancelled())
-    }
-    buildSignal.addEventListener('abort', stop, { once: true })
-    let output = ''
-    child.stdout.on('data', (data: Buffer) => {
-      output = (output + data.toString()).slice(-64 * 1024)
-    })
-    child.stderr.on('data', () => {})
-    child.once('error', () =>
-      reject(
-        buildSignal.aborted
-          ? cancelled()
-          : preparationFailed(
-              'Publishing needs Node.js 20.19 or newer in the workspace PATH.',
-            ),
-      ),
+  const buildSignal = AbortSignal.any([
+    AbortSignal.timeout(15 * 60 * 1000),
+    ...(signal ? [signal] : []),
+  ])
+  const cancelled = () =>
+    preparationFailed(
+      'Publishing was cancelled or the build exceeded its 15-minute limit.',
     )
-    child.once('close', (code) => {
-      buildSignal.removeEventListener('abort', stop)
+  const noRuntime = () =>
+    preparationFailed(
+      'Publishing needs Node.js 20.19 or newer in the workspace PATH.',
+    )
+  // Resolves null when `command` is not installed.
+  const attempt = (command: string, args: string[]) =>
+    new Promise<string | null>((resolve, reject) => {
       if (buildSignal.aborted) return reject(cancelled())
-      if (code === 0) resolve(output)
-      else reject(preparationFailed(parseSitePreparationError(output)))
+      // Stream the script over stdin (avoids Windows argv limits) and avoid
+      // passing `signal` to spawn so stopPreparation can end the full tree first.
+      const child = spawn(command, args, {
+        cwd,
+        detached: process.platform !== 'win32',
+        env: {
+          ...nextPreparationEnvironment(process.env),
+          ...(process.versions.bun ? { FREEBUFF_BUN: process.execPath } : {}),
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      })
+      const stop = () => {
+        if (child.pid)
+          stopPreparation(child.pid, process.platform, {
+            kill: process.kill.bind(process),
+            taskkill: (pid, done) =>
+              execFile(
+                'taskkill',
+                ['/PID', String(pid), '/T', '/F'],
+                { windowsHide: true, timeout: 5_000 },
+                () => done(),
+              ),
+            killRoot: () => child.kill(),
+          })
+        reject(cancelled())
+      }
+      buildSignal.addEventListener('abort', stop, { once: true })
+      let output = ''
+      child.stdout.on('data', (data: Buffer) => {
+        output = (output + data.toString()).slice(-64 * 1024)
+      })
+      child.stderr.on('data', () => {})
+      child.once('error', (error: NodeJS.ErrnoException) => {
+        buildSignal.removeEventListener('abort', stop)
+        if (buildSignal.aborted) reject(cancelled())
+        else if (error.code === 'ENOENT') resolve(null)
+        else reject(noRuntime())
+      })
+      child.once('close', (code) => {
+        buildSignal.removeEventListener('abort', stop)
+        if (buildSignal.aborted) return reject(cancelled())
+        if (code === 0) resolve(output)
+        else reject(preparationFailed(parseSitePreparationError(output)))
+      })
+      child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+        // A runtime that never started is reported by 'error' above.
+        if (error.code === 'EPIPE' || !child.pid) return
+        child.kill()
+        reject(
+          preparationFailed(
+            'Could not send the site preparation program to its runtime.',
+          ),
+        )
+      })
+      child.stdin.end(sitePreparationScript())
     })
-    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code === 'EPIPE') return
-      child.kill()
-      reject(
-        preparationFailed(
-          'Could not send the site preparation program to Node.js.',
-        ),
-      )
-    })
-    child.stdin.end(sitePreparationScript())
-  })
+  // --no-env-file: Bun would otherwise load the project's .env into the
+  // program, which Node never does.
+  const stdout =
+    (await attempt('node', ['--input-type=module', '-'])) ??
+    (process.versions.bun
+      ? await attempt(process.execPath, ['--no-env-file', 'run', '-'])
+      : null)
+  if (stdout === null) throw noRuntime()
   try {
     return parseSitePreparationOutput(stdout)
   } catch {
@@ -305,17 +322,22 @@ export function operationFailureCode(
 }
 
 /**
- * A `site_prepare_failed` refusal's code, from the messages this file and the
- * preparation program write: the build itself failing, its time limit, or
- * one of Publish's own checks on the project and its output.
+ * A `site_prepare_failed` or `next_prepare_failed` refusal's code, from the
+ * messages this file, next-prepare.ts and their programs write: the build
+ * itself failing, its time limit, or one of Publish's own checks on the
+ * project and its output.
  */
 export function preparationFailureCode(
   message: string,
 ): SitePublishFailureCode {
-  if (message.startsWith('Publishing was cancelled or the build exceeded'))
+  if (
+    message.startsWith('Publishing was cancelled or the build exceeded') ||
+    message.startsWith('Next.js preparation was cancelled or exceeded')
+  )
     return 'timeout'
   if (
     message.startsWith('Publishing failed while ') ||
+    message.startsWith('Next.js preparation failed') ||
     message.startsWith('The site build failed') ||
     message.startsWith('The site build did not finish')
   )
@@ -469,8 +491,7 @@ export async function publishSite(options: {
     if (!siteId) {
       siteId = id()
       const name =
-        (options.siteName ?? prepared.name ?? '').trim().slice(0, 80) ||
-        'My site'
+        sitePublishName(options.siteName ?? prepared.name) ?? 'My site'
       await call('sites_create', { siteId, name })
     }
     const target = { siteId, environment }
@@ -572,7 +593,8 @@ export async function publishSite(options: {
     if (error instanceof SitesClientError)
       return fail(
         error.message,
-        error.code === 'site_prepare_failed'
+        error.code === 'site_prepare_failed' ||
+          error.code === 'next_prepare_failed'
           ? preparationFailureCode(error.message)
           : 'deploy_rejected',
       )
@@ -676,6 +698,13 @@ try {
   if (!manager) for (const [lock, name] of [['bun.lock','bun'], ['bun.lockb','bun'], ['pnpm-lock.yaml','pnpm'], ['yarn.lock','yarn'], ['package-lock.json','npm']]) if (await exists(join(project, lock))) { manager = name; break; }
   manager ||= 'npm';
   if (pkg && !['bun','npm','pnpm','yarn'].includes(manager)) throw safeError('Use npm, Bun, pnpm or Yarn to install this project.');
+  // This program runs on Bun only when the computer has no Node.js (prepareSiteLocally), so npm, pnpm and
+  // Yarn cannot run their builds: Bun installs and builds in their place. --no-save leaves package.json
+  // alone, and the bun.lock Bun migrates from their lockfile anyway is removed.
+  const standIn = !!pkg && !!process.versions.bun && manager !== 'bun';
+  if (standIn) manager = 'bun';
+  const bunLock = join(project, 'bun.lock');
+  const hadBunLock = await exists(bunLock);
   let bun = 'bun';
   if (pkg && manager === 'bun') {
     const name = process.platform === 'win32' ? 'bun.exe' : 'bun';
@@ -688,11 +717,15 @@ try {
       childEnv.PATH = childEnv.PATH ? childEnv.PATH + delimiter + dirname(found) : dirname(found);
     }
   }
-  const packageManager = (action) => {
+  const packageManager = async (action) => {
     const invocation = input.commands[process.platform === 'win32' ? 'win32' : 'posix'][manager][action];
     const command = invocation.command === 'cmd.exe' ? (childEnv.ComSpec || 'cmd.exe') : invocation.command === 'bun' ? bun : invocation.command;
-    return run(command, invocation.args, invocation.windowsVerbatimArguments);
+    if (!standIn || action === 'build') return run(command, invocation.args, invocation.windowsVerbatimArguments);
+    try { await run(command, [...invocation.args, '--no-save'], invocation.windowsVerbatimArguments); }
+    finally { if (!hadBunLock) await rm(bunLock, { force: true }); }
   };
+  // The runtime this program runs on, for the programs it starts itself.
+  const runSelf = (args) => run(process.execPath, process.versions.bun ? ['--no-env-file', ...args] : args);
   if (pkg && !await exists(join(project, 'node_modules'))) { stage = 'installing dependencies'; await packageManager('install'); }
   if (build) { stage = 'running the build script'; await packageManager('build'); }
 
@@ -756,8 +789,21 @@ try {
       await packageManager('wrangler');
     }
     const wranglerRoot = packageRoot('wrangler');
-    const { unstable_readConfig } = await import(pathToFileURL(requireFrom().resolve('wrangler')).href);
-    const config = await unstable_readConfig(wranglerFile ? { config: join(project, wranglerFile) } : {});
+    const configOptions = wranglerFile ? { config: join(project, wranglerFile) } : {};
+    let config;
+    if (process.versions.bun) {
+      // Bun's resolver keeps node_modules as this run first saw it, so Wrangler installed above cannot be
+      // imported here: a fresh Bun reads the configuration.
+      const configPath = join(out, 'wrangler-config.json');
+      await runSelf(['-e', 'const { createRequire } = await import("node:module"); const { writeFileSync } = await import("node:fs"); const { pathToFileURL } = await import("node:url");'
+        + ' const { unstable_readConfig } = await import(pathToFileURL(createRequire(' + JSON.stringify(join(project, 'package.json')) + ').resolve("wrangler")).href);'
+        + ' writeFileSync(' + JSON.stringify(configPath) + ', JSON.stringify(await unstable_readConfig(' + JSON.stringify(configOptions) + ')));']);
+      config = JSON.parse(await readFile(configPath, 'utf8'));
+      await rm(configPath, { force: true });
+    } else {
+      const { unstable_readConfig } = await import(pathToFileURL(requireFrom().resolve('wrangler')).href);
+      config = await unstable_readConfig(configOptions);
+    }
     const configDir = config.configPath ? dirname(config.configPath) : project;
     const count = (value) => Array.isArray(value) ? value.length : value && typeof value === 'object' ? Object.keys(value).length : 0;
     const unsupported = [
@@ -792,7 +838,7 @@ try {
       stage = 'bundling the Worker with Wrangler';
       const workerDir = join(out, 'worker');
       await rm(workerDir, { recursive: true, force: true });
-      await run(process.execPath, [join(wranglerRoot, 'bin/wrangler.js'), 'deploy', '--dry-run', '--outdir', workerDir, ...(wranglerFile ? ['--config', join(project, wranglerFile)] : [])]);
+      await runSelf([join(wranglerRoot, 'bin/wrangler.js'), 'deploy', '--dry-run', '--outdir', workerDir, ...(wranglerFile ? ['--config', join(project, wranglerFile)] : [])]);
       const modules = [];
       const walk = async (folder, prefix) => {
         for (const entry of (await readdir(folder, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {

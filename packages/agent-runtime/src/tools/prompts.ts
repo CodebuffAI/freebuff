@@ -1,4 +1,11 @@
 import { toolParams } from '@codebuff/common/tools/list'
+import {
+  codeSearchDisplayVariantsV2,
+  NO_SKILLS_TEXT_V2,
+  readFilesDisplayVariantsV2,
+  runTerminalCommandNoAttributionDescriptionV2,
+  toolParamsV2,
+} from '@codebuff/common/tools/list-v2'
 import { codeSearchDisplayVariants } from '@codebuff/common/tools/params/tool/code-search'
 import { readFilesDisplayVariants } from '@codebuff/common/tools/params/tool/read-files'
 import { runTerminalCommandNoAttributionDescription } from '@codebuff/common/tools/params/tool/run-terminal-command'
@@ -39,6 +46,12 @@ const readStyleDisplayVariants: Partial<
   code_search: codeSearchDisplayVariants,
 }
 
+/** The same for the new agent (`agentV2`). */
+const readStyleDisplayVariantsV2: typeof readStyleDisplayVariants = {
+  read_files: readFilesDisplayVariantsV2,
+  code_search: codeSearchDisplayVariantsV2,
+}
+
 type DisplayVariant = { description: string; inputSchema: z.ZodType }
 
 export async function getToolSet(params: {
@@ -49,6 +62,8 @@ export async function getToolSet(params: {
    * trailer. Off by default, so an ordinary run is byte-identical.
    */
   suppressCommitAttribution?: boolean
+  /** Serve the new agent's tool texts (common/src/tools/list-v2.ts). Off by default. */
+  agentV2?: boolean
   additionalToolDefinitions: () => Promise<CustomToolDefinitions>
   agentTools: ToolSet
   skills: SkillsMap
@@ -57,6 +72,7 @@ export async function getToolSet(params: {
     toolNames,
     windowedFileReads,
     suppressCommitAttribution,
+    agentV2,
     additionalToolDefinitions,
     agentTools,
     skills,
@@ -67,8 +83,12 @@ export async function getToolSet(params: {
   const toolSet: ToolSet = {}
   for (const toolName of toolNames) {
     if (toolName in toolParams) {
-      const baseToolDef = toolParams[toolName as ToolName]
-      const displayVariants = readStyleDisplayVariants[toolName as ToolName]
+      const baseToolDef = (agentV2 ? toolParamsV2 : toolParams)[
+        toolName as ToolName
+      ]
+      const displayVariants = (
+        agentV2 ? readStyleDisplayVariantsV2 : readStyleDisplayVariants
+      )[toolName as ToolName]
       const toolDef = displayVariants
         ? {
             ...baseToolDef,
@@ -79,7 +99,9 @@ export async function getToolSet(params: {
         : toolName === 'run_terminal_command' && suppressCommitAttribution
           ? {
               ...baseToolDef,
-              description: runTerminalCommandNoAttributionDescription,
+              description: agentV2
+                ? runTerminalCommandNoAttributionDescriptionV2
+                : runTerminalCommandNoAttributionDescription,
             }
           : baseToolDef
 
@@ -99,7 +121,9 @@ export async function getToolSet(params: {
         let description = toolDef.description ?? ''
         description = description.replace(
           AVAILABLE_SKILLS_PLACEHOLDER,
-          'There are no skills available. Do not use this tool because there are no skills to load.',
+          agentV2
+            ? NO_SKILLS_TEXT_V2
+            : 'There are no skills available. Do not use this tool because there are no skills to load.',
         )
         toolSet[toolName] = {
           ...toolDef,

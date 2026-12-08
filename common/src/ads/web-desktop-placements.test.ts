@@ -12,8 +12,8 @@ import {
 } from './web-desktop-placements'
 
 describe('Desktop inventory mirrored into Web', () => {
-  test('all twelve copies preserve their format and targeting availability', () => {
-    expect(WEB_DESKTOP_SOURCE_PLACEMENTS).toHaveLength(12)
+  test('all fifteen copies preserve their format and targeting availability', () => {
+    expect(WEB_DESKTOP_SOURCE_PLACEMENTS).toHaveLength(15)
     for (const id of WEB_DESKTOP_SOURCE_PLACEMENTS) {
       const web = webDesktopPlacement(id)!
       const source = PLACEMENT_SLOTS.find((slot) => slot.id === id)!
@@ -85,17 +85,23 @@ describe('Desktop inventory mirrored into Web', () => {
     ])
   })
 
-  test("no Chat/Code campaign reaches Buffy's slots: they are Gravity only", () => {
-    // Our own and house ads in Buffy wait on a product call; until then a
-    // campaign reaches a Buffy slot only by naming it, and none does.
-    for (const [buffy, targets] of [
-      ['Inline-After-Buffy-Web', ['Inline-After-Agent-Web', 'Inline-Link-After-Agent-Web', 'Desktop-Inline-Chat', 'Inline-After-Agent-Desktop']],
-      ['Inline-After-Buffy-iOS', ['Inline-After-Agent-iOS', 'iOS-Coding-After-Assistant-Message']],
-      ['Inline-After-Buffy-Android', ['Inline-After-Agent-Android', 'Android-Coding-After-Assistant-Message']],
+  test("Buffy's slots serve the Chat/Code inline card's campaigns, never the link's", () => {
+    for (const [buffy, inherits, never] of [
+      ['Inline-After-Buffy-Web', ['Inline-After-Agent-Web', 'Desktop-Inline-Chat', 'Inline-After-Agent-Desktop'], ['Inline-Link-After-Agent-Web', 'Inline-After-Buffy-iOS']],
+      ['Inline-After-Buffy-iOS', ['Inline-After-Agent-iOS', 'iOS-Coding-After-Assistant-Message'], ['Inline-Link-After-Agent-iOS', 'Inline-After-Agent-Web']],
+      ['Inline-After-Buffy-Android', ['Inline-After-Agent-Android', 'Android-Coding-After-Assistant-Message'], ['Inline-Link-After-Agent-Android', 'Inline-After-Agent-iOS']],
     ] as const) {
-      for (const target of targets)
+      expect(campaignTargetsPlacement([buffy], buffy)).toBe(true)
+      for (const target of inherits) {
+        expect([target, campaignTargetsPlacement([target], buffy)]).toEqual([target, true])
+        expect([target, inheritedPlacementTargets([buffy]).includes(target)]).toEqual([target, true])
+      }
+      for (const target of never) {
         expect([target, campaignTargetsPlacement([target], buffy)]).toEqual([target, false])
-      expect(inheritedPlacementTargets([buffy])).toEqual([buffy])
+        expect([target, inheritedPlacementTargets([buffy]).includes(target)]).toEqual([target, false])
+      }
+      // Inheritance runs one way: a Buffy-only campaign never serves Chat/Code.
+      expect(campaignTargetsPlacement([buffy], inherits[0])).toBe(false)
     }
     expect(isWebWorkspacePlacement('Inline-After-Buffy-Web')).toBe(true)
     expect(isWebWorkspacePlacement('Inline-After-Buffy-iOS')).toBe(false)

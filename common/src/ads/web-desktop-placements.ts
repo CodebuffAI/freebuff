@@ -1,4 +1,4 @@
-import { BUFFY_WEB_PLACEMENT_ID } from './buffy-placements'
+import { BUFFY_WEB_PLACEMENT_ID, buffyPlacementSource } from './buffy-placements'
 import { canonicalPlacementId, placementIdAliases } from './placement-aliases'
 
 /** Desktop inventory mirrored in the computer-sized Cloud workspace.
@@ -10,6 +10,9 @@ export const WEB_DESKTOP_SOURCE_PLACEMENTS = [
   'Inline-Link-After-Agent-Desktop',
   'Above-Input-Desktop',
   'Desktop-Showcase',
+  'Desktop-Buffy-Bubble',
+  'Desktop-Buffy-Bubble-Image',
+  'Desktop-Buffy-Bubble-Carousel',
   'Desktop-Partner-Skill-Picker',
   'Desktop-Partner-Composer-PR',
   'Desktop-Partner-Composer-Launch',
@@ -33,6 +36,9 @@ const WEB_COPY_BY_SOURCE = {
   'Inline-Link-After-Agent-Desktop': 'Inline-Link-After-Agent-Web',
   'Above-Input-Desktop': 'Above-Input-Web',
   'Desktop-Showcase': 'Desktop-Showcase:web',
+  'Desktop-Buffy-Bubble': 'Desktop-Buffy-Bubble:web',
+  'Desktop-Buffy-Bubble-Image': 'Desktop-Buffy-Bubble-Image:web',
+  'Desktop-Buffy-Bubble-Carousel': 'Desktop-Buffy-Bubble-Carousel:web',
   'Desktop-Partner-Skill-Picker': 'Desktop-Partner-Skill-Picker:web',
   'Desktop-Partner-Composer-PR': 'Desktop-Partner-Composer-PR:web',
   'Desktop-Partner-Composer-Launch': 'Desktop-Partner-Composer-Launch:web',
@@ -87,18 +93,25 @@ export function isWebWorkspacePlacement(
 }
 
 /**
- * Every stored target id that can serve these placements: each id, the
- * Desktop source a Web copy inherits from, and every name either has gone by
+ * The ids a placement serves the campaigns of: itself, the Chat/Code slot a
+ * Buffy id inherits from (`BUFFY_PLACEMENT_SOURCES`), and the Desktop source a
+ * Web copy inherits from.
+ */
+function servingChain(id: string): string[] {
+  const buffySource = buffyPlacementSource(id)
+  const ids = buffySource ? [id, buffySource] : [id]
+  return [...new Set(ids.flatMap((each) => [each, desktopPlacementSource(each)]))]
+}
+
+/**
+ * Every stored target id that can serve these placements: each id, what it
+ * inherits from (`servingChain`), and every name either has gone by
  * (`ad_placement_target` still holds pre-COD-1043 ids).
  */
 export function inheritedPlacementTargets(ids: readonly string[]): string[] {
   return [
     ...new Set(
-      ids.flatMap((id) => [
-        id,
-        ...placementIdAliases(id),
-        ...placementIdAliases(desktopPlacementSource(id)),
-      ]),
+      ids.flatMap((id) => servingChain(id).flatMap((each) => [each, ...placementIdAliases(each)])),
     ),
   ]
 }
@@ -107,10 +120,6 @@ export function campaignTargetsPlacement(
   targets: readonly string[],
   placement: string,
 ): boolean {
-  const own = canonicalPlacementId(placement)
-  const source = canonicalPlacementId(desktopPlacementSource(placement))
-  return targets.some((target) => {
-    const canonical = canonicalPlacementId(target)
-    return canonical === own || canonical === source
-  })
+  const serving = new Set(servingChain(placement).map(canonicalPlacementId))
+  return targets.some((target) => serving.has(canonicalPlacementId(target)))
 }

@@ -11,7 +11,10 @@ import {
 import { shouldTrackAnalyticsEvent } from '@codebuff/common/util/analytics-sampling'
 import { shouldMirrorAnalyticsEvent } from '@codebuff/common/util/log-mirror'
 
-import { getOrCreatePersistentAnonymousId } from './anonymous-id'
+import {
+  getOrCreatePersistentAnonymousId,
+  rotatePersistentAnonymousId,
+} from './anonymous-id'
 import { enqueueClientLog as defaultEnqueueClientLog } from './log-shipper'
 
 import { AnalyticsEvent } from '@codebuff/common/constants/analytics-events'
@@ -43,6 +46,7 @@ type ResolvedAnalyticsDeps = {
   isProd: boolean
   createClient: AnalyticsDeps['createClient']
   generateAnonymousId: NonNullable<AnalyticsDeps['generateAnonymousId']>
+  rotateAnonymousId: NonNullable<AnalyticsDeps['rotateAnonymousId']>
   enqueueClientLog: NonNullable<AnalyticsDeps['enqueueClientLog']>
 }
 
@@ -58,6 +62,7 @@ export interface AnalyticsDeps {
     options: PostHogClientOptions,
   ) => AnalyticsClientWithIdentify
   generateAnonymousId?: () => string
+  rotateAnonymousId?: () => string
   enqueueClientLog?: (record: LogRecordInput) => void
 }
 
@@ -78,6 +83,8 @@ function resolveDeps(): ResolvedAnalyticsDeps {
     createClient: injectedDeps?.createClient ?? createPostHogClient,
     generateAnonymousId:
       injectedDeps?.generateAnonymousId ?? getOrCreatePersistentAnonymousId,
+    rotateAnonymousId:
+      injectedDeps?.rotateAnonymousId ?? rotatePersistentAnonymousId,
     enqueueClientLog: injectedDeps?.enqueueClientLog ?? defaultEnqueueClientLog,
   }
 }
@@ -115,6 +122,14 @@ function logAnalyticsDebug(message: string, data: Record<string, unknown>) {
 /** Get current distinct ID (real user ID if identified, otherwise anonymous ID) */
 function getDistinctId(): string | undefined {
   return currentUserId ?? anonymousId
+}
+
+/** Sign-out: stop sending as the signed-out user and start a new anonymous
+ *  person, so the next account's pre-login events never join the old one. */
+export function resetAnalyticsIdentity() {
+  currentUserId = undefined
+  identified = false
+  anonymousId = resolveDeps().rotateAnonymousId()
 }
 
 /** Reset analytics state - for testing only */

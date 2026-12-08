@@ -134,12 +134,15 @@ ${truncationNote}
 /**
  * Windows runs whose commands go through Git Bash: the CLI, and Desktop chats
  * on a connected Windows computer (web/src/server/desktop-cloud/agent.ts).
- * The last three points are the failures the daily trace report files under
- * C5 (docs/daily-trace-report.md): PowerShell in bash double quotes, which
+ * The second to fourth points are the failures the daily trace report filed under
+ * C5 (the daily trace report, retired 2026-12): PowerShell in bash double quotes, which
  * bash rewrites before PowerShell runs it (`$_` became `/usr/bin/bash`);
  * native `/switch` arguments turned into paths; long scripts broken in a
  * heredoc. Windows-only tasks (services, scheduled tasks, the registry) still
- * need PowerShell, so it says how to run it rather than forbidding it.
+ * need PowerShell, so it says how to run it rather than forbidding it. The
+ * last two are the commonest Windows-only exit codes (Axiom
+ * `desktop.terminal_command_timing`, 2026-12): the Store placeholder's 49
+ * reached about 9% of Windows users a day.
  */
 export const windowsNote = `
 Note: terminal commands run in Git Bash on Windows, not cmd.exe or PowerShell.
@@ -147,6 +150,8 @@ Note: terminal commands run in Git Bash on Windows, not cmd.exe or PowerShell.
 - When a Windows-only task needs PowerShell, write the script to a \`.ps1\` file and run \`powershell.exe -NoProfile -ExecutionPolicy Bypass -File script.ps1\`. A short command with no quotes inside it can go in single quotes: \`powershell.exe -NoProfile -Command 'Get-Process node'\`. Never put PowerShell in bash double quotes: bash replaces \`$_\`, \`$env:NAME\` and backticks before PowerShell sees them.
 - Git Bash turns an argument that starts with \`/\` into a Windows path, so native switches such as \`/nologo\` break. Run such a command as \`MSYS2_ARG_CONV_EXCL='*' tool /switch\`, or from a \`.cmd\` or \`.ps1\` file.
 - Write a script longer than a few lines (Python, SQL, PowerShell) to a file and run the file, not through a heredoc or a \`-c\` one-liner.
+- \`python\` and \`python3\` are often the Microsoft Store placeholder (exit 49, "Python was not found"): run Python as \`py -3\`, or \`python\` where \`py\` is missing. If neither runs, Python is not installed: use node or bun, or ask the user before installing it.
+- There is no \`lsof\`, \`fuser\`, \`pkill\` or \`killall\`: find a port's process with \`netstat -ano | grep :3000\` (the last column is the PID) and stop it with \`taskkill //F //PID <pid>\`.
 `.trim()
 
 /**

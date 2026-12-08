@@ -7,7 +7,8 @@ const shortcuts = z.record(z.string().max(80), z.string().max(120).nullable())
 export const workspacePreferencesSchema = z.object({
   advancedMode: z.boolean(),
   injectAgentsMd: z.boolean(),
-  /** Absent means on. Never defaulted, because an open tab of an older build refuses unknown keys. */
+  /** Settings → Notifications → Desktop: play completion and alert sounds.
+   *  Absent means on. Never defaulted, because an open tab of an older build refuses unknown keys. */
   notificationSounds: z.boolean().optional(),
   /** Settings → Notifications → Desktop: no Desktop alert while a Freebuff window
    *  is focused (freebuff-desktop/electron/cloud-notifications.cjs). Absent means

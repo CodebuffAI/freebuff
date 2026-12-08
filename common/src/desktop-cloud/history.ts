@@ -342,9 +342,12 @@ export function createCloudHistoryClient(
     if (page.cursor != null) query.set('cursor', page.cursor)
     if (page.limit !== undefined) query.set('limit', String(page.limit))
     if (projectId !== undefined) query.set('projectId', projectId)
+    // Not `query.size` (Chrome 113, Safari 17): older browsers read it as undefined and sent
+    // no cursor, so a turn past its first page of events never finished loading.
+    const queryString = query.toString()
     const token = await options.getToken?.()
     const res = await (options.fetch ?? fetch)(
-      `${base}/${path}${query.size ? `?${query}` : ''}`,
+      `${base}/${path}${queryString ? `?${queryString}` : ''}`,
       {
         credentials: 'same-origin',
         cache: 'no-store',

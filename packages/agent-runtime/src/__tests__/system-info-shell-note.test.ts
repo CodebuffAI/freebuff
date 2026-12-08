@@ -36,7 +36,7 @@ describe('the system info shell note', () => {
     expect(prompt).not.toContain('PowerShell 5.1')
   })
 
-  // The trace report's C5 failures on Windows (docs/daily-trace-report.md):
+  // The trace report's C5 failures on Windows (retired 2026-12):
   // PowerShell in bash double quotes, `/switch` arguments made into paths,
   // long scripts in heredocs.
   test('the Git Bash note says how to run PowerShell, switches and long scripts', () => {
