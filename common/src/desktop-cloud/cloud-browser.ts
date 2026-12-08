@@ -83,7 +83,57 @@ export type CloudBrowserAction =
   | { action: 'close'; tabId: string }
   | { action: 'navigate'; tabId: string; to: string }
   | { action: 'stop'; tabId: string }
+  | { action: 'pause' }
+  | { action: 'reset' }
   | { action: 'end' }
+
+/** A domain the user signed into in Buffy's persistent cloud browser. Never holds cookie values. */
+export type CloudBrowserSignedInDomain = {
+  domain: string
+  method: 'manual'
+  updatedAt: string
+}
+
+/** Domains that never use Buffy's third-party browser sign-in card. */
+const BLOCKED_AUTH_DOMAINS = new Set([
+  'freebuff.com',
+  'codebuff.com',
+  'freebuffweb.site',
+  'localhost',
+  '127.0.0.1',
+  '::1',
+])
+
+/** Normalize a URL or host into a bare lowercase domain (e.g. `https://www.amazon.com/dp/1` -> `amazon.com`). */
+export function normalizeBrowserDomain(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed || trimmed.length > 2048) return null
+  let host = trimmed
+  if (host.includes('://')) {
+    try {
+      host = new URL(host).hostname.toLowerCase()
+    } catch {
+      return null
+    }
+  } else {
+    host = host.replace(/^\.+/, '').split('/')[0]!.split(':')[0]!
+  }
+  host = host.replace(/^www\./, '').replace(/\.+$/, '')
+  if (!host || host.length > 253 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(host)) {
+    return null
+  }
+  return host
+}
+
+/** True when `domain` (or a subdomain of it) must not use a third-party browser sign-in card. */
+export function isBlockedBrowserAuthDomain(raw: string): boolean {
+  const host = normalizeBrowserDomain(raw)
+  if (!host) return true
+  for (const blocked of BLOCKED_AUTH_DOMAINS) {
+    if (host === blocked || host.endsWith(`.${blocked}`)) return true
+  }
+  return false
+}
 
 /** The stream is 1:1 with the panel in CSS pixels; a retina user sees a
  * soft-but-sharp-enough page and the encoder works half as hard. */
