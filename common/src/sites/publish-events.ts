@@ -164,6 +164,38 @@ export function sitePublishFailureReason(message: string): string {
   return FAILURE_MESSAGES.find(([start]) => text.startsWith(start))?.[1] ?? 'other'
 }
 
+/** Failures the project's own code causes, which the agent can change. */
+const AUTO_FIXABLE_CODES = new Set<SitePublishFailureCode>([
+  'build_failed',
+  'precheck_failed',
+  'cloudflare_startup_failed',
+])
+/** Of those, the ones the project cannot fix: the computer or workspace lacks a runtime, or a limit. */
+const NOT_THE_PROJECT = new Set([
+  'no_node',
+  'next_no_node',
+  'next_node_too_old',
+  'no_bun',
+  'build_time_limit',
+  'next_time_limit',
+  'program_not_sent',
+  'next_program_not_sent',
+])
+
+/**
+ * Whether a failed Publish press is the project's own build or startup failing
+ * in a way the agent can fix in the code, so the button asks the agent once
+ * and publishes again (useSitePublish `autoFix`). Never a refusal, a limit, a
+ * missing runtime or another chat's deploy.
+ */
+export function sitePublishAutoFixable(result: SitePublishResult): boolean {
+  if (result.type !== 'error' || result.replace || !result.code) return false
+  if (!AUTO_FIXABLE_CODES.has(result.code)) return false
+  return !NOT_THE_PROJECT.has(
+    result.reason ?? sitePublishFailureReason(result.message),
+  )
+}
+
 /**
  * A project's name as Publish's site name: trimmed and cut to the 80 UTF-16
  * units `sites_create` and every Publish route accept (installed Desktops'

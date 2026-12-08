@@ -17,10 +17,12 @@ import {
 import {
   readSitePublishStream,
   sitePublishFailureReason,
+  sitePublishAutoFixable,
   sitePublishName,
   sitePublishReasonToken,
   sitePublishResponse,
   type SitePublishEvent,
+  type SitePublishFailureCode,
 } from '../publish-events'
 
 const roots: string[] = []
@@ -769,3 +771,22 @@ test('a failing build records its failure detail in freebuff-sites-build/build.l
   expect(log).toContain('Publishing failed at running the build script')
   expect(log).toContain('command failed')
 })
+
+test('only the project’s own build or startup failing is handed to the agent to fix', () => {
+  const error = (code: SitePublishFailureCode, message: string, reason?: string) =>
+    ({ type: 'error' as const, code, message, ...(reason ? { reason } : {}) })
+  expect(sitePublishAutoFixable(error('build_failed', 'Publishing failed while running the build script. Inspect freebuff-sites-build/build.log in the project.'))).toBe(true)
+  expect(sitePublishAutoFixable(error('precheck_failed', 'Freebuff could not find a supported website in this project.'))).toBe(true)
+  expect(sitePublishAutoFixable(error('cloudflare_startup_failed', 'The Worker failed startup validation.', 'startup_node_builtin'))).toBe(true)
+  // A missing runtime or a time limit is not the code's to fix.
+  expect(sitePublishAutoFixable(error('precheck_failed', 'This project installs with Bun, but Bun was not found on PATH.'))).toBe(false)
+  expect(sitePublishAutoFixable(error('precheck_failed', 'Publishing needs Node.js 20.19 or newer in the workspace PATH.'))).toBe(false)
+  expect(sitePublishAutoFixable(error('build_failed', 'Publishing was cancelled or the build exceeded its 15-minute limit.'))).toBe(false)
+  // Refusals, limits, Cloudflare's own trouble and another chat's deploy never are.
+  expect(sitePublishAutoFixable(error('deploy_rejected', 'Your free hosting allowance includes 20 published sites.', 'sites_usage_limit'))).toBe(false)
+  expect(sitePublishAutoFixable(error('cloudflare_rate_limited', 'Cloudflare is rate limiting deployments.'))).toBe(false)
+  expect(sitePublishAutoFixable({ type: 'error', code: 'other_chat_deploy', message: 'Replace?', replace: { chatId: 'c', chatTitle: 't', url: 'https://x.page' } })).toBe(false)
+  expect(sitePublishAutoFixable({ type: 'error', message: 'No code from an older server.' })).toBe(false)
+  expect(sitePublishAutoFixable({ type: 'done', siteId: SITE, environment: 'preview', url: 'https://x.page' })).toBe(false)
+})
+
