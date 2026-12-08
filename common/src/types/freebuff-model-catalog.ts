@@ -239,10 +239,6 @@ export const freebuffCostLadderSchema = z.object({
   /** Where a chat on no stop starts (the wire name is older than the rule:
    *  every new chat, not only a new tab). */
   newTab: z.enum(COST_LADDER_STOPS),
-  /** Provider cost today, in dollars, as of this read. */
-  spentUsd: z.number(),
-  highUsd: z.number(),
-  efficientUsd: z.number(),
   /** When the closed stops reopen (ISO). */
   resetsAt: z.string(),
 })

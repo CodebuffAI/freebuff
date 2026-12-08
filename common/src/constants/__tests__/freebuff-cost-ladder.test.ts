@@ -1,32 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
-  COST_LADDER_THRESHOLDS,
   costLadderClamp,
   costLadderNewTabStop,
   costLadderPopoverText,
-  costLadderTopOpen,
 } from '../freebuff-cost-ladder'
-
-describe('costLadderTopOpen', () => {
-  const limited = COST_LADDER_THRESHOLDS.limited
-  const tier3 = COST_LADDER_THRESHOLDS.tier3
-
-  test('a day starts on High and closes High, then Efficient, at the thresholds', () => {
-    expect(costLadderTopOpen(0, limited)).toBe('high')
-    expect(costLadderTopOpen(0.0499, limited)).toBe('high')
-    expect(costLadderTopOpen(0.05, limited)).toBe('efficient')
-    expect(costLadderTopOpen(0.0999, limited)).toBe('efficient')
-    expect(costLadderTopOpen(0.1, limited)).toBe('low')
-    expect(costLadderTopOpen(4, limited)).toBe('low')
-  })
-
-  test('tier 3 gets twice the room', () => {
-    expect(costLadderTopOpen(0.05, tier3)).toBe('high')
-    expect(costLadderTopOpen(0.1, tier3)).toBe('efficient')
-    expect(costLadderTopOpen(0.2, tier3)).toBe('low')
-  })
-})
 
 test('a new tab starts on Efficient while it is open', () => {
   expect(costLadderNewTabStop('high')).toBe('efficient')

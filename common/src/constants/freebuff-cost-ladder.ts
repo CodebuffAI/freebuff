@@ -58,37 +58,6 @@ export const COST_LADDER_PRICED_FREE: ReadonlySet<string> = new Set([
 
 export type CostLadderGroup = 'limited' | 'tier3'
 
-/** Dollars of provider cost today at which a stop closes. */
-export interface CostLadderThresholds {
-  /** High closes here. */
-  highUsd: number
-  /** Efficient closes here, leaving Low. */
-  efficientUsd: number
-}
-
-/**
- * Limited: 5¢ and 10¢. Tier 3: 10¢ and 20¢ (product, 2026-12-06, Victor):
- * at limited's thresholds 59% of tier-3 days would end on the free models,
- * against 29% at these (7 days to 2026-12-03).
- */
-export const COST_LADDER_THRESHOLDS: Record<
-  CostLadderGroup,
-  CostLadderThresholds
-> = {
-  limited: { highUsd: 0.05, efficientUsd: 0.1 },
-  tier3: { highUsd: 0.1, efficientUsd: 0.2 },
-}
-
-/** The highest free stop still open after `spentUsd` today. */
-export function costLadderTopOpen(
-  spentUsd: number,
-  thresholds: CostLadderThresholds,
-): CostLadderFreeStop {
-  if (spentUsd >= thresholds.efficientUsd) return 'low'
-  if (spentUsd >= thresholds.highUsd) return 'efficient'
-  return 'high'
-}
-
 export function costLadderRank(stop: CostLadderStop): number {
   return COST_LADDER_STOPS.indexOf(stop)
 }
