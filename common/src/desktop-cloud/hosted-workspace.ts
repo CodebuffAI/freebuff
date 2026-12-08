@@ -173,6 +173,21 @@ export type HostedBrowserLayout = HostedBrowserScope & {
   scroll?: { x: number; y: number }
   /** Keep a still image under a web menu while the native view is detached. */
   occluded?: boolean
+  /**
+   * Where the page meets the workspace frame (CSS pixels). A Desktop that reads it shows the
+   * page over its whole slot (`page`) and draws the frame's corner, ring and ledge over its
+   * edges, matted from three captures: `key` 0 with nothing under the page, then 1 and 2 with
+   * black and white painted there. `grip` is the resize handle's overlap of the page's left
+   * edge. Older ones use `bounds`.
+   */
+  edge?: {
+    page: { x: number; y: number; width: number; height: number }
+    frame: { x: number; y: number; width: number; height: number }
+    radius: number
+    grip: number
+    accent?: string
+    key?: 0 | 1 | 2
+  }
 }
 
 export type HostedTerminalFrame =
