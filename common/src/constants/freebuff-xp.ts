@@ -34,6 +34,37 @@ export const WORK_EMAIL_QUEST = true
 /** A post about Freebuff, once per platform (`xp_social_post`). */
 export const XP_SOCIAL_POST = 1_000
 
+/**
+ * Upvoting and commenting on Freebuff's Product Hunt page, once per account
+ * and once per Product Hunt account. Only the comment is checked
+ * (docs/freebuff-xp.md, "Product Hunt").
+ */
+export const XP_PRODUCT_HUNT = 2_000
+
+/** Whether the Product Hunt quest is offered: `false` hides its section and unregisters its call. */
+export const PRODUCT_HUNT_QUEST = true
+
+/** The page the quest sends people to, and the one whose comments are read. */
+export const PRODUCT_HUNT_URL =
+  'https://www.producthunt.com/products/freebuff-2'
+
+/** The quest is for full access accounts that have used Freebuff on this many days. */
+export const PRODUCT_HUNT_MIN_USAGE_DAYS = 2
+
+/**
+ * A Product Hunt username as typed (`@name`, a profile link, or the name),
+ * lowercased, or null when it is not one.
+ */
+export function parseProductHuntUsername(raw: string): string | null {
+  const name = raw
+    .trim()
+    .replace(/^(https?:\/\/)?(www\.)?producthunt\.com\//i, '')
+    .replace(/^@/, '')
+    .replace(/[/?#].*$/, '')
+    .toLowerCase()
+  return /^[a-z0-9_]{2,40}$/.test(name) ? name : null
+}
+
 /** Where a post about Freebuff earns XP. */
 export const SOCIAL_POST_PLATFORMS = [
   'tiktok',
