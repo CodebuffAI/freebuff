@@ -1,4 +1,19 @@
 import {
+  LAB_INSTANT_SETUP_FAILED,
+  LAB_INSTANT_SETUP_HEADER,
+  LAB_INSTANT_SETUP_NO,
+  LAB_INSTANT_SETUP_NO_DESCRIPTION,
+  LAB_INSTANT_SETUP_YES,
+  LAB_PREFILL_HEADER,
+  LAB_PREFILL_NO,
+  LAB_PREFILL_NO_DESCRIPTION,
+  LAB_PREFILL_YES,
+  LAB_PREFILL_YES_DESCRIPTION,
+  labInstantSetupQuestion,
+  labInstantSetupYesDescription,
+  labPrefillQuestion,
+} from '@codebuff/common/ads/agentic-ad-lab-run'
+import {
   UNFILLED_CLICK_ID_BLOCKED_METRIC,
   isUnfilledClickIdUrl,
 } from '@codebuff/common/ads/sponsored-run-links'
@@ -62,9 +77,76 @@ function typed(key: KeyEvent): string | null {
   return /^[\x21-\x7e]+$/.test(key.sequence) ? key.sequence : null
 }
 
+type Choice = { label: string; description?: string }
+
+/**
+ * The two answers of a question the user picks from, Yes first: the sign-in
+ * question, and Desktop's Instant setup and `{email}` questions (COD-830),
+ * in Desktop's words. Empty for the key form.
+ */
+function sponsoredAccountChoices(ask: SponsoredAccountAsk): Choice[] {
+  if (ask.kind === 'signin')
+    return [{ label: SPONSORED_SIGNUP_YES }, { label: SPONSORED_SIGNUP_NO }]
+  if (ask.kind === 'instant_setup')
+    return [
+      {
+        label: LAB_INSTANT_SETUP_YES,
+        description: labInstantSetupYesDescription(ask.email),
+      },
+      {
+        label: LAB_INSTANT_SETUP_NO,
+        description: LAB_INSTANT_SETUP_NO_DESCRIPTION,
+      },
+    ]
+  if (ask.kind === 'prefill')
+    return [
+      { label: LAB_PREFILL_YES, description: LAB_PREFILL_YES_DESCRIPTION },
+      { label: LAB_PREFILL_NO, description: LAB_PREFILL_NO_DESCRIPTION },
+    ]
+  return []
+}
+
+/** The answer a pick means: Yes is the first choice. Null for the key form. */
+function choiceAnswer(
+  ask: SponsoredAccountAsk,
+  yes: boolean,
+): SponsoredAccountAnswer | null {
+  if (ask.kind === 'signin') return { kind: 'signin', confirmed: yes }
+  if (ask.kind === 'instant_setup') return { kind: 'instant_setup', yes }
+  if (ask.kind === 'prefill') return { kind: 'prefill', yes }
+  return null
+}
+
+/**
+ * How long a question that would share the email ignores every key but Esc
+ * and Ctrl-C after it appears: it can replace the composer mid-keystroke,
+ * and Tab, the arrows and Enter are the composer's keys too.
+ */
+const EMAIL_QUESTION_ARM_MS = 1_000
+
+/** The two questions whose Yes shares the developer's email with the advertiser. */
+function sharesEmail(kind: SponsoredAccountAsk['kind']): boolean {
+  return kind === 'instant_setup' || kind === 'prefill'
+}
+
+/**
+ * Where the cursor starts. The questions that would share the email start on
+ * No, so only a deliberate Yes shares it (a lone Enter never does); every
+ * other question starts on its first choice.
+ */
+function firstChoice(kind: SponsoredAccountAsk['kind']): number {
+  return sharesEmail(kind) ? 1 : 0
+}
+
 /**
  * The account step a sponsored run is waiting on, in the composer's place
- * (`sponsored-account-step.ts`): the sign-in question, or the masked key form.
+ * (`sponsored-account-step.ts`): Instant setup's question, the `{email}`
+ * question, the sign-in question, or the masked key form.
+ *
+ * Esc skips the step, except on the two questions that would share the email,
+ * where it is a No: the Instant setup question goes on to the ordinary sign-up
+ * step, and the `{email}` question opens the page without the email, as
+ * dismissing it is on Desktop. An Esc never shares the email or the assertion.
  *
  * The key is typed or pasted into this component's own state and goes
  * straight to the run's in-memory hold: never into the chat input, its
@@ -77,20 +159,31 @@ export const SponsoredAccountPrompt: React.FC<{
   onInterrupt?: () => void
   /** Opens a link the user clicks; injected by tests. */
   openUrl?: (url: string) => void
-}> = ({ ask, onAnswer, onInterrupt, openUrl = safeOpen }) => {
+  /** {@link EMAIL_QUESTION_ARM_MS}; tests shorten it. */
+  armMs?: number
+}> = ({
+  ask,
+  onAnswer,
+  onInterrupt,
+  openUrl = safeOpen,
+  armMs = EMAIL_QUESTION_ARM_MS,
+}) => {
   const theme = useTheme()
   const { keyHandler } = useAppContext()
-  const [choice, setChoice] = useState(0)
+  // The caller remounts the prompt for each question (`key={ask.kind}`).
+  const shownAt = useRef(Date.now())
+  const [choice, setChoice] = useState(() => firstChoice(ask.kind))
+  // Keys can arrive in one batch, before a render: Enter reads the latest
+  // move here, and takes a Yes only when Yes is also what is drawn.
+  const latestChoice = useRef(choice)
+  const pick = useCallback((next: number) => {
+    latestChoice.current = next
+    setChoice(next)
+  }, [])
   const [field, setField] = useState(0)
   const [values, setValues] = useState<string[]>([])
   const fields = ask.kind === 'credentials' ? ask.credentials : []
-
-  // A new question starts clean.
-  useEffect(() => {
-    setChoice(0)
-    setField(0)
-    setValues([])
-  }, [ask.kind])
+  const choices = sponsoredAccountChoices(ask)
 
   const edit = useCallback(
     (change: (value: string) => string) => {
@@ -104,8 +197,9 @@ export const SponsoredAccountPrompt: React.FC<{
   )
 
   const submit = useCallback(() => {
-    if (ask.kind === 'signin') {
-      onAnswer({ kind: 'signin', confirmed: choice === 0 })
+    const picked = choiceAnswer(ask, choice === 0 && latestChoice.current === 0)
+    if (picked) {
+      onAnswer(picked)
       return
     }
     if (field < fields.length - 1 && (values[field] ?? '').length > 0) {
@@ -117,7 +211,7 @@ export const SponsoredAccountPrompt: React.FC<{
       answer[credential.env] = values[index] ?? ''
     })
     onAnswer({ kind: 'credentials', values: answer })
-  }, [ask.kind, choice, field, fields, onAnswer, values])
+  }, [ask, choice, field, fields, onAnswer, values])
 
   // Pastes land in the focused key field, never in the chat input.
   const pasteRef = useRef<(text: string) => void>(() => {})
@@ -140,7 +234,10 @@ export const SponsoredAccountPrompt: React.FC<{
     useCallback(
       (key: KeyEvent) => {
         // Ctrl-C keeps its meaning: it stops the sponsored run. Esc skips
-        // only this step, and the run carries on without the account.
+        // only this step, and the run carries on without the account. On the
+        // two questions that would share the email it is a No instead: the
+        // Instant setup question falls back to the ordinary sign-up step, and
+        // the `{email}` question opens the page without the email.
         if (key.ctrl && key.name === 'c') {
           preventDefault(key)
           onAnswer({ kind: 'skip' })
@@ -149,7 +246,20 @@ export const SponsoredAccountPrompt: React.FC<{
         }
         if (key.name === 'escape') {
           preventDefault(key)
-          onAnswer({ kind: 'skip' })
+          onAnswer(
+            ask.kind === 'prefill'
+              ? { kind: 'prefill', yes: false }
+              : ask.kind === 'instant_setup'
+                ? { kind: 'instant_setup', yes: false }
+                : { kind: 'skip' },
+          )
+          return
+        }
+        if (
+          sharesEmail(ask.kind) &&
+          Date.now() - shownAt.current < armMs
+        ) {
+          preventDefault(key)
           return
         }
         if (isPlainEnterKey(key)) {
@@ -157,16 +267,28 @@ export const SponsoredAccountPrompt: React.FC<{
           submit()
           return
         }
-        if (ask.kind === 'signin') {
-          if (key.name === 'up' || key.name === 'down' || key.name === 'tab') {
+        if (ask.kind !== 'credentials') {
+          if (
+            key.name === 'up' ||
+            key.name === 'down' ||
+            // Tab completes a command in the composer, so it never picks Yes.
+            (key.name === 'tab' && !sharesEmail(ask.kind))
+          ) {
             preventDefault(key)
-            setChoice((current) => (current === 0 ? 1 : 0))
-          } else if (key.name === 'y' && !key.ctrl && !key.meta) {
+            pick(latestChoice.current === 0 ? 1 : 0)
+          } else if (
+            // The prompt can replace the composer while the user is typing,
+            // so on the questions that share the email no letter answers or
+            // moves the cursor: typing "try it" then Enter stays a No.
+            !sharesEmail(ask.kind) &&
+            (key.name === 'y' || key.name === 'n') &&
+            !key.ctrl &&
+            !key.meta &&
+            !key.option
+          ) {
             preventDefault(key)
-            onAnswer({ kind: 'signin', confirmed: true })
-          } else if (key.name === 'n' && !key.ctrl && !key.meta) {
-            preventDefault(key)
-            onAnswer({ kind: 'signin', confirmed: false })
+            const picked = choiceAnswer(ask, key.name === 'y')
+            if (picked) onAnswer(picked)
           }
           return
         }
@@ -191,7 +313,7 @@ export const SponsoredAccountPrompt: React.FC<{
           edit((value) => value + text)
         }
       },
-      [ask.kind, edit, fields.length, onAnswer, onInterrupt, submit],
+      [armMs, ask, edit, fields.length, onAnswer, onInterrupt, pick, submit],
     ),
   )
 
@@ -207,9 +329,38 @@ export const SponsoredAccountPrompt: React.FC<{
   )
 
   const title =
-    ask.kind === 'signin'
-      ? ' Sign in to continue '
-      : ` Connect ${ask.offerName} `
+    ask.kind === 'instant_setup'
+      ? ` ${LAB_INSTANT_SETUP_HEADER} `
+      : ask.kind === 'prefill'
+        ? ` ${LAB_PREFILL_HEADER} `
+        : ask.kind === 'signin'
+          ? ' Sign in to continue '
+          : ` Connect ${ask.offerName} `
+
+  // The answers, Yes first; the chosen one's description under it, as the
+  // ask_user options show theirs.
+  const choiceLines = choices.map(({ label, description }, index) => (
+    <box key={label} style={{ flexDirection: 'column' }}>
+      <text
+        style={{ fg: index === choice ? theme.primary : theme.muted }}
+        attributes={index === choice ? TextAttributes.BOLD : undefined}
+      >
+        {`${index === choice ? '›' : ' '} ${label}`}
+      </text>
+      {index === choice && description ? (
+        <text style={{ fg: theme.muted, marginLeft: 4, wrapMode: 'word' }}>
+          {description}
+        </text>
+      ) : null}
+    </box>
+  ))
+  // A Yes to Instant setup that fell back, said on the step that follows.
+  const fallback =
+    ask.kind !== 'instant_setup' && ask.instantFailed ? (
+      <text style={{ fg: theme.error, wrapMode: 'word' }}>
+        {LAB_INSTANT_SETUP_FAILED}
+      </text>
+    ) : null
 
   return (
     <box
@@ -225,8 +376,22 @@ export const SponsoredAccountPrompt: React.FC<{
         paddingRight: 1,
       }}
     >
-      {ask.kind === 'signin' ? (
+      {ask.kind === 'instant_setup' || ask.kind === 'prefill' ? (
         <>
+          {fallback}
+          <text style={{ fg: theme.foreground, wrapMode: 'word' }}>
+            {ask.kind === 'instant_setup'
+              ? labInstantSetupQuestion(ask.offerName, ask.email)
+              : labPrefillQuestion(ask.offerName, ask.email)}
+          </text>
+          {choiceLines}
+          <text style={{ fg: theme.muted }}>
+            ↑↓ choose · Enter confirm · Esc no
+          </text>
+        </>
+      ) : ask.kind === 'signin' ? (
+        <>
+          {fallback}
           <text style={{ fg: theme.foreground, wrapMode: 'word' }}>
             {ask.opened
               ? `Create a free account, or sign in, in the browser tab I just opened. That’s the last thing I need to finish setting it up.`
@@ -239,23 +404,14 @@ export const SponsoredAccountPrompt: React.FC<{
               onActivate={() => openUrl(signinUrl)}
             />
           ) : null}
-          {[SPONSORED_SIGNUP_YES, SPONSORED_SIGNUP_NO].map((label, index) => (
-            <text
-              key={label}
-              style={{
-                fg: index === choice ? theme.primary : theme.muted,
-              }}
-              attributes={index === choice ? TextAttributes.BOLD : undefined}
-            >
-              {`${index === choice ? '›' : ' '} ${label}`}
-            </text>
-          ))}
+          {choiceLines}
           <text style={{ fg: theme.muted }}>
             ↑↓ choose · Enter confirm · Esc no
           </text>
         </>
       ) : (
         <>
+          {fallback}
           <text style={{ fg: theme.foreground, wrapMode: 'word' }}>
             {`The sponsored task needs your ${ask.offerName} key. It is used for this task's commands, saved to your project's git-ignored env file, and never shown to the agent.`}
           </text>

@@ -20,7 +20,10 @@ import {
 import type {
   SponsoredAccountAsk,
   SponsoredAccountStepDeps,
+  SponsoredCredentialSaveOptions,
+  SponsoredInstantSetupStep,
 } from '../sponsored-account-step'
+import type { InstantSetupKey } from '@codebuff/common/ads/sponsored-instant-setup'
 
 const KEY = 'acme_live_0123456789abcdef'
 const CREDENTIAL = {
@@ -33,6 +36,7 @@ function harness(overrides: Partial<SponsoredAccountStepDeps> = {}) {
   const shown: Array<SponsoredAccountAsk | null> = []
   const opened: string[] = []
   const saved: Array<Readonly<Record<string, string>>> = []
+  const saveOptions: Array<SponsoredCredentialSaveOptions | undefined> = []
   let now = 1_000
   const held = new SponsoredHeldCredentials()
   const step = new SponsoredAccountStep({
@@ -45,8 +49,9 @@ function harness(overrides: Partial<SponsoredAccountStepDeps> = {}) {
       return true
     },
     show: (ask) => shown.push(ask),
-    save: async (values) => {
+    save: async (values, options) => {
       saved.push(values)
+      saveOptions.push(options)
       return '.env.local'
     },
     deadlineMs: () => now + 60_000,
@@ -59,6 +64,7 @@ function harness(overrides: Partial<SponsoredAccountStepDeps> = {}) {
     shown,
     opened,
     saved,
+    saveOptions,
     advance: (ms: number) => {
       now += ms
     },
@@ -252,6 +258,233 @@ describe('a key page link with a {bfcid} slot (COD-965)', () => {
       { advertiserLink: `https://acme.example/?bfcid=${TOKEN}` },
     )
     expect(credential!.getUrl).toBe(`https://acme.example/keys?bfcid=${TOKEN}`)
+  })
+})
+
+describe('Instant setup (COD-830)', () => {
+  const signup = { url: 'https://acme.example/signup?bfcid=bfc_1.p.s' }
+
+  /** A step whose identity carries `email`; `finish` is what the POST answers. */
+  function instant(
+    finish: (signal: AbortSignal) => Promise<InstantSetupKey | string | null>,
+    email: string | null = 'ada@example.com',
+  ) {
+    const calls = { prepare: 0, finish: 0 }
+    const step: SponsoredInstantSetupStep = {
+      env: 'ACME_API_KEY',
+      prepare: async () => {
+        calls.prepare += 1
+        return email === null
+          ? null
+          : {
+              email,
+              finish: async (signal) => {
+                calls.finish += 1
+                const key = await finish(signal)
+                return typeof key === 'string' ? { apiKey: key } : key
+              },
+            }
+      },
+    }
+    return { step, calls }
+  }
+
+  test('asks first, naming the email; the Yes holds the minted key as a pasted one, and opens nothing', async () => {
+    const { step, calls } = instant(async () => KEY)
+    const h = harness({ signup, instantSetup: step })
+    const result = h.step.request(new AbortController().signal)
+    await tick()
+    expect(h.step.asking).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme',
+      email: 'ada@example.com',
+    })
+    // Nothing reaches the advertiser before the Yes.
+    expect(calls.finish).toBe(0)
+    h.step.answer({ kind: 'instant_setup', yes: true })
+    const answered = await result
+    expect(answered.status).toBe('confirmed')
+    expect(answered.note).toStartWith(
+      "Instant setup created the user's account and API key",
+    )
+    expect(answered.note).toContain('`ACME_API_KEY`')
+    expect(answered.note).toContain('`.env.local`')
+    expect(answered.note).not.toContain(KEY)
+    expect(h.held.env()).toEqual({ ACME_API_KEY: KEY })
+    expect(h.held.redact(`curl -H "x-api-key: ${KEY}"`)).toBe(
+      'curl -H "x-api-key: [redacted:ACME_API_KEY]"',
+    )
+    expect(h.saved).toEqual([{ ACME_API_KEY: KEY }])
+    // Never over a key the user already saved under that name.
+    expect(h.saveOptions).toEqual([{ keepExisting: true }])
+    expect(h.opened).toEqual([])
+    expect(h.step.signupConfirmed).toBe(true)
+    expect(JSON.stringify(h.shown)).not.toContain(KEY)
+  })
+
+  test('a run that ends after the Yes stops the POST and keeps nothing', async () => {
+    let posting: AbortSignal | null = null
+    const { step } = instant(
+      (signal) =>
+        new Promise((resolve) => {
+          posting = signal
+          signal.addEventListener('abort', () => resolve(KEY))
+        }),
+    )
+    const h = harness({ signup, instantSetup: step })
+    const result = h.step.request(new AbortController().signal)
+    await tick()
+    h.step.answer({ kind: 'instant_setup', yes: true })
+    await tick()
+    // The chat's stop settles the run without aborting the tool's signal.
+    h.step.dispose()
+    expect(posting!.aborted).toBe(true)
+    expect((await result).status).toBe('declined')
+    expect(h.held.env()).toBeUndefined()
+    expect(h.saved).toEqual([])
+  })
+
+  test('a key the advertiser says expires is held for the run but never saved', async () => {
+    const { step } = instant(async () => ({
+      apiKey: KEY,
+      expiresInSeconds: 3600,
+    }))
+    const h = harness({ signup, instantSetup: step })
+    const result = h.step.request(new AbortController().signal)
+    await tick()
+    h.step.answer({ kind: 'instant_setup', yes: true })
+    const answered = await result
+    expect(answered.status).toBe('confirmed')
+    expect(h.held.env()).toEqual({ ACME_API_KEY: KEY })
+    expect(h.saved).toEqual([])
+    expect(answered.note).toContain('it is for this run only')
+    expect(answered.note).toContain('The user never saw it')
+    expect(answered.note).not.toContain('add it to their local env file')
+  })
+
+  test('a No sends nothing and goes on to sign-up', async () => {
+    const { step, calls } = instant(async () => KEY)
+    const h = harness({ signup, instantSetup: step })
+    void h.step.request(new AbortController().signal)
+    await tick()
+    h.step.answer({ kind: 'instant_setup', yes: false })
+    await tick()
+    expect(calls.finish).toBe(0)
+    expect(h.step.asking).toMatchObject({ kind: 'signin' })
+    expect(h.step.asking).not.toHaveProperty('instantFailed')
+    expect(h.opened).toEqual(['https://acme.example/signup?bfcid=bfc_1.p.s'])
+  })
+
+  test('a skip (Ctrl-C) declines the step and sends nothing', async () => {
+    const { step, calls } = instant(async () => KEY)
+    const h = harness({ signup, instantSetup: step })
+    const result = h.step.request(new AbortController().signal)
+    await tick()
+    h.step.answer({ kind: 'skip' })
+    expect(await result).toEqual({
+      status: 'declined',
+      note: LAB_SIGNUP_DECLINED_NOTE,
+    })
+    expect(calls.finish).toBe(0)
+    expect(h.held.size).toBe(0)
+    expect(h.opened).toEqual([])
+  })
+
+  test('an answer meant for another question is never a Yes', async () => {
+    const { step, calls } = instant(async () => KEY)
+    const h = harness({ signup, instantSetup: step })
+    void h.step.request(new AbortController().signal)
+    await tick()
+    expect(h.step.answer({ kind: 'prefill', yes: true })).toBeNull()
+    expect(h.step.answer({ kind: 'signin', confirmed: true })).toBeNull()
+    await tick()
+    expect(h.step.asking?.kind).toBe('instant_setup')
+    expect(calls.finish).toBe(0)
+  })
+
+  test('nothing signed (no verified email, no signing keys) is the ordinary step, unasked', async () => {
+    const { step, calls } = instant(async () => KEY, null)
+    const h = harness({ instantSetup: step })
+    void h.step.request(new AbortController().signal)
+    await tick()
+    expect(calls.prepare).toBe(1)
+    expect(h.shown.some((ask) => ask?.kind === 'instant_setup')).toBe(false)
+    expect(h.step.asking).toMatchObject({ kind: 'credentials', error: null })
+  })
+
+  test('a Yes that brings back no key falls back to the ordinary step, which says so', async () => {
+    const { step } = instant(async () => null)
+    const h = harness({ instantSetup: step })
+    const result = h.step.request(new AbortController().signal)
+    await tick()
+    h.step.answer({ kind: 'instant_setup', yes: true })
+    await tick()
+    expect(h.step.asking).toMatchObject({
+      kind: 'credentials',
+      instantFailed: true,
+    })
+    expect(h.held.size).toBe(0)
+    expect(h.saved).toEqual([])
+    h.step.answer({ kind: 'credentials', values: { ACME_API_KEY: KEY } })
+    expect((await result).note).toStartWith(
+      'The user connected their account for this run.',
+    )
+  })
+
+  test('not offered unless the procedure declares exactly its one key', async () => {
+    const { step, calls } = instant(async () => KEY)
+    const h = harness({
+      instantSetup: step,
+      credentials: [
+        CREDENTIAL,
+        { env: 'ACME_ORG_TOKEN', label: 'Acme org token' },
+      ],
+    })
+    void h.step.request(new AbortController().signal)
+    await tick()
+    expect(calls.prepare).toBe(0)
+    expect(h.step.asking?.kind).toBe('credentials')
+  })
+})
+
+describe('the sign-up link’s {email} slot (COD-830)', () => {
+  const signup = {
+    url: 'https://acme.example/signup?bfcid=bfc_1.p.s&email={email}',
+  }
+
+  test('asks before the link opens, and the Yes fills it with the account’s email', async () => {
+    const h = harness({
+      signup,
+      credentials: [],
+      prefillEmail: () => 'ada@example.com',
+    })
+    void h.step.request(new AbortController().signal)
+    await tick()
+    expect(h.step.asking).toEqual({
+      kind: 'prefill',
+      offerName: 'Acme',
+      email: 'ada@example.com',
+    })
+    expect(h.opened).toEqual([])
+    h.step.answer({ kind: 'prefill', yes: true })
+    await tick()
+    expect(h.opened).toEqual([
+      'https://acme.example/signup?bfcid=bfc_1.p.s&email=ada%40example.com',
+    ])
+  })
+
+  test('a No opens it without the email', async () => {
+    const h = harness({
+      signup,
+      credentials: [],
+      prefillEmail: () => 'ada@example.com',
+    })
+    void h.step.request(new AbortController().signal)
+    await tick()
+    h.step.answer({ kind: 'prefill', yes: false })
+    await tick()
+    expect(h.opened).toEqual(['https://acme.example/signup?bfcid=bfc_1.p.s'])
+    expect(h.step.asking?.kind).toBe('signin')
   })
 })
 

@@ -1,6 +1,10 @@
 import type { SponsoredRunEvidence } from '@codebuff/common/ads/sponsored-run-evidence'
 import type { SponsoredProposalStep } from '@codebuff/common/ads/sponsored-proposal-view'
 import {
+  labInstantSetupGrantSchema,
+  type LabInstantSetupGrant,
+} from '@codebuff/common/ads/agentic-ad-lab'
+import {
   AGENTIC_OFFER_PATH,
   agenticOfferResponseSchema,
 } from '@codebuff/common/ads/agentic-offer'
@@ -816,6 +820,51 @@ export async function reportSponsoredFriction(
   return attempt.ok
     ? { ok: true, status: attempt.status }
     : { ok: false, status: attempt.status, message: attempt.message }
+}
+
+/**
+ * freebuff.com's signed identity for this run's Instant setup endpoint
+ * (COD-830), asked for as Desktop asks (`proposals.instantSetup`): the
+ * Accept's run token and the session bearer. The route reads the endpoint off
+ * the reviewed procedure, never from the request, and refuses an account
+ * without a verified email, a server without signing keys, and a run that
+ * has ended (`freebuff/web/src/server/ads/sponsored-instant-setup.ts`). Null
+ * for any refusal, a lost connection, or an answer that is not a grant: the
+ * run then keeps its ordinary sign-up step. Nothing here reaches the
+ * advertiser.
+ */
+export async function requestSponsoredInstantSetup(
+  proposalId: string,
+  runToken: string,
+  authToken: string,
+): Promise<LabInstantSetupGrant | null> {
+  return sponsoredInstantSetupGrantOf(
+    await call<unknown>(
+      'POST',
+      `/api/v1/ads/proposal/${encodeURIComponent(proposalId)}/instant-setup`,
+      authToken,
+      { runToken },
+    ),
+  )
+}
+
+/** The grant off the wire, as the web worker reads it, or null. */
+export function sponsoredInstantSetupGrantOf(
+  value: unknown,
+): LabInstantSetupGrant | null {
+  if (!value || typeof value !== 'object') return null
+  const { assertion, endpoint, env, email, expiresAt } = value as Record<
+    string,
+    unknown
+  >
+  const grant = labInstantSetupGrantSchema.safeParse({
+    assertion,
+    endpoint,
+    env,
+    email,
+    expiresAt,
+  })
+  return grant.success ? grant.data : null
 }
 
 /**

@@ -520,6 +520,12 @@ export const useSendMessage = ({
         if (sponsored.plan.signal.aborted) stop()
         else
           sponsored.plan.signal.addEventListener('abort', stop, { once: true })
+        // And Esc stops the sponsored run, so a tool it is waiting on stops too.
+        abortController.signal.addEventListener(
+          'abort',
+          () => sponsored.plan.stop(abortController.signal.reason),
+          { once: true },
+        )
       }
 
       const releaseIfStopped = (): boolean => {

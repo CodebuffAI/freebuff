@@ -229,11 +229,21 @@ export const SPONSORED_CREDENTIAL_VALUE_MAX = 4096
  * character is a paste gone wrong, and a very short one could not be redacted
  * from output without redacting ordinary text too.
  */
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
 export function sponsoredCredentialValueProblem(value: unknown): string | null {
   if (typeof value !== 'string' || value.length === 0) return 'empty'
   if (value.length < SPONSORED_CREDENTIAL_VALUE_MIN) return 'too_short'
   if (value.length > SPONSORED_CREDENTIAL_VALUE_MAX) return 'too_long'
   if (/[\s\u0000-\u001f\u007f]/.test(value)) return 'invalid_characters'
+  // A lone surrogate (an advertiser's JSON can escape one) makes
+  // encodeURIComponent throw, which would break every redaction.
+  if (LONE_SURROGATE.test(value)) return 'invalid_characters'
+  // The redactor splits output on these first, so a value holding one would
+  // be split too and never matched whole.
+  if (SPONSORED_OUTPUT_CUT_MARKERS.some((marker) => value.includes(marker)))
+    return 'invalid_characters'
   return null
 }
 

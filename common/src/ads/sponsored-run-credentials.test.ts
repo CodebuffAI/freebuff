@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { scrubSponsoredLocalEnv } from './sponsored-local-execution'
 import {
   SPONSORED_CREDENTIAL_TOO_DEEP,
+  SPONSORED_OUTPUT_CUT_MARKERS,
   SPONSORED_OUTPUT_TRUNCATION_TEXT,
   SPONSORED_RUN_CREDENTIAL_MAX,
   declaredRunCredentials,
@@ -184,6 +185,14 @@ describe('values', () => {
     expect(sponsoredCredentialValueProblem('abc defgh ij')).toBe('invalid_characters')
     expect(sponsoredCredentialValueProblem('abcdefgh\n')).toBe('invalid_characters')
     expect(sponsoredCredentialValueProblem(42)).toBe('empty')
+    expect(sponsoredCredentialValueProblem('sk_live_\ud800abcdefgh')).toBe(
+      'invalid_characters',
+    )
+    expect(sponsoredCredentialValueProblem('sk_live_\ud83d\ude00abcd')).toBeNull()
+    for (const marker of SPONSORED_OUTPUT_CUT_MARKERS)
+      expect(sponsoredCredentialValueProblem(`sk_live_${marker}abcd`)).toBe(
+        'invalid_characters',
+      )
   })
 })
 

@@ -98,6 +98,9 @@ import {
   sponsoredRunLinksSignupStep,
 } from '@codebuff/common/ads/sponsored-run-links'
 import { saveSponsoredCredentialsToEnvFile } from '@codebuff/common/ads/sponsored-env-file'
+import { declaredInstantSetup } from '@codebuff/common/ads/sponsored-instant-setup'
+import type { SponsoredInstantSetup } from '@codebuff/common/ads/sponsored-instant-setup'
+import { advertiserClickIdFromLink } from '@codebuff/common/ads/sponsored-procedure-inputs'
 import {
   SPONSORED_STEP_FIX_MIN_GRANT_MS,
   captureSponsoredStepBaseline,
@@ -147,7 +150,7 @@ import {
 } from '../../../sdk/src/tools/sponsored-sandbox'
 import { sponsoredToolchainReadRoots } from '../../../sdk/src/tools/sponsored-toolchain'
 import { useSponsoredRunStore } from '../state/sponsored-run-store'
-import { getAuthToken } from './auth'
+import { getAuthToken, getUserCredentials } from './auth'
 import { getConfigDir } from './config-dir'
 import { getSystemProcessEnv } from './env'
 import {
@@ -170,6 +173,10 @@ import {
   SponsoredAccountStep,
   SponsoredHeldCredentials,
 } from './sponsored-account-step'
+import {
+  SPONSORED_INSTANT_SETUP_METRIC,
+  sponsoredInstantSetupStep,
+} from './sponsored-instant-setup'
 import { sponsoredSignupTool } from './sponsored-signup-tool'
 import {
   SPONSORED_INSTALL_TOOL_EXEC,
@@ -186,6 +193,7 @@ import {
   previewSponsoredProposal,
   reportSponsoredFriction,
   reportSponsoredRunState,
+  requestSponsoredInstantSetup,
   resolveSponsoredPackage,
   sponsoredProcedureSha256,
 } from './sponsored-proposal-api'
@@ -222,6 +230,8 @@ import type { SponsoredInflightPort } from './sponsored-run-inflight'
 import type {
   SponsoredAccountAnswer,
   SponsoredAccountAsk,
+  SponsoredCredentialSaveOptions,
+  SponsoredInstantSetupStep,
 } from './sponsored-account-step'
 import { sponsoredComputeRunDeadlineMs } from '@codebuff/common/ads/sponsored-compute-contract'
 import type { SponsoredComputeGrant } from '@codebuff/common/ads/sponsored-compute-contract'
@@ -350,6 +360,13 @@ export type SponsoredTurnPlan = {
   extraCodebuffMetadata: Record<string, string>
   /** Aborted by an interrupt or by the grant expiring. Chat links its own to it. */
   signal: AbortSignal
+  /**
+   * The chat turn's own stop (Esc), the other way round. A custom tool the
+   * turn is waiting on (the account step's Instant setup grant or POST) only
+   * stops on the run's signal, and the run settles only once that tool
+   * returns, so without this a stopped turn could still send and save.
+   */
+  stop: (reason: unknown) => void
   cwd: string
   /**
    * Chat calls this on the turn's model events (`withSponsoredModelEventTap`):
@@ -442,7 +459,22 @@ export type SponsoredRunDeps = {
   saveCredentials?: (
     workspace: string,
     values: Readonly<Record<string, string>>,
+    options?: SponsoredCredentialSaveOptions,
   ) => Promise<string | undefined>
+  /**
+   * freebuff.com's signed identity for a procedure's Instant setup endpoint
+   * (COD-830, `requestSponsoredInstantSetup`). Absent means Instant setup is
+   * never offered and the run keeps its ordinary sign-up step.
+   */
+  instantSetupGrant?: typeof requestSponsoredInstantSetup
+  /** The fetch Instant setup POSTs to the advertiser with. Tests replace it. */
+  instantSetupFetch?: typeof fetch
+  /**
+   * The signed-in account's email, offered for a sign-up link's `{email}`
+   * slot with the user's Yes for that run (COD-830). Absent offers nothing,
+   * and the slot is removed.
+   */
+  accountEmail?: () => string | null
 }
 
 function sameTarget(
@@ -1219,8 +1251,19 @@ export class SponsoredRun {
     })
     const declaredCredentials = links.credentials
     const signup = sponsoredRunLinksSignupStep(links)
+    // Instant setup (COD-830), when the reviewed procedure declares it, as
+    // Desktop offers it: before sign-up, for its one declared key.
+    const instantDeclared = declaredInstantSetup(active.procedure)
+    const instantSetup =
+      instantDeclared && declaredCredentials.length > 0
+        ? this.instantSetupStep(active, instantDeclared)
+        : undefined
     if (signup || declaredCredentials.length > 0) {
       active.accountStep = new SponsoredAccountStep({
+        ...(instantSetup ? { instantSetup } : {}),
+        ...(this.deps.accountEmail
+          ? { prefillEmail: this.deps.accountEmail }
+          : {}),
         offerName: active.advertiserName,
         signup,
         credentials: declaredCredentials,
@@ -1239,10 +1282,11 @@ export class SponsoredRun {
         show: (account) => {
           if (!active.settled) this.set({ account })
         },
-        save: (values) =>
+        save: (values, options) =>
           (this.deps.saveCredentials ?? saveSponsoredCredentialsForProject)(
             this.projectRoot,
             values,
+            options,
           ),
         deadlineMs: () =>
           (active.runDeadlineMs ?? this.deps.now()) -
@@ -1374,6 +1418,10 @@ export class SponsoredRun {
         freebuff_sponsored_surface: 'cli',
       },
       signal: active.abort.signal,
+      stop: (reason) => {
+        if (!active.settled && !active.abort.signal.aborted)
+          active.abort.abort(`interrupted: ${String(reason ?? 'esc')}`)
+      },
       cwd: this.projectRoot,
       onModelEvent: () => {
         if (!active.settled) this.computeStarted(active)
@@ -1521,6 +1569,46 @@ export class SponsoredRun {
         stop?.removeEventListener('abort', interrupt)
       }
     }
+  }
+
+  /**
+   * Instant setup for this run (COD-830), as Desktop's `instantSetupStep`:
+   * the signed identity from freebuff.com with this run's token and the
+   * session bearer, then, on the user's Yes, the POST from this machine to
+   * the endpoint the reviewed procedure declares. Undefined when this build
+   * cannot ask for the identity. A stopped run asks for none, and the log
+   * lines carry ids and an outcome only.
+   */
+  private instantSetupStep(
+    active: NonNullable<SponsoredRun['active']>,
+    declared: SponsoredInstantSetup,
+  ): SponsoredInstantSetupStep | undefined {
+    const requestGrant = this.deps.instantSetupGrant
+    if (!requestGrant) return undefined
+    return sponsoredInstantSetupStep({
+      declared,
+      grant: async () => {
+        const authToken = this.deps.getToken()
+        if (!authToken || active.settled) return null
+        return requestGrant(active.proposalId, active.runToken, authToken)
+      },
+      bfcid: advertiserClickIdFromLink(active.runtimeInputs.advertiserLink),
+      now: this.deps.now,
+      ...(this.deps.instantSetupFetch
+        ? { fetchImpl: this.deps.instantSetupFetch }
+        : {}),
+      onOutcome: (outcome) =>
+        logger.info(
+          {
+            metric: SPONSORED_INSTANT_SETUP_METRIC,
+            surface: 'cli',
+            proposalId: active.proposalId,
+            runId: active.runId,
+            ...outcome,
+          },
+          '[sponsored-run] instant setup',
+        ),
+    })
   }
 
   /**
@@ -2586,11 +2674,13 @@ export function redactSponsoredOverrideTools<T extends object>(
 export async function saveSponsoredCredentialsForProject(
   workspace: string,
   values: Readonly<Record<string, string>>,
-  git: GitRunner = bunGitRunner,
+  options: SponsoredCredentialSaveOptions & { git?: GitRunner } = {},
 ): Promise<string | undefined> {
+  const git = options.git ?? bunGitRunner
   const outcome = await saveSponsoredCredentialsToEnvFile({
     workspace,
     values,
+    keepExisting: options.keepExisting,
     isIgnored: async (root, relative) =>
       (await git(['check-ignore', '-q', '--', relative], root)).exitCode === 0,
     stagingDir: async (root) => {
@@ -2719,6 +2809,8 @@ export const defaultSponsoredRunDeps = (
   reportState: reportSponsoredRunState,
   reportFriction: reportSponsoredFriction,
   resolvePackage: resolveSponsoredPackage,
+  instantSetupGrant: requestSponsoredInstantSetup,
+  accountEmail: () => getUserCredentials()?.email ?? null,
   getToken: getAuthToken,
   platform: process.platform,
   containment: sponsoredContainment,

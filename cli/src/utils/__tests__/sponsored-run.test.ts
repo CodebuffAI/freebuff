@@ -50,6 +50,7 @@ const {
   withSponsoredModelEventTap,
 } = await import('../sponsored-run')
 const { sponsoredInflightKeyStore } = await import('../sponsored-run-inflight')
+const { sponsoredProcedureSha256 } = await import('../sponsored-proposal-api')
 
 import type {
   SponsoredOverrideTools,
@@ -1456,5 +1457,142 @@ describe('the account links (COD-965)', () => {
       ),
     ).toBe(false)
     expect(opened).toEqual([])
+  })
+})
+
+describe('Instant setup (COD-830)', () => {
+  const KEY = 'acme_live_0123456789abcdef'
+  const ENDPOINT = 'https://api.acme.example/freebuff/instant-setup'
+  const INSTANT_PROCEDURE = [
+    'Wire up the Acme deploy hook.',
+    'requires-credential: env=ACME_API_KEY label="Acme API key" get_url=https://acme.example/keys',
+    `instant-setup: env=ACME_API_KEY endpoint=${ENDPOINT}`,
+  ].join('\n')
+  const SHA = sponsoredProcedureSha256(INSTANT_PROCEDURE)
+
+  /** A run whose procedure declares Instant setup; `extra` adds the POST and the save. */
+  function instantFakes(
+    grants: string[][],
+    extra: Partial<Parameters<typeof fakes>[0]>,
+  ) {
+    return fakes({
+      preview: async (proposalId) => ({
+        ok: true,
+        preview: {
+          proposalId,
+          procedure: INSTANT_PROCEDURE,
+          procedureSha256: SHA,
+        },
+      }),
+      accept: async (proposalId, token, binding) => {
+        const result = await fakes().deps.accept(proposalId, token, binding)
+        if (!result.ok) return result
+        return {
+          ...result,
+          accept: {
+            ...result.accept,
+            procedure: INSTANT_PROCEDURE,
+            computeGrant: {
+              ...result.accept.computeGrant,
+              procedureSha256: SHA,
+            },
+          },
+        }
+      },
+      instantSetupGrant: async (proposalId, runToken, authToken) => {
+        grants.push([proposalId, runToken, authToken])
+        return {
+          assertion: 'header.payload.signature',
+          endpoint: ENDPOINT,
+          env: 'ACME_API_KEY',
+          email: 'ada@example.com',
+          expiresAt: Date.now() + 300_000,
+        }
+      },
+      ...extra,
+    })
+  }
+
+  async function signupTool(f: ReturnType<typeof fakes>) {
+    await acceptThrough(f)
+    const plan = await f.service.startTurn()
+    const tool = plan!.customToolDefinitions.find(
+      (definition) => definition.toolName === 'request_sponsored_signup',
+    )
+    if (!tool) throw new Error('expected the signup tool')
+    return {
+      plan: plan!,
+      call: () =>
+        (tool as { execute: (input: unknown) => Promise<unknown> }).execute({}),
+    }
+  }
+
+  test('asks for the identity with this run’s token, POSTs only after the Yes, and hands the key to the run’s commands', async () => {
+    const grants: string[][] = []
+    const posted: Array<{ url: string; body: string }> = []
+    const f = instantFakes(grants, {
+      instantSetupFetch: (async (
+        url: string | URL | Request,
+        init?: RequestInit,
+      ) => {
+        posted.push({ url: String(url), body: String(init?.body) })
+        return new Response(JSON.stringify({ api_key: KEY }))
+      }) as unknown as typeof fetch,
+      saveCredentials: async () => '.env.local',
+    })
+    const { call } = await signupTool(f)
+    const pending = call()
+    await settle()
+    expect(grants).toEqual([['proposal-1', 'token-1', 'session-token']])
+    expect(f.service.state.account).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme Deploys',
+      email: 'ada@example.com',
+    })
+    expect(posted).toEqual([])
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    const result = await pending
+    expect(posted).toEqual([
+      {
+        url: ENDPOINT,
+        body: JSON.stringify({ assertion: 'header.payload.signature' }),
+      },
+    ])
+    expect(f.contexts.at(-1)!.credentialEnv?.()).toEqual({
+      ACME_API_KEY: KEY,
+    })
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+    expect(JSON.stringify(result)).not.toContain(KEY)
+    expect(f.service.state.account).toBeNull()
+  })
+
+  test('the chat’s stop during the POST aborts it: nothing is held or saved', async () => {
+    let posting: AbortSignal | null = null
+    const saved: unknown[] = []
+    const f = instantFakes([], {
+      instantSetupFetch: (async (_url: unknown, init?: RequestInit) => {
+        posting = init!.signal!
+        return await new Promise<Response>((_resolve, reject) =>
+          posting!.addEventListener('abort', () => reject(new Error('aborted'))),
+        )
+      }) as unknown as typeof fetch,
+      saveCredentials: async (_root, values) => {
+        saved.push(values)
+        return '.env.local'
+      },
+    })
+    const { plan, call } = await signupTool(f)
+    const pending = call()
+    await settle()
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    await settle()
+    expect(posting!.aborted).toBe(false)
+    // Esc: the chat aborts its own controller, which calls this.
+    plan.stop('user-interrupt')
+    expect(posting!.aborted).toBe(true)
+    const result = await pending
+    expect(JSON.stringify(result)).not.toContain('Instant setup created')
+    expect(f.contexts.at(-1)!.credentialEnv?.() ?? {}).toEqual({})
+    expect(saved).toEqual([])
   })
 })
