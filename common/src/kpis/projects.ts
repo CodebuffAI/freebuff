@@ -27,6 +27,7 @@ export const PROJECTS = [
   },
   { id: 'security_abuse', name: 'Security and Abuse', owner: 'Victor' },
   { id: 'agent_harness', name: 'Agent harness', owner: 'Obada' },
+  { id: 'ui_latency', name: 'UI latency', owner: 'Obada' },
   { id: 'buffy', name: 'Buffy', owner: 'Sam' },
   { id: 'ios', name: 'iOS', owner: 'Josh' },
   { id: 'android', name: 'Android', owner: 'Josh' },

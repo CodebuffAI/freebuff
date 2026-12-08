@@ -585,8 +585,13 @@ export type HostedWorkspaceHost = {
   buildSha?: string
   nativeProtocolVersion?: number
   customTitleBar?: boolean
-  /** The native window stays hidden until the authenticated workspace has rendered. */
-  ready?(): Promise<void>
+  /**
+   * The native window stays hidden until the authenticated workspace has rendered. For the first
+   * window of a launch that waited on nobody, this resolves once that window is shown, with when
+   * Desktop's process started (ms since the epoch): where App start is timed from (ui-latency.ts).
+   * Otherwise, and on an older Desktop, it resolves at once with nothing.
+   */
+  ready?(): Promise<{ processStartedAt?: number } | void>
   /** Discover native run locations or explicitly change a chat’s sandbox. */
   runtime?(scope: {
     projectId: string
