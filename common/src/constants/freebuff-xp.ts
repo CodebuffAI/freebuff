@@ -20,7 +20,7 @@ export const XP_THEMES_UNLOCK = 1_000
 export const XP_ONE_TIME = {
   discord: 500,
   site: 500,
-  github: 250,
+  github: 500,
   /** Proving a work address with an emailed code. */
   work_email: 500,
   desktop: 1_000,
