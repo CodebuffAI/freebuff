@@ -21,17 +21,19 @@ export const PACE_TOLERANCE_MINUTES = 45
 /**
  * A KPI that adds up over the day (people, counts, dollars) and shows today
  * as it fills, on UTC days: its value so far grows toward the day's total, so
- * the wall projects it by pace. A ratio, score or time is not paced: today so
- * far is already the best guess at the whole day.
+ * the wall projects it by pace. A ratio, score, time or average (cost per
+ * turn) is not paced: today so far is already the best guess at the whole day.
  */
 export function isPaced(kpi: {
   unit: string
   settleDays: number
   daily?: boolean
+  average?: boolean
   timeZone?: string
 }): boolean {
   return (
     ['users', 'count', 'usd'].includes(kpi.unit) &&
+    !kpi.average &&
     kpi.settleDays === 0 &&
     !kpi.daily &&
     (!kpi.timeZone || kpi.timeZone === 'UTC')
