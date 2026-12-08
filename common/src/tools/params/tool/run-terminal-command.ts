@@ -1,10 +1,6 @@
 import z from 'zod/v4'
 
-import {
-  $getNativeToolCallExampleString,
-  jsonToolResultSchema,
-  repairInput,
-} from '../utils'
+import { jsonToolResultSchema, repairInput } from '../utils'
 
 import type { $ToolParams } from '../../constants'
 
@@ -120,59 +116,21 @@ export function buildGitCommitGuidePrompt(options: {
   )
 }
 
-const GIT_COMMIT_ATTRIBUTION_STEP = `4. **Create the commit, ending with this specific footer:**
-   \`\`\`
-   Generated with Codebuff 🤖
-   Co-Authored-By: Codebuff <noreply@codebuff.com>
-   \`\`\`
-   **Unless this repository or this user has asked for no attribution.** If the user says so, or an instruction file you have read (AGENTS.md, CLAUDE.md, a knowledge file) says not to add AI attribution, co-author lines or trailers, then end the message at its own last line: no footer, no \`Co-Authored-By\`, no "Generated with" line, and the footer in the examples below does not apply.
-   Commands run in bash on every OS (Git Bash on Windows), so always use HEREDOC syntax to format the message:
-   \`\`\`
-   git commit -m "$(cat <<'EOF'
-   Your commit message here.
-
+const GIT_COMMIT_ATTRIBUTION_STEP = `4. End the message with this footer, unless the user or an instruction file says no AI attribution:
    🤖 Generated with Codebuff
-   Co-Authored-By: Codebuff <noreply@codebuff.com>
-   EOF
-   )"
-   \`\`\`
-   The same HEREDOC, with the two footer lines omitted, is the form to use when attribution has been declined.`
+   Co-Authored-By: Codebuff <noreply@codebuff.com>`
 
-const GIT_COMMIT_PLAIN_STEP = `4. **Create the commit.** Do NOT add any trailer, footer, co-author line or attribution of any kind to the commit message — no \`Co-Authored-By\`, no "Generated with" line. The message is the message and nothing else.
-   Commands run in bash on every OS (Git Bash on Windows), so always use HEREDOC syntax to format the message:
-   \`\`\`
-   git commit -m "$(cat <<'EOF'
-   Your commit message here.
-   EOF
-   )"
-   \`\`\``
+const GIT_COMMIT_PLAIN_STEP = `4. Add no footer, trailer or co-author line.`
 
 const GIT_COMMIT_GUIDE_HEAD = `
-### Using git to commit changes
-
-When the user requests a new git commit, please follow these steps closely:
-
-1. **Run two run_terminal_command tool calls:**
-   - Run \`git diff\` to review both staged and unstaged modifications.
-   - Run \`git log\` to check recent commit messages, ensuring consistency with this repository's style.
-
-2. **Select relevant files to include in the commit:**
-   Use the git context established at the start of this conversation to decide which files are pertinent to the changes. Stage any new untracked files that are relevant, but avoid committing previously modified files (from the beginning of the conversation) unless they directly relate to this commit.
-
-3. **Check the staged changes and write the message.** Leave out sensitive details. Write one or two concise, specific sentences on why the change was made, not just what changed.
-
+Git commits (only when the user asks):
+1. Run git diff and git log, to see the changes and the message style.
+2. Stage only the files of this change.
+3. Write 1 or 2 sentences that say why.
 `
 
 const GIT_COMMIT_GUIDE_TAIL = `
-
-**Important details**
-
-- When feasible, use a single \`git commit -am\` command to add and commit together, but do not accidentally stage unrelated files.
-- Change git configuration only when the task requires it; prefer repository-local settings.
-- Push to the remote repository only when the user has authorized pushing.
-- Avoid using interactive flags (e.g., \`-i\`) that require unsupported interactive input.
-- Do not create an empty commit if there are no changes.
-`
+5. Use a HEREDOC for the message. Do not push unless the user asked. Do not make an empty commit. Do not use interactive flags (-i).`
 
 /** The default commit guidance, including attribution. */
 export const gitCommitGuidePrompt = buildGitCommitGuidePrompt({
@@ -199,84 +157,43 @@ function normalizeCommandInput(input: Record<string, unknown>) {
 
 const toolName = 'run_terminal_command'
 const endsAgentStep = true
-const commandSchema = z
-  .object({
-    // Can be empty to use it for a timeout.
-    command: z
-      .string()
-      .min(1, 'Command cannot be empty')
-      .describe(
-        `CLI command. Always executed with bash (Git Bash on Windows), so use POSIX syntax on every OS: \`mv\`/\`rm\`, \`/dev/null\`, heredocs. Never use cmd.exe syntax like \`del\`, \`move\`, or \`> nul\` — on Windows \`> nul\` creates a literal file named "nul" that is very hard to delete.`,
-      ),
-    process_type: z
-      .enum(['SYNC', 'BACKGROUND'])
-      .default('SYNC')
-      .describe(
-        `Either SYNC (waits, returns output) or BACKGROUND (runs in background). Default SYNC`,
-      ),
-    cwd: z
-      .string()
-      .optional()
-      .describe(
-        `The working directory to run the command in. Default is the project root.`,
-      ),
-    timeout_seconds: z
-      .number()
-      .default(30)
-      .optional()
-      .transform(clampTerminalTimeoutSeconds)
-      .describe(
-        `How long to wait, in seconds. Default 30, which is right for almost everything — omit this field unless the command genuinely runs longer. Budget for the command you are actually running (a typecheck or test run is tens of seconds, not minutes); an over-long value does not make a command safer, it just means you wait that long when something hangs. Values above ${MAX_TERMINAL_TIMEOUT_SECONDS} (${MAX_TERMINAL_TIMEOUT_MINUTES} minutes) are clamped. Set to -1 to wait indefinitely, for genuinely open-ended commands only. Does not apply for BACKGROUND commands — use those for long-running processes instead.`,
-      ),
-  })
-  .describe(
-    `Execute a CLI command from the **project root** (different from the user's cwd).`,
-  )
+const commandSchema = z.object({
+  // Can be empty to use it for a timeout.
+  command: z
+    .string()
+    .min(1, 'Command cannot be empty')
+    .describe(
+      'Bash command. Use bash syntax on Windows too (rm, mv, /dev/null). Never use > nul.',
+    ),
+  process_type: z
+    .enum(['SYNC', 'BACKGROUND'])
+    .default('SYNC')
+    .describe(
+      'SYNC waits for the output. BACKGROUND starts the command and returns at once.',
+    ),
+  cwd: z
+    .string()
+    .optional()
+    .describe('Directory to run in. Default: the project root.'),
+  timeout_seconds: z
+    .number()
+    .default(30)
+    .optional()
+    .transform(clampTerminalTimeoutSeconds)
+    .describe(
+      `Seconds to wait. Default 30. Leave it out for most commands. Max ${MAX_TERMINAL_TIMEOUT_SECONDS}. -1 waits with no limit. Not used for BACKGROUND.`,
+    ),
+})
 const inputSchema = repairInput(normalizeCommandInput, commandSchema)
 const buildDescription = (options: { attribution: boolean }) =>
   `
-Execute commands needed to complete the user's task, including inspecting the environment, running scripts, installing task dependencies, building, testing, generating requested artifacts, and starting required services.
-
-Authorization:
-- The user's request authorizes the ordinary steps reasonably necessary to complete it. Carry that authorization through the task; do not ask again just because a step uses a script, creates a virtual environment, installs local dependencies, or starts a task-required process.
-- Work on the paths and environment specified by the task. An explicitly requested output path can be outside the project root; do not treat that alone as a reason to stop or ask permission. Keep unrelated files and systems untouched, and prefer project-local dependencies and configuration.
-- Ask only when a necessary action goes beyond the authorized scope or has significant destructive, external, or hard-to-undo effects that the user has not authorized. A coding request alone does not authorize publishing, pushing, deploying, modifying production data, deleting unrelated data, or changing system-wide settings. Honor authorization already given for a specific action.
-- Follow explicit user restrictions and host execution limits. If a tool refuses an action, respect the refusal; do not bypass it. In unattended runs, complete the authorized work without inventing a permission exchange. If genuinely blocked on authorization, report the blocker without claiming success.
-
-Execution:
-- Inspect unfamiliar scripts or commands enough to understand their effects before running them. Use the project's package manager and the narrowest command that accomplishes the task.
-- Prefer the file-editing tools for source changes. Running a script or build that generates the requested artifacts is allowed.
-- Use non-interactive flags such as --yes when appropriate for an already-authorized operation; they do not expand its authorization.
-- Use bash syntax on every OS (Git Bash on Windows), including mv/rm and /dev/null.
-- Resolve user-provided paths against the intended working directory; set cwd when needed. Commands default to the project root, which can differ from the user's cwd.
-- Commands can succeed without producing output. Check exit status and the requested artifacts or behavior before claiming completion.
-
-${buildGitCommitGuidePrompt(options)}
-
-Example:
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    command: 'echo "hello world"',
-  },
-  endsAgentStep,
-})}
-
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    command: options.attribution
-      ? `git commit -m "Your commit message here.
-
-🤖 Generated with Codebuff
-Co-Authored-By: Codebuff <noreply@codebuff.com>"`
-      : `git commit -m "Your commit message here."`,
-  },
-  endsAgentStep,
-})}
-    `.trim()
+Run a bash command.
+- The user's request lets you do the normal steps for it: run scripts, install packages, build, test, start servers. Do not ask again for these.
+- Ask first before you push, deploy, publish, change production data, delete data you did not make, or change system settings.
+- If a tool refuses an action, do not try to go around it.
+- Use the file edit tools to change source files.
+- Check the exit code and the result before you say that it worked.
+${buildGitCommitGuidePrompt(options)}`.trim()
 
 const description = buildDescription({ attribution: true })
 

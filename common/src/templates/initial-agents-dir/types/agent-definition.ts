@@ -217,11 +217,6 @@ export interface AgentDefinition {
    */
   suppressCommitAttribution?: boolean
 
-  /** Freebuff's own: serve the new agent's tool and prompt texts. Internal,
-   * and gone once the new agent is released. Defaults to false.
-   */
-  agentV2?: boolean
-
   /** Opt in to in-process context compaction. Defaults to false.
    *
    * Compaction reserves input headroom and also runs after an idle gap. It is

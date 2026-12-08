@@ -198,7 +198,6 @@ export const DynamicAgentDefinitionSchema = z.object({
   spawnableAgentsInSystemPrompt: z.boolean().optional(),
   windowedFileReads: z.boolean().optional(),
   suppressCommitAttribution: z.boolean().optional(),
-  agentV2: z.boolean().optional(),
   compactContext: z
     .union([
       z.boolean(),

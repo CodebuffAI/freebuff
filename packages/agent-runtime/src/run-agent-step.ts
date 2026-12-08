@@ -1400,7 +1400,6 @@ export async function loopAgentSteps(
         ...params,
         spawnableAgents: modelSpawnableAgents(agentTemplate),
         agentTemplates: localAgentTemplates,
-        agentV2: agentTemplate.agentV2 === true,
       })
 
   const tools = useParentTools
@@ -1410,7 +1409,6 @@ export async function loopAgentSteps(
         windowedFileReads: agentTemplate.windowedFileReads === true,
         suppressCommitAttribution:
           agentTemplate.suppressCommitAttribution === true,
-        agentV2: agentTemplate.agentV2 === true,
         additionalToolDefinitions: async () => {
           if (!cachedAdditionalToolDefinitions) {
             cachedAdditionalToolDefinitions = await additionalToolDefinitions({

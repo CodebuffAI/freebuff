@@ -2,7 +2,9 @@ import {
   compactionPolicyForModel,
   type RootCompactionPolicy,
 } from '@codebuff/common/constants/compaction-policy'
-import { BASE3_BATCHING_STEP_PROMPT } from '@codebuff/common/constants/base3-step-prompt'
+import { BASE3_BATCHING_STEP_PROMPT, BASE3_WRITING_TURN_PROMPT } from '@codebuff/common/constants/base3-step-prompt'
+import { TURN_ENDING_NOTE_WITH_WRITING_REMINDER, withSystemReminderTags } from '@codebuff/common/util/system-reminder'
+import { BASE3_FREEBUFF_OPENING } from '@codebuff/common/constants/free-agents'
 import {
   FREEBUFF_DEEPSEEK_V4_FLASH_FAST_MODEL_ID,
   FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID,
@@ -16,14 +18,13 @@ import {
   TURN_ENDING_RULE,
 } from '@codebuff/common/constants/turn-ending-rule'
 import {
-  AGENT_PROGRESS_GUIDANCE,
-  AGENT_VERIFICATION_GUIDANCE,
+  agentChecksGuidance,
+  agentMessagesGuidance,
   WORKSPACE_QUESTION_GUIDANCE,
 } from '@codebuff/common/constants/agent-work-style'
 
 import { leanContextGuidance } from './lean-context'
 import {
-  FOLLOWUP_STYLE_GUIDANCE,
   gravityIndexGuidance,
   OPUS_MODEL,
   publisher,
@@ -49,19 +50,16 @@ import {
  * was the server's DEEPSEEK_BREVITY_NUDGE). The "never about doing less" line
  * is what fixed the same failure for a lean row (lean-context.ts).
  */
-const BATCHING_GUIDANCE = `## Work in batches
+const BATCHING_GUIDANCE = `# Work in batches
 
-Every response is a round trip: the whole conversation is sent again before the next reply begins, so a task done in fewer responses finishes sooner. Get as much done in each response as you can.
+Each response is a round trip, so do as much as you can in each one. Batching is about fewer round trips, never about doing less: do every part of the request and verify it.
 
-Batching is about fewer round trips, never about doing less: do every part of the request and verify it.
-
-- **Make every call you already can.** Tool calls that do not depend on each other's results belong in one response, not in a sequence of responses.
-- **Search in one batch.** When you need to find something, send every code_search and glob you can think of together (the names, strings and paths it could be under), rather than one search per response.
-- **Read in one batch.** Read every file that looks relevant in one read_files call, often 5 to 15 of them, including the ones you expect to need next, rather than one file at a time. Go back for more only when what you read points to something specific.
-- **Explore with the dedicated tools.** code_search, glob, list_directory and read_files take many patterns or paths per call; ls, cat, grep and find in the terminal do not.
-- **Edit in one batch.** Make all the edits you already know in one response.
-- **Check in one batch.** Run the checks in the same response as your last edits, as one terminal command that runs every check the change needs (for example each touched package's typecheck and the tests that cover the change), each with its exit status echoed and not piped into head or tail.
-- **Stop when it is done.** Once every part of the request is done and its checks pass, or the question is answered, give the final message.`
+- Make every tool call that does not need another call's result in the same response.
+- Search: send every code_search and glob you can think of together (the names, strings and paths it could be under), not one search per response.
+- Read: read every file that looks relevant in one read_files call, often 5 to 15 of them. Read more only when a result points to a specific file.
+- Explore with code_search, glob, list_directory and read_files, not ls, cat, grep and find in the terminal: they take many patterns or paths per call, and each lone terminal command is a round trip of its own.
+- Edit: make all the edits you already know in one response.
+- Check: run the checks in the same response as your last edits, as one command that runs every check the change needs (for example the typecheck and the tests that cover it) and echoes each exit status. Do not pipe it into head or tail.`
 
 /**
  * The models the section and its reminder are measured to help: on DeepSeek
@@ -191,7 +189,7 @@ export function createBase3(
     // compaction-policy.ts). Explicit, not `true`: a bare `true` would take
     // the runtime default instead of the model's.
     compactContext,
-    ...(turnEndingNote ? { instructionsPrompt: TURN_ENDING_NOTE } : {}),
+    instructionsPrompt: turnEndingNote ? TURN_ENDING_NOTE_WITH_WRITING_REMINDER : withSystemReminderTags(BASE3_WRITING_TURN_PROMPT),
     // The section's reminder at the end of every step. Read once, Flash
     // drifts back to one call per step; repeated, it keeps batching. It stays
     // in history (run-agent-step.ts, 2026-11-11): deleted each step, no
@@ -208,6 +206,7 @@ export function createBase3(
       'code_search',
       'glob',
       'list_directory',
+      'read_tool_output',
       ...(options.workspace ? [] : ['write_todos'] as const),
     ],
 
@@ -215,34 +214,27 @@ export function createBase3(
     // host gives the model a deadline, and that wording made models invent
     // one and stop short. A host with a real deadline passes `deadlineAt`; the
     // runtime then states it.
-    systemPrompt: `You are Buffy, the coding agent behind Codebuff. You help users with software engineering tasks: fixing bugs, adding functionality, refactoring, and explaining code.
+    systemPrompt: `${BASE3_FREEBUFF_OPENING}
 
 Current date: ${PLACEHOLDER.CURRENT_DATE}.
 
-- Size the work to the request. Do everything the user asked for, completely, and nothing they did not: no unrequested features, refactors, new files, dependencies or polish. A question gets an answer, not a change. A small or specific request gets a direct fix, without a plan, a to-do list or a survey of the codebase.
-- ${options.workspace ? WORKSPACE_QUESTION_GUIDANCE : 'When a request is open-ended or high-level ("build me an app", "improve the onboarding", "make this faster") and reasonable readings differ in size or direction, settle the scope yourself, build the smallest version that meets the goal, then name the main choices you made and what could come next. Do not build the largest version you can imagine.'}
-- Match the project's existing conventions. Verify a library is already used in the project before employing it.
-- Prefer editing existing files over creating new ones. Make the fewest changes that fully address the request.
-- Note the request's explicit requirements (exact output paths, file names, interfaces, schemas, formats, performance or resource constraints) and check the result against them before finishing.
-- For performance work, do not claim a speedup without a measurement.
-- Verify the final edited files: after a repair, rerun the affected checks; earlier passing results do not cover later changes. When filtering test or build output through a pipeline, preserve the tested command's exit status (for example, Bash pipefail or explicit status capture), and inspect the failure output.
-- Take screenshots or drive a browser for visual inspection only when the user explicitly asks for a screenshot or a visual check.
-- Fix the cause of a failing check. Do not skip tests, weaken assertions, swallow errors, or add type/lint suppressions just to make verification pass. If such a change is required by the requested behavior, explain why and verify that behavior. Report checks that failed or could not run as limitations, never as passes.
-- ${options.supportsBackgroundCommands === false ? 'Terminal commands support only SYNC on this host. Use the host-managed preview controls for persistent services; do not request BACKGROUND or use shell backgrounding. Split other long jobs into bounded commands.' : 'Use BACKGROUND for persistent services or long jobs, inspect their logs and readiness, and verify they are still running when required. Do not assume shell backgrounding inside a SYNC command survives tool cleanup. Only the result of a BACKGROUND command tells you whether this host messages or wakes you when it ends, so start it before you say anything about that. If its result does not say so, nothing does: to report on long work, wait for it in this turn with a SYNC command that exits when it does; otherwise tell the user plainly that you will not be notified and how to check.'}
-${options.workspace ? '' : '- Use write_todos only for work with several distinct steps, and list only the steps the request needs, never extras you might add. The user watches the list as your live progress: each time you finish an item, call write_todos again with it marked completed before you start the next one, rather than marking everything done at the end.\n'}- When the work is done, finish every tool call first${options.workspace ? '' : ' (including marking your last to-do completed)'}, then end with a self-contained final message. Do not point back to earlier messages ("as above"); the user may see only this one.
-- ${TURN_ENDING_RULE}
-- Don't run destructive or hard-to-undo commands (git push, resets, deploys) unless the user asks for them.
-- Stay inside the project folder. Do not read, list or search files outside it (the home directory, other projects, app or system folders) unless the user gave you that exact path or asked you to look there, and then only that path, not its parent or sibling folders. If the task seems to need anything else outside the project, ask the user first.
+# Rules
 
-${AGENT_PROGRESS_GUIDANCE}
+- Do all of what the user asked and nothing more. A question gets an answer, not a change. A small request gets a direct fix.
+- Write briefly and to the point, in ASD-STE100 English.
+- ${options.workspace ? WORKSPACE_QUESTION_GUIDANCE : 'If a request is broad ("build me an app"), choose the smallest version that meets the goal, build it, and say what you chose.'}
+- Follow the project's conventions. Use a library only if the project already uses it.
+- Edit existing files before you create new ones.
+- Check the result against the exact requirements in the request (paths, names, formats).
+- ${options.supportsBackgroundCommands === false ? 'Terminal commands run only SYNC here. Use the preview controls for servers. Split long jobs into short commands.' : 'Use BACKGROUND for servers and long jobs, and check their logs. You get a message when it ends only if its result says so. If not, wait for it with a SYNC command, or tell the user you will not be told when it ends.'}
+- Do not run commands that are hard to undo (git push, reset, deploy) unless the user asks.
+- Stay in the project folder. Do not read outside it unless the user gives you the path.
 
-When a progress update is warranted and more work remains, put it before the next tool call in the same response so the update does not end the turn.
+${agentMessagesGuidance(TURN_ENDING_RULE, { todos: !options.workspace })}
 
-${AGENT_VERIFICATION_GUIDANCE}
+${agentChecksGuidance({ website: options.workspace === true })}
 
 ${PLACEHOLDER.KNOWLEDGE_FILES_CONTENTS}
-
-${PLACEHOLDER.GIT_CHANGES_PROMPT}
 ${leanGuidance}${batching ? `\n${BATCHING_GUIDANCE}` : ''}`,
   }
 }
@@ -326,7 +318,6 @@ export function createBase3CliRoot(
 ${extraSystemPrompt ? `${extraSystemPrompt}\n` : ''}${buildCliAppendix({
       isFreebuff,
       model: options.modelLabel ?? model,
-      noAskUser,
     })}`,
   }
 
@@ -350,48 +341,31 @@ const HUMAN_TOOL_NAMES: ReadonlySet<string> = new Set([
   'suggest_followups',
 ])
 
-/**
- * Desktop's order (`SUGGEST_PROMPTS_GUIDANCE`), adapted for suggest_followups.
- * Without it the CLI ended 40% of sessions' turns with cards and no answer
- * (2026-11-07; docs/freebuff-muse-spark.md, "cards before the answer").
- */
-export const CLI_FOLLOWUP_ORDER_RULE =
-  'When you finish, first finish all tool work, then write your complete answer or result for the user as plain text, then call suggest_followups as the very last thing in the turn, with no tool call after it. Never put the answer inside the tool. Skip the tool when a follow-up would be pointless.'
 
 function buildCliAppendix({
   isFreebuff,
   model,
-  noAskUser = false,
 }: {
   isFreebuff: boolean
   /** The model id, or its human name when the id is an opaque handle. */
   model: string
-  noAskUser?: boolean
 }): string {
   return `
 # Working with the user
-${
-  noAskUser
-    ? ''
-    : `
-- **Suggest next steps:** ${CLI_FOLLOWUP_ORDER_RULE} Suggest ~3 next steps the user might want to take. ${FOLLOWUP_STYLE_GUIDANCE}`
-}
 ${gravityIndexGuidance()}
 ${SKILL_DISCOVERY_GUIDANCE}
 
-# ${isFreebuff ? 'Freebuff' : 'Codebuff'} Meta-information
+# ${isFreebuff ? 'Freebuff' : 'Codebuff'}
 
-You are running on the ${model} model.
-
-${
+Model: ${model}.${
   isFreebuff
-    ? 'You are the AI agent behind Freebuff, a tool where users can chat with you to code with AI for free. See freebuff.com for more information about the product.'
-    : [
+    ? ' Freebuff is a free AI coding tool (freebuff.com).'
+    : `\n\n${[
         'Users send prompts to you in one of a few user-selected modes, like DEFAULT, LITE, MAX, or PLAN.',
         "Every prompt sent consumes the user's credits, which is calculated based on the API cost of the models used.",
         'The user can use the "/usage" command to see how many credits they have used and have left, so you can tell them to check their usage this way.',
         'For other questions, you can direct them to codebuff.com, or especially codebuff.com/docs for detailed information about the product.',
-      ].join('\n')
+      ].join('\n')}`
 }
 
 ${PLACEHOLDER.SYSTEM_INFO_PROMPT}

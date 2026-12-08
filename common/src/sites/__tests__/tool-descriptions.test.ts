@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test'
 
-import { sitesGuidance } from '../guidance'
 import { SITE_TOOL_SPECS } from '../tools'
 
 /**
@@ -42,39 +41,5 @@ describe('the Sites tool surface', () => {
       'sites_set_published',
       'sites_set_secret',
     ])
-  })
-
-  test('the tool that says data is retained also says where deletion lives, so the model never reports a gap that is not there', () => {
-    const retaining = SITE_TOOL_SPECS.filter((spec) =>
-      /retained/i.test(spec.description),
-    )
-    expect(retaining.map((spec) => spec.name)).toEqual(['sites_set_published'])
-    const [{ description }] = retaining
-    expect(description).toContain('Unpublishing is not deletion')
-    expect(description).toContain('Delete site')
-    // Name what goes, so the answer is specific rather than a shrug.
-    for (const resource of ['D1 database', 'R2 bucket', 'secrets', 'domains']) {
-      expect(description).toContain(resource)
-    }
-    expect(description).toContain('never tell the user there is no way to')
-  })
-
-  test('and says what to do when Delete site is the one thing that is refused', () => {
-    // 106 sites cannot be deleted today: an operation of theirs never reported
-    // its result, and `beginDeletion` refuses while one is outstanding. The
-    // model must not answer that with "there is no way to remove it".
-    const { description } = byName.get('sites_set_published')!
-    expect(description).toContain('never reported its result')
-    expect(description).toContain('support@freebuff.com')
-  })
-
-  // 2026-10-21: told only to save the site id "in the workspace", an agent
-  // wrote it into .freebuff/project-id, the marker Desktop reads to find a
-  // folder's chats, and the next launch opened the project with none of them.
-  test('saving the site id never takes Freebuff’s own project marker', () => {
-    expect(byName.get('sites_create')!.description).toContain(
-      'never in .freebuff/project-id',
-    )
-    expect(sitesGuidance('build')).toContain('never in .freebuff/project-id')
   })
 })

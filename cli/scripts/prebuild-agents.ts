@@ -47,10 +47,7 @@ function getAllTsFiles(dir: string): string[] {
         entry.isFile() &&
         entry.name.endsWith('.ts') &&
         !entry.name.endsWith('.d.ts') &&
-        !entry.name.endsWith('.test.ts') &&
-        // The new agent's copies (base3-v2.ts, ...) run on the server for
-        // admins only until their release; the CLI ships the old agent.
-        !entry.name.endsWith('-v2.ts')
+        !entry.name.endsWith('.test.ts')
       ) {
         files.push(fullPath)
       }

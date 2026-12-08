@@ -15,7 +15,7 @@ export type TemplateToolSpec = {
 }
 
 export const TEMPLATE_ARGS = {
-  id: z.string().regex(TEMPLATE_ID).describe('A template id from template_list.'),
+  id: z.string().regex(TEMPLATE_ID),
 }
 
 export const TEMPLATE_READ_TOOLS = new Set(['template_list'])
@@ -24,13 +24,13 @@ export const TEMPLATE_TOOL_SPECS: TemplateToolSpec[] = [
   {
     name: 'template_list',
     description:
-      'List the starter templates Freebuff can install into an empty project: each id, name, what it is, and which Freebuff integrations (auth, database, storage) it already wires up. Inspect the workspace first: a new chat or project may already contain the user’s selected template or other code. Use this to choose a starting point for an empty workspace, or when the user explicitly asks to explore templates.',
+      'List the starter templates for an empty project. Check the workspace first: it may already have code.',
     shape: {},
   },
   {
     name: 'template_apply',
     description:
-      'Install a starter template into this workspace: downloads the template and writes its files into the project root. Refuses if any of the template’s top-level files already exist here, so use it only for a new or empty project, and only when the user asked for a template or their request clearly matches one. Afterwards read the template’s README.md and the files you need, adapt it as needed to the user’s request, and tell the user you started from the template. Follow its run commands: websites have browser previews, command-line tools use terminal output, and browser extensions run installed in a browser.',
+      'Install a template into an empty project. Use it only when the user asked for one or the request clearly fits one. Then read its README.md, change it to fit the request, and tell the user which template you used.',
     shape: { id: TEMPLATE_ARGS.id },
   },
 ]

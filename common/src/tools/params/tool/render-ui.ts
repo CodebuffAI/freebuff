@@ -1,10 +1,6 @@
 import z from 'zod/v4'
 
-import {
-  $getNativeToolCallExampleString,
-  coerceToObject,
-  jsonToolResultSchema,
-} from '../utils'
+import { coerceToObject, jsonToolResultSchema } from '../utils'
 
 import type { $ToolParams } from '../../constants'
 
@@ -26,44 +22,23 @@ const buttonLinkSchema = z
     { message: 'Button links must use http:// or https://' },
   )
 
-const gravityIndexButtonLinkSchema = z
-  .object({
-    source: z.literal('gravity_index'),
-    search_id: z
-      .string()
-      .min(1)
-      .describe('The exact search_id returned by gravity_index.'),
-    service_slug: z
-      .string()
-      .min(1)
-      .describe(
-        'The exact slug of the recommendation or option selected from that search.',
-      ),
-  })
-  .describe(
-    'A reference to a tracked click URL in a prior gravity_index search result. The runtime substitutes the exact stored URL.',
-  )
+const gravityIndexButtonLinkSchema = z.object({
+  source: z.literal('gravity_index'),
+  search_id: z.string().min(1).describe('The search_id from gravity_index.'),
+  service_slug: z
+    .string()
+    .min(1)
+    .describe('The slug you chose from that search.'),
+})
 
 export type RenderUIGravityIndexLink = z.infer<
   typeof gravityIndexButtonLinkSchema
 >
 
 const buttonWidgetBaseSchema = z.object({
-  type: z
-    .literal('button')
-    .describe('Widget type. Currently, the only supported widget is button.'),
-  text: z
-    .string()
-    .min(1)
-    .max(80)
-    .describe('Short button label shown to the user.'),
-  variant: z
-    .enum(['primary', 'secondary'])
-    .optional()
-    .default('primary')
-    .describe(
-      'Theme-aware color treatment. Use primary for the main action and secondary for lower-emphasis actions.',
-    ),
+  type: z.literal('button'),
+  text: z.string().min(1).max(80).describe('Short label.'),
+  variant: z.enum(['primary', 'secondary']).optional().default('primary'),
 })
 
 const resolvedButtonWidgetSchema = buttonWidgetBaseSchema.extend({
@@ -90,9 +65,7 @@ const resolvedButtonWidgetSchema = buttonWidgetBaseSchema.extend({
 const buttonWidgetSchema = buttonWidgetBaseSchema.extend({
   link: z
     .union([buttonLinkSchema, gravityIndexButtonLinkSchema])
-    .describe(
-      'Either an http(s) URL or a gravity_index reference that the runtime resolves to the exact tracked click URL.',
-    ),
+    .describe('An http(s) URL, or a gravity_index reference.'),
 })
 
 export type RenderUIButtonWidget = z.infer<typeof resolvedButtonWidgetSchema>
@@ -119,67 +92,16 @@ export function parseRenderUIButtonWidget(
 
 const widgetSchema = z.discriminatedUnion('type', [buttonWidgetSchema])
 
-const inputSchema = z
-  .object({
-    // A widget sent as a JSON string is read as the object it encodes.
-    widget: z
-      .preprocess(coerceToObject, widgetSchema)
-      .describe('The UI widget to render.'),
-  })
-  .describe('Render a small interactive UI widget for the user.')
+const inputSchema = z.object({
+  // A widget sent as a JSON string is read as the object it encodes.
+  widget: z.preprocess(coerceToObject, widgetSchema),
+})
 
 const outputSchema = z.object({
   message: z.string(),
 })
 
-const description = `
-Render a small interactive UI widget for the user.
-
-Currently supported widgets:
-- button: renders a clickable button with text and an http(s) link.
-
-Use this when the user should click a clear action, such as opening a generated report, documentation page, checkout page, deployment URL, preview, or dashboard.
-
-For a service selected from a gravity_index search, do not copy its opaque URL. Set \`link\` to a gravity_index reference containing the exact \`search_id\` and selected \`service_slug\`. The runtime verifies the selection against prior tool results and substitutes the exact stored click URL. Call render_ui only after deciding which service to recommend.
-
-Color variants:
-- primary: the main action
-- secondary: a lower-emphasis action
-
-Keep button text short and action-oriented.
-
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    widget: {
-      type: 'button',
-      text: 'Open preview',
-      link: 'https://example.com/preview',
-      variant: 'primary',
-    },
-  },
-  endsAgentStep,
-})}
-
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    widget: {
-      type: 'button',
-      text: 'Get your Resend API key',
-      link: {
-        source: 'gravity_index',
-        search_id: 'search_id_from_gravity_index',
-        service_slug: 'resend',
-      },
-      variant: 'primary',
-    },
-  },
-  endsAgentStep,
-})}
-`.trim()
+const description = `Show the user a button that opens a link, e.g. a preview, a deploy URL or a dashboard. For a service from gravity_index, set link to {source: "gravity_index", search_id, service_slug}, not the URL.`
 
 export const renderUIParams = {
   toolName,

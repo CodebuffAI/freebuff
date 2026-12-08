@@ -1030,12 +1030,9 @@ describe('canonical root prompt openings match their source definitions', () => 
   })
 
   test('base3 createBase3 prompt (desktop thread roots)', () => {
-    // The old agent writes its opening out; the new agent (admins only until
-    // its release) interpolates it from its constant.
-    expect(read('agents', 'base3.ts')).toContain(
-      'systemPrompt: `You are Buffy, the coding agent behind Codebuff. ',
-    )
-    expect(read('agents', 'base3-v2.ts')).toContain(
+    const source = read('agents', 'base3.ts')
+    // The opening is interpolated from its constant.
+    expect(source).toContain(
       'systemPrompt: `${BASE3_FREEBUFF_OPENING}\n',
     )
     expect(FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS).toContain(

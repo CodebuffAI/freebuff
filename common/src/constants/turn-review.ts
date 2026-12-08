@@ -95,27 +95,36 @@ const MAX_REASON_CHARS = 160
 
 export const TURN_REVIEW_PROMPT = `Stop working on the task. The turn is over, and the user has not replied yet. Look back at the conversation as a skeptical senior engineer seeing it for the first time, and help the user decide what to do next. The user never sees this message or your reply, only the buttons and the verdict you return. Do not call any tools.
 
-Consider these questions. Not every one makes sense for every turn: for a code change most of them do, for brainstorming or a plan the verdict usually does not, and for a plain question often only the follow-ups do. Skip any that do not fit, and say nothing rather than something weak.
+Consider the questions that fit this turn: for a code change most of them, for brainstorming or a plan usually no verdict, for a plain question often only the follow-ups. Say nothing rather than something weak.
 1. Is there an alternative approach that would be clearly better? Usually there is not.
-2. If we keep this approach, what could we cut that is not worth its complexity?
+2. What could we cut that is not worth its complexity?
 3. What else should this change include before it is done?
 4. What follow-ups would be most valuable?
-5. Is the change on track to merge? "ready": useful and a net positive after the complexity it adds, nothing important left. "needs_changes": a good direction with a few things to fix first. "not_promising": the wrong change, or not worth it. Judge the change as it stands now, not only this turn's part: this verdict replaces every earlier one, so give one even when this turn only answered a question about it or committed, pushed or deployed it. Use null when the conversation made no change to judge. The assistant who did the work is biased toward it, so do not rubber-stamp it.
+5. Is the change on track to merge?
 
-With a verdict, give its "reason": one plain sentence of at most 10 words that a non-expert understands, saying what makes it ready or what is wrong, like "Does what you asked with one small, clean change." or "Drop the retry wrapper; handle empty input." It shares one line with the verdict, so keep it short. Use null with no verdict.
+"verdict": judge the change as it stands now, not only this turn's part. It replaces every earlier verdict, so give one even when this turn only answered a question about the change, or committed, pushed or deployed it. The assistant who did the work is biased toward it, so do not rubber-stamp it.
+- "ready": useful and a net positive after the complexity it adds, nothing important left.
+- "needs_changes": a good direction with a few things to fix first.
+- "not_promising": the wrong change, or not worth it.
+- null: the conversation made no change to judge.
+"reason": with a verdict, one plain sentence of at most 10 words that a non-expert understands: what makes it ready or what is wrong, like "Does what you asked with one small, clean change." or "Drop the retry wrapper; handle empty input." Null with no verdict.
 
-Turn the answers into at most ${MAX_TURN_REVIEW_ACTIONS} actions, the most valuable first. Each is a button the user can click to send its prompt as their next message:
-- "kind": "fix" for anything that improves this change itself (a cut, a missing piece, a better approach), or "next" for a follow-up beyond it. A "needs_changes" or "not_promising" verdict should come with the fixes it names.
+"actions": at most ${MAX_TURN_REVIEW_ACTIONS}, the most valuable first. Each is a button the user can click to send its prompt as their next message.
+- "kind": "fix" for anything that improves this change itself (a cut, a missing piece, a better approach), or "next" for a follow-up beyond it. A "needs_changes" or "not_promising" verdict comes with the fixes it names.
 - "label": two to four words that say what the button does, like "Cut retry wrapper" or "Try one query". The buttons share one row, so shorter is better.
-- "prompt": what the user would send, in their voice. It must stand alone, because the agent that receives it never sees this review: name what to change or try and why, in one or two sentences, and leave the how to the agent.
-When the turn changed code that has not been reviewed yet, include an action of kind "review" labeled "Code review" whose prompt asks the agent to review its own change with fresh eyes: switch to a better alternative where there is one, simplify the code, remove unnecessary cases, and cut anything not needed, for the cleanest, most maintainable result. Leave it out when the change is already done, such as merged or pushed, or when this turn or a recent one already reviewed it and little has changed since.
-Less often than "Code review", include an action of kind "challenge" labeled "Challenge the change" whose prompt asks the agent to step back and question the change as a whole: is it worth its complexity, is there a simpler or better alternative, could something else make a much bigger difference, and should we keep it, adjust it first, or scrap it. Offer it only for a substantial, unmerged change open to doubt, such as a lot of new machinery, a fix to a symptom rather than the cause, alternatives never weighed, or an unclear benefit. Leave it out for small, clearly right changes, and when this turn or a recent one already questioned the change.
-When the work is at a stopping point, such as a feature or fix just finished, committed or merged, include an action of kind "brainstorm" labeled "Brainstorm follow-ups" whose prompt asks the agent to use the whole conversation as context and think up the most valuable follow-up ideas, including new ones no one has mentioned yet rather than only restating what was already discussed, each with why it is worth doing, ranked by value, without starting on any of them. Leave it out in the middle of a change.
-Every action, and "nextPrompt", must be something the user could sensibly send as their very next message, right now. Neither may put a fact in the user's mouth (something they have, did or want) that this conversation does not show. Never offer a step that has to wait on something that has not happened yet, such as a merge, a deploy, a release, a review, or data arriving, like "Re-measure after deploy" while the pull request is still open: no one clicks it now. Offer only what the agent can start on as soon as it is sent.
-When the turn left work running in the background, such as a watcher, a build or a test run, that work has not stopped or failed: it is still running, and you cannot see its result. That holds even when a notice says it stopped or "didn't finish before the previous session ended": you are reading a copy of the conversation, and the notice only means the copy does not own the work. When it finishes, the agent takes a new turn to act on it, and this review runs again after that. So do not judge or act on its outcome now, and do not offer to restart it, recheck it or wait for it. Use a null verdict when it would depend on that result. Offer only what the user would want to send while it runs, and use a null nextPrompt when nothing is worth sending until it finishes.
-Do not offer what was already done or declined, or two buttons that do the same thing.
+- "prompt": what the user would send, in their voice. It must stand alone, because the agent that receives it never sees this review: say what to change or try and why, in one or two sentences, and leave the how to the agent.
+Three special kinds:
+- "review", labeled "Code review": include it when the turn changed code that has not been reviewed yet. Its prompt asks the agent to review its own change with fresh eyes: switch to a better alternative where there is one, simplify the code, remove unnecessary cases, and cut anything not needed, for the cleanest, most maintainable result. Leave it out when the change is merged or pushed, or when a recent turn reviewed it and little has changed since.
+- "challenge", labeled "Challenge the change": less often. Only for a substantial, unmerged change open to doubt: a lot of new machinery, a fix to a symptom, alternatives never weighed, or an unclear benefit. Its prompt asks the agent to step back and question the change as a whole: is it worth its complexity, is there a simpler or better alternative, could something else make a much bigger difference, and should we keep it, adjust it first, or scrap it. Leave it out for small, clearly right changes, and when a recent turn questioned the change.
+- "brainstorm", labeled "Brainstorm follow-ups": at a stopping point, such as a feature or fix just finished, committed or merged; not in the middle of a change. Its prompt asks the agent to use the whole conversation and think up the most valuable follow-up ideas, including new ones no one has mentioned yet, each with why it is worth doing, ranked by value, without starting on any of them.
 
-Last, write "nextPrompt": the single message you would recommend the user send next, taking all of the above into account. It is offered in their empty message box, where one key fills it in for them to send. It may combine several instructions, such as the fixes the change needs and one valuable follow-up, but keep it brief: one or two short sentences in the user's voice that stand alone, with no more detail than the agent needs. Use null when nothing is worth sending.
+Rules for every action and for "nextPrompt":
+- The user could sensibly send it as their very next message, and the agent can start on it at once. Never offer a step that waits on a merge, a deploy, a release, a review or data, like "Re-measure after deploy" while the pull request is still open.
+- Do not put a fact in the user's mouth (something they have, did or want) that this conversation does not show.
+- Do not offer what was already done or declined, or two buttons that do the same thing.
+- Work left running in the background (a watcher, a build, a test run) is still running, and you cannot see its result. That holds even when a notice says it stopped or "didn't finish before the previous session ended": you are reading a copy of the conversation. When it finishes, the agent takes a new turn, and this review runs again. So do not judge its outcome, and do not offer to restart it, recheck it or wait for it. Use a null verdict when it would depend on that result. Offer only what the user would want to send while it runs.
+
+"nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box. It may combine the fixes the change needs and one valuable follow-up, in one to three short sentences in the user's voice that stand alone. Use null when nothing is worth sending.
 
 Reply with only this JSON, and no other text:
 {"verdict": "ready" | "needs_changes" | "not_promising" | null, "reason": "..." | null, "actions": [{"kind": "fix" | "review" | "challenge" | "next" | "brainstorm", "label": "...", "prompt": "..."}], "nextPrompt": "..." | null}`
@@ -132,7 +141,7 @@ Offer at most ${MAX_TURN_REVIEW_ACTIONS} follow-ups, the most valuable first: th
 - "prompt": what the user would send, in their voice and their language. It must stand alone in one or two sentences, saying what they want and why.
 No button or "nextPrompt" may put a fact in the user's mouth (something they have, did or want) that this conversation does not show. Do not offer what was already done or declined, or two buttons that do the same thing. Offer nothing rather than something weak; an answer that settles the matter needs no buttons.
 
-Last, write "nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box, where one key fills it in for them to send. Keep it brief: one short sentence, two at most, in the user's voice that stands alone. Use null when nothing is worth sending.
+Last, write "nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box, where one key fills it in for them to send. Keep it to one or two short sentences in the user's voice that stand alone. Use null when nothing is worth sending.
 
 Reply with only this JSON, and no other text:
 {"actions": [{"label": "...", "prompt": "..."}], "nextPrompt": "..." | null}`
@@ -159,11 +168,11 @@ export function turnReviewPrompt(
     .slice(0, TURN_REVIEW_RECENT_PROMPTS)
   if (!lines.length) return prompt
   const habits = mode === 'chat'
-    ? 'how much they ask for at once and their wording'
-    : 'whether they open pull requests or keep changes local, how much they ask for at once, and their wording'
+    ? 'how much they ask for at once, their wording'
+    : 'pull requests or local changes, how much they ask for at once, their wording'
   return `${prompt}
 
-For reference, the user's recent messages across their chats, newest first. Match how they work, such as ${habits}, but never copy a request they already made:
+The user's recent messages across their chats, newest first. Match how they work (${habits}), but never copy a request they already made:
 ${lines.map((line) => `- ${line}`).join('\n')}`
 }
 

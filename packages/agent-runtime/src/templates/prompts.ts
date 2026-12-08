@@ -44,9 +44,6 @@ export function getAgentToolName(agentType: AgentTemplateType): string {
  */
 export function buildAgentToolInputSchema(
   agentTemplate: AgentTemplate,
-  /** The new agent (`agentV2`): no description here, because the tool's own
-   *  description is the spawner prompt and a copy sent it twice. */
-  bare = false,
 ): z.ZodType {
   const { inputSchema } = agentTemplate
 
@@ -62,13 +59,9 @@ export function buildAgentToolInputSchema(
     schemaFields.params = inputSchema.params
   }
 
-  if (bare) return z.object(schemaFields)
-  return z
-    .object(schemaFields)
-    .describe(
-      agentTemplate.spawnerPrompt ||
-        `Spawn the ${agentTemplate.displayName} agent`,
-    )
+  // No .describe(): the tool's own description is the spawner prompt, and a
+  // copy here sent it twice in every request.
+  return z.object(schemaFields)
 }
 
 // A direct agent call runs as spawn_agents, so an agent without that tool (one
@@ -89,8 +82,6 @@ export async function buildAgentToolSet(
   params: {
     spawnableAgents: AgentTemplateType[]
     agentTemplates: Record<string, AgentTemplate>
-    /** The agent that offers these tools is the new agent (`agentV2`). */
-    agentV2?: boolean
     logger: Logger
   } & ParamsExcluding<
     typeof getAgentTemplate,
@@ -112,7 +103,7 @@ export async function buildAgentToolSet(
 
     const toolName = getAgentToolName(agentType)
     const inputSchema = ensureJsonSchemaCompatible(
-      buildAgentToolInputSchema(agentTemplate, params.agentV2 === true),
+      buildAgentToolInputSchema(agentTemplate),
     )
 
     // Use the same structure as other tools in toolParams

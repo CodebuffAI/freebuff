@@ -1,10 +1,6 @@
 import z from 'zod/v4'
 
-import {
-  $getNativeToolCallExampleString,
-  jsonToolResultSchema,
-  repairInput,
-} from '../utils'
+import { jsonToolResultSchema, repairInput } from '../utils'
 
 import type { $ToolParams } from '../../constants'
 
@@ -18,68 +14,38 @@ function clampMaxChars(input: Record<string, unknown>) {
 
 const toolName = 'read_url'
 const endsAgentStep = true
-const urlSchema = z
-  .object({
-    url: z
-      .url()
-      .refine((value) => {
-        try {
-          const parsedUrl = new URL(value)
-          return (
-            parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:'
-          )
-        } catch {
-          return false
-        }
-      }, 'URL must use http:// or https://')
-      .describe(
-        'The full http:// or https:// URL to fetch and extract readable text from.',
-      ),
-    objective: z
-      .string()
-      .trim()
-      .min(1)
-      .max(5000)
-      .optional()
-      .describe(
-        'The specific information to extract. Omit to read the page in order.',
-      ),
-    live: z
-      .boolean()
-      .optional()
-      .describe(
-        'Request fresh content only for time-sensitive facts. Pages fetched within the last 10 minutes may be reused.',
-      ),
-    max_chars: z
-      .number()
-      .int()
-      .min(1_000)
-      .max(50_000)
-      .default(20_000)
-      .optional()
-      .describe(
-        'Maximum number of extracted text characters to return. Defaults to 20000.',
-      ),
-  })
-  .describe('Fetch a URL and extract readable text from the page.')
+const urlSchema = z.object({
+  url: z.url().refine((value) => {
+    try {
+      const parsedUrl = new URL(value)
+      return parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:'
+    } catch {
+      return false
+    }
+  }, 'URL must use http:// or https://'),
+  objective: z
+    .string()
+    .trim()
+    .min(1)
+    .max(5000)
+    .optional()
+    .describe('What to find on the page. Leave out to read it in order.'),
+  live: z
+    .boolean()
+    .optional()
+    .describe('Get a fresh copy. Use only for recent facts.'),
+  max_chars: z
+    .number()
+    .int()
+    .min(1_000)
+    .max(50_000)
+    .default(20_000)
+    .optional()
+    .describe('Max characters. Default 20,000.'),
+})
 const inputSchema = repairInput(clampMaxChars, urlSchema)
 
-const description = `
-Fetch a known public URL, or read a source when web_search excerpts lack the detail you need. Give an objective to extract the relevant passages. Omit it to read page content up to max_chars. If the search already supplies enough evidence, answer from its excerpts and cite the source.
-
-Use read_url for web pages instead of running curl. If a source cannot be read, choose another relevant source or explain the gap.
-
-Example:
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    url: 'https://react.dev/reference/react/useActionState',
-    max_chars: 12000,
-  },
-  endsAgentStep,
-})}
-`.trim()
+const description = `Read the text of a web page. Use it instead of curl.`
 
 export const readUrlParams = {
   toolName,

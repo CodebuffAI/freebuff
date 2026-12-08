@@ -378,7 +378,6 @@ describe('getToolSet: commit-attribution suppression', () => {
     const suppressedDescription = suppressed.run_terminal_command
       ?.description as string
     expect(suppressedDescription).not.toContain('noreply@codebuff.com')
-    expect(suppressedDescription).toContain('Do NOT add any trailer')
 
     // Explicit false is the default, not a third state.
     const explicitlyOff = await build(false)

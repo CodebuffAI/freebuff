@@ -1,42 +1,15 @@
 import z from 'zod/v4'
 
-import { $getNativeToolCallExampleString, jsonToolResultSchema } from '../utils'
+import { jsonToolResultSchema } from '../utils'
 
 import type { $ToolParams } from '../../constants'
 
 const toolName = 'list_directory'
 const endsAgentStep = true
-const inputSchema = z
-  .object({
-    path: z
-      .string()
-      .describe('Directory path to list, relative to the project root.'),
-  })
-  .describe(
-    'List files and directories in the specified path. Returns separate arrays of file names and directory names.',
-  )
-const description = `
-Lists all files and directories in the specified path. Useful for exploring directory structure and finding files.
-
-Example:
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    path: 'src/components',
-  },
-  endsAgentStep,
-})}
-
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    path: '.',
-  },
-  endsAgentStep,
-})}
-    `.trim()
+const inputSchema = z.object({
+  path: z.string().describe('Path from the project root.'),
+})
+const description = `List the files and folders in a folder.`
 
 export const listDirectoryParams = {
   toolName,

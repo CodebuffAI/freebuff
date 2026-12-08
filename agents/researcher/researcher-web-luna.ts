@@ -13,7 +13,7 @@ export const WEB_RESEARCHER_AGENT_ID = 'researcher-web'
  */
 export const WEB_RESEARCHER_GUIDANCE = `# Web research
 
-For a web lookup, start with web_search and read its excerpts. Answer from them and cite their URLs if they cover the question. Use read_url when a specific page is requested or an excerpt needs more context. Set live only for time-sensitive information. For research that needs multiple independent lookups, spawn the researcher-web agent with a focused question. Don't research what the codebase already answers.`
+Use web_search first and answer from its excerpts, with their URLs. Use read_url for a specific page. Set live only for news or prices. For research that needs many lookups, spawn researcher-web with one clear question.`
 
 /**
  * researcher-web on GPT-6 Luna: the web researcher Legacy Chat ran, now also
@@ -32,6 +32,10 @@ const definition: SecretAgentDefinition = {
   ...researcherWeb,
   id: WEB_RESEARCHER_AGENT_ID,
   model: FREEBUFF_GPT_6_LUNA_MODEL_ID,
+  // When to spawn it, which the roots' "# Web research" section said; the
+  // rest of that section repeated web_search's own description.
+  spawnerPrompt:
+    'Finds information on the web. Use it for research that needs many lookups, with one clear question.',
   reasoningOptions: { enabled: true, effort: 'medium' },
 }
 

@@ -1,6 +1,6 @@
 import z from 'zod/v4'
 
-import { $getNativeToolCallExampleString, jsonToolResultSchema } from '../utils'
+import { jsonToolResultSchema } from '../utils'
 
 import type { $ToolParams } from '../../constants'
 
@@ -45,57 +45,33 @@ export const GENERATE_IMAGE_MAX_WAIT_MS = 5 * 60_000
 
 const toolName = 'generate_image'
 const endsAgentStep = true
-const inputSchema = z
-  .object({
-    prompt: z
-      .string()
-      .trim()
-      .min(1)
-      .max(GENERATE_IMAGE_MAX_PROMPT_CHARS)
-      .describe(
-        'A concrete description of the image: subject, setting, style, composition, colors and lighting.',
-      ),
-    aspect_ratio: z
-      .enum(GENERATE_IMAGE_ASPECT_RATIOS)
-      .optional()
-      .describe(
-        `Shape of the image (default 1:1): ${Object.entries(GENERATE_IMAGE_SIZES)
-          .map(([ratio, { width, height }]) => `${ratio} ${width}x${height}`)
-          .join(', ')}.`,
-      ),
-    image_url: z
-      .string()
-      .trim()
-      .max(GENERATE_IMAGE_MAX_URL_CHARS)
-      .startsWith('https://')
-      .optional()
-      .describe(
-        'To edit an existing picture instead of starting from scratch: its https link, such as one generate_image returned.',
-      ),
-  })
-  .describe('Generate one image from a text prompt, or edit one.')
+const inputSchema = z.object({
+  prompt: z
+    .string()
+    .trim()
+    .min(1)
+    .max(GENERATE_IMAGE_MAX_PROMPT_CHARS)
+    .describe('Subject, setting, style, colors and light.'),
+  aspect_ratio: z
+    .enum(GENERATE_IMAGE_ASPECT_RATIOS)
+    .optional()
+    .describe(
+      `Default 1:1. ${Object.entries(GENERATE_IMAGE_SIZES)
+        .map(([ratio, { width, height }]) => `${ratio} ${width}x${height}`)
+        .join(', ')}.`,
+    ),
+  image_url: z
+    .string()
+    .trim()
+    .max(GENERATE_IMAGE_MAX_URL_CHARS)
+    .startsWith('https://')
+    .optional()
+    .describe(
+      'To edit a picture: its https link. Say in prompt what to change and keep.',
+    ),
+})
 
-const description = `
-Generate one image (about one megapixel) from a text prompt, for example a hero image, illustration, card, background, product shot or placeholder art. Use it only when the request calls for new images.
-
-It returns a link to the JPEG, and the user sees the image in the chat. When the work needs the file, download it into the project with run_terminal_command (for example \`curl -fsSL -o public/images/hero.jpg "<url>"\`) and reference the local file. Never put the link itself in code: the project should own its files.
-
-Write a specific prompt and choose the aspect_ratio that fits where the image goes. Generated text, logos and exact layouts are unreliable; build those in code instead. Generate the images the work needs, not variations.
-
-To edit a picture (change a color, add or remove something, restyle it), pass its https link as image_url, such as a link generate_image returned, and say in the prompt what to change and what to keep. Pass the original's aspect_ratio to keep its shape. The result is a new picture with its own link.
-
-Example:
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    prompt:
-      'A cozy mountain cabin at dusk, warm light in the windows, snow-covered pines, soft watercolor style, muted blue and orange palette',
-    aspect_ratio: '16:9',
-  },
-  endsAgentStep,
-})}
-`.trim()
+const description = `Make or edit one image (about 1 megapixel). Use it only when the task needs new images. Returns a JPEG link. To use it in a project, download it with curl and use the local file, not the link. Do not make text, logos or exact layouts with it.`
 
 export const generateImageParams = {
   toolName,
