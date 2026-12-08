@@ -477,4 +477,141 @@ describe('a rejected argument says which one', () => {
       message: 'The Sites operation was cancelled.',
     })
   })
+
+  test('mutations retry explicit pre-mutation 503s (sites_usage_unavailable, sites_busy) while never retrying bare 503s or other errors', async () => {
+    const idempotencyKey = 'request-pre-mutation-1'
+    const seenKeys: (string | null)[] = []
+    let usageCalls = 0
+    const usageClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      preMutationRetryDelayMs: 0,
+      fetcher: async (_url, init) => {
+        usageCalls++
+        seenKeys.push(new Headers(init.headers).get('Idempotency-Key'))
+        if (usageCalls === 1)
+          return Response.json(
+            {
+              error: 'sites_usage_unavailable',
+              message: 'Hosting usage is being checked. Try again shortly.',
+            },
+            { status: 503 },
+          )
+        return Response.json({ operation: { id: 'op-1', state: 'succeeded' } })
+      },
+    })
+    expect(
+      await usageClient.request(
+        '/11111111-1111-4111-8111-111111111111/environments/preview/deployments',
+        'POST',
+        {},
+        idempotencyKey,
+      ),
+    ).toEqual({ operation: { id: 'op-1', state: 'succeeded' } })
+    expect(usageCalls).toBe(2)
+    expect(seenKeys).toEqual([idempotencyKey, idempotencyKey])
+
+    // sites_busy retries up to twice (3 total attempts).
+    let busyCalls = 0
+    const busyClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      preMutationRetryDelayMs: 0,
+      fetcher: async () => {
+        busyCalls++
+        if (busyCalls < 3)
+          return Response.json(
+            { error: 'sites_busy', message: 'Sites is busy. Retry shortly.' },
+            { status: 503 },
+          )
+        return Response.json({ id: 'site-1' }, { status: 201 })
+      },
+    })
+    expect(await busyClient.request('', 'POST', { id: 's', name: 'A' })).toEqual(
+      { id: 'site-1' },
+    )
+    expect(busyCalls).toBe(3)
+
+    // Exhausting sites_usage_unavailable preserves the 503 SitesClientError.
+    let exhaustedUsageCalls = 0
+    const exhaustedClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      preMutationRetryDelayMs: 0,
+      fetcher: async () => {
+        exhaustedUsageCalls++
+        return Response.json(
+          { error: 'sites_usage_unavailable' },
+          { status: 503 },
+        )
+      },
+    })
+    await expect(
+      exhaustedClient.request('', 'POST', { id: 's', name: 'A' }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'sites_request_failed',
+      serverCode: 'sites_usage_unavailable',
+    })
+    expect(exhaustedUsageCalls).toBe(2)
+
+    // Bare gateway 503, non-retryable 503 codes, and long Retry-After never retry mutations.
+    for (const makeResponse of [
+      () => new Response('<html>503 Service Unavailable</html>', { status: 503 }),
+      () =>
+        Response.json({ error: 'sites_not_configured' }, { status: 503 }),
+      () =>
+        Response.json(
+          { error: 'sites_busy' },
+          { status: 503, headers: { 'Retry-After': '120' } },
+        ),
+    ]) {
+      let calls = 0
+      const noRetryClient = new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'web',
+        preMutationRetryDelayMs: 0,
+        fetcher: async () => {
+          calls++
+          return makeResponse()
+        },
+      })
+      await expect(
+        noRetryClient.request('', 'POST', { id: 's', name: 'A' }),
+      ).rejects.toMatchObject({ status: 503, code: 'sites_request_failed' })
+      expect(calls).toBe(1)
+    }
+
+    // Caller abort during retry backoff cancels immediately.
+    const abortController = new AbortController()
+    let abortRetryCalls = 0
+    const abortRetryClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      preMutationRetryDelayMs: 60_000,
+      fetcher: async () => {
+        abortRetryCalls++
+        setTimeout(() => abortController.abort(new DOMException('stop', 'AbortError')), 5)
+        return Response.json(
+          { error: 'sites_usage_unavailable' },
+          { status: 503 },
+        )
+      },
+    })
+    await expect(
+      abortRetryClient.request(
+        '',
+        'POST',
+        { id: 's', name: 'A' },
+        undefined,
+        abortController.signal,
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(abortRetryCalls).toBe(1)
+  })
 })

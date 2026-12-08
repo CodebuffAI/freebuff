@@ -106,6 +106,15 @@ const MAX_UPLOAD_WAIT_MS = 60_000
 /** Transient upstream statuses safe to retry once on idempotent GET reads. */
 const TRANSIENT_GET_STATUSES = new Set([502, 503, 504])
 const DEFAULT_GET_RETRY_DELAY_MS = 300
+/**
+ * Server 503 error codes rejected before any route or provider write starts.
+ * Retrying them preserves the caller's Idempotency-Key without risking double
+ * mutations.
+ */
+const PRE_MUTATION_RETRY_DELAYS_MS: Record<string, readonly number[]> = {
+  sites_usage_unavailable: [2_000],
+  sites_busy: [1_000, 3_000],
+}
 
 function callerAbortError(signal: AbortSignal): Error {
   return signal.reason instanceof Error
@@ -168,6 +177,7 @@ export class SitesClient {
       host: string
       fetcher?: (url: string, init: RequestInit) => Promise<Response>
       getRetryDelayMs?: number
+      preMutationRetryDelayMs?: number
     },
   ) {}
   async request(
@@ -282,6 +292,41 @@ export class SitesClient {
         data = {}
       }
       if (!response.ok && !data.operation) {
+        const retryAfter = Number(response.headers.get('retry-after'))
+        const retryAfterMs =
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? retryAfter * 1000
+            : undefined
+        // Pre-mutation 503s rejected before any route or provider write starts.
+        const preMutationDelays =
+          !canRetryGet &&
+          !path.endsWith('/assets/upload') &&
+          response.status === 503 &&
+          typeof data.error === 'string'
+            ? PRE_MUTATION_RETRY_DELAYS_MS[data.error]
+            : undefined
+        if (
+          preMutationDelays &&
+          attempt < preMutationDelays.length &&
+          !signal?.aborted &&
+          (retryAfterMs === undefined || retryAfterMs <= MAX_UPLOAD_WAIT_MS)
+        ) {
+          const waitMs =
+            this.options.preMutationRetryDelayMs ??
+            retryAfterMs ??
+            preMutationDelays[attempt]!
+          try {
+            await waitForRetry(waitMs, signal)
+            continue
+          } catch {
+            if (signal?.aborted) throw callerAbortError(signal)
+            throw new SitesClientError(
+              502,
+              'sites_connection_failed',
+              'Couldn’t reach Sites. Check your connection and try again.',
+            )
+          }
+        }
         const knownErrors: Record<string, string> = {
           // The server's text for a limit names the plan and, on the free
           // plan, the upgrade link; these are for an older server.
@@ -392,7 +437,6 @@ export class SitesClient {
           503: 'Sites is not configured or is temporarily busy.',
           504: 'Sites timed out. Try again shortly.',
         }
-        const retryAfter = Number(response.headers.get('retry-after'))
         throw new SitesClientError(
           response.status,
           'sites_request_failed',
@@ -400,9 +444,7 @@ export class SitesClient {
             messages[response.status] ??
             'The Sites request failed. Check the deployment manifest and operation status.',
           typeof data.error === 'string' ? data.error : undefined,
-          Number.isFinite(retryAfter) && retryAfter > 0
-            ? retryAfter * 1000
-            : undefined,
+          retryAfterMs,
         )
       }
       return data
