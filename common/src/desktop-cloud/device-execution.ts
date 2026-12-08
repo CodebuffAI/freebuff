@@ -83,6 +83,8 @@ export const deviceExecutionContext = z
     agenticOffers: z.literal(true).optional(),
     /** Answers `sponsored_exec`: Cloud's sponsored agent may run its commands here, contained. */
     sponsoredExec: z.literal(true).optional(),
+    /** Honours `sponsored_exec`'s `secretOutput`: that command's output never enters its receipt. */
+    sponsoredSecretOutput: z.literal(true).optional(),
     /** Honours `scope.warmup`: a new Cloud chat's first turn runs here read-only while it moves (warmup.ts). */
     readOnlyOpener: z.literal(true).optional(),
     /** Honours `scope.sideParentId`: a side chat's read-only turn runs in its parent's own worktree. */
@@ -300,6 +302,12 @@ export const deviceSponsoredExecRequest = z
     command: z.string().min(1).max(200_000),
     outputLimit: z.number().int().min(1).max(DEVICE_EXEC_OUTPUT_BYTES),
     grant: deviceSponsoredExecGrant.optional(),
+    /**
+     * The command prints a secret Cloud wrote it to fetch (Instant setup's minted key): the
+     * computer answers its output once and journals its receipt without it. Sent only to a
+     * computer that registered `sponsoredSecretOutput`; an older Desktop parses this strictly.
+     */
+    secretOutput: z.literal(true).optional(),
     timeoutSeconds: z
       .number()
       .int()
@@ -708,6 +716,8 @@ export const deviceCapabilities = z
     connectChat: z.literal(true).optional(),
     agenticOffers: z.literal(true).optional(),
     sponsoredExec: z.literal(true).optional(),
+    /** Accepts `sponsoredSecretOutput` in a registration's context. */
+    sponsoredSecretOutput: z.literal(true).optional(),
     readOnlyOpener: z.literal(true).optional(),
     sideParentScope: z.literal(true).optional(),
     cloudTools: z.literal(true).optional(),
