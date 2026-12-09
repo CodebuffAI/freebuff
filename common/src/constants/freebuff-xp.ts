@@ -14,6 +14,13 @@ export const XP_INVITED_BONUS = 1_000
 export const XP_THEMES_UNLOCK = 1_000
 
 /**
+ * Automated XP claims (docs/freebuff-xp.md, "Automated claims"). While false
+ * nothing of it runs: claims wait for a person, the admin queue and Rewards
+ * page read as before, and the store ignores reward links.
+ */
+export const XP_AUTO_CLAIMS_ENABLED = false
+
+/**
  * One-time XP, each awarded once per account. `desktop` and `mobile` are the
  * first sign-in to the Desktop app and to either phone app (iOS or Android).
  */
