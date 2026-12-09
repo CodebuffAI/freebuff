@@ -220,7 +220,12 @@ export function redactProviderStream(
  */
 export function isByokModelIdRejection(body: string): boolean {
   if (!body) return false
-  const text = body.slice(0, 16_384)
+  // The body is the provider's, so its owner can choose it. One character per
+  // whitespace run keeps the patterns' adjacent `\s*`/`\s+` from backtracking
+  // over a long run: 2,000 spaces after "model" held the event loop for 2 s.
+  const text = body
+    .slice(0, 16_384)
+    .replace(/\s{2,}/g, (run) => (run.includes('\n') ? '\n' : ' '))
   return BYOK_MODEL_REJECTION_PATTERNS.some((pattern) => pattern.test(text))
 }
 
