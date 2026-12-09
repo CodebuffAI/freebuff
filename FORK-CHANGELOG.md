@@ -4,6 +4,8 @@ Changes from upstream opencode, newest first.
 
 ## December 9, 2026
 
+- New version: the fork's version marker is now 1000 (Poke Code 1000): the README title, spec block and description carry it, freebuff/package.json's version is 1000.0.0, and the README's this-fork and information blocks name it.
+
 - Major update: the README grew a full this-fork treatment (spec block, built-ins detail with file paths, install section with `npm install -g freebuff` and a from-source `bun run build:freebuff` build, quick start, information block answering free/keyless/unlimited/addon/upstream questions), and the repo description now names the install command and the free, keyless and no-added-limits wording.
 
 - Addon carried into a fresh fork: the Poke Code addon (.opencode/ with the tableboard agent, /luau, /poke, /ship, the ship-systems skill, the speed and smarts rules and the pokecode theme) was ported from Zephplays134/opencode into this new fork of CodebuffAI/freebuff, with FORK-CHANGELOG.md and a short fork README; Freebuff's own README is kept as FREEBUFF-README.md and the fork tracks CodebuffAI/freebuff directly.

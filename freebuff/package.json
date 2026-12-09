@@ -1,6 +1,6 @@
 {
   "name": "@codebuff/freebuff",
-  "version": "1.0.0",
+  "version": "1000.0.0",
   "private": true,
   "scripts": {
     "release": "bun cli/release.ts",
