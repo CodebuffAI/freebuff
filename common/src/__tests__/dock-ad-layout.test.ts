@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import stringWidth from 'string-width'
 
 import {
   DOCK_CHORD_HINT_MIN_WIDTH,
@@ -6,6 +7,7 @@ import {
   MIN_INLINE_WIDTH_WITH_DESTINATION,
   getDockAdLayout,
   getDockPanelLayout,
+  getInlineAdLayout,
   wrapToLines,
 } from '../ads/inline-ad-layout'
 
@@ -65,7 +67,7 @@ describe('wrapToLines', () => {
 })
 
 describe('getDockAdLayout at the widths the console previews', () => {
-  it('falls back to the five-row card below 48 columns', () => {
+  it('falls back to the full-width card below 48 columns', () => {
     // The fallback is what keeps the house-ad width budget (title at width 20)
     // measuring the same layout it always did.
     expect(getDockAdLayout(AD, 20)).toEqual({ mode: 'card' })
@@ -85,7 +87,6 @@ describe('getDockAdLayout at the widths the console previews', () => {
       // border(2) + padding(2) + copy + gap(2) + cta box == width
       expect(layout.copyWidth + layout.ctaBoxWidth + 2 + 4).toBe(width)
       expect(layout.headline.length).toBeLessThanOrEqual(layout.copyWidth)
-      expect(layout.description.length).toBeLessThanOrEqual(layout.copyWidth)
     }
   })
 
@@ -94,19 +95,43 @@ describe('getDockAdLayout at the widths the console previews', () => {
     for (const width of [48, 80, 100] as const) {
       const layout = getDockAdLayout(shouty, width)
       if (layout.mode !== 'dock') throw new Error('expected a dock layout')
-      expect(layout.ctaBoxWidth).toBeLessThanOrEqual(Math.floor((width - 4) / 2))
+      expect(layout.ctaBoxWidth).toBeLessThanOrEqual(
+        Math.floor((width - 4) / 2),
+      )
       expect(layout.copyWidth).toBeGreaterThan(0)
     }
   })
 
-  it('gives the description two lines only when there is no headline', () => {
-    const headlined = getDockAdLayout(AD, 80)
-    const bare = getDockAdLayout({ ...AD, title: '' }, 80)
-    if (headlined.mode !== 'dock' || bare.mode !== 'dock') {
-      throw new Error('expected dock layouts')
+  it('preserves saved descriptions when wrapping instead of silently cutting the pitch', () => {
+    // Trigger.dev's saved copy was cut to a single line in the CLI. Include
+    // an older, longer description and wide glyphs; no row cap may drop text.
+    const bodies = [
+      'Sub-agents, queues and human approval steps.',
+      'Search logs and traces for every run and LLM call.',
+      'No timeouts. Pause for human approval, then pick back up.',
+      'Trigger.dev runs agents with streaming and human approval.',
+      'Durable execution, automatic retries, and full traces of every LLM call and human approval step.',
+      '日本語の説明文と🚀を省略せずに表示します。'.repeat(3),
+    ]
+    for (const adText of bodies) {
+      for (const width of [20, 48, 64]) {
+        const ad = { ...AD, adText }
+        const inline = getInlineAdLayout(ad, width)
+        const dock = getDockAdLayout(ad, width)
+        const layouts = [
+          { rows: inline.descriptionRows, width: inline.descriptionWidth },
+        ]
+        if (dock.mode === 'dock')
+          layouts.push({ rows: dock.descriptionRows, width: dock.copyWidth })
+        for (const layout of layouts) {
+          expect(layout.rows.join('').replace(/\s/g, '')).toBe(
+            adText.replace(/\s/g, ''),
+          )
+          for (const row of layout.rows)
+            expect(stringWidth(row)).toBeLessThanOrEqual(layout.width)
+        }
+      }
     }
-    expect(headlined.descriptionLines).toBe(1)
-    expect(bare.descriptionLines).toBe(2)
   })
 
   it('prints the chord hint only when collapsed and on an 80-column terminal', () => {
@@ -141,7 +166,10 @@ describe('getDockAdLayout at the widths the console previews', () => {
   })
 
   it('shortens the brand rather than the hint when both compete for the row', () => {
-    const long = { ...AD, url: 'https://a-very-long-advertiser-domain.example' }
+    const long = {
+      ...AD,
+      url: 'https://a-very-long-advertiser-subdomain.example.com',
+    }
     const withHint = getDockAdLayout(long, 78, {
       chordHint: '⌃O details',
       collapsed: true,
@@ -186,11 +214,7 @@ describe('getDockPanelLayout height-degradation ladder', () => {
       width: 58,
       availableRows: ROOMY,
     })
-    const steps = [
-      full.height - 1,
-      full.height - 3,
-      full.height - 8,
-    ] as const
+    const steps = [full.height - 1, full.height - 3, full.height - 8] as const
     const dropped = steps.map(
       (rows) =>
         getDockPanelLayout(RICH_AD, { width: 58, availableRows: rows }).dropped,
@@ -236,8 +260,11 @@ describe('getDockPanelLayout height-degradation ladder', () => {
   })
 
   it('falls back to adText when the creative carries no expanded body', () => {
-    const plain = getDockPanelLayout(AD, { width: 58, availableRows: ROOMY })
-    expect(plain.bodyLines.join(' ')).toContain('vector search')
+    const ad = { ...AD, adText: 'Keep every saved description word. '.repeat(10).trim() }
+    const plain = getDockPanelLayout(ad, { width: 58, availableRows: ROOMY })
+    expect(plain.bodyLines.join(' ')).toBe(ad.adText)
+    expect(plain.fits).toBe(true)
+    expect(getDockPanelLayout(ad, { width: 58, availableRows: 12 }).fits).toBe(false)
     expect(plain.bullets).toEqual([])
     expect(plain.diagram).toBe('')
   })

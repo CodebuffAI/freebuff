@@ -8,13 +8,12 @@
  * advertiser what their copy will actually look like at the widths the
  * console offers (`PLACEMENT_PREVIEW_WIDTHS`).
  *
- * A CSS approximation of this in the web preview would be wrong. Note that
- * {@link truncateToWidth} measures with `String.length`, which counts UTF-16
- * code units rather than display columns — so emoji and CJK text truncate
- * differently here than a proportional-font preview would suggest. That
- * behaviour is deliberate to document rather than silently diverge from: the
- * preview must reproduce what the terminal does, including where it is wrong.
+ * Descriptions wrap by terminal display columns without a row cap. Titles and
+ * labels retain their existing UTF-16 truncation through {@link truncateToWidth};
+ * the preview imports these same helpers instead of approximating their fit.
  */
+
+import stringWidth from 'string-width'
 
 import { sanitizeTerminalText } from '../util/terminal-safe-text'
 
@@ -101,7 +100,15 @@ export function getAdDisplayLabel(
 export function getInlineAdLayout(
   ad: InlineAdLayoutInput,
   width: number,
-): { title: string; description: string; label: string } {
+): {
+  title: string
+  description: string
+  descriptionRows: string[]
+  descriptionLines: number
+  descriptionWidth: number
+  height: number
+  label: string
+} {
   const contentWidth = Math.max(0, width - 4) // border + horizontal padding
   const displayLabel = getAdDisplayLabel(ad)
   const headerTrailingWidth = INLINE_AD_GAP + INLINE_AD_DISCLOSURE.length
@@ -117,10 +124,17 @@ export function getInlineAdLayout(
     ? INLINE_AD_GAP + label.length + INLINE_AD_LINK_SUFFIX.length
     : 0
   const descriptionWidth = Math.max(0, contentWidth - trailingWidth)
+  const description = descriptionWidth > 0 ? ad.adText.trim() : ''
+  const descriptionRows = wrapToLines(description, descriptionWidth)
+  const descriptionLines = Math.max(1, descriptionRows.length)
 
   return {
     title: truncateToWidth(ad.title.trim() || displayLabel.text, titleWidth),
-    description: truncateToWidth(ad.adText.trim(), descriptionWidth),
+    description,
+    descriptionRows,
+    descriptionLines,
+    descriptionWidth,
+    height: 3 + descriptionLines,
     label,
   }
 }
@@ -136,8 +150,8 @@ export function getInlineAdLayout(
 
 /** Interior columns eaten by the border (2) and the horizontal padding (2). */
 export const DOCK_CHROME_WIDTH = 4
-/** ` ↗` plus the CTA box's own border (2) and padding (2). */
-export const DOCK_CTA_BOX_PADDING = 6
+/** ` ↗` plus one cell of padding on each side of the compact CTA. */
+export const DOCK_CTA_BOX_PADDING = 4
 /** Columns between the copy block and the CTA box. */
 export const DOCK_CTA_GAP = 2
 /**
@@ -172,17 +186,16 @@ export interface DockAdInput extends InlineAdLayoutInput {
 }
 
 /**
- * Word-wrap `text` into at most `maxLines` lines of `width` columns.
+ * Word-wrap `text` into terminal display columns, keeping every word by default.
  *
  * A word longer than the line is hard-split rather than allowed to overflow —
  * a URL in an advertiser's body must not push the panel's border off-screen.
- * Overflow past `maxLines` is truncated with an ellipsis on the last line, the
- * same visual contract as {@link truncateToWidth}.
+ * Only optional expanded-panel copy passes a finite `maxLines` budget.
  */
 export function wrapToLines(
   text: string,
   width: number,
-  maxLines: number,
+  maxLines = Number.POSITIVE_INFINITY,
 ): string[] {
   if (width <= 0 || maxLines <= 0) return []
   const words = text.trim().split(/\s+/).filter(Boolean)
@@ -200,14 +213,25 @@ export function wrapToLines(
     let remaining = word
     // A word wider than the line is hard-split across as many lines as it
     // needs; whatever is left of it then joins the flow normally.
-    while (remaining.length > width) {
+    while (stringWidth(remaining) > width) {
       pushCurrent()
       if (lines.length > maxLines) {
         overflowed = true
         break
       }
-      lines.push(remaining.slice(0, width))
-      remaining = remaining.slice(width)
+      let end = 0
+      let columns = 0
+      for (const { segment } of adGraphemes.segment(remaining)) {
+        const nextColumns = columns + stringWidth(segment)
+        if (end > 0 && nextColumns > width) break
+        // A two-cell glyph cannot fit a one-cell terminal; still make progress
+        // without dropping it or splitting its surrogate pair.
+        columns = nextColumns
+        end += segment.length
+        if (columns >= width) break
+      }
+      lines.push(remaining.slice(0, end))
+      remaining = remaining.slice(end)
     }
     if (overflowed || lines.length > maxLines) {
       overflowed = true
@@ -215,7 +239,7 @@ export function wrapToLines(
     }
     if (!current) {
       current = remaining
-    } else if (current.length + 1 + remaining.length <= width) {
+    } else if (stringWidth(current) + 1 + stringWidth(remaining) <= width) {
       current = `${current} ${remaining}`
     } else {
       pushCurrent()
@@ -235,13 +259,13 @@ export function wrapToLines(
   return kept
 }
 
+const adGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
 export type DockAdLayout =
   | {
       /**
        * Below {@link MIN_INLINE_WIDTH_WITH_DESTINATION} the dock renders the
-       * pre-existing five-row card verbatim. Nothing about the copy budget
-       * moves at narrow widths, which is what keeps the house-ad width budget
-       * (title at width 20) measuring the same thing it always did.
+       * full-width card. Its description uses as many rows as the copy needs.
        */
       mode: 'card'
     }
@@ -254,10 +278,13 @@ export type DockAdLayout =
       brandVariant: 'domain' | 'title'
       headline: string
       description: string
-      /** 1 with a headline, 2 without — the rule `getCardAdLayout` already uses. */
+      descriptionRows: string[]
+      /** Actual wrapped rows; descriptions are never truncated to a row cap. */
       descriptionLines: number
+      /** Total rows, including the outer border. */
+      height: number
       ctaText: string
-      /** Total columns the bordered CTA box occupies, including its border. */
+      /** Total columns the compact CTA occupies, including its padding. */
       ctaBoxWidth: number
       /** Columns available to the headline/description block. */
       copyWidth: number
@@ -265,22 +292,20 @@ export type DockAdLayout =
       chordHint: string
     }
 
-export const DOCK_SPONSORED_LABEL = 'Sponsored'
+export const DOCK_SPONSORED_LABEL = 'Ad'
 export const DOCK_LABEL_SEPARATOR = ' · '
 
 /**
  * Fit an ad into the resting dock at `width` columns.
  *
- * The CTA box is sized from the CTA text and then CLAMPED to half the interior:
+ * The CTA is sized from its text and then CLAMPED to half the interior:
  * an advertiser with a long call to action may not squeeze the headline out of
  * existence, and clamping here — rather than adding a second width fallback —
  * keeps the `card`/`dock` decision a pure function of terminal width.
  *
  * The chord hint is right-aligned inside the COPY block rather than the full
- * interior row, because the CTA box occupies all three interior rows on the
- * right. The spec's alternative — suppress the hint whenever the box is
- * present — would mean it never renders at all, so the hint moved rather than
- * died. It is still never a hover affordance.
+ * interior row, keeping it separate from the CTA on the right. It is still
+ * never a hover affordance.
  */
 export function getDockAdLayout(
   ad: DockAdInput,
@@ -307,7 +332,8 @@ export function getDockAdLayout(
 
   const label = getAdDisplayLabel({ title, url })
   const headline = truncateToWidth(title, copyWidth)
-  const descriptionLines = headline ? 1 : MAX_DESC_LINES
+  const descriptionRows = wrapToLines(adText, copyWidth)
+  const descriptionLines = Math.max(1, descriptionRows.length)
 
   const collapsed = options?.collapsed ?? true
   const rawHint = (options?.chordHint ?? '').trim()
@@ -329,8 +355,10 @@ export function getDockAdLayout(
     brand: truncateToWidth(label.text, brandBudget),
     brandVariant: label.variant,
     headline,
-    description: truncateToLines(adText, copyWidth, descriptionLines),
+    description: adText,
+    descriptionRows,
     descriptionLines,
+    height: 3 + (headline ? 1 : 0) + descriptionLines,
     ctaText,
     ctaBoxWidth,
     copyWidth,
@@ -374,8 +402,9 @@ const PANEL_MIN_BODY_LINES = 2
  *
  * Pure, and tested as such, because the thing it protects — never covering the
  * composer on a 24-row terminal — is not observable from a snapshot of a wide
- * one. The ladder drops the diagram, then the bullets, then body lines 3-4, in
- * that order, and then gives up (`fits: false`).
+ * one. The ladder drops the diagram, then the bullets, then optional expanded
+ * body lines 3-4, and gives up (`fits: false`). When the panel falls back to the
+ * shared description, it keeps that description whole or refuses to expand.
  */
 export function getDockPanelLayout(
   ad: DockAdInput,
@@ -397,15 +426,17 @@ export function getDockPanelLayout(
   const headline = truncateToWidth(title, interiorWidth)
   const ctaText = truncateToWidth(
     (ad.cta ?? '').trim() || 'Learn more',
-    Math.max(1, interiorWidth - DOCK_CTA_BOX_PADDING),
+    Math.max(1, interiorWidth - 6), // expanded panel retains its bordered CTA
   )
 
-  const bodySource = (ad.expandedBody ?? '').trim() || (ad.adText ?? '').trim()
-  const allBodyLines = wrapToLines(
-    bodySource.slice(0, DOCK_EXPANDED_BODY_MAX_LENGTH),
-    interiorWidth,
-    DOCK_PANEL_MAX_BODY_LINES,
-  )
+  const expandedBody = (ad.expandedBody ?? '').trim()
+  const allBodyLines = expandedBody
+    ? wrapToLines(
+        expandedBody.slice(0, DOCK_EXPANDED_BODY_MAX_LENGTH),
+        interiorWidth,
+        DOCK_PANEL_MAX_BODY_LINES,
+      )
+    : wrapToLines((ad.adText ?? '').trim(), interiorWidth)
   const rawDiagram = truncateToWidth(
     (ad.diagram ?? '').trim().slice(0, DOCK_DIAGRAM_MAX_LENGTH),
     interiorWidth,
@@ -444,6 +475,7 @@ export function getDockPanelLayout(
   }
   if (
     totalRows() > options.availableRows &&
+    expandedBody &&
     bodyLines.length > PANEL_MIN_BODY_LINES
   ) {
     bodyLines = bodyLines.slice(0, PANEL_MIN_BODY_LINES)

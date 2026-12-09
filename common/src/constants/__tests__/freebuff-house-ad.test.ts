@@ -26,7 +26,7 @@ import {
 import type { HouseAdCreative, HouseAdSurface } from '../freebuff-house-ad'
 
 // The legacy budgets remain checked for older seeds. Current approved copy
-// uses campaign field limits and can ellipsize in narrow CLI previews.
+// uses campaign field limits and wraps in narrow CLI previews.
 const DESCRIPTION_ENFORCED_FROM = 48
 
 const SURFACES: HouseAdSurface[] = [
@@ -77,8 +77,8 @@ describe('house ad width budget', () => {
   test('the declared budgets match what the renderer actually gives', () => {
     // Recomputed from `getInlineAdLayout` rather than asserted as literals, so
     // a layout change fails HERE -- naming the constant to update -- instead of
-    // silently cutting live copy. A long probe string is truncated to exactly
-    // the available width, which is what makes the returned length the budget.
+    // silently cutting live copy. The title is capped; the description wraps
+    // and exposes its per-row width separately from its full text.
     const probe = {
       title: 'T'.repeat(200),
       adText: 'D'.repeat(200),
@@ -92,19 +92,15 @@ describe('house ad width budget', () => {
       HOUSE_AD_TITLE_BUDGET,
     )
 
-    // The description budget is the narrowest width a description is REQUIRED
-    // to survive, which is 48 rather than 20 -- at 20 the description gets 16
-    // characters and no sentence survives, so that width is a degraded render
-    // by policy. Asserted as the minimum over the widths at or above the
-    // threshold, so adding a 40-column preview tightens this instead of being
-    // quietly ignored.
+    // Preserve the old seeds' per-row budget. Descriptions now wrap beyond it;
+    // this constant no longer caps how much of a saved description is shown.
     const enforcedWidths = PLACEMENT_PREVIEW_WIDTHS.filter(
       (width) => width >= DESCRIPTION_ENFORCED_FROM,
     )
     expect(enforcedWidths.length).toBeGreaterThan(0)
     const worstDescription = Math.min(
       ...enforcedWidths.map(
-        (width) => getInlineAdLayout(probe, width).description.length,
+        (width) => getInlineAdLayout(probe, width).descriptionWidth,
       ),
     )
     expect(worstDescription).toBe(HOUSE_AD_TEXT_BUDGET)

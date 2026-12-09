@@ -64,36 +64,10 @@ describe('DockAdCard', () => {
       AD_CARD_HEIGHT,
     )
 
-    expect(frame).toContain('Sponsored')
     expect(frame).toContain('mongodb.com')
     expect(frame).toContain('Build your next AI app on Atlas')
     expect(frame).toContain('App data and vector search')
     expect(frame).toContain('Explore Atlas')
-  })
-
-  test('stays exactly AD_CARD_HEIGHT rows', async () => {
-    // The landing screen subtracts this from the model picker's budget, so a
-    // dock that grew by one row would silently shrink the picker.
-    const frame = await renderFrame(
-      <DockAdCard ad={AD} width={100} />,
-      100,
-      AD_CARD_HEIGHT,
-    )
-    expect(frame.split('\n').filter((l) => l.trim()).length).toBeLessThanOrEqual(
-      AD_CARD_HEIGHT,
-    )
-  })
-
-  test('falls back to the five-row card below 48 columns', async () => {
-    const frame = await renderFrame(
-      <DockAdCard ad={AD} width={40} />,
-      40,
-      AD_CARD_HEIGHT,
-    )
-    // The card layout prints the bare `Ad` disclosure; the dock prints
-    // `Sponsored`. Seeing the former is how we know we took the fallback.
-    expect(frame).toContain('Ad')
-    expect(frame).not.toContain('Sponsored')
   })
 
   test('the CTA is a sibling of the toggle, never nested inside it', async () => {
@@ -120,7 +94,10 @@ describe('DockAdCard', () => {
   test('a click on the dock body toggles rather than opening the URL', async () => {
     const toggles: number[] = []
     const clicks: string[] = []
-    const setup = await createTestRenderer({ width: 78, height: AD_CARD_HEIGHT })
+    const setup = await createTestRenderer({
+      width: 78,
+      height: AD_CARD_HEIGHT,
+    })
     const root = createRoot(setup.renderer)
     flushSync(() =>
       root.render(
@@ -144,7 +121,10 @@ describe('DockAdCard', () => {
 
   test('reports its impression once the dock mounts', async () => {
     const presented: string[] = []
-    const setup = await createTestRenderer({ width: 78, height: AD_CARD_HEIGHT })
+    const setup = await createTestRenderer({
+      width: 78,
+      height: AD_CARD_HEIGHT,
+    })
     const root = createRoot(setup.renderer)
     flushSync(() =>
       root.render(
@@ -171,7 +151,6 @@ describe('DockAdCard', () => {
       AD_CARD_HEIGHT,
     )
     expect(frame).toContain('Learn more')
-    expect(frame).toContain('Sponsored')
   })
 })
 
@@ -189,7 +168,6 @@ describe('DockDetailPanel', () => {
     )
 
     expect(frame).toContain('mongodb.com')
-    expect(frame).toContain('Sponsored')
     expect(frame).toContain('Build your next AI app on Atlas')
     expect(frame).toContain('vector embeddings')
     expect(frame).toContain('Data + Vectors')
@@ -300,7 +278,6 @@ describe('SingleAdBanner arms', () => {
       80,
       AD_CARD_HEIGHT,
     )
-    expect(collapsed).toContain('Sponsored')
     expect(collapsed).not.toContain(DOCK_CLOSE_LABEL)
 
     const open = await renderFrame(

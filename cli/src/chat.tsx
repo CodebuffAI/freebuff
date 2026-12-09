@@ -38,9 +38,11 @@ import { useShallow } from 'zustand/react/shallow'
 
 import { routeUserPrompt, addBashMessageToHistory } from './commands/router'
 import {
+  AD_CARD_HEIGHT,
   DockBlankRows,
   SingleAdBanner,
   dockPanelRowBudget,
+  getAdBannerHeight,
 } from './components/ad-banner'
 import { PartnerAdRow } from './components/partner-ad-line'
 import { useComposerIntentAd } from './ads/use-composer-intent'
@@ -779,17 +781,25 @@ export const Chat = ({
   // `canExpand` is computed HERE rather than inside the hook because only this
   // component knows the terminal height. Passing it in is what stops a toggle
   // parking the dock in an open state that renders nothing on a short
-  // terminal: below roughly 22 rows the budget leaves fewer rows than the
-  // smallest panel needs, and accepting the toggle there hid the chord hint
-  // and required Escape to clear a state the user could not see.
+  // terminal. Reserve the taller arm before the hook resolves its policy, so
+  // wrapped copy in either card cannot consume the panel's composer reserve.
+  const reservedDockHeight = useMemo(() => {
+    const ad = ads?.[0]
+    if (!ad) return AD_CARD_HEIGHT
+    const width = terminalWidth - 2
+    return Math.max(
+      getAdBannerHeight(ad, width, 'control'),
+      getAdBannerHeight(ad, width, 'expandable'),
+    )
+  }, [ads, terminalWidth])
   const dockPanelFits = useMemo(() => {
     const ad = ads?.[0]
     if (!ad) return false
     return getDockPanelLayout(ad, {
       width: Math.min(DOCK_PANEL_MAX_WIDTH, terminalWidth - 2),
-      availableRows: dockPanelRowBudget(terminalHeight),
+      availableRows: dockPanelRowBudget(terminalHeight, reservedDockHeight),
     }).fits
-  }, [ads, terminalWidth, terminalHeight])
+  }, [ads, terminalWidth, terminalHeight, reservedDockHeight])
 
   const dockPanel = useDockPanel({
     // No ad while the dock gives way: an open panel collapses ('gone') and
@@ -798,6 +808,12 @@ export const Chat = ({
     enabled: showInlineAds,
     canExpand: dockPanelFits,
   })
+  const collapsedDockHeight = useMemo(() => {
+    const ad = ads?.[0]
+    return ad
+      ? getAdBannerHeight(ad, terminalWidth - 2, dockPanel.arm)
+      : AD_CARD_HEIGHT
+  }, [ads, terminalWidth, dockPanel.arm])
 
   const updateHeaderVisibility = useCallback(() => {
     const header = headerRef.current
@@ -2122,8 +2138,11 @@ export const Chat = ({
     isFreebuffSessionOver ||
     freebuffControlsOpen
   useEffect(() => {
-    if (dockTakeoverActive) dockPanel.collapse('outside')
-  }, [dockTakeoverActive, dockPanel])
+    // A resize can leave an already-open panel without enough rows. Close its
+    // state too, so an invisible panel cannot keep the chord or Escape active.
+    if (dockTakeoverActive || (dockPanel.expanded && !dockPanelFits))
+      dockPanel.collapse('outside')
+  }, [dockTakeoverActive, dockPanelFits, dockPanel])
 
   // THE PROFILE SURVEY BOX (COD-779): only while a turn is
   // running, only over an empty default-mode draft with no takeover screen
@@ -2289,7 +2308,7 @@ export const Chat = ({
             blank at its collapsed height, and the held ad comes back when
             the card leaves the view. */}
         {!dockProposal && ads?.[0] && showInlineAds && dockYielded && (
-          <DockBlankRows />
+          <DockBlankRows height={collapsedDockHeight} />
         )}
 
         {!dockProposal && ads?.[0] && showInlineAds && !dockYielded && (
@@ -2303,7 +2322,7 @@ export const Chat = ({
             // than fighting it for Escape.
             expanded={dockPanel.expanded && !dockTakeoverActive}
             chordHint={DOCK_CHORD_HINT}
-            panelRows={dockPanelRowBudget(terminalHeight)}
+            panelRows={dockPanelRowBudget(terminalHeight, reservedDockHeight)}
             onToggle={() => dockPanel.toggle('click')}
             onClose={() => dockPanel.collapse('close')}
             // One click, one event: the dock's metadata rides the click

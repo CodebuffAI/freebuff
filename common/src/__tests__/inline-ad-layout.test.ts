@@ -52,7 +52,6 @@ describe('getInlineAdLayout at the widths the builder previews', () => {
       const layout = getInlineAdLayout(AD, width)
       const contentWidth = Math.max(0, width - 4)
       expect(layout.title.length).toBeLessThanOrEqual(contentWidth)
-      expect(layout.description.length).toBeLessThanOrEqual(contentWidth)
     }
   })
 
@@ -120,7 +119,10 @@ describe('display label', () => {
  * in the console from this same function.
  */
 describe('getPartnerLineLayout', () => {
-  const PARTNER = { title: 'Review PR with Greptile', url: 'https://greptile.com' }
+  const PARTNER = {
+    title: 'Review PR with Greptile',
+    url: 'https://greptile.com',
+  }
 
   it('keeps the title and the domain on a standard terminal', () => {
     const layout = getPartnerLineLayout(PARTNER, 80)
