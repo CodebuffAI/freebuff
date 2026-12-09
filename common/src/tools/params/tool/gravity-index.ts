@@ -12,14 +12,15 @@ const endsAgentStep = true
 // The link and key rules were also bullets in each root's system
 // prompt; they are here once, next to the tool.
 const description = `
-Find and set up third-party services (database, auth, payments, email, hosting and more).
+Find and set up third-party services (database, auth, payments, email, hosting, AI and more).
 Actions:
-- search: get a recommendation with install steps, env vars and a setup link. Use it before you choose a service. Choose one service.
-- browse, list_categories: list services.
-- get_service: details for a slug from a result. Do not guess slugs.
-- provision: make the user's account on the service and get credentials. Ask the user first, and call it only after a clear yes. The account uses their Freebuff email. Write the credentials to the env file once and never show the values. If it fails, use the setup link.
-Setup link: show it only with render_ui, as a gravity_index link reference (search_id and service_slug). Never write the URL yourself or use the vendor homepage.
-Tell the user the env var names to set. Never commit or repeat a key. Do not mention Gravity or search ids to the user.
+- search: a current, curated pick for one need, with install steps, env vars and a setup link. Search before choosing a service: the pick usually beats one from memory, and the setup link comes from it. Choose one, so the user gets one clear pick.
+- browse: list services, by category or query. list_categories: list the categories.
+- get_service: details for a slug from a result; slugs don't always match vendor names.
+- provision: creates the user's account on the service with their Freebuff email. It acts in their name, so ask first and wait for a clear yes. It returns credentials only once, so write them straight to the env file. If it fails, use the setup link.
+Setup link: once you've picked a service, show its setup link once, unless provision already made the account. Share it only through render_ui with a gravity_index link reference (search_id and service_slug): the app fills in the exact signup URL and shows a button where the user creates the account and gets keys. A URL copied by hand can break, and the vendor homepage skips that signup.
+If the user gets the keys themselves, tell them which env var names to set. Credentials are secrets, so keep their values out of commits and chat.
+Users don't know what Gravity is, so naming it or search ids would confuse them.
 Do the install steps you can do yourself.
 `.trim()
 
