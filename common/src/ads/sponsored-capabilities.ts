@@ -71,6 +71,8 @@ export const SPONSORED_CAPABILITY_BY_TOOL: Readonly<
   glob: 'read_workspace',
   list_directory: 'read_workspace',
   find_files: 'read_workspace',
+  // Reads back a result this run already received; reaches nothing new.
+  read_tool_output: 'read_workspace',
 
   // write_workspace
   write_file: 'write_workspace',

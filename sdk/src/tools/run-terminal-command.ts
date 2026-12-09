@@ -531,6 +531,9 @@ export function runTerminalCommand({
       processEnv.MSYS = [processEnv.MSYS, 'disable_pcon']
         .filter(Boolean)
         .join(' ')
+      // Piped Python output is cp1252 on Windows, so printing ✓ or an emoji
+      // raises UnicodeEncodeError; a value the user set wins.
+      processEnv.PYTHONIOENCODING ??= 'utf-8'
     }
 
     const resolveAbortedBeforeSpawn = () => {

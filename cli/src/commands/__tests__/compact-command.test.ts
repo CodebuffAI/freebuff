@@ -28,7 +28,7 @@ describe('/compact command', () => {
           const queued = []
           const noop = () => {}
           const params = (streaming) => ({
-            agentMode: 'DEFAULT',
+            agentMode: 'LITE',
             inputValue: '/compact',
             isStreaming: streaming,
             streamMessageIdRef: { current: null },
@@ -43,7 +43,7 @@ describe('/compact command', () => {
           })
 
           await compact.handler(params(false), '')
-          assert.deepEqual(sent, [{ content: '/compact', agentMode: 'DEFAULT' }])
+          assert.deepEqual(sent, [{ content: '/compact', agentMode: 'LITE' }])
           assert.deepEqual(queued, [])
 
           await compact.handler(params(true), '')

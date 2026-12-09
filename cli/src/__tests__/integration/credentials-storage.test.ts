@@ -19,6 +19,7 @@ import {
 import { setProjectRoot } from '../../project-files'
 import * as authModule from '../../utils/auth'
 import { saveUserCredentials, getUserCredentials } from '../../utils/auth'
+import { setSecretStoreForTests } from '../../utils/auth-token-store'
 
 import type { User } from '../../utils/auth'
 
@@ -51,6 +52,8 @@ describe('Credentials Storage Integration', () => {
   let tempConfigDir: string
 
   beforeEach(() => {
+    // Never the real keychain: NODE_ENV=production runs skip its test guard.
+    setSecretStoreForTests(null)
     // Create temporary config directory for tests
     tempConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'manicode-test-'))
 
@@ -65,6 +68,7 @@ describe('Credentials Storage Integration', () => {
   })
 
   afterEach(() => {
+    setSecretStoreForTests(undefined)
     // Clean up temp directory
     if (fs.existsSync(tempConfigDir)) {
       fs.rmSync(tempConfigDir, { recursive: true, force: true })

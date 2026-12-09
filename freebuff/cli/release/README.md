@@ -65,7 +65,4 @@ See the [Privacy Policy](https://freebuff.com/privacy-policy) for complete detai
 
 - [Website](https://freebuff.com)
 - [Trust & safety](https://freebuff.com/trust)
-- [Documentation](https://codebuff.com/docs)
 - [GitHub](https://github.com/CodebuffAI/freebuff)
-
-> Built on the [Codebuff](https://codebuff.com) platform.

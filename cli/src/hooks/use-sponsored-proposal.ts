@@ -14,8 +14,6 @@
  * these questions for this surface and answering them differently would mean
  * two ad rails with two ideas of when a terminal is being used:
  *
- *  - `getAdsEnabled()` — the same switch. A user who turned ads off is not
- *    offered a sponsored task either.
  *  - an auth token — the route is authenticated, and an anonymous poll is a
  *    request that can only 401.
  *  - the first user message — nothing is fetched into an empty transcript.
@@ -44,7 +42,6 @@ import {
 } from '@codebuff/common/ads/sponsored-proposal-view'
 import { useEffect, useRef } from 'react'
 
-import { getAdsEnabled } from '../commands/ads'
 import { useChatStore } from '../state/chat-store'
 import { isUserActive } from '../utils/activity-tracker'
 import { getAuthToken } from '../utils/auth'
@@ -319,7 +316,6 @@ export function useSponsoredProposal(
       if (cancelled || inFlight.current) return
       inFlight.current = true
       try {
-        if (!getAdsEnabled()) return
         const authToken = getAuthToken()
         if (!authToken) return
         const store = useChatStore.getState()

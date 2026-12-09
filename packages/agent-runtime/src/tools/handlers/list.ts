@@ -18,6 +18,7 @@ import { handleProposeWriteFile } from './tool/propose-write-file'
 import { handleReadDocs } from './tool/read-docs'
 import { handleReadFiles } from './tool/read-files'
 import { handleReadSubtree } from './tool/read-subtree'
+import { handleReadToolOutput } from './tool/read-tool-output'
 import { handleReadUrl } from './tool/read-url'
 import { handleRenderUI } from './tool/render-ui'
 import { handleReportProjectProfile } from './tool/report-project-profile'
@@ -72,6 +73,7 @@ export const codebuffToolHandlers: {
   read_docs: handleReadDocs,
   read_files: handleReadFiles,
   read_subtree: handleReadSubtree,
+  read_tool_output: handleReadToolOutput,
   read_url: handleReadUrl,
   render_ui: handleRenderUI,
   report_project_profile: handleReportProjectProfile,

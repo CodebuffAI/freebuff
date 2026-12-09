@@ -1086,7 +1086,6 @@ export const FREE_MODE_AGENT_MODELS: Record<string, Set<string>> = {
     'google/gemini-2.5-flash-lite',
     FREEBUFF_GPT_6_LUNA_MODEL_ID,
   ]),
-  'file-picker-max': GEMINI_HELPER_MODELS,
   'file-lister': new Set([
     ...GEMINI_HELPER_MODELS,
     FREEBUFF_GPT_6_LUNA_MODEL_ID,
@@ -1143,18 +1142,17 @@ export const FREE_MODE_AGENT_MODELS: Record<string, Set<string>> = {
   'code-reviewer-muse-spark-1-3': new Set([
     FREEBUFF_MUSE_SPARK_13_CONTRIBUTOR_MODEL_ID,
   ]),
-  // Wire compatibility only — NOT a freebuff agent. `code-reviewer-lite` now
-  // belongs to Codebuff's paid lite mode and is spawned by no freebuff root and
+  // Wire compatibility only — NOT a freebuff agent. `code-reviewer-lite` was
+  // Codebuff's paid lite reviewer and is spawned by no freebuff root and
   // shipped in no freebuff bundle. Released clients from before the
   // provider-specific reviewer IDs existed still spawn the id with one of the
   // free models below pinned in their own definitions, and this entry is what
   // keeps those sessions working.
   //
-  // Never add lite's model (GPT-5.6 Luna) here. Freebuff now offers that model
-  // too, but it reaches it through its OWN agents — base2-free-luna and
-  // code-reviewer-luna — which carry Freebuff's pinned OpenAI routing and
-  // effort. This entry exists only for pre-provider-reviewer clients; widening
-  // it would let a free session run the PAID product's reviewer.
+  // Never add GPT-5.6 Luna here: Freebuff reaches it through its OWN agents —
+  // base2-free-luna and code-reviewer-luna — which carry Freebuff's pinned
+  // OpenAI routing and effort. This entry exists only for
+  // pre-provider-reviewer clients.
   'code-reviewer-lite': new Set([
     FREEBUFF_DEEPSEEK_V4_PRO_MODEL_ID,
     FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID,
@@ -1194,7 +1192,6 @@ export const FREE_TIER_AGENT_MODELS: Record<string, ReadonlySet<string>> = {
     ...LUNA_AND_GEMINI_HELPER_MODELS,
     'google/gemini-2.5-flash-lite',
   ]),
-  'file-picker-max': LUNA_AND_GEMINI_HELPER_MODELS,
   'file-lister': LUNA_AND_GEMINI_HELPER_MODELS,
   'researcher-web': GEMINI_HELPER_MODELS,
   'researcher-docs': GEMINI_HELPER_MODELS,
@@ -1228,6 +1225,25 @@ export function isFreebuffRootAgent(fullAgentId: string): boolean {
  * prompt edit breaks CI rather than 403ing every free user in prod. If that
  * test fails, update BOTH the prompt and this list in the same change.
  */
+/** base3's first sentence in the old agent (agents/base3.ts), which every
+ *  root but an admin's sends until the new agent's release. */
+export const BASE3_CODEBUFF_OPENING =
+  'You are Buffy, the coding agent behind Codebuff.'
+/** base3's first sentence in the new agent (agents/base3-v2.ts), which only
+ *  admins get until its release. */
+export const BASE3_FREEBUFF_OPENING =
+  'You are Buffy, the coding agent behind Freebuff.'
+/** Every base3 opening. Every gate accepts both. */
+export const BASE3_OPENINGS = [
+  BASE3_FREEBUFF_OPENING,
+  BASE3_CODEBUFF_OPENING,
+] as const
+
+/** The base3 opening `text` starts with, if any. */
+export function base3OpeningOf(text: string): string | undefined {
+  return BASE3_OPENINGS.find((opening) => text.startsWith(opening))
+}
+
 export const FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS = [
   // agents/base2/base2.ts createBase2('free', …) — every `base2-free-*` CLI
   // root.
@@ -1235,7 +1251,10 @@ export const FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS = [
   // agents/base3.ts createBase3(…) — the desktop thread agents and the
   // `base3-free-*` Web/Cloud roots both compose their prompt onto it, so it
   // stays at position 0 for all of them.
-  'You are Buffy, the coding agent behind Codebuff.',
+  // The new agent opens with the Freebuff wording (admins only until its
+  // release); the old agent and released clients send the Codebuff one.
+  BASE3_FREEBUFF_OPENING,
+  BASE3_CODEBUFF_OPENING,
   // freebuff_bundled_agents.ts CLOUD_PLANNER_SYSTEM_PROMPT — planner roots.
   'You are Buffy, the Freebuff Cloud project planner.',
   // freebuff-desktop/.../services/mission.ts — the Desktop mission decider.

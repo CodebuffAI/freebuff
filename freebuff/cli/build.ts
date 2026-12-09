@@ -3,8 +3,7 @@
 /**
  * Freebuff CLI build script.
  *
- * Wraps the existing CLI build-binary.ts with FREEBUFF_MODE=true
- * to produce a free-only variant of the Codebuff CLI.
+ * Wraps the CLI's build-binary.ts to produce the freebuff binary.
  *
  * Usage:
  *   bun freebuff/cli/build.ts <version>
@@ -34,10 +33,7 @@ const result = spawnSync(
   {
     cwd: repoRoot,
     stdio: 'inherit',
-    env: {
-      ...process.env,
-      FREEBUFF_MODE: 'true',
-    },
+    env: process.env,
   },
 )
 
