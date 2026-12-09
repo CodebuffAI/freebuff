@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { expect, test } from 'bun:test'
 
+import { mcpConfigRemoteSchema } from '../../types/mcp'
 import { getMCPClient, listMCPTools } from '../client'
 
 /**
@@ -53,9 +54,22 @@ test('separates remote clients by their authorization headers', async () => {
       url: `http://127.0.0.1:${address.port}/mcp`,
       params: {},
     }
+    const noHeaders = mcpConfigRemoteSchema.parse(base)
+    expect(noHeaders.headers).toEqual({})
+    const noHeadersId = await getMCPClient(noHeaders)
+    expect(
+      (await listMCPTools(noHeadersId)).tools.map((tool) => tool.name),
+    ).toEqual(['who_unknown'])
+    const undefinedHeaders = mcpConfigRemoteSchema.parse({
+      ...base,
+      headers: undefined,
+    })
+    expect(undefinedHeaders.headers).toEqual({})
+    expect(await getMCPClient(undefinedHeaders)).toBe(noHeadersId)
+
     const alphaConfig = {
       ...base,
-      headers: { Authorization: 'Bearer fixture-alpha' },
+      headers: { Authorization: 'Bearer fixture-alpha', 'X-Client': 'fixture' },
     }
     const alphaId = await getMCPClient(alphaConfig)
     const alpha = await listMCPTools(alphaId)
@@ -69,6 +83,15 @@ test('separates remote clients by their authorization headers', async () => {
     expect(alpha.tools.map((tool) => tool.name)).toEqual(['who_alpha'])
     expect(betaId).not.toBe(alphaId)
     expect(await getMCPClient(alphaConfig)).toBe(alphaId)
+    expect(
+      await getMCPClient({
+        ...base,
+        headers: {
+          'X-Client': 'fixture',
+          Authorization: 'Bearer fixture-alpha',
+        },
+      }),
+    ).toBe(alphaId)
     expect(alphaId).not.toContain('fixture-alpha')
     expect(betaId).not.toContain('fixture-beta')
   } finally {
