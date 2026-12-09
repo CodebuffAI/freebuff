@@ -108,9 +108,6 @@ export const CLIENT_EVENT_PROP_SCHEMAS = {
     kind: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
     trigger: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
     channel: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
-    /** Wrapped's slides shown and reached, summed into how far people get. */
-    slides: z.number().int().nonnegative().max(50).optional(),
-    reached: z.number().int().nonnegative().max(50).optional(),
   },
   'mobile.crash_report': {
     kind: z.enum(['crash', 'hang', 'exception']),
