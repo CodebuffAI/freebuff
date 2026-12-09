@@ -66,6 +66,16 @@ describe('parseSocialPostLink', () => {
       'facebook',
       '123456',
     ],
+    [
+      'https://www.facebook.com/maker/videos/wished-i-had-this-sooner/1535656380759655/',
+      'facebook',
+      '1535656380759655',
+    ],
+    [
+      'https://www.facebook.com/maker/posts/free-ai-coding-agent/pfbid02abcDEF123',
+      'facebook',
+      'pfbid02abcDEF123',
+    ],
   ])('%s', (link, platform, postId) => {
     expect(parseSocialPostLink(link)).toMatchObject({ platform, postId })
   })
@@ -77,6 +87,7 @@ describe('parseSocialPostLink', () => {
     'https://vm.tiktok.com/ZMabc123/',
     'https://www.instagram.com/share/reel/BAabc123',
     'https://www.facebook.com/share/v/1AbCdEfGh/',
+    'https://www.facebook.com/maker/videos/freebuff-is-free/',
     'https://youtube.com/watch?v=abc',
     'https://evil.com/x.com/maker/status/1',
     'ftp://x.com/maker/status/1',
