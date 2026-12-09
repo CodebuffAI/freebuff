@@ -85,6 +85,9 @@ export const deviceExecutionContext = z
     sponsoredExec: z.literal(true).optional(),
     /** Honours `sponsored_exec`'s `secretOutput`: that command's output never enters its receipt. */
     sponsoredSecretOutput: z.literal(true).optional(),
+    /** Answers its stream's heartbeats (`POST presence`): Cloud then renews its presence only for
+     * that answer, so a sleeping computer goes offline in 30 s instead of at its next rotation. */
+    presenceAck: z.literal(true).optional(),
     /** Honours `scope.warmup`: a new Cloud chat's first turn runs here read-only while it moves (warmup.ts). */
     readOnlyOpener: z.literal(true).optional(),
     /** Honours `scope.sideParentId`: a side chat's read-only turn runs in its parent's own worktree. */
@@ -739,6 +742,8 @@ export const deviceCapabilities = z
     /** Accepts `sponsoredSecretOutput` in a registration's context. */
     sponsoredSecretOutput: z.literal(true).optional(),
     readOnlyOpener: z.literal(true).optional(),
+    /** Renews presence only for a heartbeat the computer answered (api.ts, `presence`). */
+    presenceAck: z.literal(true).optional(),
     sideParentScope: z.literal(true).optional(),
     cloudTools: z.literal(true).optional(),
     codexServiceTier: z.literal(true).optional(),
