@@ -23,6 +23,11 @@ describe('community plan rules', () => {
     expect(communityVerifiedPlan('plus')).toBe(true)
     expect(communityVerifiedPlan('pro')).toBe(true)
   })
+
+  it("verifies the cost ladder's Ultra ($25, Plus's pools), not Premium", () => {
+    expect(communityVerifiedPlan('ultra')).toBe(true)
+    expect(communityVerifiedPlan('premium')).toBe(false)
+  })
 })
 
 describe('communityLeagueWeek', () => {

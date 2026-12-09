@@ -149,11 +149,12 @@ export function communityLeagueFloor(
   return plan ? 'silver' : 'bronze'
 }
 
-/** The verified mark, and the profile's company and contact fields: Plus ($25 a month) and up. */
+/** The verified mark, and the profile's company and contact fields: Plus ($25 a month) and up,
+ *  and the cost ladder's Ultra, also $25 with Plus's pools. */
 export function communityVerifiedPlan(
   plan: FreebuffSubscriptionTierId | null,
 ): boolean {
-  return plan === 'plus' || plan === 'pro'
+  return plan === 'plus' || plan === 'pro' || plan === 'ultra'
 }
 
 const DAY_MS = 86_400_000
