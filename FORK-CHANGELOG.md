@@ -4,6 +4,8 @@ Changes from upstream opencode, newest first.
 
 ## December 9, 2026
 
+- Verified: a search across the whole tree found no daily limit, usage, allowance or throttling code in the freebuff CLI's source, so there is nothing in the code to remove; the README's information block now records that the CLI is keyless and free with no fork-added caps, and that any real usage limits live on Freebuff's own servers, outside any fork's reach.
+
 - New version: the fork's version marker is now 1000 (Poke Code 1000): the README title, spec block and description carry it, freebuff/package.json's version is 1000.0.0, and the README's this-fork and information blocks name it.
 
 - Major update: the README grew a full this-fork treatment (spec block, built-ins detail with file paths, install section with `npm install -g freebuff` and a from-source `bun run build:freebuff` build, quick start, information block answering free/keyless/unlimited/addon/upstream questions), and the repo description now names the install command and the free, keyless and no-added-limits wording.

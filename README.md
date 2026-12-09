@@ -68,4 +68,6 @@ bun run build:freebuff
 - **What is in the addon?** The `.opencode/` folder carries the Poke Code addon from the opencode era: the tableboard agent, `/luau`, `/poke` and `/ship`, the ship-systems skill, the speed and smarts rules and the pokecode theme.
 - **Does the freebuff CLI read the addon config?** No: the freebuff CLI runs its own free models and does not take the `.opencode/` config; the addon is preserved here from the opencode era, as it is in the opencode fork.
 - **What version is this?** Poke Code 1000: the fork's version marker is 1000, carried in the README, the spec block and the description, and freebuff/package.json's version is 1000.0.0.
+- **Does the CLI have daily limits?** No: a search across the whole tree found no daily limit, usage, allowance or throttling code in the freebuff CLI's source; there is nothing in the code to remove.
+- **Where do real limits live?** On Freebuff's own servers (freebuff-private), not in this code base; no fork edit can reach them. The CLI is keyless (Freebuff account sign-in, no API key) and free, and the fork adds no caps.
 - **How does this relate to the opencode fork?** Zephplays134/opencode holds the same code base with the full fork history and the `opencode-base` branch; this fork tracks CodebuffAI/freebuff directly.
