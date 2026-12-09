@@ -2,11 +2,56 @@
 
 **Poke Code** is Roblox Tableboard Studios' fork of [Freebuff](https://github.com/CodebuffAI/freebuff), the free coding agent.
 
-- Free and unlimited: Freebuff is free, with free models, remote sessions and free cloud VMs.
-- Keyless: sign in with your Freebuff account on first run, no API key to paste.
-- Luau tooling for Roblox: the tableboard agent, `/luau`, `/poke`, `/ship` and the ship-systems skill (alarm and safety systems) ride in `.opencode/`, along with the speed and smarts rules and the pokecode theme.
-- The opencode-era fork (with the full fork history and the opencode-base branch) lives at [Zephplays134/opencode](https://github.com/Zephplays134/opencode).
+### This fork
+
+- **Free and unlimited**: Freebuff Code is free, with a catalog of leading coding models, remote sessions and free cloud VMs. The fork adds no usage caps of its own; Freebuff's own free tier governs volume.
+- **Keyless**: sign in with your Freebuff account on first run, no API key to paste.
+- **Install**: `npm install -g freebuff`, then run `freebuff` in your project.
+- **Luau tooling for Roblox**: the tableboard agent, `/luau`, `/poke`, `/ship` and the ship-systems skill (alarm and safety systems) ride in `.opencode/`, along with the speed and smarts rules and the pokecode theme.
+- **Track**: this fork tracks [CodebuffAI/freebuff](https://github.com/CodebuffAI/freebuff) directly; the opencode-era fork, with the full fork history and the `opencode-base` branch, lives at [Zephplays134/opencode](https://github.com/Zephplays134/opencode).
 - Freebuff's own README lives in [FREEBUFF-README.md](./FREEBUFF-README.md).
+
+### Spec block
+
+```
+Poke Code — Roblox Tableboard Studios' fork of freebuff (Apache-2.0)
+free · keyless (Freebuff account sign-in, no API key) · no usage limits added by the fork
+install: npm install -g freebuff
+addon (.opencode/): tableboard agent · /luau · /poke · /ship · ship-systems skill (alarm and safety systems) · speed rules · smarts rules · pokecode theme
+upstream: CodebuffAI/freebuff · opencode era: Zephplays134/opencode
+```
+
+### Built-ins
+
+Every built-in extra lives in `.opencode/`, carried over from the opencode era:
+
+- **tableboard agent** (`.opencode/agent/tableboard.md`): Roblox Luau copilot for Tableboard Studios projects.
+- **/luau** (`.opencode/command/luau.md`): Roblox-specific code review.
+- **/poke** (`.opencode/command/poke.md`): reports the fork's state in one format.
+- **/ship** (`.opencode/command/ship.md`): scaffolds Cruise Ship Simulator Luau modules straight from the ship-systems skill architecture.
+- **ship-systems skill** (`.opencode/skills/ship-systems/`): Cruise Ship Simulator alarm and safety-system architecture for the Spirit class.
+- **speed rules** (`.opencode/rules/speed.md`): batch reads, one-pass multi-file edits, no re-reading unchanged files, terse replies.
+- **smarts rules** (`.opencode/rules/smarts.md`): follow the codebase's existing patterns, handle unhappy paths, run tests before claiming done, smallest change that works.
+- **pokecode theme** (`.opencode/themes/pokecode.json`): the fork's amber-on-navy look.
+
+### Install
+
+The freebuff CLI installs from npm (free, keyless, no API key):
+
+```bash
+npm install -g freebuff
+cd ~/my-project
+freebuff
+```
+
+To build the fork's code base from source (it is upstream freebuff plus the addon):
+
+```bash
+git clone https://github.com/Zephplays134/freebuff
+cd freebuff
+bun install
+bun run build:freebuff
+```
 
 ### Quick start
 
@@ -16,7 +61,7 @@
 
 ### Information
 
-- **Is it free?** Yes: Freebuff Code is free and the fork adds no caps; free models, remote sessions and free cloud VMs come from the code base itself.
+- **Is it free?** Yes: Freebuff Code is free, with free models, remote sessions and free cloud VMs. The fork adds no caps of its own; Freebuff's own free tier governs usage volume.
 - **Do I need an API key?** No: sign in with your Freebuff account on first run.
 - **What is in the addon?** The `.opencode/` folder carries the Poke Code addon from the opencode era: the tableboard agent, `/luau`, `/poke` and `/ship`, the ship-systems skill, the speed and smarts rules and the pokecode theme.
 - **Does the freebuff CLI read the addon config?** No: the freebuff CLI runs its own free models and does not take the `.opencode/` config; the addon is preserved here from the opencode era, as it is in the opencode fork.
