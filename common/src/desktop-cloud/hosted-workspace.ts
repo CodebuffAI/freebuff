@@ -593,6 +593,8 @@ export type HostedWorkspaceHost = {
   launchId?: string
   appVersion: string
   buildSha?: string
+  /** This Desktop opens Antigravity to every account (the release after 0.0.210). Older shells omit it and stay staff-only. */
+  antigravityEveryone?: boolean
   nativeProtocolVersion?: number
   customTitleBar?: boolean
   /**
