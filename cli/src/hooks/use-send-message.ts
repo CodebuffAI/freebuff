@@ -53,6 +53,12 @@ import {
 import { seenExitsFor, trackRunKills } from '../utils/background-wake'
 import { readChatTitle, titleChat } from '../utils/chat-title'
 import {
+  forgetQuickStatus,
+  lastReplyText,
+  quickStatusPrompt,
+  requestQuickStatus,
+} from '../utils/quick-status'
+import {
   clearLiveChatStateProvider,
   loadMostRecentChatState,
   resolveCurrentChatDir,
@@ -387,6 +393,28 @@ export const useSendMessage = ({
       })
       setIsRetrying(false)
 
+      // The reply's id now, so its quick status line is asked for at the
+      // press, as on Desktop, and can land while the send is still prepared.
+      const aiMessageId = generateAiMessageId()
+      const quickStatusWords = quickStatusPrompt({
+        content,
+        byok: shouldUseByok,
+        sponsored: Boolean(sponsored),
+        wake: Boolean(wake),
+      })
+      if (quickStatusWords) {
+        void requestQuickStatus({
+          messageId: aiMessageId,
+          prompt: quickStatusWords,
+          model: getSelectedFreebuffModel(),
+          previous: lastReplyText(useChatStore.getState().messages),
+          readReply: () =>
+            useChatStore
+              .getState()
+              .messages.find((message) => message.id === aiMessageId),
+        })
+      }
+
       // Own cancellation before the first await. Previously an interrupt or
       // context switch during attachment processing, validation, or client
       // creation had no controller to stop.
@@ -468,6 +496,7 @@ export const useSendMessage = ({
       const releaseRunOwnership = () => {
         clearLiveChatStateProvider(runOwnerId)
         clearActiveRun(runOwnerId)
+        forgetQuickStatus(aiMessageId)
       }
 
       registerActiveRun(runOwnerId, (reason) => {
@@ -766,7 +795,6 @@ export const useSendMessage = ({
       }
 
       // Create AI message shell and setup streaming context
-      const aiMessageId = generateAiMessageId()
       const aiMessage = createAiMessageShell(aiMessageId)
 
       const { updater, hasReceivedContentRef } = setupStreamingContext({

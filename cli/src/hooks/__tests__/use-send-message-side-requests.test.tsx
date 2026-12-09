@@ -15,23 +15,28 @@ import { useFreebuffChatStore } from '../../state/freebuff-chat-store'
 import { useFreebuffModelStore } from '../../state/freebuff-model-store'
 import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import { stopActiveRun } from '../../utils/active-run'
+import { AI_MESSAGE_ID_PREFIX } from '../../utils/ai-message-id'
 import * as auth from '../../utils/auth'
 import { useByokSelectionStore } from '../../utils/byok'
+import { QUICK_STATUS_PATH, quickStatusLine } from '../../utils/quick-status'
 import { setChatDirOverrideForTesting } from '../../utils/run-state-storage'
 
 import type { RunState } from '@codebuff/sdk'
 import type { SendMessageFn } from '../../types/contracts/send-message'
 
-// An own-key chat's prompts go to the user's provider. Titling it would send
-// its first message to ours, so the title request must never happen for one.
-// This re-runs itself in its own process, as freebuff-chat-controls.test.tsx
-// does.
-if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
-  test('chat titles (isolated Freebuff build)', async () => {
+// The requests a send makes beside its run: the chat's title and the reply's
+// quick status line. An own-key chat's prompts go to the user's provider, so
+// neither may ever send its words to ours. This re-runs itself in its own
+// process, as freebuff-chat-controls.test.tsx does.
+const TITLE_PATH = '/api/v1/freebuff/title'
+const LINE = 'Planning a small game to build'
+
+if (process.env.SEND_MESSAGE_SIDE_REQUESTS_TEST !== '1') {
+  test('a send’s title and quick status requests (isolated Freebuff build)', async () => {
     const child = Bun.spawn([process.execPath, 'test', import.meta.path], {
       env: {
         ...process.env,
-        SEND_MESSAGE_TITLE_TEST: '1',
+        SEND_MESSAGE_SIDE_REQUESTS_TEST: '1',
       },
       stdout: 'pipe',
       stderr: 'pipe',
@@ -48,7 +53,7 @@ if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
   }, 20_000)
 } else {
   let sendMessage: SendMessageFn | null = null
-  let titleRequests: string[] = []
+  let requests: { path: string; body: Record<string, unknown> }[] = []
   let testRoot: string
   let originalProjectRoot: string
   const originalFetch = globalThis.fetch
@@ -97,13 +102,18 @@ if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
     return <text>title-test-host</text>
   }
 
-  /** Sends a chat's first message and reports whether its title was asked for. */
-  const firstSendRequestsTitle = async (): Promise<boolean> => {
+  /**
+   * Sends a chat's first message and reports what it asked for beside its run,
+   * and the reply's quick status line while the run works and once it ended.
+   */
+  const firstSend = async () => {
     const setup = await createTestRenderer({ width: 80, height: 3 })
     const root = createRoot(setup.renderer)
     flushSync(() => root.render(<Host />))
     await setup.renderOnce()
     let settled = false
+    let replyId: string | undefined
+    let lineWhileWorking: string | null = null
     const sending = sendMessage!({
       content: 'Build a game',
       agentMode: 'LITE',
@@ -118,9 +128,14 @@ if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
         await new Promise((resolve) => setTimeout(resolve, 10))
       }
       expect(settled || pendingRuns.length > 0).toBe(true)
-      // The request is fire-and-forget; give it a turn to leave.
+      // The requests are fire-and-forget; give them a turn to leave.
       await new Promise((resolve) => setTimeout(resolve, 50))
-      return titleRequests.length > 0
+      replyId = useChatStore
+        .getState()
+        .messages.findLast((message) =>
+          message.id.startsWith(AI_MESSAGE_ID_PREFIX),
+        )?.id
+      lineWhileWorking = replyId ? quickStatusLine(replyId) : null
     } finally {
       for (const resolve of pendingRuns.splice(0)) {
         resolve({
@@ -132,10 +147,18 @@ if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
       flushSync(() => root.unmount())
       setup.renderer.destroy()
     }
+    return {
+      paths: requests.map((request) => request.path),
+      quickStatusBody: requests.find(
+        (request) => request.path === QUICK_STATUS_PATH,
+      )?.body,
+      lineWhileWorking,
+      lineAfter: replyId ? quickStatusLine(replyId) : null,
+    }
   }
 
   beforeEach(() => {
-    titleRequests = []
+    requests = []
     testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'send-message-title-'))
     originalProjectRoot = tryGetProjectRoot() ?? process.cwd()
     setProjectRoot(process.cwd())
@@ -143,12 +166,15 @@ if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
     useChatStore.getState().reset()
     spyOn(auth, 'getAuthToken').mockReturnValue('test-token')
     globalThis.fetch = Object.assign(
-      async (input: string | URL | Request) => {
+      async (input: string | URL | Request, init?: RequestInit) => {
         const url = String(input instanceof Request ? input.url : input)
-        if (url.endsWith('/api/v1/freebuff/title')) {
-          titleRequests.push(url)
+        const path = new URL(url).pathname
+        if (path === TITLE_PATH || path === QUICK_STATUS_PATH)
+          requests.push({ path, body: JSON.parse(String(init?.body)) })
+        if (path === TITLE_PATH)
           return new Response(JSON.stringify({ title: 'A Game' }))
-        }
+        if (path === QUICK_STATUS_PATH)
+          return new Response(JSON.stringify({ text: LINE }))
         return new Response('{}')
       },
       { preconnect: originalFetch.preconnect },
@@ -178,14 +204,27 @@ if (process.env.SEND_MESSAGE_TITLE_TEST !== '1') {
   })
 
   test('a Freebuff chat asks for its title on the first send', async () => {
-    // The control: without it, a broken request would pass the test below.
-    expect(await firstSendRequestsTitle()).toBe(true)
+    // The control: without it, a broken request would pass the own-key test.
+    expect((await firstSend()).paths).toContain(TITLE_PATH)
   })
 
-  test('an own-key chat never sends its first message to the title model', async () => {
+  test('a Freebuff send asks for its quick status line, drawn while the turn works and gone when it ends', async () => {
+    const sent = await firstSend()
+    expect(sent.quickStatusBody).toMatchObject({
+      prompt: 'Build a game',
+      model: DEFAULT_FREEBUFF_MODEL_ID,
+      surface: 'cli',
+    })
+    expect(sent.lineWhileWorking).toBe(LINE)
+    expect(sent.lineAfter).toBeNull()
+    // Never part of what is saved or resumed.
+    expect(JSON.stringify(useChatStore.getState().messages)).not.toContain(LINE)
+  })
+
+  test('an own-key chat never sends its first message to the title or quick status model', async () => {
     useByokSelectionStore.setState({
       selected: { id: 'conn-1', revision: 1, provider: 'openrouter' },
     })
-    expect(await firstSendRequestsTitle()).toBe(false)
+    expect((await firstSend()).paths).toEqual([])
   })
 }
