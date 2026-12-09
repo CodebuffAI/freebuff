@@ -93,6 +93,10 @@ export const deviceExecutionContext = z
     cloudTools: z.literal(true).optional(),
     /** Runs `harness_start` with `harness: 'antigravity'` (Google's agy CLI over ACP). */
     antigravityHarness: z.literal(true).optional(),
+    /** Branches Antigravity sessions via ACP `session/fork` (chat forks, side chats, turn reviews). */
+    antigravityFork: z.literal(true).optional(),
+    /** Honours `harness_start`'s `serviceTier` for Codex inference speed (`fast` | `ultrafast`). */
+    codexServiceTier: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     /** Answers `local_mcp_call` and publishes its local MCP servers (local-mcp.ts). Desktop's
      * account-wide local MCP connection registers with only this; it is no folder's binding. */
@@ -371,6 +375,7 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
       effort: z
         .enum(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
         .optional(),
+      serviceTier: z.enum(['fast', 'ultrafast']).optional(),
       images: z
         .array(
           z.object({
@@ -522,6 +527,7 @@ const DESKTOP_WORDED = [
   /^This agent runs your local (Claude Code|Codex CLI|Antigravity CLI), which is signed out\./,
   /^Your Google account has no Antigravity plan\./,
   /^Antigravity CLI is not installed on this computer\./,
+  /^Antigravity couldn’t reach Google to verify your sign-in\./,
   /^Your organization’s Claude Code policy disables autonomous permission mode\b/,
   /^Freebuff stopped this turn after its Claude Code elevation guard failed\./,
   /\. Update it to keep using this agent, or switch to another from the selector\.$/,
@@ -583,7 +589,7 @@ export function deviceHarnessFailureMessage(
   const label = HARNESS_LABEL[harness]
   const account = HARNESS_ACCOUNT[harness]
   if (
-    /\b(hit your (usage )?limit|usage limit reached|(5-hour|weekly|session) limit reached)\b/i.test(
+    /\b(hit your (usage )?limit|usage limit reached|(5-hour|weekly|session) limit reached|quota exhausted|resource_exhausted|rate limit exceeded|too many requests)\b/i.test(
       message,
     )
   ) {
@@ -596,6 +602,13 @@ export function deviceHarnessFailureMessage(
     )
   if (unsupported)
     return `Your ChatGPT plan can’t use ${unsupported[1]} in Codex. Choose another model from the model picker.`
+  if (
+    harness === 'antigravity' &&
+    /\b(model\b.*\b(not supported|unavailable|not available|not found)|unsupported option)\b/i.test(
+      message,
+    )
+  )
+    return `Your Google account can’t use that model in Antigravity. Choose another model from the model picker.`
   if (/spend cap set by the owner of your workspace/i.test(message))
     return `Your ${account} workspace’s spend cap for ${label} is used up. Ask a workspace owner to raise it, or ${PICK_FREEBUFF}.`
   if (/\bworkspace is out of credits\b/i.test(message))
@@ -721,6 +734,7 @@ export const deviceCapabilities = z
     readOnlyOpener: z.literal(true).optional(),
     sideParentScope: z.literal(true).optional(),
     cloudTools: z.literal(true).optional(),
+    codexServiceTier: z.literal(true).optional(),
     antigravityHarness: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     localMcp: z.literal(true).optional(),

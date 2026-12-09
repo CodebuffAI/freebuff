@@ -57,6 +57,8 @@ export type CloudHistoryRun = {
   agent?: import('./agents').NativeCliAgent | null
   agentMode: 'plan' | 'build'
   effort: string | null
+  /** Codex inference speed tier (`fast` | `ultrafast`), null for Standard; absent from older servers. */
+  serviceTier?: import('./agents').CodexServiceTier | null
   promptPreview: string
   createdAt: string
   finishedAt: string | null
@@ -214,33 +216,46 @@ export type CloudHistorySharer = {
   role?: 'viewer' | 'editor'
   /**
    * On a chat's attachment for its editor: which of the owner's own logins a send may run on
-   * (a teammate's send runs on the owner's account, as Claude Code or Codex only). Whether each
+   * (a teammate's send runs on the owner's account, as Claude Code, Codex or Antigravity). Whether each
    * is connected, never anything of the login itself.
    */
-  agents?: { claudeCode: boolean; codex: boolean }
+  agents?: { claudeCode: boolean; codex: boolean; antigravity?: boolean }
 }
 /**
- * Open a side chat beside a chat: a fork, read-only and hidden from chat lists, made from a
- * settled response even while another turn runs. Closing it or deleting its parent discards it.
- * `chatId` is minted by the client and reused on a retry.
+ * Open a side chat beside a chat: read-only and hidden from chat lists. Copies settled turns when
+ * available, or opens blank when no finished context can be copied yet. Closing it or deleting its
+ * parent discards it. `chatId` is minted by the client and reused on a retry.
  */
 /** A harness whose running turn's session a side chat can be cut back from (history-store.ts `sideChatCut`). */
 export type SideChatCutHarness = 'claude-code' | 'codex'
+/** Where a side chat's turns run: `'hosted'` for a Cloud Freebuff side chat, `'device'` for a local CLI. */
+export type SideChatMode = 'device' | 'hosted'
 export type CloudHistorySideChat = {
   chatId: string
   /** A finished Freebuff response to include as the last source turn in a hosted side chat. */
   runId?: string
   /** The harnesses this Desktop can cut a running turn's session for at a finished turn (Claude Code:
-   *  `claudeRollback`; Codex: `codexForkBeforeTurn`), so a side chat of a chat running one opens
-   *  now. Absent or without the chat's harness: it waits for the turn to finish. */
+   *  `claudeRollback`; Codex: `codexForkBeforeTurn`), so a side chat of a chat running one copies
+   *  the finished turns instead of starting blank. */
   cutAtTurn?: SideChatCutHarness[]
+  /** Override whether the side chat runs hosted or on the parent's computer (e.g. `'hosted'` from
+   *  a browser or another computer, or `'device'` on an empty local chat using Claude Code/Codex). */
+  mode?: SideChatMode
+}
+/** Open a blank hosted side chat beside a new chat that has not been created on the server yet. */
+export type CloudHistoryBlankSideChat = {
+  chatId: string
 }
 /** `GET chats/:id/side`: why opening a side chat would be refused right now, or null when it opens. */
 export type CloudHistorySideChatAvailability = { unavailable: string | null }
 /** The ids of the turns a side chat copied from its parent start with this; its own turns' never
  *  do (they are client-minted UUIDs). Its panel shows only its own. */
 export const SIDE_CHAT_COPIED_RUN_PREFIX = 'side-'
+export const FORK_COPIED_RUN_PREFIX = 'fork-'
 export const isSideChatCopiedRun = (runId: string) => runId.startsWith(SIDE_CHAT_COPIED_RUN_PREFIX)
+/** Whether a run was copied from another chat during a fork or side-chat open (never executed on its own). */
+export const isCopiedChatRun = (runId: string) =>
+  isSideChatCopiedRun(runId) || runId.startsWith(FORK_COPIED_RUN_PREFIX)
 /**
  * Roll a Freebuff chat back to before one of its messages: that run and every later one leave the
  * conversation, and the agent forgets them. Files those turns changed are not restored.
@@ -331,7 +346,14 @@ export function createCloudHistoryClient(
     path: string,
     page: CloudHistoryOptions = {},
     projectId?: string,
-    update?: CloudHistoryChatUpdate | CloudHistoryProjectUpdate | CloudHistoryChatFork | CloudHistoryChatRollback | CloudHistoryAttentionAck,
+    update?:
+      | CloudHistoryChatUpdate
+      | CloudHistoryProjectUpdate
+      | CloudHistoryChatFork
+      | CloudHistorySideChat
+      | CloudHistoryBlankSideChat
+      | CloudHistoryChatRollback
+      | CloudHistoryAttentionAck,
     search?: string,
     method: 'GET' | 'PATCH' | 'POST' = update ? 'PATCH' : 'GET',
     archived?: boolean,
@@ -402,6 +424,8 @@ export function createCloudHistoryClient(
       get<CloudHistoryChat>(`chats/${id(chatId)}/fork`, { signal }, undefined, fork, undefined, 'POST'),
     openSideChat: (chatId: string, side: CloudHistorySideChat, signal?: AbortSignal) =>
       get<CloudHistoryChat>(`chats/${id(chatId)}/side`, { signal }, undefined, side, undefined, 'POST'),
+    openBlankSideChat: (side: CloudHistoryBlankSideChat, signal?: AbortSignal) =>
+      get<CloudHistoryChat>('side-chats', { signal }, undefined, side, undefined, 'POST'),
     /** Why opening a side chat of this chat would be refused right now, or null when it would open. */
     sideChatAvailability: (chatId: string, cutAtTurn: readonly SideChatCutHarness[] | null, signal?: AbortSignal) =>
       get<CloudHistorySideChatAvailability>(

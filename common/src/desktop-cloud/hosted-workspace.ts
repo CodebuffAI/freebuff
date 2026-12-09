@@ -326,21 +326,27 @@ export type HostedNativeAgent = {
   pending?: boolean
   needsUpdate?: boolean
   canInstall: boolean
-  models: Array<{ id: string; label: string; tagline: string; efforts?: readonly ('minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra')[] }>
+  models: Array<{
+    id: string
+    label: string
+    tagline: string
+    efforts?: readonly ('minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra')[]
+    serviceTiers?: readonly import('./agents').CodexServiceTier[]
+  }>
 }
 export type HostedNativeAgentsRequest = {
-  operation: 'status' | 'recheck' | 'install'
+  operation: 'status' | 'recheck' | 'install' | 'update'
   harness?: import('./agents').NativeCliAgent
 }
 
-/** A folder Claude Code, Codex or Cursor worked in on this computer, as the page may see it: names
+/** A folder Claude Code, Codex, Cursor or Antigravity worked in on this computer, as the page may see it: names
  * and a window-scoped id, never a path. */
 export type HostedRecentProjectFolder = {
   id: string
   name: string
   /** The containing folder's name, to tell two `web` folders apart. */
   parentName: string
-  sources: Array<'claude-code' | 'codex' | 'cursor'>
+  sources: Array<'claude-code' | 'codex' | 'cursor' | 'antigravity'>
   lastActiveAt: string | null
 }
 
@@ -371,11 +377,12 @@ export type HostedWorkspaceHost = {
     /** What a worktree with no starting branch fetches (`origin/main`); older builds omit it. */
     defaultBranch?: string
   } | null>
-  setupAntigravity?(operation: 'install'): Promise<{ agents: HostedNativeAgent[] }>
+  setupAntigravity?(operation: 'install' | 'update'): Promise<{ agents: HostedNativeAgent[] }>
   antigravityLogin?: {
     start(): Promise<{ handle: string; url: string; expiresAt: number }>
     complete(handle: string, code: string): Promise<void>
     cancel(handle: string): Promise<void>
+    logout?(): Promise<void>
   }
   nativeAgents?(input: HostedNativeAgentsRequest): Promise<{ agents: HostedNativeAgent[] }>
   /** Answers only a native-issued quit request; never grants a generic IPC capability. */
@@ -571,6 +578,9 @@ export type HostedWorkspaceHost = {
   /** This native build forks a Codex thread before a turn (`forkBeforeTurnId` on `harness_start`),
    *  so a Codex chat's side chat opens while its turn runs. Older builds omit it. */
   codexForkBeforeTurn?: true
+  /** This native build branches an Antigravity session via ACP `session/fork` (`forkSession` on
+   *  `harness_start`), so Fork and Side chat work on Antigravity chats. Older builds omit it. */
+  antigravityFork?: true
   files?: import('./hosted-files').HostedFilesHost
   git?: import('./hosted-git').HostedGitHost
   /** A local Claude Code or Codex chat's background tasks and subagents (`hosted-tasks.ts`). Older

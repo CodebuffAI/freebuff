@@ -1,4 +1,5 @@
 import { z } from 'zod/v4'
+import type { ReasoningEffort } from '../constants/reasoning-effort'
 
 /**
  * Claude Code and Codex running inside a Cloud chat's VM (docs/freebuff-desktop-cloud.md,
@@ -43,7 +44,50 @@ export function isNativeCliAgent(agent: string | null | undefined): agent is Nat
   return (NATIVE_CLI_AGENTS as readonly string[]).includes(agent ?? '')
 }
 
-export type CloudCliModel = { id: string; label: string; tagline: string }
+/**
+ * Non-default Codex inference speed tiers (`serviceTier` on `app-server` / `service_tier` on
+ * Responses API). Omitted or null means Standard (Codex's default). Codex maps `"fast"` to
+ * `"priority"` internally and accepts `"ultrafast"` on supported models/plans.
+ */
+export const CODEX_SERVICE_TIERS = ['fast', 'ultrafast'] as const
+export type CodexServiceTier = (typeof CODEX_SERVICE_TIERS)[number]
+export const codexServiceTierSchema = z.enum(CODEX_SERVICE_TIERS)
+
+export const CODEX_SERVICE_TIER_LABELS: Record<CodexServiceTier, string> = {
+  fast: 'Fast',
+  ultrafast: 'Ultrafast',
+}
+
+export const CODEX_SERVICE_TIER_DESCRIPTIONS: Record<CodexServiceTier, string> = {
+  fast: '2x speed, increased usage',
+  ultrafast: 'Fastest available responses',
+}
+
+export function isCodexServiceTier(value: unknown): value is CodexServiceTier {
+  return (CODEX_SERVICE_TIERS as readonly string[]).includes(value as string)
+}
+
+/** Normalizes a Codex catalog or API tier id (`"priority"` and `"fast"` both mean Fast). */
+export function normalizeCodexServiceTier(value: unknown): CodexServiceTier | null {
+  if (value === 'fast' || value === 'priority') return 'fast'
+  if (value === 'ultrafast') return 'ultrafast'
+  return null
+}
+
+const CLOUD_CLAUDE_THROUGH_XHIGH = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+const CLOUD_CLAUDE_NO_XHIGH = ['low', 'medium', 'high', 'max'] as const
+const CLOUD_CODEX_THROUGH_ULTRA = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const
+const CLOUD_CODEX_THROUGH_XHIGH = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+const CLOUD_CODEX_FAST_AND_ULTRAFAST = ['fast', 'ultrafast'] as const
+const CLOUD_CODEX_FAST_ONLY = ['fast'] as const
+
+export type CloudCliModel = {
+  id: string
+  label: string
+  tagline: string
+  efforts?: readonly ReasoningEffort[]
+  serviceTiers?: readonly CodexServiceTier[]
+}
 
 /**
  * The Claude models Cloud offers, its default (Opus 5.5) first: the newest of each family, with the
@@ -55,21 +99,25 @@ export const CLOUD_CLAUDE_MODELS: readonly CloudCliModel[] = [
     id: 'claude-opus-5-5',
     label: 'Opus 5.5',
     tagline: 'Best for everyday, complex tasks',
+    efforts: CLOUD_CLAUDE_THROUGH_XHIGH,
   },
   {
     id: 'claude-fable-5-2',
     label: 'Fable 5.2',
     tagline: 'Most capable for your hardest and longest-running tasks',
+    efforts: CLOUD_CLAUDE_THROUGH_XHIGH,
   },
   {
     id: 'claude-sonnet-5-5',
     label: 'Sonnet 5.5',
     tagline: 'Efficient for routine tasks',
+    efforts: CLOUD_CLAUDE_THROUGH_XHIGH,
   },
   {
     id: 'claude-haiku-5-5',
     label: 'Haiku 5.5',
     tagline: 'Fastest for quick answers',
+    efforts: CLOUD_CLAUDE_THROUGH_XHIGH,
   },
 ]
 
@@ -84,11 +132,13 @@ const CLOUD_CLI_KEPT_MODELS: Record<CloudCliAgent, readonly CloudCliModel[]> = {
       id: 'claude-fable-5-1',
       label: 'Fable 5.1',
       tagline: 'Most capable for your hardest and longest-running tasks',
+      efforts: CLOUD_CLAUDE_THROUGH_XHIGH,
     },
     {
       id: 'claude-sonnet-5',
       label: 'Sonnet 5',
       tagline: 'Efficient for routine tasks',
+      efforts: CLOUD_CLAUDE_NO_XHIGH,
     },
   ],
   codex: [],
@@ -100,31 +150,43 @@ export const CLOUD_CODEX_MODELS: readonly CloudCliModel[] = [
     id: 'gpt-6-sol',
     label: 'GPT-6-Sol',
     tagline: 'Reliable agentic workhorse for everyday tasks',
+    efforts: CLOUD_CODEX_THROUGH_ULTRA,
+    serviceTiers: CLOUD_CODEX_FAST_ONLY,
   },
   {
     id: 'gpt-6.1-sol',
     label: 'GPT-6.1-Sol',
     tagline: 'Previous agentic workhorse for everyday tasks',
+    efforts: CLOUD_CODEX_THROUGH_ULTRA,
+    serviceTiers: CLOUD_CODEX_FAST_AND_ULTRAFAST,
   },
   {
     id: 'gpt-6.2-sol',
     label: 'GPT-6.2-Sol',
     tagline: 'Fast, go-to model for coding and everyday work',
+    efforts: CLOUD_CODEX_THROUGH_ULTRA,
+    serviceTiers: CLOUD_CODEX_FAST_AND_ULTRAFAST,
   },
   {
     id: 'gpt-6.2-astra',
     label: 'GPT-6.2-Astra',
     tagline: 'Most capable model for complex coding and professional work',
+    efforts: CLOUD_CODEX_THROUGH_ULTRA,
+    serviceTiers: CLOUD_CODEX_FAST_AND_ULTRAFAST,
   },
   {
     id: 'gpt-6-astra',
     label: 'GPT-6-Astra',
     tagline: 'Most capable model for complex, demanding work',
+    efforts: CLOUD_CODEX_THROUGH_ULTRA,
+    serviceTiers: CLOUD_CODEX_FAST_AND_ULTRAFAST,
   },
   {
     id: 'gpt-6-luna',
     label: 'GPT-6-Luna',
     tagline: 'Fast and affordable agentic coding model',
+    efforts: CLOUD_CODEX_THROUGH_XHIGH,
+    serviceTiers: CLOUD_CODEX_FAST_ONLY,
   },
 ]
 
