@@ -108,6 +108,13 @@ export const deviceExecutionContext = z
     rg: z.string().max(4096),
   })
   .strict()
+/**
+ * A registration's context as the broker stored it. Registration stays strict, but during a roll
+ * the build that stored it can be newer than the one reading it: Desktop asks for a capability
+ * before web knows it, so a new build accepts the key and an old one would refuse every run on that
+ * folder. A read drops keys it does not know.
+ */
+export const storedDeviceExecutionContext = z.object(deviceExecutionContext.shape)
 export const deviceExecRequest = z
   .object({
     method: z.literal('exec'),
