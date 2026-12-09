@@ -4,6 +4,7 @@ import {
   CloudRunReader,
   CloudStreamHttpError,
   CLOUD_STREAM_ROTATE_MIN_AGE_MS,
+  CLOUD_STREAM_MAX_FRAME_BYTES,
 } from './run-stream'
 
 const page = {
@@ -32,6 +33,50 @@ test('SSE preserves split UTF-8 and bigint cursors and ignores keepalives', asyn
     items.push(item)
   expect(items).toEqual([page])
 })
+test('SSE enforces the frame byte limit for complete and unfinished UTF-8 frames', async () => {
+  const frame = `data: ${JSON.stringify({
+    ...page,
+    events: [
+      {
+        ...page.events[0],
+        payload: 'é'.repeat(CLOUD_STREAM_MAX_FRAME_BYTES / 2),
+      },
+    ],
+  })}`
+  expect(frame.length).toBeLessThan(CLOUD_STREAM_MAX_FRAME_BYTES)
+  for (const ending of ['\n\n', '']) {
+    const bytes = new TextEncoder().encode(frame + ending)
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>(
+      {
+        start(controller) {
+          const split = Math.floor(bytes.length / 2)
+          controller.enqueue(bytes.subarray(0, split))
+          controller.enqueue(bytes.subarray(split))
+        },
+        pull(controller) {
+          controller.close()
+        },
+        cancel() {
+          cancelled = true
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const iterator = readCloudRunStream(
+      new Response(body, { headers: { 'content-type': 'text/event-stream' } }),
+    )
+    try {
+      await expect(
+        iterator.next().then((result) => (result.done ? 'ended' : 'accepted')),
+      ).rejects.toThrow('Cloud stream frame too large')
+      expect(cancelled).toBe(true)
+    } finally {
+      await iterator.return(undefined)
+    }
+  }
+})
+
 test('transport failure falls back once, then waits before probing SSE again', async () => {
   let opens = 0,
     polls = 0
