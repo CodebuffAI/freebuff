@@ -1,3 +1,5 @@
+import path from 'path'
+
 import { describe, expect, test } from 'bun:test'
 
 import { createGuardedFileSystem } from '../worker-fs'
@@ -33,10 +35,21 @@ describe('worker path policy', () => {
     expect(isDirectoryAllowed(policy, 'src/new')).toBe(true)
     expect(isDirectoryAllowed(policy, 'other')).toBe(false)
   })
+
+  test('mkdir above cwd is refused even when a target sits below it', () => {
+    const policy = createPathPolicy({ cwd, targetFiles: ['src/a.ts'] })
+    expect(isDirectoryAllowed(policy, 'src')).toBe(true)
+    expect(isDirectoryAllowed(policy, '..')).toBe(false)
+    expect(isDirectoryAllowed(policy, path.dirname(cwd))).toBe(false)
+  })
 })
 
 describe('guarded file system', () => {
-  function fakeFs(writes: string[], deletes: string[]): CodebuffFileSystem {
+  function fakeFs(
+    writes: string[],
+    deletes: string[],
+    mkdirs: string[] = [],
+  ): CodebuffFileSystem {
     return {
       readFile: (async () => '') as unknown as CodebuffFileSystem['readFile'],
       readdir: (async () => []) as unknown as CodebuffFileSystem['readdir'],
@@ -47,7 +60,9 @@ describe('guarded file system', () => {
       unlink: (async (target: unknown) => {
         deletes.push(String(target))
       }) as unknown as CodebuffFileSystem['unlink'],
-      mkdir: (async () => undefined) as unknown as CodebuffFileSystem['mkdir'],
+      mkdir: (async (target: unknown) => {
+        mkdirs.push(String(target))
+      }) as unknown as CodebuffFileSystem['mkdir'],
     }
   }
 
@@ -81,5 +96,23 @@ describe('guarded file system', () => {
     await expect(guarded.fs.unlink(`${cwd}/src/other.ts`)).rejects.toThrow()
     expect(deletes).toEqual([])
     expect(guarded.violations[0]).toContain('delete refused')
+  })
+
+  test('blocks creating a directory above cwd', async () => {
+    const policy = createPathPolicy({ cwd, targetFiles: ['src/a.ts'] })
+    const writes: string[] = []
+    const deletes: string[] = []
+    const mkdirs: string[] = []
+    const guarded = createGuardedFileSystem({
+      fs: fakeFs(writes, deletes, mkdirs),
+      policy,
+    })
+
+    await guarded.fs.mkdir(`${cwd}/src`, { recursive: true })
+    expect(mkdirs).toEqual([`${cwd}/src`])
+
+    await expect(guarded.fs.mkdir(`${cwd}/..`)).rejects.toThrow()
+    expect(mkdirs).toHaveLength(1)
+    expect(guarded.violations[0]).toContain('mkdir refused')
   })
 })

@@ -51,14 +51,20 @@ export function isPathAllowed(policy: PathPolicy, candidate: string): boolean {
 }
 
 /**
- * A directory may be created when it is an allowed directory itself, sits
- * inside one, or is an ancestor of an allowed file (writers create parents).
+ * A directory may be created when it is inside `cwd` and is an allowed
+ * directory itself, sits inside one, or is an ancestor of an allowed path
+ * (writers create parents). Nothing above `cwd` is allowed: a target file
+ * must not grant mkdir rights to its parent directories.
  */
 export function isDirectoryAllowed(
   policy: PathPolicy,
   candidate: string,
 ): boolean {
   const absolute = normalize(path.resolve(policy.cwd, candidate))
+
+  const insideCwd =
+    absolute === policy.cwd || absolute.startsWith(policy.cwd + path.sep)
+  if (!insideCwd) return false
 
   for (const dir of policy.dirs) {
     if (absolute === dir || absolute.startsWith(dir + path.sep)) return true
