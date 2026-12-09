@@ -48,6 +48,8 @@ export type CloudHistoryProject = {
   mode?: import('./workspace-mode').ProjectWorkspaceMode | null
 }
 export type CloudHistoryRun = {
+  /** The reply's immutable sponsored message, shared by every device. */
+  buffyAd?: import('../ads/buffy-history').BuffyHistoryAd | null
   id: string
   chatId: string
   status: string
