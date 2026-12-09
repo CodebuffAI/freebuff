@@ -3,6 +3,8 @@ import { describe, expect, test } from 'bun:test'
 import {
   BASE3_BATCHING_STEP_PROMPT,
   BASE3_BATCHING_STEP_PROMPT_PREVIOUS,
+  BASE3_WRITING_TURN_PROMPT,
+  BASE3_WRITING_TURN_PROMPT_PREVIOUS,
 } from '../../constants/base3-step-prompt'
 import {
   isRootStepReminderMessage,
@@ -25,6 +27,21 @@ describe('root step reminders', () => {
   test("released clients' earlier reminder texts are recognised too", () => {
     expect(BASE3_BATCHING_STEP_PROMPT_PREVIOUS.length).toBeGreaterThan(0)
     for (const text of BASE3_BATCHING_STEP_PROMPT_PREVIOUS) {
+      expect(
+        isRootStepReminderMessage({
+          role: 'user',
+          content: withSystemReminderTags(text),
+        }),
+      ).toBe(true)
+    }
+  })
+
+  test("the writing reminder is recognised, released clients' earlier texts included", () => {
+    // Literal: what CLI and Desktop builds released before 2026-12-09 send
+    // every turn, until they update.
+    const released = `When you write to the user: keep it brief and straightforward, in simple English (ASD-STE100). Use short sentences, common words and the active voice, one idea per sentence. Do not use jargon or terms the user did not use without saying what they mean.`
+    expect(BASE3_WRITING_TURN_PROMPT_PREVIOUS).toContain(released)
+    for (const text of [BASE3_WRITING_TURN_PROMPT, ...BASE3_WRITING_TURN_PROMPT_PREVIOUS]) {
       expect(
         isRootStepReminderMessage({
           role: 'user',

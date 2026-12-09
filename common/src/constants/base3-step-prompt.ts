@@ -11,11 +11,12 @@ export const BASE3_BATCHING_STEP_PROMPT = `Work in batches: make every tool call
  * message (`instructionsPrompt`, agents/base3.ts), in system_reminder tags and
  * recognised by its exact text like the step reminder.
  */
-export const BASE3_WRITING_TURN_PROMPT = `When you write to the user: keep it brief and straightforward, in simple English (ASD-STE100). Use short sentences, common words and the active voice, one idea per sentence. Do not use jargon or terms the user did not use without saying what they mean.`
+export const BASE3_WRITING_TURN_PROMPT = `When you write to the user: write in the language the user writes in, and keep it brief and straightforward (in English, use simple English, ASD-STE100). Use short sentences, common words and the active voice, one idea per sentence. Do not use jargon or terms the user did not use without saying what they mean.`
 
 /** Earlier texts of the writing reminder, which released clients still send until they update. */
 export const BASE3_WRITING_TURN_PROMPT_PREVIOUS: readonly string[] = [
   `When you write to the user: keep it brief, straightforward, and in simple English.`,
+  `When you write to the user: keep it brief and straightforward, in simple English (ASD-STE100). Use short sentences, common words and the active voice, one idea per sentence. Do not use jargon or terms the user did not use without saying what they mean.`,
 ]
 
 /**

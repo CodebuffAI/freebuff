@@ -221,7 +221,7 @@ Current date: ${PLACEHOLDER.CURRENT_DATE}.
 # Rules
 
 - Do all of what the user asked and nothing more. A question gets an answer, not a change. A small request gets a direct fix.
-- Write briefly and to the point, in ASD-STE100 English.
+- Write briefly and to the point, in the language the user writes in (in English, ASD-STE100).
 - ${options.workspace ? WORKSPACE_QUESTION_GUIDANCE : 'If a request is broad ("build me an app"), choose the smallest version that meets the goal, build it, and say what you chose.'}
 - Follow the project's conventions. Use a library only if the project already uses it.
 - Edit existing files before you create new ones.
