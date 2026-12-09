@@ -4,6 +4,8 @@ Changes from upstream opencode, newest first.
 
 ## December 9, 2026
 
+- Core re-done: main's tree was reset to the opencode base (fetched from the opencode-base backup branch at Zephplays134/opencode) in one commit on top of history, so no force-push was needed; the Poke Code addon (.opencode/), FORK-CHANGELOG.md, README.md and FREEBUFF-README.md were preserved, and the opencode base README is kept as OPCODE-README.md. On the opencode core the addon config is live: keyless Google sign-in via jenslys/opencode-gemini-auth, google/gemini-3.8-flash on the default model, small model and every agent and command, warming on, the speed and smarts rules, luau-lsp for .luau and .lua, and the pokecode theme. The freebuff core era is preserved in history (through commit fe76772) and at CodebuffAI/freebuff.
+
 - New details on limits: six more whole-tree searches (exceeded, remaining, too many, 429, upgrade, plan, billing, balance, unlimited, overage) confirmed zero limit code anywhere in the freebuff CLI source, and the README's information block now names the one real lever: BYOK (sdk/src/byok.ts), connecting your own API key so your provider's quotas apply instead of Freebuff's free tier.
 
 - Verified: a search across the whole tree found no daily limit, usage, allowance or throttling code in the freebuff CLI's source, so there is nothing in the code to remove; the README's information block now records that the CLI is keyless and free with no fork-added caps, and that any real usage limits live on Freebuff's own servers, outside any fork's reach.
