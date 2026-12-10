@@ -288,9 +288,7 @@ export function isFirstPartyOnlyFormat(format: PlacementFormat): boolean {
  * clients send. The three disagreeing is a campaign that silently never
  * delivers.
  *
- * Chat was previously listed as unavailable on the grounds of a Gravity
- * exclusivity term. That term does not exist, so chat is sellable -- and it is
- * where nearly all the volume is.
+ * Chat slots are sellable -- and they carry most of the ad volume.
  *
  * `Above-Input-CLI` (was `Single-Ad-Unit-1`) and
  * `Above-Input-Desktop` (was `Desktop-Below-Chat`) are live

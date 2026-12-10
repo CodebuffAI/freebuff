@@ -42,11 +42,8 @@ export const GRAVITY_IMPLIED_NEEDS_GUIDANCE =
  * CLI's base2/base3, local Desktop's thread agent, and hosted Cloud (whose root
  * prompt is base3's).
  *
- * Gravity pays per sponsored recommendation, and the old Freebuff Cloud agent's
- * stronger wording (look up every service a task implies, unprompted, before
- * writing it) is what hosted Cloud used. Hosted Cloud searched ~11 times per
- * 1,000 messages on it against ~3.7 for local Desktop on the weaker line
- * (Axiom, week to 2026-11-24), so every agent now gets it.
+ * Uses the shared early-lookup wording (search when a task needs a third-party
+ * service, before writing code) across every surface.
  *
  * `deeperResearch` is the one clause that legitimately differs by harness:
  * base2 sends the user's question on to the researcher subagents, and base3

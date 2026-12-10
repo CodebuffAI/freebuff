@@ -18,9 +18,9 @@ export const DEFAULT_FIRST_PARTY_HOUSE_LEG = false
 export type FirstPartyAdGeoTier = 'tier1' | 'tier2' | 'unknown'
 
 /**
- * Gravity sees every ordinary request first (the exclusivity contract,
- * `common/src/util/ad-provider-policy.ts`), so no route puts our book ahead of
- * it. `first_party_primary` and the retired Tier-2 bonus route
+ * Gravity is asked first on ordinary requests
+ * (`common/src/util/ad-provider-policy.ts`), so no route puts our book ahead
+ * of it. `first_party_primary` and the retired Tier-2 bonus route
  * (`paid_networks_then_first_party_bonus`) survive only in historical rows.
  */
 export type FirstPartyAdRoute = 'paid_network_only' | 'gravity_then_first_party'
@@ -126,8 +126,8 @@ export function cliDockArmServed(
 /**
  * The value every serve writes to `ad_impression.experiment_arm`. The column
  * outlived the 2026-08 Imprezia experiment whose cohorts (`imprezia_forced`,
- * `imprezia_first`) it recorded; Gravity exclusivity retired them and every
- * serve since is `control`. Historical rows keep their old values.
+ * `imprezia_first`) it recorded; the current provider policy retired them and
+ * every serve since is `control`. Historical rows keep their old values.
  */
 export type AdExperimentArm = 'control'
 

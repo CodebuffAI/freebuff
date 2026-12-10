@@ -252,8 +252,8 @@ describe('copy and configuration', () => {
   })
 
   it('covers the chat surfaces, which are the larger pool', () => {
-    // Chat was blocked on a Gravity exclusivity term that does not exist. The
-    // transcript alone is twice the waiting room's slot count.
+    // Chat slots are sellable; the transcript alone is twice the waiting room's
+    // slot count.
     const bySurface = (surface: string) =>
       PLACEMENT_SLOTS.filter((slot) => slot.surface === surface).length
     // CLI transcript + its legacy single slot + both Desktop units. NOT the
