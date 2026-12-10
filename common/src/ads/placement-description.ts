@@ -2,6 +2,7 @@ import {
   PLACEMENT_SLOTS,
   SPONSOR_BREAK_CREATIVE_LIMITS,
 } from '../constants/freebuff-placements'
+import { BUFFY_AD_TEXT_MAX_LENGTH, isBuffyPlacement } from './buffy-placements'
 import { canonicalPlacementId } from './placement-aliases'
 import { placementSupportsSurfaces } from './placement-surfaces'
 
@@ -41,6 +42,8 @@ export function placementDescriptionLimit(
   // Image units, partner chrome and Buffy messages keep their existing schema
   // limits. They do not render this compact display-ad description.
   if (placements.length === 0) return 500
+  // A Buffy campaign's ad is one of Buffy's messages, drawn whole up to this.
+  if (placements.every(isBuffyPlacement)) return BUFFY_AD_TEXT_MAX_LENGTH
   return SPONSOR_BREAK_CREATIVE_LIMITS.bodyMaxLength
 }
 
