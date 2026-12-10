@@ -249,6 +249,31 @@ test('a solo-session discount shows the price the row charges, Free when it cove
   expect(detailsOf('DeepSeek V4.1 Flash')).not.toContain('3x')
 })
 
+// Admission charges a Powerful row in full (product, 2026-11-09, Victor). The
+// CLI drew GPT-6 Luna at "1x" (20 less the 15 discount) while it charged "4x".
+test('a Powerful row takes no solo-session discount, even when the server lists none', async () => {
+  useFreebuffSessionStore.getState().setSession({
+    status: 'none',
+    accessTier: 'full',
+    freebucks: {
+      ...freebucksFixture(25, {
+        [FREEBUFF_GPT_6_LUNA_MODEL_ID]: 20,
+        [FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID]: 15,
+      }),
+      planRequiredModelIds: [],
+      soloDiscount: 15,
+    },
+  })
+  useFreebuffModelStore.getState().setSelectedModel(FREEBUFF_GLM_V53_FLASH_MODEL_ID)
+  const frame = (await renderSelector(60)).captureCharFrame()
+  const lines = frame.split('\n')
+  const detailsOf = (name: string) =>
+    lines[lines.findIndex((line) => line.includes(name)) + 1] ?? ''
+  expect(detailsOf('GPT-6 Luna')).toContain('4x')
+  expect(detailsOf('GPT-6 Luna')).not.toContain('1x')
+  expect(detailsOf('DeepSeek V4.1 Flash')).toContain('Free')
+})
+
 /**
  * LIMITED tier, which since 2026-08-31 is the only tier where the reward is a
  * MODEL you can select. At full access the reward is an extra premium session
