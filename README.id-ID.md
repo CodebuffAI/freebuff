@@ -74,7 +74,7 @@ Terkait hal itu, **Apakah data saya dipakai untuk melatih AI?** Beberapa model d
 
 Lalu, **Bagaimana data saya dipakai dan disimpan?** Freebuff memakai pesanmu, jejak agent, dan file proyekmu untuk menjalankan layanan dan membalas permintaanmu. Setelah itu, tim bisa menganalisis data itu dan cara kamu memakai aplikasi. Tim menganalisis keduanya supaya tim bisa mempersonalisasi iklan dan melatih model iklan untukmu. Namun, tim tidak memberikan file yang kamu unggah secara terpisah, file proyekmu, atau repo yang terhubung kepada provider periklanan. Mitra terbatas hanya bisa mengevaluasi repo yang kamu hubungkan ke Freebuff Cloud, jadi mitra tidak bisa memakai repo itu untuk hal lain, membagikannya secara luas, atau melatih model darinya. Karena batas itu melindungi proyekmu, kamu tetap memegang kendali atas repo yang kamu hubungkan.
 
-Berikutnya, **Apakah Freebuff membaca file di luar proyek saya?** Jawabannya tidak. Freebuff hanya membaca beberapa pengecualian, seperti file yang agent baca dalam percakapan, file yang kamu bagikan sendiri, dan pengaturan seperti instruksi agent dan skill milikmu.
+Berikutnya, **Apakah Freebuff membaca file di luar proyek saya?** Jawabannya tidak, dengan beberapa pengecualian, seperti file yang agent baca dalam percakapan, file yang kamu bagikan sendiri, dan pengaturan seperti instruksi agent dan skill milikmu.
 
 Akhirnya, lihat [Kebijakan Privasi](https://freebuff.com/privacy-policy) untuk memahami semua detailnya.
 
