@@ -3,16 +3,18 @@
  * today and yesterday (docs/project-kpis.md, "The wall"). The hourly
  * snapshot records today's value so far; the wall projects today as today so
  * far × yesterday's total ÷ yesterday at the same time of day, so a count
- * never dips at midnight.
+ * never dips at midnight. Days and minutes are in the KPI's own zone
+ * (`kpiTimeZone`).
  */
 
-/** `days[day][project/kpi]`: `[minute of the UTC day, value so far]`. */
+/** `days[day][project/kpi]`: `[minute of the KPI's day, value so far]`. */
 export type KpiPace = {
   v: 1
   days: Record<string, Record<string, [number, number][]>>
 }
 
-export const KPI_PACE_KEY = 'kpi-pace:v1'
+/** v2: days and minutes in each KPI's zone (v1's were UTC). */
+export const KPI_PACE_KEY = 'kpi-pace:v2'
 
 /** A recorded point this far from the asked time of day still counts: runs
  *  are hourly, so one is always within half an hour on a normal day. */
@@ -20,28 +22,22 @@ export const PACE_TOLERANCE_MINUTES = 45
 
 /**
  * A KPI that adds up over the day (people, counts, dollars) and shows today
- * as it fills, on UTC days: its value so far grows toward the day's total, so
- * the wall projects it by pace. A ratio, score, time or average (cost per
- * turn) is not paced: today so far is already the best guess at the whole day.
+ * as it fills: its value so far grows toward the day's total, so the wall
+ * projects it by pace. A ratio, score, time or average (cost per turn) is not
+ * paced: today so far is already the best guess at the whole day.
  */
 export function isPaced(kpi: {
   unit: string
   settleDays: number
   daily?: boolean
   average?: boolean
-  timeZone?: string
 }): boolean {
   return (
     ['users', 'count', 'usd'].includes(kpi.unit) &&
     !kpi.average &&
     kpi.settleDays === 0 &&
-    !kpi.daily &&
-    (!kpi.timeZone || kpi.timeZone === 'UTC')
+    !kpi.daily
   )
-}
-
-export function minuteOfUtcDay(at: Date): number {
-  return at.getUTCHours() * 60 + at.getUTCMinutes()
 }
 
 /** A copy with `value` recorded for `key` on `day` at `minute`, replacing a
