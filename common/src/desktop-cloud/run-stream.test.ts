@@ -4,6 +4,7 @@ import {
   CloudRunReader,
   CloudStreamHttpError,
   CLOUD_STREAM_ROTATE_MIN_AGE_MS,
+  type CloudStreamWake,
 } from './run-stream'
 
 const page = {
@@ -197,6 +198,87 @@ test('keepalives keep a quiet stream attached', async () => {
     await reader.close()
     await next
   } finally {
+    jest.useRealTimers()
+  }
+})
+
+// A frozen page (background phone app, sleeping laptop) stops its timers and its reads together.
+// On waking, the watchdog's first tick comes far later than its interval and sees the page's
+// own silence. Before 2026-12-10 that was reported as a stall and the reader polled for 30 s.
+for (const [name, frames] of [
+  ['a stream that was reading', [`data: ${JSON.stringify(page)}\n\n`]],
+  ['a stream still waiting for its headers', null],
+] as const) {
+  test(`a page that wakes from a freeze reopens ${name} at once: no stall, no poll`, async () => {
+    jest.useFakeTimers()
+    const time = clock()
+    try {
+      const stalls: unknown[] = []
+      const wakes: CloudStreamWake[] = []
+      let opens = 0
+      const reader = new CloudRunReader({
+        signal: new AbortController().signal,
+        idleMs: 300,
+        onStall: (stall) => stalls.push(stall),
+        onWake: (wake) => wakes.push(wake),
+        open: (_after, signal) => {
+          opens++
+          if (opens > 1) return Promise.resolve(heldStream(signal, [`data: ${JSON.stringify(later)}\n\n`]))
+          if (frames) return Promise.resolve(heldStream(signal, [...frames]))
+          return new Promise<Response>((_, reject) =>
+            signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true }))
+        },
+        poll: async () => { throw new Error('unexpected poll') },
+      })
+      if (frames) expect(await reader.next('0')).toEqual(page)
+      const next = reader.next(frames ? '9007199254740993' : '0')
+      await new Promise((resolve) => setImmediate(resolve))
+      // Frozen for 10 s: no tick ran. Then the first tick after waking.
+      time.advance(10_000)
+      jest.advanceTimersByTime(250)
+      expect(await next).toEqual(later)
+      expect(opens).toBe(2)
+      expect(stalls).toEqual([])
+      expect(wakes).toEqual([expect.objectContaining({ frozenMs: 10_000, streamId: frames ? 'stream-1' : null })])
+      expect(reader.delayMs).toBe(0)
+      await reader.close()
+    } finally {
+      time.restore()
+      jest.useRealTimers()
+    }
+  })
+}
+
+test('a silent stream whose watchdog ticks on time is still a stall', async () => {
+  jest.useFakeTimers()
+  const time = clock()
+  try {
+    const stalls: unknown[] = []
+    const wakes: unknown[] = []
+    let polls = 0
+    const reader = new CloudRunReader({
+      signal: new AbortController().signal,
+      idleMs: 300,
+      onStall: (stall) => stalls.push(stall),
+      onWake: (wake) => wakes.push(wake),
+      open: async (_after, signal) => heldStream(signal, [`data: ${JSON.stringify(page)}\n\n`]),
+      poll: async () => { polls++; return later },
+    })
+    expect(await reader.next('0')).toEqual(page)
+    const next = reader.next('9007199254740993')
+    await new Promise((resolve) => setImmediate(resolve))
+    // Awake and ticking every 250 ms, with nothing arriving for 500 ms.
+    for (let i = 0; i < 2; i++) {
+      time.advance(250)
+      jest.advanceTimersByTime(250)
+    }
+    expect(await next).toEqual(later)
+    expect(polls).toBe(1)
+    expect(stalls).toHaveLength(1)
+    expect(wakes).toEqual([])
+    await reader.close()
+  } finally {
+    time.restore()
     jest.useRealTimers()
   }
 })
