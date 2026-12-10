@@ -652,6 +652,11 @@ export type HostedWorkspaceHost = {
     worktreeSourceBranch?: string | null
     progress?: HostedRuntimeProgress
     /**
+     * A move goes on when its request is dropped (Electron main drops it at 5 minutes), and asking
+     * for the same move again waits on it. Older builds omit it: their move stopped with the request.
+     */
+    movesContinue?: true
+    /**
      * A move that started and did not finish (its request failed, or Desktop quit). Another choice
      * is refused until it finishes: a request for this location and branch finishes it. Builds
      * before 11-18 omit it.
