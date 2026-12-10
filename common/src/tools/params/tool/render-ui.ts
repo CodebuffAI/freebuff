@@ -101,7 +101,7 @@ const outputSchema = z.object({
   message: z.string(),
 })
 
-const description = `Show the user a button that opens a link, e.g. a preview, a deploy URL or a dashboard. For a service from gravity_index, set link to {source: "gravity_index", search_id, service_slug}, not the URL.`
+const description = `Show the user a button that opens a link. Each call shows one button, so when a turn needs a gravity_index setup button and another link (or separate searches), call render_ui for each. For a service from a gravity_index search, pass {source: "gravity_index", search_id, service_slug} as link instead of a URL, once per chosen service.`
 
 export const renderUIParams = {
   toolName,
