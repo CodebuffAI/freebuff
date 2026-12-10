@@ -1,3 +1,5 @@
+import { isRetiredAdPlacement } from './retired-placements'
+
 /**
  * Buffy's inline ad (docs/freebuff-buffy-mode.md, "Ads"): the reply's ad drawn as one more of
  * Buffy's bubbles. Each app has its own id, so delivery, Gravity and reporting tell Buffy apart
@@ -29,6 +31,18 @@ export function isBuffyPlacement(
   id: string | null | undefined,
 ): id is BuffyPlacementId {
   return !!id && Object.hasOwn(BUFFY_PLACEMENT_SOURCES, id)
+}
+
+/**
+ * A Buffy campaign: one that runs on Buffy's ids and nowhere else, as the
+ * console's Buffy type saves it. Its ads are Buffy's messages, so it is shown,
+ * previewed and limited as Buffy. A stored RETIRED target (an old sidebar
+ * billboard the drafts sweep added) is ignored: it never serves, and the next
+ * save drops it.
+ */
+export function isBuffyCampaign(placementIds: readonly string[]): boolean {
+  const live = placementIds.filter((id) => !isRetiredAdPlacement(id))
+  return live.length > 0 && live.every(isBuffyPlacement)
 }
 
 /** The Chat/Code slot a Buffy id inherits its campaigns from; `null` for any other id. */

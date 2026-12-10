@@ -267,11 +267,8 @@ describe('house ad catalog', () => {
   test('every break creative targets a placement that is really a break', () => {
     for (const placementId of HOUSE_BREAK_AD_PLACEMENT_IDS) {
       expect(isSponsorBreakPlacement(placementId)).toBe(true)
-      expect(
-        PLACEMENT_SLOTS.some(
-          (slot) => slot.id === placementId && slot.available,
-        ),
-      ).toBe(true)
+      // Registered, though Showcase itself was retired on 2026-12-10.
+      expect(PLACEMENT_SLOTS.some((slot) => slot.id === placementId)).toBe(true)
       expect(
         HOUSE_BREAK_AD_VARIATIONS[placementId].length,
       ).toBeGreaterThanOrEqual(2)

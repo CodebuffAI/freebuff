@@ -223,7 +223,7 @@ describe('copy and configuration', () => {
     // Every slot is sellable except the partner ones, whose whole point is
     // that they are not: one advertiser is in each by agreement, and an
     // `available` partner slot would appear in the self-serve picker. The
-    // billboards are operator-placed until the console can upload their art.
+    // billboards and Showcase are retired (`RETIRED_DISPLAY_PLACEMENT_IDS`).
     // The branded (display-ad) units are sellable exactly when live, and none
     // is live yet (`DISPLAY_AD_SERVING_LIVE`). The inline link is operator-run
     // behind the `inlineAdStyle` arm, so it stays out of the self-serve picker.
@@ -240,6 +240,7 @@ describe('copy and configuration', () => {
         slot.id,
         slot.format !== 'partner' &&
           slot.format !== 'billboard' &&
+          slot.format !== 'showcase' &&
           slot.format !== 'branded' &&
           slot.format !== 'bubble' &&
           !darkInline.has(slot.id),
