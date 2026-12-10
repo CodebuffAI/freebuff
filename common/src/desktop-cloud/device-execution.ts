@@ -598,6 +598,13 @@ export function deviceHarnessFailureMessage(
   if (!harness) return null
   const label = HARNESS_LABEL[harness]
   const account = HARNESS_ACCOUNT[harness]
+  // Two Codex refusals that "send a message to try again" cannot clear. Both keep the unnamed
+  // failure's opening words, which sort the turn as the CLI's own (system-failed-sessions.ts).
+  if (harness === 'codex' && /\bthread \S+ already has an active writer\b/.test(message))
+    return 'Codex stopped on your computer: another Codex process still has this chat open. Close it in the Codex app or terminal, or quit and reopen Freebuff Desktop, then send your message again.'
+  // A chat started on the account's ChatGPT sign-in (codexLoginConfig) stays on that provider.
+  if (harness === 'codex' && /model provider .freebuff_chatgpt., which is no longer configured/.test(message))
+    return 'Codex stopped on your computer: this chat uses your ChatGPT sign-in from Model Providers, which Codex didn’t get this time. Check that Codex is still signed in there, then send your message again, or start a new chat.'
   if (
     /\b(hit your (usage )?limit|usage limit reached|(5-hour|weekly|session) limit reached|quota exhausted|resource_exhausted|rate limit exceeded|too many requests)\b/i.test(
       message,
