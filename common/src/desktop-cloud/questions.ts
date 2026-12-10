@@ -33,6 +33,9 @@ export type CloudQuestion = Omit<
   'options'
 > & {
   options: { label: string; description?: string }[]
+  /** Set by a tool, never by the model (the schema above drops it): an approval
+   *  only the chat's owner may give, never a teammate it is shared with. */
+  ownerOnly?: boolean
 }
 export type CloudQuestionRequest = {
   id: string
