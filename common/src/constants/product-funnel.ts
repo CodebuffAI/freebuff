@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { TURN_REVIEW_ACTION_KINDS } from './turn-review'
+import { NEXT_PROMPT_ARMS, TURN_REVIEW_ACTION_KINDS } from './turn-review'
 import { templateAnalyticsFields } from '../templates/analytics'
 
 export const PRODUCT_FUNNEL_EVENT = 'freebuff.product_funnel_step'
@@ -470,6 +470,11 @@ export const productFunnelPropertiesSchema = z
     review_offers_challenge: z.boolean().optional(),
     /** `turn_review:shown`: how many buttons the review offered. */
     review_action_count: z.number().int().min(0).max(9).optional(),
+    /** `turn_review:shown`: whether the review offered a recommended next message (`nextPrompt`). */
+    review_has_next_prompt: z.boolean().optional(),
+    /** `turn_review:shown` and a `next_prompt` `selected`: the review's arm of
+     *  next_prompt_length_2026_12; absent outside it. */
+    next_prompt_arm: z.enum(NEXT_PROMPT_ARMS).optional(),
     /** `turn_review` shown/selected: the turn finished while this page watched it run,
      *  so false is an older turn drawn again (a reload, a chat reopened, a scroll back). */
     live: z.boolean().optional(),

@@ -293,4 +293,14 @@ describe('turnReviewPrompt', () => {
     expect(lines[0]).toBe('- merge it now')
     expect(lines[1]!.length).toBeLessThanOrEqual(302)
   })
+
+  // next_prompt_length_2026_12: an edit to the short wording must not silently make the arms identical.
+  it("gives the experiment's longer arm the older nextPrompt length in both modes", () => {
+    for (const mode of ['code', 'chat'] as const) {
+      const control = turnReviewPrompt([], mode, 'control')
+      const longer = turnReviewPrompt([], mode, 'longer')
+      expect(control).toBe(turnReviewPrompt([], mode))
+      expect(longer).not.toBe(control)
+    }
+  })
 })

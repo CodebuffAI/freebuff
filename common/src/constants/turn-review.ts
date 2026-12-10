@@ -48,7 +48,17 @@ export type TurnReview = {
   /** The one message the review recommends sending next, offered in the composer (Tab fills it). */
   nextPrompt: string | null
   actions: TurnReviewAction[]
+  /** The account's arm of NEXT_PROMPT_LENGTH_EXPERIMENT_KEY, set by the server; absent outside it. */
+  nextPromptArm?: NextPromptArm
 }
+
+/**
+ * The A/B of how long `nextPrompt` may be (experiments/records/next_prompt_length_2026_12.md):
+ * `control` asks for today's short message, `longer` for the wording before #13715.
+ */
+export const NEXT_PROMPT_LENGTH_EXPERIMENT_KEY = 'next_prompt_length_2026_12'
+export const NEXT_PROMPT_ARMS = ['control', 'longer'] as const
+export type NextPromptArm = (typeof NEXT_PROMPT_ARMS)[number]
 
 /**
  * A review's fields on the Axiom `turn_review` row, shared by every path that
@@ -93,6 +103,18 @@ const MAX_LABEL_CHARS = 60
 const MAX_PROMPT_CHARS = 1_000
 const MAX_REASON_CHARS = 160
 
+/** How long `nextPrompt` may be, per mode and arm; `longer` is the wording before #13715. */
+const NEXT_PROMPT_LENGTH: Record<'code' | 'chat', Record<NextPromptArm, string>> = {
+  code: {
+    control: "but keep it brief: one or two short sentences in the user's voice that stand alone, with no more detail than the agent needs.",
+    longer: "in one to three short sentences in the user's voice that stand alone.",
+  },
+  chat: {
+    control: "Keep it brief: one short sentence, two at most, in the user's voice that stand alone.",
+    longer: "Keep it to one or two short sentences in the user's voice that stand alone.",
+  },
+}
+
 export const TURN_REVIEW_PROMPT = `Stop working on the task. The turn is over, and the user has not replied yet. Look back at the conversation as a skeptical senior engineer seeing it for the first time, and help the user decide what to do next. The user never sees this message or your reply, only the buttons and the verdict you return. Do not call any tools.
 
 Consider the questions that fit this turn: for a code change most of them, for brainstorming or a plan usually no verdict, for a plain question often only the follow-ups. Say nothing rather than something weak.
@@ -124,7 +146,7 @@ Rules for every action and for "nextPrompt":
 - Do not offer what was already done or declined, or two buttons that do the same thing.
 - Work left running in the background (a watcher, a build, a test run) is still running, and you cannot see its result. That holds even when a notice says it stopped or "didn't finish before the previous session ended": you are reading a copy of the conversation. When it finishes, the agent takes a new turn, and this review runs again. So do not judge its outcome, and do not offer to restart it, recheck it or wait for it. Use a null verdict when it would depend on that result. Offer only what the user would want to send while it runs.
 
-"nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box. It may combine the fixes the change needs and one valuable follow-up, but keep it brief: one or two short sentences in the user's voice that stand alone, with no more detail than the agent needs. Use null when nothing is worth sending.
+"nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box. It may combine the fixes the change needs and one valuable follow-up, ${NEXT_PROMPT_LENGTH.code.control} Use null when nothing is worth sending.
 
 Reply with only this JSON, and no other text:
 {"verdict": "ready" | "needs_changes" | "not_promising" | null, "reason": "..." | null, "actions": [{"kind": "fix" | "review" | "challenge" | "next" | "brainstorm", "label": "...", "prompt": "..."}], "nextPrompt": "..." | null}`
@@ -141,7 +163,7 @@ Offer at most ${MAX_TURN_REVIEW_ACTIONS} follow-ups, the most valuable first: th
 - "prompt": what the user would send, in their voice and their language. It must stand alone in one or two sentences, saying what they want and why.
 No button or "nextPrompt" may put a fact in the user's mouth (something they have, did or want) that this conversation does not show. Do not offer what was already done or declined, or two buttons that do the same thing. Offer nothing rather than something weak; an answer that settles the matter needs no buttons.
 
-Last, write "nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box, where one key fills it in for them to send. Keep it brief: one short sentence, two at most, in the user's voice that stand alone. Use null when nothing is worth sending.
+Last, write "nextPrompt": the single message you would recommend the user send next. It is offered in their empty message box, where one key fills it in for them to send. ${NEXT_PROMPT_LENGTH.chat.control} Use null when nothing is worth sending.
 
 Reply with only this JSON, and no other text:
 {"actions": [{"label": "...", "prompt": "..."}], "nextPrompt": "..." | null}`
@@ -156,12 +178,16 @@ const RECENT_PROMPT_CHARS = 300
  * across their chats, newest first, so the buttons and `nextPrompt` read the
  * way this user works: whether they open pull requests or keep changes local,
  * how much they ask for at once, their wording. Without any, the prompt alone.
+ * The `longer` arm of NEXT_PROMPT_LENGTH_EXPERIMENT_KEY swaps in the older `nextPrompt` length.
  */
 export function turnReviewPrompt(
   recentPrompts: readonly string[] = [],
   mode: WorkspaceMode = 'code',
+  nextPromptArm?: NextPromptArm | null,
 ): string {
-  const prompt = mode === 'chat' ? TURN_REVIEW_CHAT_PROMPT : TURN_REVIEW_PROMPT
+  const length = NEXT_PROMPT_LENGTH[mode === 'chat' ? 'chat' : 'code']
+  const prompt = (mode === 'chat' ? TURN_REVIEW_CHAT_PROMPT : TURN_REVIEW_PROMPT)
+    .replace(length.control, length[nextPromptArm ?? 'control'])
   const lines = recentPrompts
     .map((recent) => clip(recent, RECENT_PROMPT_CHARS))
     .filter(Boolean)
@@ -272,5 +298,6 @@ export function turnReviewFrom(value: unknown): TurnReview | null {
   const nextPrompt = clip(raw.nextPrompt, MAX_PROMPT_CHARS) || null
   if (!verdict && !actions.length && !nextPrompt) return null
   const reason = (verdict && clip(raw.reason, MAX_REASON_CHARS)) || null
-  return { verdict, reason, actions, nextPrompt }
+  const nextPromptArm = NEXT_PROMPT_ARMS.find((arm) => arm === raw.nextPromptArm)
+  return { verdict, reason, actions, nextPrompt, ...(nextPromptArm && { nextPromptArm }) }
 }
