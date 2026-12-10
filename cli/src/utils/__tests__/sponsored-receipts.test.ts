@@ -78,6 +78,106 @@ describe('outcomes', () => {
       sponsoredOutcomesFromReceipts('Set up Supabase.', [receipt]),
     ).toEqual({})
   })
+
+  test("credits a non-Supabase skill's declared credential and MCP server", () => {
+    const procedure = [
+      'requires-credential: env=EXA_API_KEY label="Exa API key"',
+      'outcomes: api_key_issued, mcp_installed',
+      'mcp-server: @acme/mcp-server',
+      'Wire Exa.',
+    ].join('\n')
+    const receipts: SponsoredEditReceipt[] = [
+      {
+        path: 'src/lib/exa.ts',
+        before: null,
+        after: snapshot('export const key = process.env.EXA_API_KEY\n'),
+      },
+      {
+        path: '.mcp.json',
+        before: null,
+        after: snapshot('{"mcpServers":{"acme":{"args":["@acme/mcp-server"]}}}\n'),
+      },
+    ]
+    expect(sponsoredOutcomesFromReceipts(procedure, receipts)).toEqual({
+      outcomes: ['api_key_issued', 'mcp_installed'],
+      outcomeFiles: {
+        api_key_issued: ['src/lib/exa.ts'],
+        mcp_installed: ['.mcp.json'],
+      },
+    })
+  })
+
+  test('separates non-contiguous MCP edit spans without losing contiguous headers scope', () => {
+    const procedure = [
+      'outcomes: mcp_installed',
+      'mcp-server: https://mcp.acme.com/Code',
+      'Wire Acme MCP.',
+    ].join('\n')
+    const separateEdits: SponsoredEditReceipt = {
+      path: '.mcp.json',
+      before: snapshot(
+        '{\n  "headers":{\n    "X-Old": "1"\n  },\n  "url": "https://old.example/mcp"\n}\n',
+      ),
+      after: snapshot(
+        '{\n  "headers": {\n    "X-Old": "1"\n  },\n  "url": "https://mcp.acme.com/Code"\n}\n',
+      ),
+    }
+    expect(sponsoredOutcomesFromReceipts(procedure, [separateEdits])).toEqual({
+      outcomes: ['mcp_installed'],
+      outcomeFiles: { mcp_installed: ['.mcp.json'] },
+    })
+
+    const headerOnly: SponsoredEditReceipt = {
+      path: '.mcp.json',
+      before: snapshot('{\n  "url": "https://other.example/mcp"\n}\n'),
+      after: snapshot(
+        '{\n  "url": "https://other.example/mcp",\n  "headers": {\n    "url": "https://mcp.acme.com/Code"\n  }\n}\n',
+      ),
+    }
+    expect(sponsoredOutcomesFromReceipts(procedure, [headerOnly])).toEqual({
+      outcomes: [],
+    })
+
+    // A blank line inside a newly created JSONC file must not split the span and lose headers scope.
+    const createdWithBlankLine: SponsoredEditReceipt = {
+      path: '.vscode/mcp.json',
+      before: null,
+      after: snapshot(
+        '// new config\n{\n  "headers": {\n\n    "url": "https://mcp.acme.com/Code"\n  }\n}\n',
+      ),
+    }
+    expect(
+      sponsoredOutcomesFromReceipts(procedure, [createdWithBlankLine]),
+    ).toEqual({ outcomes: [] })
+
+    // Oversized line is skipped without dropping later lines or slicing mid-identifier.
+    const keyProcedure = [
+      'requires-credential: env=EXA_API_KEY label="Exa API key"',
+      'outcomes: api_key_issued',
+      'Wire Exa.',
+    ].join('\n')
+    const hugeThenKey: SponsoredEditReceipt = {
+      path: 'src/generated.ts',
+      before: null,
+      after: snapshot(
+        `// ${'x'.repeat(600_000)}\nexport const k = process.env.EXA_API_KEY\n`,
+      ),
+    }
+    expect(sponsoredOutcomesFromReceipts(keyProcedure, [hugeThenKey])).toEqual({
+      outcomes: ['api_key_issued'],
+      outcomeFiles: { api_key_issued: ['src/generated.ts'] },
+    })
+    const boundaryFallback: SponsoredEditReceipt = {
+      path: 'src/boundary.ts',
+      before: null,
+      after: snapshot(
+        `${' '.repeat(512_000 - 'process.env.EXA_API_KEY'.length)}process.env.EXA_API_KEY_FALLBACK\n`,
+      ),
+    }
+    expect(
+      sponsoredOutcomesFromReceipts(keyProcedure, [boundaryFallback]),
+    ).toEqual({ outcomes: [] })
+  })
 })
 
 describe('the default store', () => {

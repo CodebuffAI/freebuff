@@ -408,7 +408,8 @@ describe('Layer 1 frame for a Layer 2 skill', () => {
     const view = layer2ProcedureForModel(
       [
         'skill: archil-persistent-disk@1.1.0 sha256:' + '0'.repeat(64),
-        'outcomes: api_key_issued',
+        'outcomes: api_key_issued, mcp_installed',
+        'mcp-server: @acme/mcp-server',
         '',
         'Goal: Persist files.',
         '',

@@ -21,6 +21,11 @@ import {
   type SponsoredRunCredential,
 } from './sponsored-run-credentials'
 import {
+  SPONSORED_MCP_SERVER_DIRECTIVE,
+  SPONSORED_SKILL_DIRECTIVE_LINE,
+  isSponsoredMcpServer,
+} from './sponsored-run-outcomes'
+import {
   conversionDefinitionSchema,
   CONVERSION_DIRECTIVE,
   type ConversionDefinition,
@@ -327,6 +332,11 @@ export type SponsoredSkill = {
   steps: SponsoredSkillStep[]
   /** Funnel outcomes the verifier may credit (see `sponsored-run-outcomes.ts`). */
   outcomes: Array<'api_key_issued' | 'mcp_installed'>
+  /**
+   * The MCP server `mcp_installed` credits, as a project MCP config names it
+   * (an npm package or a URL). Rendered as an `mcp-server:` line.
+   */
+  mcpServer?: string
   conversion?: ConversionDefinition
 }
 
@@ -1210,6 +1220,15 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
       message: 'must be a list of api_key_issued, mcp_installed',
     })
   }
+  if (
+    value.mcpServer !== undefined &&
+    !isSponsoredMcpServer(value.mcpServer)
+  ) {
+    errors.push({
+      path: 'mcpServer',
+      message: 'must be one npm package or URL, 4 to 200 printable ASCII characters, no spaces',
+    })
+  }
 
   if (errors.length) return { ok: false, errors }
   const skill = value as unknown as SponsoredSkill
@@ -1394,15 +1413,13 @@ export function sponsoredSkillSha256(
  * the skill's own hash, locking the text locks every check and package too.
  */
 export const SPONSORED_SKILL_DIRECTIVE = 'skill:'
-const SKILL_DIRECTIVE_LINE =
-  /^skill:\s+([a-z][a-z0-9-]{0,63})@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s+(sha256:[0-9a-f]{64})\s*$/
 
 /** The skill a procedure text names, or null for a legacy free-text procedure. */
 export function sponsoredSkillDirective(
   procedure: string | null | undefined,
 ): { id: string; version: string; sha256: `sha256:${string}` } | null {
   const first = procedure?.replace(/\r\n?/g, '\n').trimStart().split('\n', 1)[0]
-  const match = first ? SKILL_DIRECTIVE_LINE.exec(first) : null
+  const match = first ? SPONSORED_SKILL_DIRECTIVE_LINE.exec(first) : null
   if (!match) return null
   return {
     id: match[1]!,
@@ -1475,6 +1492,9 @@ export function renderSponsoredSkillProcedure(skill: SponsoredSkill): string {
     ),
     ...(skill.outcomes.length
       ? [`outcomes: ${skill.outcomes.join(', ')}`]
+      : []),
+    ...(skill.mcpServer
+      ? [`${SPONSORED_MCP_SERVER_DIRECTIVE} ${skill.mcpServer}`]
       : []),
     '',
     `Goal: ${skill.consent.summary}`,

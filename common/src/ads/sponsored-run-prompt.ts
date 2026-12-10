@@ -335,7 +335,7 @@ export const SPONSORED_RUN_LAYER1_INSTALL_TOOL_LINE =
 
 // Renderer lines (`renderSponsoredSkillProcedure`) the model does not need.
 const MACHINE_DIRECTIVE =
-  /^(skill:|requires-credential:|outcomes:|conversion-definition:)/
+  /^(skill:|requires-credential:|outcomes:|mcp-server:|conversion-definition:)/
 const FIT_LINE = 'Fit every step to this repository:'
 const PINNED_HEADER = 'Pinned installs (install exactly these, nothing else):'
 const PIP_WHEELS_LINE = 'Python (pip) packages install from wheels only'

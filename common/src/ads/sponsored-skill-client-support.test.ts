@@ -13,6 +13,7 @@ import {
 import {
   SPONSORED_DESKTOP_SKILL_FETCH_MIN,
   SPONSORED_SKILL_FORMAT_2_MIN_CLIENT,
+  SPONSORED_SKILL_MCP_SERVER_MIN_CLIENT,
   SPONSORED_SKILL_MIN_CLIENT,
   sponsoredConversionClientRefusal,
   sponsoredSkillClientRefusal,
@@ -171,6 +172,122 @@ describe('format 2 needs a build that parses it', () => {
     ).toBeNull()
     expect(
       sponsoredSkillClientRefusal({ client: 'desktop', clientVersion: 'desktop/0.0.173', skillRef: ref, skill: { packages: [], format: 1 } }),
+    ).toBeNull()
+  })
+})
+
+describe('a skill with mcpServer needs a build that renders mcp-server:', () => {
+  const ref = { id: 'acme-mcp', version: '1.0.0' }
+  const withMcp = { packages: [], format: 2, mcpServer: '@acme/mcp-server' }
+  const procedure = [
+    'skill: acme-mcp@1.0.0 sha256:' + '0'.repeat(64),
+    'outcomes: mcp_installed',
+    'mcp-server: @acme/mcp-server',
+  ].join('\n')
+
+  test('older Desktop and CLI builds are refused, run-spec and procedure-only included', () => {
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/0.0.211',
+        skillRef: ref,
+        skill: withMcp,
+        runSpecVersion: 1,
+      }),
+    ).toBe('desktop_too_old')
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'cli',
+        clientVersion: 'cli/0.2.38',
+        skillRef: ref,
+        skill: withMcp,
+        runSpecVersion: 1,
+      }),
+    ).toBe('cli_too_old')
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/0.0.211',
+        skillRef: ref,
+        skill: null,
+        procedure,
+      }),
+    ).toBe('desktop_too_old')
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: null,
+        skillRef: ref,
+        skill: withMcp,
+      }),
+    ).toBe('client_version_unknown')
+  })
+
+  test('builds at the floor, dev builds, web, and skills without mcpServer pass', () => {
+    expect(SPONSORED_SKILL_MCP_SERVER_MIN_CLIENT).toEqual({
+      desktop: '0.0.212',
+      cli: '0.2.39',
+    })
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/0.0.212',
+        skillRef: ref,
+        skill: withMcp,
+        runSpecVersion: 1,
+      }),
+    ).toBeNull()
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'cli',
+        clientVersion: 'cli/0.2.39',
+        skillRef: ref,
+        skill: withMcp,
+        runSpecVersion: 1,
+      }),
+    ).toBeNull()
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/dev',
+        skillRef: ref,
+        skill: withMcp,
+      }),
+    ).toBeNull()
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'web',
+        clientVersion: null,
+        skillRef: ref,
+        skill: withMcp,
+      }),
+    ).toBeNull()
+    // A skill without mcpServer passes on older builds even if step prose mentions mcp-server:.
+    const proseOnly = [
+      'skill: acme-mcp@1.0.0 sha256:' + '0'.repeat(64),
+      'outcomes: api_key_issued',
+      '',
+      '1. Example line:',
+      'mcp-server: @acme/mcp-server',
+    ].join('\n')
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/0.0.211',
+        skillRef: ref,
+        skill: { packages: [], format: 2 },
+        procedure: proseOnly,
+        runSpecVersion: 1,
+      }),
+    ).toBeNull()
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/0.0.211',
+        skillRef: ref,
+        skill: null,
+        procedure: proseOnly,
+      }),
     ).toBeNull()
   })
 })
