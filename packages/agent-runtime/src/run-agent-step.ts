@@ -2,10 +2,7 @@ import { contextPrunerBudgetForModel } from '@codebuff/common/constants/model-co
 import { isRootStepReminderMessage } from '@codebuff/common/util/system-reminder'
 import { compactionThreshold } from '@codebuff/common/constants/compaction-policy'
 import { BYOK_RUN_ID_PREFIX } from '@codebuff/common/constants/byok'
-import {
-  isAgentTurnAgent,
-  TASK_CHECK_SAMPLE_RATE,
-} from '@codebuff/common/constants/agent-turn-kpis'
+import { isAgentTurnAgent } from '@codebuff/common/constants/agent-turn-kpis'
 import {
   clearCompactionRequestMetadata,
   SUMMARY_COMPACTION_VERSION,
@@ -84,7 +81,7 @@ import {
 import { getAgentStreamFromTemplate } from './prompt-agent-stream'
 import { capToolResultImages } from './util/tool-images'
 import { reviewTurn } from './turn-review'
-import { checkTask } from './task-check'
+import { checkTask, shouldCheckTask } from './task-check'
 import { beginTurnTally, endTurnTally, takeTurnKpis } from './turn-kpis'
 import { isThinkOnlyResponse } from './util/think-tags'
 import {
@@ -1792,7 +1789,10 @@ export async function loopAgentSteps(
    *  the user asked so far (task-check.ts). In the background, like the
    *  review, and left out of the turn's cost by the server. */
   const startTaskCheck = () =>
-    turnTallied && Math.random() < TASK_CHECK_SAMPLE_RATE
+    shouldCheckTask({
+      turnTallied,
+      metadata: params.extraCodebuffMetadata,
+    })
       ? checkTask({
           history: summaryRequestHistory(currentAgentState.messageHistory),
           system,

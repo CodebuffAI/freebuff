@@ -56,6 +56,14 @@ export const TASK_CHECK_SAMPLE_RATE = 0.1
  *  it out of the turn's cost, tokens and requests. */
 export const TASK_CHECK_METADATA_KEY = 'task_check'
 
+/**
+ * '1' on a run nobody sent (a Buffy watcher's or a computer's wake; the Cloud
+ * worker's `backgroundWake`). Its turn is no task the user set, so the task
+ * check skips it: on 12-09, wakes were 37.5% of Web's answered checks, 11%
+ * yes and 70% not decided, and moved Web's tasks solved by ~5 points.
+ */
+export const BACKGROUND_WAKE_METADATA_KEY = 'freebuff_background_wake'
+
 export const TASK_CHECK_TIMEOUT_MS = 5 * 60_000
 
 /**
