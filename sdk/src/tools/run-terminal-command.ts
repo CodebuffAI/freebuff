@@ -60,6 +60,12 @@ export type TerminalCommandSpawnRequest = {
    * every other broker, whose request is unchanged.
    */
   command?: string
+  /**
+   * Open descriptors the child receives as fd 3, 4, ... in this order. Set
+   * only by the sponsored Linux sandbox, whose bwrap reads its seccomp filter
+   * from fd 3; a transport that drops them leaves bwrap unable to start.
+   */
+  extraFds?: readonly number[]
 }
 
 /** A command process whose complete descendant tree has one owner. */

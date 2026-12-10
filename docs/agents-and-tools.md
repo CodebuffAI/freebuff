@@ -55,6 +55,10 @@ repository-scoped directories (`cli/src/utils/agent-dir-trust.ts`):
   its agent files (capped at 10) and the commands or URLs its `mcp.json` would
   start, and asks `Load and run these? [y/N]`. `y` records the directory;
   anything else skips it for this run and prints how to trust it later.
+  Each of those values is printed on one line with any escape sequence,
+  control character or invisible formatting character shown as an escape
+  (`\x1b`, `\r`, `\u202e`), so text in the repository cannot redraw the
+  prompt or hide part of a command.
 - **The store**: `<configDir>/trusted-agent-dirs.json` (next to
   `credentials.json`, written with mode `0600`), a map of the normalized
   absolute directory path to `{ "trustedAt": "<ISO>" }`. Delete an entry to

@@ -126,6 +126,11 @@ describe('isSensitiveFile', () => {
     ['.yarnrc.yml', true],
     ['auth.json', true],
     ['terraform.tfvars', true],
+    // The CLI's own token and device key, by any path that reaches them
+    ['credentials.json', true],
+    ['../.config/manicode/credentials.json', true],
+    ['link-to/CREDENTIALS.JSON', true],
+    ['device-key.json', true],
 
     // SSH keys (prefix pattern)
     ['id_rsa', true],

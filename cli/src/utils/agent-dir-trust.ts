@@ -7,6 +7,7 @@ import {
   listLocalAgentFiles,
   mcpFileSchema,
 } from '@codebuff/sdk'
+import { sanitizeTerminalText } from '@codebuff/common/util/terminal-safe-text'
 import { bold, cyan, yellow } from 'picocolors'
 
 import { getConfigDir } from './config-dir'
@@ -191,6 +192,43 @@ export const inspectAgentDir = (dir: string): AgentDirInventory => {
 
 const cliName = (): string => ('freebuff')
 
+const NAMED_ESCAPES: Record<string, string> = {
+  '\n': '\\n',
+  '\r': '\\r',
+  '\t': '\\t',
+}
+
+const escapeChar = (char: string): string => {
+  const named = NAMED_ESCAPES[char]
+  if (named) return named
+  const codePoint = char.codePointAt(0)!
+  const hex = codePoint.toString(16)
+  if (codePoint <= 0xff) return `\\x${hex.padStart(2, '0')}`
+  if (codePoint <= 0xffff) return `\\u${hex.padStart(4, '0')}`
+  return `\\u{${hex}}`
+}
+
+/**
+ * Repository-supplied text (a directory, an agent file name, an mcp.json
+ * server name or launch string) as one printable line. Every character that
+ * `sanitizeTerminalText` would remove or rewrite (escape sequences, C0/C1
+ * controls, line breaks, tabs, invisible formatting characters) is shown as
+ * its escape instead of being dropped, so the value can neither move the
+ * cursor or erase what was printed before it, nor keep part of a command out
+ * of sight inside a sequence the sanitizer would strip.
+ */
+const printableLine = (text: string): string => {
+  if (!text.includes('\n') && sanitizeTerminalText(text) === text) return text
+  let out = ''
+  for (const char of text) {
+    out +=
+      char === '\n' || sanitizeTerminalText(char) !== char
+        ? escapeChar(char)
+        : char
+  }
+  return out
+}
+
 export const formatTrustPrompt = (inventory: AgentDirInventory): string => {
   const lines: string[] = []
   lines.push('')
@@ -200,10 +238,12 @@ export const formatTrustPrompt = (inventory: AgentDirInventory): string => {
     ),
   )
   lines.push('')
-  lines.push(`  ${cyan(inventory.dir)}`)
+  lines.push(`  ${cyan(printableLine(inventory.dir))}`)
 
   if (inventory.agentFiles.length > 0) {
-    const shown = inventory.agentFiles.slice(0, MAX_LISTED_AGENT_FILES)
+    const shown = inventory.agentFiles
+      .slice(0, MAX_LISTED_AGENT_FILES)
+      .map(printableLine)
     const more = inventory.agentFiles.length - shown.length
     lines.push(
       `    agents: ${shown.join(', ')}${more > 0 ? ` (+${more} more)` : ''}`,
@@ -218,7 +258,9 @@ export const formatTrustPrompt = (inventory: AgentDirInventory): string => {
     } else {
       lines.push(`    ${MCP_CONFIG_FILE_NAME}: would start`)
       for (const server of inventory.mcpJson.servers) {
-        lines.push(`      ${server.name}: ${server.launch}`)
+        lines.push(
+          `      ${printableLine(server.name)}: ${printableLine(server.launch)}`,
+        )
       }
     }
   }
@@ -234,10 +276,10 @@ export const formatTrustPrompt = (inventory: AgentDirInventory): string => {
 }
 
 export const formatSkippedNote = (dir: string): string =>
-  `Skipped agents and mcp.json in ${dir} for this run. Re-run and answer y to trust it, or set ${TRUST_AGENT_DIRS_ENV_VAR}=1 (or pass ${TRUST_AGENTS_FLAG}).`
+  `Skipped agents and mcp.json in ${printableLine(dir)} for this run. Re-run and answer y to trust it, or set ${TRUST_AGENT_DIRS_ENV_VAR}=1 (or pass ${TRUST_AGENTS_FLAG}).`
 
 export const formatNonInteractiveNote = (dir: string): string =>
-  `Not loading agents or mcp.json from ${dir}: it has not been trusted and this is not an interactive terminal. Run ${cliName()} interactively once to trust it, or set ${TRUST_AGENT_DIRS_ENV_VAR}=1 (or pass ${TRUST_AGENTS_FLAG}).`
+  `Not loading agents or mcp.json from ${printableLine(dir)}: it has not been trusted and this is not an interactive terminal. Run ${cliName()} interactively once to trust it, or set ${TRUST_AGENT_DIRS_ENV_VAR}=1 (or pass ${TRUST_AGENTS_FLAG}).`
 
 /**
  * Plain-terminal yes/no prompt, run before the OpenTUI app mounts (the same
