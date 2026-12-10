@@ -350,7 +350,8 @@ export interface FreebuffFreebucksInfo {
    * their pool). Clients hide it below `QUIET_DAILY_METER_SHOWS_AT`; see
    * `dailyMeterQuiet`. It also means the viewer reads today's usage, not
    * hours (`readsUsage`): meters show the share used, the picker no hour
-   * prices, and refusals say "usage". The balance keeps hours: Billing,
+   * price on an untimed row the next session leaves free (a row it charges
+   * keeps its price), and refusals say "usage". The balance keeps hours: Billing,
    * rewards and refunds. Absent keeps the meter and the hours.
    */
   quietDailyMeter?: boolean
