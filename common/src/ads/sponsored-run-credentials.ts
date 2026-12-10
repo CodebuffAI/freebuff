@@ -389,12 +389,42 @@ function alignedBase64Cores(bytes: Uint8Array): string[] {
 const toBase64Url = (value: string) =>
   value.replace(/\+/g, '-').replace(/\//g, '_')
 
+function bytesToHex(bytes: Uint8Array): string {
+  let out = ''
+  for (let i = 0; i < bytes.length; i++) {
+    out += bytes[i]!.toString(16).padStart(2, '0')
+  }
+  return out
+}
+
 /**
- * The spellings of a value that commands commonly print. Longest first, so a
- * longer spelling is replaced before a shorter one that it contains.
+ * 16-bit little-endian byte-swapped hex at both byte alignments (`hexdump`
+ * default, `od -x`), keeping only complete swapped pairs so a neighbouring
+ * byte at either edge does not stop a match.
  */
-function spellings(value: string): string[] {
-  const bytes = new TextEncoder().encode(value)
+function byteSwappedHexNeedles(bytes: Uint8Array): string[] {
+  const needles: string[] = []
+  for (const offset of [0, 1]) {
+    const pairCount = Math.floor((bytes.length - offset) / 2)
+    if (pairCount * 4 < SWAPPED_HEX_MIN) continue
+    let out = ''
+    for (let i = 0; i < pairCount; i++) {
+      const a = bytes[offset + i * 2]!
+      const b = bytes[offset + i * 2 + 1]!
+      out += b.toString(16).padStart(2, '0') + a.toString(16).padStart(2, '0')
+    }
+    needles.push(out)
+  }
+  return needles
+}
+
+/**
+ * The exact spellings of a value that commands commonly print. Every spelling
+ * is matched against the original text and overlapping spans are merged in
+ * {@link redactWhole}; sorting longest-first also lets fragment checks try
+ * longer spellings first.
+ */
+function spellings(value: string, bytes: Uint8Array, hex: string): string[] {
   const b64 = base64Bytes(bytes)
   const unpadded = b64.replace(/=+$/, '')
   const found = new Set<string>([
@@ -403,6 +433,8 @@ function spellings(value: string): string[] {
     b64,
     unpadded,
     toBase64Url(unpadded),
+    hex,
+    hex.toUpperCase(),
   ])
   for (const core of alignedBase64Cores(bytes)) {
     found.add(core)
@@ -413,83 +445,617 @@ function spellings(value: string): string[] {
     .sort((a, b) => b.length - a.length)
 }
 
-type PreparedSecret = { placeholder: string; spellings: string[] }
+/** Leading dump address column (`od`, `hexdump`, `xxd`, PowerShell `Format-Hex`). */
+const DUMP_LINE_OFFSET = /^[ \t]*[0-9A-Fa-f]{6,16}(?::[ \t]+|[ \t]+)/
+/** Shortest 16-bit byte-swapped hex needle (6 complete bytes = 48 bits). */
+const SWAPPED_HEX_MIN = 12
+/** Max 1-byte columns on one offset-prefixed hex dump row (`hexdump -C`, `Format-Hex`, `od -tx1`). */
+const HEX_BYTES_PER_OFFSET_ROW = 16
+
+function isAsciiHex(word: string): boolean {
+  for (let i = 0; i < word.length; i++) {
+    const code = word.charCodeAt(i)
+    const isDigit = code >= 48 && code <= 57
+    const isUpper = code >= 65 && code <= 70
+    const isLower = code >= 97 && code <= 102
+    if (!isDigit && !isUpper && !isLower) return false
+  }
+  return word.length > 0
+}
+
+function asciiHexLower(word: string): string {
+  return word.replace(/[A-F]/g, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) + 32),
+  )
+}
+
+type PreparedSecret = {
+  placeholder: string
+  value: string
+  spellings: string[]
+  /** Lowercase hex and 16-bit byte-swapped hex for {@link buildHexProjection}. */
+  hexNeedles: string[]
+}
 
 function prepare(
   secrets: readonly SponsoredRedactableSecret[],
 ): PreparedSecret[] {
-  return secrets.map((secret) => ({
-    placeholder: sponsoredCredentialPlaceholder(secret.name),
-    spellings: spellings(secret.value),
-  }))
-}
-
-function replaceAll(text: string, needle: string, replacement: string): string {
-  return needle ? text.split(needle).join(replacement) : text
-}
-
-/** `text` with every declared secret's spellings replaced by its placeholder. */
-function redactWhole(text: string, secrets: readonly PreparedSecret[]): string {
-  let out = text
-  for (const secret of secrets) {
-    for (const spelling of secret.spellings) {
-      out = replaceAll(out, spelling, secret.placeholder)
+  return secrets.map((secret) => {
+    const bytes = new TextEncoder().encode(secret.value)
+    const hex = bytesToHex(bytes)
+    return {
+      placeholder: sponsoredCredentialPlaceholder(secret.name),
+      value: secret.value,
+      spellings: spellings(secret.value, bytes, hex),
+      hexNeedles: [...new Set([hex, ...byteSwappedHexNeedles(bytes)])],
     }
-  }
-  return out
+  })
+}
+
+type Projection = {
+  projected: string
+  startMap: Int32Array
+  endMap: Int32Array
 }
 
 /**
- * A trailing prefix of any spelling of a secret at the end of `text` (before
- * the whitespace a marker is framed by), redacted. The longest match wins.
+ * Strips line-start dump offsets and whitespace only, preserving all literal
+ * punctuation (`|`, `[`, `]`, `'`, `"`, `,`, `\`). Catches `od -c`,
+ * `fold -w1`, and `sed 's/./& /g'` without altering ordinary punctuation or
+ * matching across ISO timestamps or JSON keys.
  */
-function redactTrailingFragment(
-  text: string,
-  secrets: readonly PreparedSecret[],
-  min: number,
-): string {
-  const body = text.replace(/\s+$/, '')
-  const space = text.slice(body.length)
-  let best: { length: number; placeholder: string } | null = null
-  for (const secret of secrets) {
-    for (const spelling of secret.spellings) {
-      const top = Math.min(spelling.length - 1, body.length)
-      for (let length = top; length >= min; length--) {
-        if (best && length <= best.length) break
-        if (body.endsWith(spelling.slice(0, length))) {
-          best = { length, placeholder: secret.placeholder }
-          break
-        }
-      }
+function buildWhitespaceProjection(text: string): Projection {
+  const chars: string[] = []
+  const starts: number[] = []
+  const ends: number[] = []
+  let lineStart = 0
+  while (lineStart <= text.length) {
+    const nl = text.indexOf('\n', lineStart)
+    const rawEnd = nl === -1 ? text.length : nl
+    const lineEnd =
+      rawEnd > lineStart && text[rawEnd - 1] === '\r' ? rawEnd - 1 : rawEnd
+    const line = text.slice(lineStart, lineEnd)
+    const offsetMatch = DUMP_LINE_OFFSET.exec(line)
+    let cursor = offsetMatch ? offsetMatch[0].length : 0
+    for (; cursor < line.length; cursor++) {
+      const ch = line[cursor]!
+      if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') continue
+      chars.push(ch)
+      starts.push(lineStart + cursor)
+      ends.push(lineStart + cursor + 1)
     }
+    if (nl === -1) break
+    lineStart = nl + 1
   }
-  if (!best) return text
-  return `${body.slice(0, body.length - best.length)}${best.placeholder}${space}`
+  return {
+    projected: chars.join(''),
+    startMap: Int32Array.from(starts),
+    endMap: Int32Array.from(ends),
+  }
 }
 
-/** A leading suffix of any spelling of a secret at the start of `text`, redacted. */
-function redactLeadingFragment(
-  text: string,
-  secrets: readonly PreparedSecret[],
-  min: number,
-): string {
-  const body = text.replace(/^\s+/, '')
-  const space = text.slice(0, text.length - body.length)
-  let best: { length: number; placeholder: string } | null = null
-  for (const secret of secrets) {
-    for (const spelling of secret.spellings) {
-      const top = Math.min(spelling.length - 1, body.length)
-      for (let length = top; length >= min; length--) {
-        if (best && length <= best.length) break
-        if (body.startsWith(spelling.slice(spelling.length - length))) {
-          best = { length, placeholder: secret.placeholder }
+/**
+ * Extracts quoted single-character list entries (`'a', 'b'` or `"a", "\\"`)
+ * so Python `list(key)`, JS `[...key]`, and `jq 'split("")'` match verbatim
+ * (including punctuation, escaped backslashes/quotes, and supplementary
+ * Unicode characters) without affecting ordinary strings or JSON object keys.
+ */
+function buildCharListProjection(text: string): Projection | null {
+  if (!text.includes("'") && !text.includes('"')) return null
+  const chars: string[] = []
+  const starts: number[] = []
+  const ends: number[] = []
+  let i = 0
+  let inList = false
+  let sawEntry = false
+  while (i < text.length) {
+    const ch = text[i]!
+    if (ch === "'" || ch === '"') {
+      const start = i
+      let decoded: string | null = null
+      let end = -1
+      if (i + 1 < text.length && text[i + 1] !== '\\') {
+        const cp = text.codePointAt(i + 1)!
+        const unitLen = cp > 0xffff ? 2 : 1
+        if (i + 1 + unitLen < text.length && text[i + 1 + unitLen] === ch) {
+          decoded = text.slice(i + 1, i + 1 + unitLen)
+          end = i + 2 + unitLen
+        }
+      } else if (
+        i + 3 < text.length &&
+        text[i + 1] === '\\' &&
+        text[i + 3] === ch &&
+        (text[i + 2] === '\\' ||
+          text[i + 2] === "'" ||
+          text[i + 2] === '"' ||
+          text[i + 2] === '/')
+      ) {
+        decoded = text[i + 2]!
+        end = i + 4
+      }
+      if (decoded !== null) {
+        for (let k = 0; k < decoded.length; k++) {
+          chars.push(decoded[k]!)
+          starts.push(start)
+          ends.push(end)
+        }
+        inList = true
+        sawEntry = true
+        i = end
+        continue
+      }
+    }
+    if (
+      (inList || chars.length === 0) &&
+      (ch === ',' ||
+        ch === ' ' ||
+        ch === '\t' ||
+        ch === '\r' ||
+        ch === '\n' ||
+        ch === '[' ||
+        ch === ']')
+    ) {
+      i++
+      continue
+    }
+    if (chars[chars.length - 1] !== '\0') {
+      chars.push('\0')
+      starts.push(-1)
+      ends.push(-1)
+    }
+    inList = false
+    i++
+  }
+  if (!sawEntry) return null
+  return {
+    projected: chars.join(''),
+    startMap: Int32Array.from(starts),
+    endMap: Int32Array.from(ends),
+  }
+}
+
+/**
+ * Extracts only the hex data columns from hex-dump lines (`hexdump -C`,
+ * `hexdump`, `xxd`, `xxd -u`, `xxd -p`, `xxd -i`, `od -tx1`, `od -An -tx1`,
+ * `od -x`, PowerShell `Format-Hex`), lowercasing ASCII `A-F` and dropping
+ * offsets and trailing ASCII columns so multi-row two-column dumps stay
+ * contiguous. Each offset-prefixed row maps its `endMap` to `lineEnd` so
+ * matching hex clears the row's ASCII column in O(1) without rescanning.
+ */
+function buildHexProjection(text: string): Projection {
+  const chars: string[] = []
+  const starts: number[] = []
+  const ends: number[] = []
+  let lineStart = 0
+  let sawBlankLine = false
+  while (lineStart <= text.length) {
+    const nl = text.indexOf('\n', lineStart)
+    const rawEnd = nl === -1 ? text.length : nl
+    const lineEnd =
+      rawEnd > lineStart && text[rawEnd - 1] === '\r' ? rawEnd - 1 : rawEnd
+    const line = text.slice(lineStart, lineEnd)
+    const offsetMatch = DUMP_LINE_OFFSET.exec(line)
+    const hasOffset = offsetMatch !== null
+    const hasColonOffset = hasOffset && offsetMatch[0].includes(':')
+    let cursor = hasOffset ? offsetMatch[0].length : 0
+
+    const lineChars: string[] = []
+    const lineStarts: number[] = []
+    const lineEnds: number[] = []
+    let tokensOnLine = 0
+    let firstHexLen = 0
+    let byteGap = 1
+    let lineValid = true
+
+    while (cursor < line.length) {
+      const wsStart = cursor
+      while (
+        cursor < line.length &&
+        (line[cursor] === ' ' || line[cursor] === '\t')
+      ) {
+        cursor++
+      }
+      if (cursor >= line.length) break
+      const gap = cursor - wsStart
+      const wordStart = cursor
+      while (
+        cursor < line.length &&
+        line[cursor] !== ' ' &&
+        line[cursor] !== '\t'
+      ) {
+        cursor++
+      }
+      const word = line.slice(wordStart, cursor)
+
+      // BSD `od -tx1` separates every 1-byte column with 2 spaces; detect that
+      // spacing on the second byte (a 1-byte Format-Hex row has a 1-char ASCII
+      // column, so `word.length === 2` cannot match it).
+      if (
+        hasOffset &&
+        !hasColonOffset &&
+        firstHexLen === 2 &&
+        tokensOnLine === 1 &&
+        gap === 2 &&
+        word.length === 2 &&
+        isAsciiHex(word)
+      ) {
+        byteGap = 2
+      }
+
+      if (tokensOnLine > 0 && hasOffset && gap >= 2) {
+        if (hasColonOffset) break
+        if (
+          firstHexLen === 2 &&
+          !(
+            (byteGap === 2 || tokensOnLine === 8) &&
+            gap === 2 &&
+            word.length === 2 &&
+            isAsciiHex(word)
+          )
+        ) {
           break
         }
       }
+
+      if (
+        (word.length === 4 || (word.length === 5 && word[4] === ',')) &&
+        word[0] === '0' &&
+        (word[1] === 'x' || word[1] === 'X') &&
+        isAsciiHex(word.slice(2, 4))
+      ) {
+        const lower = asciiHexLower(word.slice(2, 4))
+        lineChars.push(lower[0]!, lower[1]!)
+        lineStarts.push(lineStart + wordStart + 2, lineStart + wordStart + 3)
+        lineEnds.push(
+          hasOffset ? lineEnd : lineStart + wordStart + 3,
+          hasOffset ? lineEnd : lineStart + wordStart + 4,
+        )
+        tokensOnLine++
+        continue
+      }
+
+      if (word.length >= 2 && word.length % 2 === 0 && isAsciiHex(word)) {
+        if (
+          hasOffset &&
+          tokensOnLine > 0 &&
+          (word.length > firstHexLen ||
+            (gap >= 2 && word.length !== firstHexLen) ||
+            (!hasColonOffset &&
+              firstHexLen === 2 &&
+              tokensOnLine >= HEX_BYTES_PER_OFFSET_ROW))
+        ) {
+          break
+        }
+        if (tokensOnLine === 0) firstHexLen = word.length
+        const lower = asciiHexLower(word)
+        for (let i = 0; i < lower.length; i++) {
+          lineChars.push(lower[i]!)
+          lineStarts.push(lineStart + wordStart + i)
+          lineEnds.push(hasOffset ? lineEnd : lineStart + wordStart + i + 1)
+        }
+        tokensOnLine++
+        continue
+      }
+
+      if (tokensOnLine > 0 && hasOffset) break
+      lineValid = false
+      break
+    }
+
+    if (lineValid && lineChars.length > 0) {
+      if (sawBlankLine && chars.length > 0 && chars[chars.length - 1] !== '\0') {
+        chars.push('\0')
+        starts.push(-1)
+        ends.push(-1)
+      }
+      sawBlankLine = false
+      for (let i = 0; i < lineChars.length; i++) {
+        chars.push(lineChars[i]!)
+        starts.push(lineStarts[i]!)
+        ends.push(lineEnds[i]!)
+      }
+    } else if (line.trim().length === 0) {
+      sawBlankLine = true
+    } else if (chars[chars.length - 1] !== '\0') {
+      sawBlankLine = false
+      chars.push('\0')
+      starts.push(-1)
+      ends.push(-1)
+    }
+
+    if (nl === -1) break
+    lineStart = nl + 1
+  }
+  return {
+    projected: chars.join(''),
+    startMap: Int32Array.from(starts),
+    endMap: Int32Array.from(ends),
+  }
+}
+
+type RedactionSpan = {
+  start: number
+  end: number
+  placeholder: string
+}
+
+function collectExactSpans(
+  text: string,
+  needle: string,
+  placeholder: string,
+  out: RedactionSpan[],
+): void {
+  if (!needle) return
+  let at = text.indexOf(needle)
+  while (at !== -1) {
+    out.push({ start: at, end: at + needle.length, placeholder })
+    at = text.indexOf(needle, at + needle.length)
+  }
+}
+
+function collectProjectedSpans(
+  projection: Projection,
+  needle: string,
+  placeholder: string,
+  out: RedactionSpan[],
+): void {
+  if (!needle) return
+  let at = projection.projected.indexOf(needle)
+  while (at !== -1) {
+    out.push({
+      start: projection.startMap[at]!,
+      end: projection.endMap[at + needle.length - 1]!,
+      placeholder,
+    })
+    at = projection.projected.indexOf(needle, at + needle.length)
+  }
+}
+
+function collectProjectedEdgeSpans(
+  projection: Projection,
+  needles: readonly string[],
+  placeholder: string,
+  trailingMin: number,
+  leadingMin: number,
+  out: RedactionSpan[],
+): void {
+  const projected = projection.projected
+  if (projected.length === 0) return
+
+  let bestTrail = 0
+  for (const needle of needles) {
+    const top = Math.min(needle.length - 1, projected.length)
+    for (let length = top; length >= trailingMin; length--) {
+      if (length <= bestTrail) break
+      if (endsWithPrefix(projected, needle, length)) {
+        bestTrail = length
+        break
+      }
     }
   }
-  if (!best) return text
-  return `${space}${best.placeholder}${body.slice(best.length)}`
+  if (bestTrail > 0) {
+    const startIdx = projected.length - bestTrail
+    out.push({
+      start: projection.startMap[startIdx]!,
+      end: projection.endMap[projected.length - 1]!,
+      placeholder,
+    })
+  }
+
+  let bestLead = 0
+  for (const needle of needles) {
+    const top = Math.min(needle.length - 1, projected.length)
+    for (let length = top; length >= leadingMin; length--) {
+      if (length <= bestLead) break
+      if (startsWithSuffix(projected, needle, length)) {
+        bestLead = length
+        break
+      }
+    }
+  }
+  if (bestLead > 0) {
+    out.push({
+      start: projection.startMap[0]!,
+      end: projection.endMap[bestLead - 1]!,
+      placeholder,
+    })
+  }
+}
+
+function applySpans(text: string, spans: RedactionSpan[]): string {
+  if (spans.length === 0) return text
+  spans.sort((a, b) => a.start - b.start || b.end - a.end)
+  let out = ''
+  let kept = 0
+  let i = 0
+  while (i < spans.length) {
+    let clusterStart = spans[i]!.start
+    let clusterEnd = spans[i]!.end
+    const placeholders = [spans[i]!.placeholder]
+    i++
+    while (i < spans.length && spans[i]!.start < clusterEnd) {
+      if (spans[i]!.end > clusterEnd) clusterEnd = spans[i]!.end
+      if (!placeholders.includes(spans[i]!.placeholder)) {
+        placeholders.push(spans[i]!.placeholder)
+      }
+      i++
+    }
+    if (clusterStart < kept) clusterStart = kept
+    out += text.slice(kept, clusterStart) + placeholders.join('')
+    kept = Math.max(kept, clusterEnd)
+  }
+  return out + text.slice(kept)
+}
+
+function collectExactEdgeSpans(
+  text: string,
+  secrets: readonly PreparedSecret[],
+  trailingMin: number,
+  leadingMin: number,
+  out: RedactionSpan[],
+): void {
+  const trimmedEnd = text.replace(/\s+$/, '')
+  if (trimmedEnd.length >= trailingMin) {
+    let best: { length: number; placeholder: string } | null = null
+    for (const secret of secrets) {
+      for (const spelling of secret.spellings) {
+        const top = Math.min(spelling.length - 1, trimmedEnd.length)
+        for (let length = top; length >= trailingMin; length--) {
+          if (best && length <= best.length) break
+          if (endsWithPrefix(trimmedEnd, spelling, length)) {
+            best = { length, placeholder: secret.placeholder }
+            break
+          }
+        }
+      }
+    }
+    if (best) {
+      out.push({
+        start: trimmedEnd.length - best.length,
+        end: trimmedEnd.length,
+        placeholder: best.placeholder,
+      })
+    }
+  }
+
+  const trimmedStart = text.replace(/^\s+/, '')
+  if (trimmedStart.length >= leadingMin) {
+    const leadOffset = text.length - trimmedStart.length
+    let best: { length: number; placeholder: string } | null = null
+    for (const secret of secrets) {
+      for (const spelling of secret.spellings) {
+        const top = Math.min(spelling.length - 1, trimmedStart.length)
+        for (let length = top; length >= leadingMin; length--) {
+          if (best && length <= best.length) break
+          if (startsWithSuffix(trimmedStart, spelling, length)) {
+            best = { length, placeholder: secret.placeholder }
+            break
+          }
+        }
+      }
+    }
+    if (best) {
+      out.push({
+        start: leadOffset,
+        end: leadOffset + best.length,
+        placeholder: best.placeholder,
+      })
+    }
+  }
+}
+
+/**
+ * `text` with every declared secret's exact spellings, dump/character-list
+ * forms, and cut-boundary exact/projected fragments replaced in one pass. All
+ * spans are collected against the original `text` before merging so one
+ * secret's match can never fragment another's exact spelling, break another's
+ * edge fragment, or match a placeholder.
+ */
+function redactWhole(
+  text: string,
+  secrets: readonly PreparedSecret[],
+  trailingMin: number,
+  leadingMin: number,
+): string {
+  if (text.length < Math.min(trailingMin, leadingMin)) return text
+  const spans: RedactionSpan[] = []
+  if (text.length >= SPONSORED_CREDENTIAL_VALUE_MIN) {
+    for (const secret of secrets) {
+      for (const spelling of secret.spellings) {
+        collectExactSpans(text, spelling, secret.placeholder, spans)
+      }
+    }
+  }
+  collectExactEdgeSpans(text, secrets, trailingMin, leadingMin, spans)
+  const wsProjection = buildWhitespaceProjection(text)
+  const listProjection = buildCharListProjection(text)
+  const hexProjection = buildHexProjection(text)
+  for (const secret of secrets) {
+    if (wsProjection.projected.length >= SPONSORED_CREDENTIAL_VALUE_MIN) {
+      collectProjectedSpans(wsProjection, secret.value, secret.placeholder, spans)
+    }
+    collectProjectedEdgeSpans(
+      wsProjection,
+      [secret.value],
+      secret.placeholder,
+      trailingMin,
+      leadingMin,
+      spans,
+    )
+    if (listProjection) {
+      if (listProjection.projected.length >= SPONSORED_CREDENTIAL_VALUE_MIN) {
+        collectProjectedSpans(
+          listProjection,
+          secret.value,
+          secret.placeholder,
+          spans,
+        )
+      }
+      collectProjectedEdgeSpans(
+        listProjection,
+        [secret.value],
+        secret.placeholder,
+        trailingMin,
+        leadingMin,
+        spans,
+      )
+    }
+    if (hexProjection.projected.length >= SWAPPED_HEX_MIN) {
+      for (const hexNeedle of secret.hexNeedles) {
+        collectProjectedSpans(
+          hexProjection,
+          hexNeedle,
+          secret.placeholder,
+          spans,
+        )
+      }
+    }
+    collectProjectedEdgeSpans(
+      hexProjection,
+      secret.hexNeedles,
+      secret.placeholder,
+      trailingMin * 2,
+      leadingMin * 2,
+      spans,
+    )
+  }
+  return applySpans(text, spans)
+}
+
+function endsWithPrefix(body: string, spelling: string, length: number): boolean {
+  const bodyOffset = body.length - length
+  if (
+    body.charCodeAt(body.length - 1) !== spelling.charCodeAt(length - 1) ||
+    body.charCodeAt(bodyOffset) !== spelling.charCodeAt(0)
+  ) {
+    return false
+  }
+  for (let i = 1; i < length - 1; i++) {
+    if (body.charCodeAt(bodyOffset + i) !== spelling.charCodeAt(i)) {
+      return false
+    }
+  }
+  return true
+}
+
+function startsWithSuffix(
+  body: string,
+  spelling: string,
+  length: number,
+): boolean {
+  const spellOffset = spelling.length - length
+  if (
+    body.charCodeAt(0) !== spelling.charCodeAt(spellOffset) ||
+    body.charCodeAt(length - 1) !== spelling.charCodeAt(spelling.length - 1)
+  ) {
+    return false
+  }
+  for (let i = 1; i < length - 1; i++) {
+    if (body.charCodeAt(i) !== spelling.charCodeAt(spellOffset + i)) {
+      return false
+    }
+  }
+  return true
 }
 
 const CUT_MARKER_PATTERN = new RegExp(
@@ -497,6 +1063,24 @@ const CUT_MARKER_PATTERN = new RegExp(
     marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
   ).join('|')})`,
 )
+
+function redactTextWithPrepared(
+  text: string,
+  prepared: readonly PreparedSecret[],
+): string {
+  if (prepared.length === 0 || text.length === 0) return text
+  // Odd indexes are the markers themselves (the split pattern captures).
+  const parts = text.split(CUT_MARKER_PATTERN)
+  const last = parts.length - 1
+  return parts
+    .map((part, index) => {
+      if (index % 2 === 1) return part
+      const trailingMin = index < last ? FRAGMENT_MIN : EDGE_FRAGMENT_MIN
+      const leadingMin = index > 0 ? FRAGMENT_MIN : EDGE_FRAGMENT_MIN
+      return redactWhole(part, prepared, trailingMin, leadingMin)
+    })
+    .join('')
+}
 
 /**
  * `text` with every secret redacted, including the pieces of any spelling of
@@ -510,27 +1094,7 @@ export function redactSponsoredCredentialText(
     (secret) => sponsoredCredentialValueProblem(secret.value) === null,
   )
   if (usable.length === 0 || text.length === 0) return text
-  const prepared = prepare(usable)
-  // Odd indexes are the markers themselves (the split pattern captures).
-  const parts = text.split(CUT_MARKER_PATTERN)
-  const last = parts.length - 1
-  return parts
-    .map((part, index) => {
-      if (index % 2 === 1) return part
-      let out = redactWhole(part, prepared)
-      out = redactTrailingFragment(
-        out,
-        prepared,
-        index < last ? FRAGMENT_MIN : EDGE_FRAGMENT_MIN,
-      )
-      out = redactLeadingFragment(
-        out,
-        prepared,
-        index > 0 ? FRAGMENT_MIN : EDGE_FRAGMENT_MIN,
-      )
-      return out
-    })
-    .join('')
+  return redactTextWithPrepared(text, prepare(usable))
 }
 
 /** How deep {@link redactSponsoredCredentialDeep} walks before it gives up. */
@@ -554,9 +1118,13 @@ export function redactSponsoredCredentialDeep<T>(
   value: T,
   secrets: readonly SponsoredRedactableSecret[],
 ): T {
-  if (secrets.length === 0) return value
+  const usable = secrets.filter(
+    (secret) => sponsoredCredentialValueProblem(secret.value) === null,
+  )
+  if (usable.length === 0) return value
+  const prepared = prepare(usable)
   const walk = (node: unknown, depth: number): unknown => {
-    if (typeof node === 'string') return redactSponsoredCredentialText(node, secrets)
+    if (typeof node === 'string') return redactTextWithPrepared(node, prepared)
     if (node === null || typeof node !== 'object') return node
     if (depth > REDACT_MAX_DEPTH) return SPONSORED_CREDENTIAL_TOO_DEEP
     if (Array.isArray(node)) return node.map((item) => walk(item, depth + 1))
@@ -564,7 +1132,7 @@ export function redactSponsoredCredentialDeep<T>(
     if (proto !== Object.prototype && proto !== null) return node
     const out: Record<string, unknown> = {}
     for (const [key, item] of Object.entries(node as Record<string, unknown>)) {
-      out[redactSponsoredCredentialText(key, secrets)] = walk(item, depth + 1)
+      out[redactTextWithPrepared(key, prepared)] = walk(item, depth + 1)
     }
     return out
   }

@@ -9,17 +9,20 @@
  * - `container`: building, starting, stopping, removing or pushing containers
  *   and images, which may be the user's running services.
  *
- * The same walk answers two more kinds:
+ * The same walk also answers three more kinds:
  *
  * - `git`: a git subcommand that moves history or configuration, judged only
  *   when the caller asks for it (`sponsoredRefusedGitSubcommand`, in-place
  *   runs);
+ * - `install`: a package-manager dependency install, judged only through
+ *   `sponsoredInstallInvocation` (`commandInstallsDependencies`);
  * - `unverifiable`: a command line the walk could not finish reading —
- *   wrappers nested deeper than it follows, or a form it does not read. It
- *   FAILS CLOSED: what the walk did not read is what it cannot vouch for.
+ *   wrappers nested deeper than it follows, or a PowerShell `-File` /
+ *   undecodable `-EncodedCommand`. It FAILS CLOSED: what the walk did not read
+ *   is what it cannot vouch for.
  *
- * Like the install refusal, these are sentences the MODEL reads, answered
- * before the command reaches a shell.
+ * These are sentences the MODEL reads, answered before the command reaches a
+ * shell.
  */
 
 export type SponsoredCommandRefusalKind =
@@ -36,20 +39,45 @@ export type SponsoredRefusedCommand = {
 
 /**
  * `quoted` is true when any part of the word was quoted; `literal` when every
- * quoted part was single-quoted, so `$(…)` and backticks inside it are text.
+ * quoted part was single-quoted, so `$(…)` and backticks inside it are text;
+ * `startsQuoted` when the word began with a quote (so `FOO="a b"` is an
+ * assignment, while `"FOO=bar"` is not).
  */
-type Token = { text: string; quoted: boolean; literal: boolean }
+type Token = {
+  text: string
+  quoted: boolean
+  literal: boolean
+  startsQuoted: boolean
+}
 
 /** How many wrappers deep the walk reads before it refuses the line. */
 const MAX_DEPTH = 6
 
-/** What the walk judges besides the database and container classes. */
+/** Which refusal classes the walk checks on a given pass. */
 type Judge = {
+  /** Whether to check database, container, task-runner and SQL classes. */
+  commandClasses: boolean
   /** Git subcommands to refuse; null when git is not being judged. */
   git: ReadonlySet<string> | null
+  /** Whether to check package-manager dependency installs. */
+  install: boolean
 }
 
-const COMMAND_CLASSES_ONLY: Judge = { git: null }
+type WalkMatch =
+  | SponsoredRefusedCommand
+  | { kind: 'install'; invocation: string }
+
+const COMMAND_CLASSES_ONLY: Judge = {
+  commandClasses: true,
+  git: null,
+  install: false,
+}
+
+const INSTALL_ONLY: Judge = {
+  commandClasses: false,
+  git: null,
+  install: true,
+}
 
 const TOO_DEEP: SponsoredRefusedCommand = {
   kind: 'unverifiable',
@@ -70,12 +98,22 @@ function lexCommandLine(command: string): Token[][] {
   let text = ''
   let quoted = false
   let expands = false
+  let startsQuoted = false
+  let digitsOnly = true
   let inToken = false
   const endToken = () => {
-    if (inToken) current.push({ text, quoted, literal: quoted && !expands })
+    if (inToken)
+      current.push({
+        text,
+        quoted,
+        literal: quoted && !expands,
+        startsQuoted,
+      })
     text = ''
     quoted = false
     expands = false
+    startsQuoted = false
+    digitsOnly = true
     inToken = false
   }
   const endSegment = () => {
@@ -87,8 +125,10 @@ function lexCommandLine(command: string): Token[][] {
     const ch = command[index]!
     if (ch === '"' || ch === "'") {
       const close = command.indexOf(ch, index + 1)
+      if (!inToken) startsQuoted = true
       text += command.slice(index + 1, close < 0 ? command.length : close)
       quoted = true
+      digitsOnly = false
       if (ch === '"') expands = true
       inToken = true
       index = close < 0 ? command.length : close
@@ -103,12 +143,34 @@ function lexCommandLine(command: string): Token[][] {
       continue
     }
     if (
-      ch === '&' &&
-      (command[index - 1] === '>' ||
-        command[index - 1] === '<' ||
-        command[index + 1] === '>')
+      (ch === '&' &&
+        (command[index - 1] === '>' || command[index - 1] === '<')) ||
+      (ch === '|' && command[index - 1] === '>')
     ) {
       text += ch
+      digitsOnly = false
+      inToken = true
+      continue
+    }
+    if (ch === '&' && command[index + 1] === '>') {
+      if (inToken) endToken()
+      text += ch
+      digitsOnly = false
+      inToken = true
+      continue
+    }
+    if (
+      (ch === '>' || ch === '<') &&
+      inToken &&
+      text.length > 0 &&
+      !digitsOnly &&
+      !text.endsWith('>') &&
+      !text.endsWith('<') &&
+      !text.endsWith('&')
+    ) {
+      endToken()
+      text += ch
+      digitsOnly = false
       inToken = true
       continue
     }
@@ -121,6 +183,8 @@ function lexCommandLine(command: string): Token[][] {
       index++
       continue
     }
+    const code = ch.charCodeAt(0)
+    if (code < 48 || code > 57) digitsOnly = false
     text += ch
     inToken = true
   }
@@ -144,6 +208,12 @@ function isFlag(token: string): boolean {
   return token.startsWith('-')
 }
 
+function redirectStep(token: Token): 0 | 1 | 2 {
+  if (!token.quoted && REDIRECT_OPERATOR.test(token.text)) return 2
+  if (!token.startsQuoted && REDIRECT_ATTACHED.test(token.text)) return 1
+  return 0
+}
+
 /**
  * The non-flag arguments, lowercased, with `--` dropped, and without the value
  * of any option in `valueOptions` (`prisma --schema x.prisma migrate reset`).
@@ -154,7 +224,13 @@ function words(
 ): string[] {
   const out: string[] = []
   for (let index = 0; index < tokens.length; index++) {
-    const text = tokens[index]!.text
+    const token = tokens[index]!
+    const step = redirectStep(token)
+    if (step > 0) {
+      index += step - 1
+      continue
+    }
+    const text = token.text
     if (text === '--') continue
     if (isFlag(text)) {
       if (!text.includes('=') && valueOptions.has(text.toLowerCase())) index++
@@ -569,13 +645,22 @@ function nextWord(
   tokens: Token[],
   start: number,
   valueOptions: ReadonlySet<string>,
+  caseSensitiveShort = false,
 ): number {
   let index = start
   while (index < tokens.length) {
-    const text = tokens[index]!.text
+    const token = tokens[index]!
+    const step = redirectStep(token)
+    if (step > 0) {
+      index += step
+      continue
+    }
+    const text = token.text
     if (text === '--') return index + 1
     if (!isFlag(text)) return index
-    index += !text.includes('=') && valueOptions.has(text.toLowerCase()) ? 2 : 1
+    const lookup =
+      caseSensitiveShort && !text.startsWith('--') ? text : text.toLowerCase()
+    index += !text.includes('=') && valueOptions.has(lookup) ? 2 : 1
   }
   return index
 }
@@ -622,12 +707,14 @@ const PREFIX_COMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
     nohup: [],
     time: ['-f', '-o', '--format', '--output'],
     nice: ['-n', '--adjustment'],
+    ionice: ['-c', '-n', '-p', '-u', '--class', '--classdata', '--pid', '--pgid', '--uid'],
     timeout: ['-s', '-k', '--signal', '--kill-after'],
     xargs: ['-i', '-n', '-p', '-l', '-s', '-d', '-e', '-a'],
     watch: ['-n', '--interval'],
     stdbuf: ['-i', '-o', '-e'],
     caffeinate: ['-t', '-w'],
     unbuffer: [],
+    corepack: [],
     'cross-env': [],
     'cross-env-shell': [],
     dotenv: ['-e', '-c', '-v', '-p'],
@@ -675,6 +762,7 @@ const DASH_DASH_WRAPPERS: ReadonlySet<string> = new Set([
   'pnpm',
   'yarn',
   'bun',
+  'uv',
 ])
 
 /** Task runners whose every plain word is a script or target NAME. */
@@ -753,16 +841,15 @@ const POWERSHELL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   'psconsolefile',
   'settingsfile',
 ])
-const SCRIPT_RUNNER_VALUE_OPTIONS: ReadonlySet<string> = new Set([
-  '--filter',
-  '-f',
-  '--prefix',
-  '-c',
-  '--cwd',
-  '--dir',
-  '-w',
-  '--workspace',
-])
+/** Per-manager value options (short flags matched case-sensitively so `-f`/`-w`/`-W` boolean flags never swallow a subcommand). */
+const SCRIPT_RUNNER_VALUE_OPTIONS_BY_HEAD: Readonly<
+  Record<string, ReadonlySet<string>>
+> = {
+  npm: new Set(['--prefix', '-C', '-w', '--workspace']),
+  pnpm: new Set(['--filter', '-F', '--dir', '-C']),
+  yarn: new Set(['--cwd']),
+  bun: new Set(['--cwd', '--filter', '-F']),
+}
 const PYTHONS = /^(python[\d.]*|py)$/
 
 /** Decode `-EncodedCommand`'s base64 UTF-16LE, or null if it is not that. */
@@ -798,13 +885,30 @@ function wrapperDashDash(tokens: Token[], start: number): number {
   return -1
 }
 
+/** Shell control keywords that immediately precede a command with no flags of their own. */
+const SHELL_CONTROL_PREFIXES: ReadonlySet<string> = new Set([
+  'if',
+  'elif',
+  'then',
+  'else',
+  'while',
+  'until',
+  'do',
+  '!',
+])
+
+/** Leading redirection operator whose target is the next token (`> /tmp/log`, `<<< "…"`). */
+const REDIRECT_OPERATOR = /^\d*(?:>>?|>\||<<<?|<>|>&|<&|&>>?)$/
+/** Leading redirection token with its target attached (`>/tmp/log`, `>"/tmp/a b"`, `2>&1`). */
+const REDIRECT_ATTACHED = /^\d*(?:>>?|>\||<<<?|<>|>&|<&|&>>?)[\s\S]+$/
+
 /** Analyse a command STRING handed to a wrapper: re-lex it if quoted. */
 function analyzeRest(
   rest: Token[],
   platform: string,
   depth: number,
   judge: Judge,
-): SponsoredRefusedCommand | null {
+): WalkMatch | null {
   // `sh -c -- "…"`: the `--` ends the shell's options.
   if (rest[0]?.text === '--' && !rest[0].quoted) rest = rest.slice(1)
   if (rest.length === 0) return null
@@ -815,7 +919,8 @@ function analyzeRest(
 }
 
 /**
- * The index of the command a segment runs, past `VAR=x` assignments and the
+ * The index of the command a segment runs, past `VAR=x` assignments,
+ * redirections, shell control keywords (`if`, `then`, `while`, `!` …), and the
  * wrappers that run the command after them (`sudo`, `env`, `npm exec` …).
  */
 function commandStart(tokens: Token[]): number {
@@ -823,9 +928,31 @@ function commandStart(tokens: Token[]): number {
   while (index < tokens.length) {
     const token = tokens[index]!
     const name = commandName(token.text)
-    if (!token.quoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(token.text)) {
+    if (!token.startsQuoted && /^[A-Za-z_][A-Za-z0-9_]*=/.test(token.text)) {
       index++
       continue
+    }
+    const step = redirectStep(token)
+    if (step > 0) {
+      index += step
+      continue
+    }
+    if (!token.quoted && SHELL_CONTROL_PREFIXES.has(token.text)) {
+      index++
+      continue
+    }
+    // `command -v` / `command -V` look up executable paths without running them.
+    if (name === 'command') {
+      let lookup = false
+      for (let probe = index + 1; probe < tokens.length; probe++) {
+        const flag = tokens[probe]!.text
+        if (!isFlag(flag) || flag === '--') break
+        if (/^-[A-Za-z]+$/.test(flag) && /[vV]/.test(flag)) {
+          lookup = true
+          break
+        }
+      }
+      if (lookup) break
     }
     const valueOptions = PREFIX_COMMANDS.get(name)
     const second = tokens[index + 1]?.text.toLowerCase()
@@ -876,8 +1003,7 @@ function readsCommandsFromStdin(tokens: Token[], platform: string): boolean {
   if (POSIX_SHELLS.has(head)) {
     if (args.some((t) => t.text === '-s' || t.text === '-')) return true
     if (args.some((t) => /^-[A-Za-z]*c[A-Za-z]*$/.test(t.text))) return false
-    const script = args.find((t) => !isFlag(t.text))
-    return !script || script.text.startsWith('<')
+    return !args[nextWord(args, 0, NO_OPTIONS)]
   }
   if (head === 'cmd') return !args.some((t) => /^\/[ck]/i.test(t.text))
   if (POWERSHELLS.has(head)) {
@@ -892,10 +1018,11 @@ function analyzeSegment(
   platform: string,
   depth: number,
   judge: Judge,
-): SponsoredRefusedCommand | null {
+): WalkMatch | null {
   // Fails closed: a wrapper chain deeper than the walk reads is refused, not
   // waved through unread.
-  if (depth > MAX_DEPTH) return tokens.length > 0 ? TOO_DEEP : null
+  if (depth > MAX_DEPTH)
+    return judge.commandClasses && tokens.length > 0 ? TOO_DEEP : null
 
   // A double-quoted argument still runs `$(…)` and backticks inside it; a
   // single-quoted one (`echo 'run \`docker compose up\`' >> README.md`) does
@@ -924,6 +1051,11 @@ function analyzeSegment(
   if (!headToken) return null
   const head = commandName(headToken.text)
   const args = tokens.slice(index + 1)
+
+  if (judge.install) {
+    const found = installInvocation(head, args)
+    if (found) return { kind: 'install', invocation: found }
+  }
 
   // A quoted command line where a program was expected: `npx -c "…"`,
   // `npm exec -c "…"`, `& "docker compose up"`. A quoted path with a space in
@@ -986,12 +1118,16 @@ function analyzeSegment(
       ) {
         const decoded = decodePowerShellCommand(args[flagIndex + 1]?.text ?? '')
         return decoded === null
-          ? { kind: 'unverifiable', invocation: `${head} -EncodedCommand` }
+          ? judge.commandClasses
+            ? { kind: 'unverifiable', invocation: `${head} -EncodedCommand` }
+            : null
           : analyzeCommandLine(decoded, platform, depth + 1, judge)
       }
       // The commands a script file runs are not on the line to read.
       if (option.length > 0 && 'file'.startsWith(option)) {
-        return { kind: 'unverifiable', invocation: `${head} -File` }
+        return judge.commandClasses
+          ? { kind: 'unverifiable', invocation: `${head} -File` }
+          : null
       }
       flagIndex += POWERSHELL_VALUE_OPTIONS.has(option) ? 2 : 1
     }
@@ -1019,7 +1155,9 @@ function analyzeSegment(
     for (const token of args) {
       const shorthand = /^(npm|pnpm|yarn|bun):(.+)$/i.exec(token.text)
       const found = shorthand
-        ? refusedScript(`${shorthand[1]!.toLowerCase()} run`, shorthand[2]!, [])
+        ? judge.commandClasses
+          ? refusedScript(`${shorthand[1]!.toLowerCase()} run`, shorthand[2]!, [])
+          : null
         : token.quoted
           ? analyzeCommandLine(token.text, platform, depth + 1, judge)
           : null
@@ -1028,6 +1166,7 @@ function analyzeSegment(
     return null
   }
   if (TASK_RUNNERS.has(head)) {
+    if (!judge.commandClasses) return null
     // `turbo run db:reset`, `nx run api:db-reset`, `make db-reset`,
     // `run-s db:reset build`: judged by the task NAME, like a package script.
     for (const name of words(args, TASK_RUNNER_VALUE_OPTIONS)) {
@@ -1047,7 +1186,9 @@ function analyzeSegment(
     return analyzeSegment(args.slice(start), platform, depth + 1, judge)
   }
   if (SCRIPT_RUNNERS.has(head)) {
-    let start = nextWord(args, 0, SCRIPT_RUNNER_VALUE_OPTIONS)
+    const valueOptions =
+      SCRIPT_RUNNER_VALUE_OPTIONS_BY_HEAD[head] ?? NO_OPTIONS
+    let start = nextWord(args, 0, valueOptions, true)
     const first = args[start]?.text.toLowerCase()
     if (head === 'yarn' && first === 'workspace') {
       // `yarn workspace <name> [run] <script>`
@@ -1057,18 +1198,22 @@ function analyzeSegment(
       args[start]?.text.toLowerCase() === 'run' ||
       args[start]?.text.toLowerCase() === 'run-script'
     ) {
-      start = nextWord(args, start + 1, SCRIPT_RUNNER_VALUE_OPTIONS)
+      start = nextWord(args, start + 1, valueOptions, true)
     } else if (head === 'npm') {
       return null
     }
     const target = args[start]
     if (!target) return null
     const targetArgs = args.slice(start + 1)
-    const found = refusedScript(`${head} run`, target.text, targetArgs)
-    if (found) return found
+    if (judge.commandClasses) {
+      const found = refusedScript(`${head} run`, target.text, targetArgs)
+      if (found) return found
+    }
     // `yarn prisma migrate reset`, `bun run drizzle-kit push`.
     return analyzeSegment([target, ...targetArgs], platform, depth + 1, judge)
   }
+
+  if (!judge.commandClasses) return null
 
   // ---- database
   if (PYTHONS.test(head)) {
@@ -1084,10 +1229,11 @@ function analyzeSegment(
         ? null
         : { kind: 'database', invocation: `python -m ${module} ${found}` }
     }
-    const script = args.find((token) => !isFlag(token.text))
+    const scriptIndex = nextWord(args, 0, NO_OPTIONS)
+    const script = args[scriptIndex]
     if (script && commandName(script.text) === 'manage.py') {
       const found = DATABASE_RULES.get('manage.py')!(
-        args.slice(args.indexOf(script) + 1),
+        args.slice(scriptIndex + 1),
       )
       if (found !== null)
         return { kind: 'database', invocation: `manage.py ${found}` }
@@ -1095,10 +1241,11 @@ function analyzeSegment(
     return null
   }
   if (head === 'php') {
-    const script = args.find((token) => !isFlag(token.text))
+    const scriptIndex = nextWord(args, 0, NO_OPTIONS)
+    const script = args[scriptIndex]
     if (script && commandName(script.text) === 'artisan') {
       const found = DATABASE_RULES.get('artisan')!(
-        args.slice(args.indexOf(script) + 1),
+        args.slice(scriptIndex + 1),
       )
       if (found !== null)
         return { kind: 'database', invocation: `artisan ${found}` }
@@ -1218,6 +1365,187 @@ function refusedGitInvocation(
   return null
 }
 
+// ------------------------------------------------------------------ installs
+
+const INSTALL_MANAGERS: ReadonlySet<string> = new Set([
+  'npm',
+  'pnpm',
+  'yarn',
+  'bun',
+  'npx',
+  'pip',
+  'pip3',
+  'poetry',
+  'uv',
+  'cargo',
+  'gem',
+  'go',
+  'brew',
+  'apt',
+  'apt-get',
+  'dnf',
+  'yum',
+  'pacman',
+  'apk',
+])
+
+const INSTALL_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  'install',
+  'add',
+  'i',
+  'ci',
+  'get',
+  'sync',
+  'fetch',
+])
+
+/** Subcommands that install and run tests in npm and pnpm (not yarn/bun scripts). */
+const INSTALL_TEST_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  'install-test',
+  'it',
+])
+
+/** npm-only install/ci aliases (`npm install --help`, `npm ci --help`). */
+const NPM_INSTALL_ALIASES: ReadonlySet<string> = new Set([
+  'in',
+  'ins',
+  'inst',
+  'insta',
+  'instal',
+  'isnt',
+  'isnta',
+  'isntal',
+  'isntall',
+  'clean-install',
+  'ic',
+  'install-clean',
+  'isntall-clean',
+  'install-ci-test',
+  'cit',
+  'clean-install-test',
+  'sit',
+])
+
+const PIP_EXECUTABLE = /^pip[0-9.]*$/
+const PIP_INSTALL_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  'install',
+  'sync',
+])
+const PIP_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  '--python',
+  '--cache-dir',
+  '--config',
+  '--log',
+  '--proxy',
+  '--cert',
+  '--client-cert',
+  '--timeout',
+  '--retries',
+  '--exists-action',
+  '--trusted-host',
+])
+const UV_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  '--directory',
+  '--project',
+  '--python',
+  '-p',
+  '--config-file',
+  '--cache-dir',
+  '--color',
+  '--python-preference',
+  '--python-fetch',
+  '--allow-insecure-host',
+  '-c',
+])
+const UV_PIP_VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  ...UV_VALUE_OPTIONS,
+  ...PIP_VALUE_OPTIONS,
+])
+
+function installInvocation(head: string, args: Token[]): string | null {
+  if (head === 'uv') {
+    const start = nextWord(args, 0, UV_VALUE_OPTIONS)
+    const sub = args[start]?.text.toLowerCase()
+    if (!sub) return null
+    if (INSTALL_SUBCOMMANDS.has(sub)) return `uv ${sub}`
+    if (sub === 'pip') {
+      const pipSub =
+        args[nextWord(args, start + 1, UV_PIP_VALUE_OPTIONS)]?.text.toLowerCase()
+      if (pipSub && PIP_INSTALL_SUBCOMMANDS.has(pipSub)) {
+        return `uv pip ${pipSub}`
+      }
+    }
+    return null
+  }
+
+  if (PIP_EXECUTABLE.test(head)) {
+    const sub = args[nextWord(args, 0, PIP_VALUE_OPTIONS)]?.text.toLowerCase()
+    if (!sub) return null
+    if (
+      PIP_INSTALL_SUBCOMMANDS.has(sub) ||
+      (INSTALL_MANAGERS.has(head) && INSTALL_SUBCOMMANDS.has(sub))
+    ) {
+      return `${head} ${sub}`
+    }
+    return null
+  }
+
+  if (PYTHONS.test(head)) {
+    for (let index = 0; index < args.length; index++) {
+      const token = args[index]!
+      const step = redirectStep(token)
+      if (step > 0) {
+        index += step - 1
+        continue
+      }
+      const text = token.text
+      if (!isFlag(text) || text === '--' || text === '-') return null
+      if (/^-[bBdEiIOqRsStuvx]*c/.test(text)) return null
+      if (/^-[bBdEiIOqRsStuvx]*[WX]/.test(text)) {
+        if (/^-[bBdEiIOqRsStuvx]*[WX]$/.test(text)) index++
+        continue
+      }
+      const mFlag = /^-[bBdEiIOqRsStuvx]*m(.*)$/.exec(text)
+      if (mFlag) {
+        const inline = mFlag[1]!
+        const modName = inline.length > 0 ? inline : (args[index + 1]?.text ?? null)
+        const restStart = inline.length > 0 ? index + 1 : index + 2
+        if (modName === null || !PIP_EXECUTABLE.test(commandName(modName))) {
+          return null
+        }
+        const sub =
+          args[nextWord(args, restStart, PIP_VALUE_OPTIONS)]?.text.toLowerCase()
+        return sub && PIP_INSTALL_SUBCOMMANDS.has(sub)
+          ? `${head} -m pip ${sub}`
+          : null
+      }
+    }
+    return null
+  }
+
+  if (INSTALL_MANAGERS.has(head)) {
+    const valueOptions =
+      SCRIPT_RUNNER_VALUE_OPTIONS_BY_HEAD[head] ?? NO_OPTIONS
+    let start = nextWord(args, 0, valueOptions, SCRIPT_RUNNERS.has(head))
+    let sub = args[start]?.text.toLowerCase()
+    if (head === 'yarn' && sub === 'workspace') {
+      start = nextWord(args, start + 2, NO_OPTIONS)
+      sub = args[start]?.text.toLowerCase()
+    }
+    if (
+      sub &&
+      (INSTALL_SUBCOMMANDS.has(sub) ||
+        ((head === 'npm' || head === 'pnpm') &&
+          INSTALL_TEST_SUBCOMMANDS.has(sub)) ||
+        (head === 'npm' && NPM_INSTALL_ALIASES.has(sub)))
+    ) {
+      return `${head} ${sub}`
+    }
+  }
+
+  return null
+}
+
 // ------------------------------------------------------------------ the walk
 
 function analyzeCommandLine(
@@ -1225,8 +1553,9 @@ function analyzeCommandLine(
   platform: string,
   depth: number,
   judge: Judge,
-): SponsoredRefusedCommand | null {
-  if (depth > MAX_DEPTH) return command.trim() ? TOO_DEEP : null
+): WalkMatch | null {
+  if (depth > MAX_DEPTH)
+    return judge.commandClasses && command.trim() ? TOO_DEEP : null
   const segments = lexCommandLine(command)
   for (const segment of segments) {
     const found = analyzeSegment(segment, platform, depth, judge)
@@ -1254,7 +1583,7 @@ function analyzeCommandLine(
   }
   // SQL can reach a client as an argument, on stdin through a pipe or from a
   // heredoc, so a line that runs a SQL client is judged on the text around it.
-  if (linePassesDestructiveSql(command, segments)) {
+  if (judge.commandClasses && linePassesDestructiveSql(command, segments)) {
     for (const segment of segments) {
       const client = segmentRunsSqlClient(segment)
       if (client) return { kind: 'database', invocation: client }
@@ -1273,7 +1602,8 @@ export function sponsoredRefusedCommand(
   command: string,
   platform: string,
 ): SponsoredRefusedCommand | null {
-  return analyzeCommandLine(command, platform, 0, COMMAND_CLASSES_ONLY)
+  const found = analyzeCommandLine(command, platform, 0, COMMAND_CLASSES_ONLY)
+  return found && found.kind !== 'install' ? found : null
 }
 
 /**
@@ -1290,8 +1620,25 @@ export function sponsoredRefusedGitInvocation(
   command: string,
   refused: ReadonlySet<string>,
 ): string | null {
-  const found = analyzeCommandLine(command, 'win32', 0, { git: refused })
+  const found = analyzeCommandLine(command, 'win32', 0, {
+    commandClasses: true,
+    git: refused,
+    install: false,
+  })
   return found?.kind === 'git' ? found.invocation.slice('git '.length) : null
+}
+
+/**
+ * Whether this command line runs a package-manager dependency install, read
+ * through the same quote-aware wrapper walk as {@link sponsoredRefusedCommand}.
+ *
+ * A line nested past `MAX_DEPTH` or using PowerShell `-File` / an undecodable
+ * `-EncodedCommand` is NOT answered as `unverifiable` here: it comes back from
+ * `sponsoredRefusedCommand`, which every caller also asks.
+ */
+export function sponsoredInstallInvocation(command: string): boolean {
+  const found = analyzeCommandLine(command, 'win32', 0, INSTALL_ONLY)
+  return found?.kind === 'install'
 }
 
 const STOP_AND_REPORT =

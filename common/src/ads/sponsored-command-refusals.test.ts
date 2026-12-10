@@ -354,6 +354,25 @@ describe('container lifecycle commands are refused', () => {
       'pnpm compose:restart',
       'make docker-build',
       'echo "Run `docker compose up` now" >> README.md',
+      'if docker compose up; then :; fi',
+      'while ! docker compose up; do :; done',
+      'ionice -c 3 docker compose up',
+      'ionice --class idle docker compose up',
+      'FOO="a b" docker compose up',
+      'nohup >/tmp/out.log 2>&1 docker compose up &',
+      '>"tmp out.log" docker compose up',
+      '<<< "docker compose up" bash',
+      'docker>log compose up',
+    ])
+    expectRefused('database', [
+      'npm -f run db:reset',
+      'bun --filter api run db:reset',
+      'bun -F api run db:reset',
+      'bun run --filter api db:reset',
+    ])
+    expectRefused('container', [
+      'bun --filter api docker compose up',
+      'echo "docker compose up" | bash >/tmp/out.log 2>&1',
     ])
   })
 
@@ -382,6 +401,8 @@ describe('container lifecycle commands are refused', () => {
       'docker image ls',
       'docker container ls',
       'docker compose ps',
+      'docker compose --file=compose.yml>/dev/null ps',
+      'docker compose ps&>/dev/null',
       'docker compose config',
       'docker compose logs --tail 100 web',
       'docker-compose -f prod.yml ps',
@@ -391,6 +412,7 @@ describe('container lifecycle commands are refused', () => {
       'grep -n "docker compose up" README.md',
       'which docker',
       'command -v docker',
+      'uv --directory db-reset tree',
     ])
   })
 })
