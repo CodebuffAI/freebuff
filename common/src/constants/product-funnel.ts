@@ -441,11 +441,13 @@ export const productFunnelPropertiesSchema = z
     failure_stage: z
       .enum(['none', 'building', 'deploying', 'publishing'])
       .optional(),
-    /** `publish:failed`: the step or check one of Publish's own fixed messages
-     *  names (`sitePublishFailureReason`), `other` for any other, never its text. */
+    /** `publish:failed`: what refused it when the server said (a Sites or
+     *  Cloudflare `reason` token, up to 64 characters), else the step or check one
+     *  of Publish's own fixed messages names (`sitePublishFailureReason`), `other`
+     *  for any other, never its text. */
     failure_reason: z
       .string()
-      .regex(/^[a-z0-9_]{1,40}$/)
+      .regex(/^[a-z0-9_]{1,64}$/)
       .optional(),
     /** `publish` after the project's own build failed and the agent was asked to
      *  fix it (`useSitePublish` `autoFix`): whether that turn finished, so the
@@ -457,7 +459,7 @@ export const productFunnelPropertiesSchema = z
       .optional(),
     first_failure_reason: z
       .string()
-      .regex(/^[a-z0-9_]{1,40}$/)
+      .regex(/^[a-z0-9_]{1,64}$/)
       .optional(),
     /** `preview:failed`: an expected state, not a fault (no app running yet). */
     expected: z.boolean().optional(),
