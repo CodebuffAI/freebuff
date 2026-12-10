@@ -13,7 +13,9 @@
  * the preview imports these same helpers instead of approximating their fit.
  */
 
-import stringWidth from 'string-width'
+import emojiRegex from 'emoji-regex'
+import { eastAsianWidth } from 'get-east-asian-width'
+import stripAnsi from 'strip-ansi'
 
 import { sanitizeTerminalText } from '../util/terminal-safe-text'
 
@@ -221,7 +223,7 @@ export function wrapToLines(
       }
       let end = 0
       let columns = 0
-      for (const { segment } of adGraphemes.segment(remaining)) {
+      for (const segment of adGraphemes(remaining)) {
         const nextColumns = columns + stringWidth(segment)
         if (end > 0 && nextColumns > width) break
         // A two-cell glyph cannot fit a one-cell terminal; still make progress
@@ -259,7 +261,31 @@ export function wrapToLines(
   return kept
 }
 
-const adGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+let segmenter: Intl.Segmenter | undefined
+
+function* adGraphemes(text: string): Iterable<string> {
+  if (typeof Intl.Segmenter !== 'function') {
+    yield* text
+    return
+  }
+  segmenter ??= new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  for (const { segment } of segmenter.segment(text)) yield segment
+}
+
+// Match string-width 7's default display widths without its import-time Segmenter.
+const zeroWidthStart =
+  /^[\u0000-\u001f\u007f-\u009f\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u200b-\u200f\u20d0-\u20ff\ud800-\udfff\ufe00-\ufe0f\ufe20-\ufe2f\ufeff]/u
+const ignorable = /^\p{Default_Ignorable_Code_Point}$/u
+const emoji = new RegExp(emojiRegex().source)
+
+function stringWidth(text: string): number {
+  let width = 0
+  for (const segment of adGraphemes(stripAnsi(text))) {
+    if (zeroWidthStart.test(segment) || ignorable.test(segment)) continue
+    width += emoji.test(segment) ? 2 : eastAsianWidth(segment.codePointAt(0)!)
+  }
+  return width
+}
 
 export type DockAdLayout =
   | {

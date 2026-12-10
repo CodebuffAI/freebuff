@@ -38,6 +38,24 @@ const RICH_AD: DockAdInput = {
 }
 
 describe('wrapToLines', () => {
+  it('imports and wraps ad copy without Intl.Segmenter', () => {
+    const moduleUrl = new URL('../ads/inline-ad-layout.ts', import.meta.url)
+    const result = Bun.spawnSync([
+      process.execPath,
+      '-e',
+      `
+        delete Intl.Segmenter
+        const { wrapToLines } = await import(${JSON.stringify(moduleUrl.href)})
+        const lines = wrapToLines('abcd界🙂', 2)
+        if (JSON.stringify(lines) !== '["ab","cd","界","🙂"]') {
+          throw new Error(JSON.stringify(lines))
+        }
+      `,
+    ])
+    expect(result.stderr.toString()).toBe('')
+    expect(result.exitCode).toBe(0)
+  })
+
   it('wraps on word boundaries and never exceeds the width', () => {
     const lines = wrapToLines('the quick brown fox jumps over', 10, 4)
     expect(lines).toEqual(['the quick', 'brown fox', 'jumps over'])
