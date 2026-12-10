@@ -1,6 +1,6 @@
 # Freebuff
 
-English | [简体中文](./README.zh-CN.md)
+English | [简体中文](./README.zh-CN.md) | [Bahasa Indonesia](./README.id-ID.md)
 
 **The largest free AI coding agent, used by over a million developers.** Free unlimited usage of powerful coding models funded by ads — no subscription, credit card, or API key required.
 
