@@ -293,13 +293,9 @@ describe('acknowledgeFirstPartyView', () => {
 })
 
 describe('firstPartyViewAckSettled', () => {
-  test('resolves at once when no view ack was ever started', async () => {
-    let settled = false
-    void firstPartyViewAckSettled('never-viewed', 60_000).then(() => {
-      settled = true
-    })
-    await Promise.resolve()
-    expect(settled).toBe(true)
+  test('answers false at once when no view ack was ever started', async () => {
+    const settled = await firstPartyViewAckSettled('never-viewed', 60_000)
+    expect(settled).toBe(false)
   })
 
   test('holds a click until its in-flight view ack settles', async () => {
@@ -313,8 +309,11 @@ describe('firstPartyViewAckSettled', () => {
           }),
       }),
     ).then(() => order.push('view'))
-    const click = firstPartyViewAckSettled('opaque-token', 60_000).then(() =>
-      order.push('click'),
+    const click = firstPartyViewAckSettled('opaque-token', 60_000).then(
+      (settled) => {
+        expect(settled).toBe(true)
+        order.push('click')
+      },
     )
     await new Promise((resolve) => setTimeout(resolve, 5))
     expect(order).toEqual([])
@@ -328,7 +327,8 @@ describe('firstPartyViewAckSettled', () => {
       request({ fetch: () => new Promise<Response>(() => {}) }),
     )
     const startedAt = Date.now()
-    await firstPartyViewAckSettled('opaque-token', 20)
+    const settled = await firstPartyViewAckSettled('opaque-token', 20)
+    expect(settled).toBe(false)
     expect(Date.now() - startedAt).toBeLessThan(1_000)
   })
 })

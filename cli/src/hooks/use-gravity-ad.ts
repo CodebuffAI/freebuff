@@ -649,7 +649,7 @@ export function dispatchFirstPartyViewAcknowledgement(
 export function sendClickAfterView<T>(
   impUrl: string,
   send: () => Promise<T>,
-  viewSettled: (token: string) => Promise<void> = firstPartyViewAckSettled,
+  viewSettled: (token: string) => Promise<unknown> = firstPartyViewAckSettled,
 ): Promise<T> {
   return viewSettled(impUrl).then(send)
 }

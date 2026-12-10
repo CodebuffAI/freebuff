@@ -11,6 +11,10 @@ export type ParsedArgs = {
   continue: boolean
   continueId?: string | null
   cwd?: string
+  /** Send this prompt once after the chat mounts. */
+  prompt?: string
+  /** Run without the TUI, print the answer to stdout, then exit. */
+  print: boolean
   /** Load repository `.agents` content without the trust prompt (CI opt-in). */
   trustAgents: boolean
 }
@@ -55,6 +59,14 @@ export function parseArgs({
       'Set the working directory (default: current directory)',
     )
     .option(
+      '--prompt <text>',
+      'Send this prompt once after the chat opens',
+    )
+    .option(
+      '--print',
+      'Run without the TUI, print the answer to stdout, then exit (requires --prompt)',
+    )
+    .option(
       '--trust-agents',
       "Load this repository's .agents files and mcp.json without asking (for CI)",
     )
@@ -69,6 +81,24 @@ export function parseArgs({
   const args = program.args
 
   const continueFlag = options.continue
+  const prompt =
+    typeof options.prompt === 'string' ? options.prompt.trim() : undefined
+
+  if (prompt !== undefined && prompt.length === 0) {
+    throw new Error('--prompt requires a non-empty value.')
+  }
+  if (options.print && prompt === undefined) {
+    throw new Error('--print requires --prompt.')
+  }
+  if (prompt !== undefined && continueFlag) {
+    throw new Error('--prompt cannot be used with --continue.')
+  }
+  if (options.print && continueFlag) {
+    throw new Error('--print cannot be used with --continue.')
+  }
+  if (args[0] && (prompt !== undefined || options.print)) {
+    throw new Error('--prompt and --print cannot be used with a command.')
+  }
 
   return {
     command: args[0],
@@ -78,6 +108,8 @@ export function parseArgs({
         ? continueFlag.trim()
         : null,
     cwd: options.cwd,
+    prompt,
+    print: Boolean(options.print),
     trustAgents: Boolean(options.trustAgents),
   }
 }

@@ -227,6 +227,12 @@ async function restartFreebuffSession(
   mode: RestartMode,
   opts: RestartOpts = {},
 ): Promise<void> {
+  // The controller is registered by the mounted hook. A caller that reaches
+  // this function without it (a headless path, a test) must fail loudly:
+  // silently resolving would look like an admission that never happened.
+  if (!controller) {
+    throw new Error('Freebuff session controller is not running')
+  }
   // A reset changes chat ownership. Stop and checkpoint the old run before
   // resetting its store so late deltas cannot land in the next session.
   if (opts.resetChat || (opts.releaseSlot && !opts.preserveQueue)) {
@@ -245,7 +251,7 @@ async function restartFreebuffSession(
     controller === currentController &&
     getAuthTokenDetails().token === currentToken &&
     useFreebuffSessionStore.getState().session === currentSession
-  currentController?.abort()
+  currentController.abort()
   if (opts.releaseSlot) {
     try {
       await useFreebuffSessionStore.getState().releaseSlot()
@@ -268,14 +274,14 @@ async function restartFreebuffSession(
   // DELETE confirmed that the old slot is gone. Do not leave it looking live
   // while the replacement POST runs: if that reply is lost, cancellation must
   // target the NEW pending attempt, not the already-released old instance.
-  if (opts.releaseSlot) currentController?.apply(toLandingSession(currentSession))
+  if (opts.releaseSlot) currentController.apply(toLandingSession(currentSession))
   if (opts.resetChat) {
     useChatStore.getState().reset()
     // Rotate the chat id like /new does, so the next session saves to its own
     // directory instead of overwriting this conversation in /history.
     startNewChat()
   }
-  await currentController?.restart(
+  await currentController.restart(
     mode,
     Boolean(
       opts.releaseSlot &&

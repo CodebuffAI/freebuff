@@ -30,6 +30,8 @@ interface AppProps {
   fileTree: FileTreeNode[]
   continueChat: boolean
   continueChatId?: string
+  /** One prompt to send after the chat mounts. */
+  initialPrompt?: string
   showProjectPicker: boolean
   onProjectChange: (projectPath: string) => void
 }
@@ -40,6 +42,7 @@ export const App = ({
   fileTree,
   continueChat,
   continueChatId,
+  initialPrompt,
   showProjectPicker,
   onProjectChange,
 }: AppProps) => {
@@ -238,6 +241,7 @@ export const App = ({
     <AuthedSurface
       runtimeKey={chatSessionId}
       fileTree={fileTree}
+      initialPrompt={initialPrompt}
       inputRef={inputRef}
       setIsAuthenticated={setIsAuthenticated}
       setUser={setUser}
@@ -258,6 +262,7 @@ export const App = ({
 interface AuthedSurfaceProps {
   runtimeKey: string
   fileTree: FileTreeNode[]
+  initialPrompt?: string
   inputRef: React.MutableRefObject<MultilineInputHandle | null>
   setIsAuthenticated: React.Dispatch<React.SetStateAction<boolean | null>>
   setUser: React.Dispatch<
@@ -309,6 +314,7 @@ const AuthedSurface = (props: AuthedSurfaceProps) => {
 
 export const AuthedSurfaceRoutes = ({
   fileTree,
+  initialPrompt,
   inputRef,
   setIsAuthenticated,
   setUser,
@@ -343,6 +349,7 @@ export const AuthedSurfaceRoutes = ({
   return (
     <Chat
       fileTree={fileTree}
+      initialPrompt={initialPrompt}
       inputRef={inputRef}
       setIsAuthenticated={setIsAuthenticated}
       setUser={setUser}

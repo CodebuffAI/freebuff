@@ -257,27 +257,30 @@ export function acknowledgeFirstPartyView(
 export const FIRST_PARTY_VIEW_BEFORE_CLICK_WAIT_MS = 2_500
 
 /**
- * Resolve once this token's in-flight view ack has settled, or after
- * `maxWaitMs`, whichever comes first; at once when none is in flight.
+ * Resolve `true` once this token's in-flight view ack has settled, or
+ * `false` after `maxWaitMs`, whichever comes first. No in-flight ack is
+ * `false`: there was nothing to wait for.
  *
  * A click report awaits this before it is sent, so the server sees the view
  * first and does not score a real click `view_pending` or `view_after_click`
- * (ad click IVT). Only the REPORT waits: callers open the click URL without
- * waiting on it, so a slow network never delays the user's click.
+ * (ad click IVT). A headless runner uses the boolean as an admission gate:
+ * it starts the model only after the impression has settled. Only the REPORT
+ * waits: callers open the click URL without waiting on it, so a slow network
+ * never delays the user's click.
  */
 export function firstPartyViewAckSettled(
   token: string,
   maxWaitMs: number = FIRST_PARTY_VIEW_BEFORE_CLICK_WAIT_MS,
-): Promise<void> {
+): Promise<boolean> {
   const inFlight = token ? inFlightTokens.get(token) : undefined
-  if (!inFlight || maxWaitMs <= 0) return Promise.resolve()
-  return new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, maxWaitMs)
+  if (!inFlight || maxWaitMs <= 0) return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), maxWaitMs)
     // A pending wait must never keep a CLI or server process alive.
     ;(timer as { unref?: () => void }).unref?.()
     const settle = () => {
       clearTimeout(timer)
-      resolve()
+      resolve(true)
     }
     void inFlight.then(settle, settle)
   })

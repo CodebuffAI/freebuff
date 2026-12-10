@@ -167,6 +167,7 @@ import type { Dispatch, SetStateAction } from 'react'
 
 export const Chat = ({
   fileTree,
+  initialPrompt,
   inputRef,
   setIsAuthenticated,
   setUser,
@@ -179,6 +180,8 @@ export const Chat = ({
   freebuffRefundPending = false,
 }: {
   fileTree: FileTreeNode[]
+  /** One prompt to submit after the chat mounts (`--prompt`). */
+  initialPrompt?: string
   inputRef: React.MutableRefObject<MultilineInputHandle | null>
   setIsAuthenticated: Dispatch<SetStateAction<boolean | null>>
   setUser: Dispatch<SetStateAction<User | null>>
@@ -192,6 +195,7 @@ export const Chat = ({
   freebuffRefundPending?: boolean
 }) => {
   const [forceFileOnlyMentions, setForceFileOnlyMentions] = useState(false)
+  const initialPromptFiredRef = useRef(false)
   const headerRef = useRef<BoxRenderable | null>(null)
   const [isHeaderVisible, setIsHeaderVisible] = useState(true)
   const [todoPanelOpen, setTodoPanelOpen] = useState(false)
@@ -1460,25 +1464,47 @@ export const Chat = ({
     }
   }, [feedbackMode, askUserState, inputRef])
 
+  const submitText = useCallback(
+    async (text: string) => {
+      // Report activity for ad rotation
+      reportActivity()
+      // A submit proves the terminal has focus.
+      noteAdUserInput()
+      // A new send collapses the panel: the user has moved on from the ad.
+      dockPanel.collapse('send')
+      // Update terminal title with truncated user input
+      if (text.trim()) {
+        setTerminalTitle(text)
+      }
+      sealInputProfile(text)
+      const result = await onSubmitPrompt(text, agentMode)
+      handleCommandResult(result)
+    },
+    [onSubmitPrompt, agentMode, handleCommandResult, dockPanel],
+  )
+
   const handleSubmit = useCallback(async () => {
     // The draft as it is now, not as of the last render: keys that arrived
     // together are applied before React re-renders, so the render's copy can
     // miss what was just typed, or still hold a draft a submit already sent.
-    const draft = useChatStore.getState().inputValue
-    // Report activity for ad rotation
-    reportActivity()
-    // A submit proves the terminal has focus.
-    noteAdUserInput()
-    // A new send collapses the panel: the user has moved on from the ad.
-    dockPanel.collapse('send')
-    // Update terminal title with truncated user input
-    if (draft.trim()) {
-      setTerminalTitle(draft)
-    }
-    sealInputProfile(draft)
-    const result = await onSubmitPrompt(draft, agentMode)
-    handleCommandResult(result)
-  }, [onSubmitPrompt, agentMode, handleCommandResult, dockPanel])
+    await submitText(useChatStore.getState().inputValue)
+  }, [submitText])
+
+  // `--prompt`: send once after the chat mounts and the session probe has
+  // answered. The parent hook registers its controller in an effect that runs
+  // after this child's effects, so sending on the first commit could reach
+  // `startFreebuffSession` with no controller. The ref makes a re-render
+  // harmless; the input is cleared first so the same text is not drawn as a
+  // draft while the run starts. BYOK has no probe and sends at once.
+  const sessionReady = freebuffSession !== null || hasSelectedByokConnection
+  useEffect(() => {
+    if (!initialPrompt || initialPromptFiredRef.current || !sessionReady) return
+    initialPromptFiredRef.current = true
+    setInputValue({ text: '', cursorPosition: 0, lastEditDueToNav: false })
+    void submitText(initialPrompt).catch((error) => {
+      logger.error({ error }, '[prompt] Initial prompt failed')
+    })
+  }, [initialPrompt, sessionReady, setInputValue, submitText])
 
   const totalMentionMatches = agentMatches.length + fileMatches.length
   const historyNavUpEnabled =

@@ -47,6 +47,72 @@ describe('CLI Argument Parsing', () => {
     ).toBe(false)
   })
 
+  test('parses --prompt and --print', () => {
+    const promptOnly = parseArgs({
+      argv: ['node', 'freebuff', '--prompt', 'hello'],
+      version: '1.0.0',
+    })
+    expect(promptOnly.prompt).toBe('hello')
+    expect(promptOnly.print).toBe(false)
+
+    const printMode = parseArgs({
+      argv: ['node', 'freebuff', '--print', '--prompt', 'hello'],
+      version: '1.0.0',
+    })
+    expect(printMode.prompt).toBe('hello')
+    expect(printMode.print).toBe(true)
+  })
+
+  test('rejects --print without --prompt', () => {
+    expect(() =>
+      parseArgs({
+        argv: ['node', 'freebuff', '--print'],
+        version: '1.0.0',
+      }),
+    ).toThrow('--print requires --prompt')
+  })
+
+  test('rejects an empty prompt', () => {
+    expect(() =>
+      parseArgs({
+        argv: ['node', 'freebuff', '--prompt', '   '],
+        version: '1.0.0',
+      }),
+    ).toThrow('--prompt requires a non-empty value')
+  })
+
+  test('rejects --prompt and --print with --continue', () => {
+    expect(() =>
+      parseArgs({
+        argv: ['node', 'freebuff', '--prompt', 'hello', '--continue'],
+        version: '1.0.0',
+      }),
+    ).toThrow('--prompt cannot be used with --continue')
+
+    expect(() =>
+      parseArgs({
+        argv: [
+          'node',
+          'freebuff',
+          '--print',
+          '--prompt',
+          'hello',
+          '--continue',
+        ],
+        version: '1.0.0',
+      }),
+    ).toThrow('--prompt cannot be used with --continue')
+  })
+
+  test('rejects --prompt with a command', () => {
+    expect(() =>
+      parseArgs({
+        argv: ['node', 'freebuff', 'login', '--prompt', 'hello'],
+        version: '1.0.0',
+      }),
+    ).toThrow('--prompt and --print cannot be used with a command')
+  })
+
   test('parses --continue with and without a conversation id', () => {
     const bare = parseArgs({
       argv: ['node', 'freebuff', '--continue'],

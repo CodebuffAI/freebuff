@@ -376,13 +376,22 @@ async function main(): Promise<void> {
   // token never gates the first paint.
   const storedAuthTokenPromise = loadStoredAuthToken()
 
+  let parsedArgs
+  try {
+    parsedArgs = parseArgs()
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(2)
+  }
   const {
     command,
     continue: continueChat,
     continueId,
     cwd,
+    prompt,
+    print,
     trustAgents,
-  } = parseArgs()
+  } = parsedArgs
 
   // The agent registry/build may repaint before the renderer (non-TTY, trust
   // prompts), so the OSC settle attaches before anything else can output.
@@ -434,7 +443,7 @@ async function main(): Promise<void> {
     version: loadPackageVersion(),
     platform: process.platform,
     arch: process.arch,
-    hasInitialPrompt: false,
+    hasInitialPrompt: Boolean(prompt),
     hasAgentOverride: false,
     continueChat,
     initialMode: 'LITE',
@@ -490,6 +499,14 @@ async function main(): Promise<void> {
 
   // Initialize skill registry (loads skills from .agents/skills)
   await initializeSkillRegistry()
+
+  // Headless print mode: no renderer, no TUI. The ad line goes to stderr, the
+  // answer to stdout, and the session ends on every exit path.
+  if (print) {
+    const { runPrint } = await import('./headless/run-print')
+    process.exitCode = await runPrint({ prompt: prompt! })
+    return
+  }
 
   // Reclaim disk from oversized debug logs left by older versions that logged
   // the full conversation to log.jsonl. Deferred to keep the stat sweep over
@@ -577,6 +594,7 @@ async function main(): Promise<void> {
         fileTree={fileTree}
         continueChat={continueChat}
         continueChatId={continueId ?? undefined}
+        initialPrompt={prompt}
         showProjectPicker={showProjectPickerScreen}
         onProjectChange={handleProjectChange}
       />
