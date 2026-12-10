@@ -967,13 +967,19 @@ export const PLACEMENT_STATUS_LABELS: Record<PlacementDisplayStatus, string> = {
   active: 'Active',
   paused: 'Paused',
   ended: 'Ended',
-  not_funded: 'Not funded',
+  // The bucket's own word, for when the reason is unknown. The console words
+  // each reason on its own (`statusView` in freebuff/web's console/status.ts):
+  // this state covers a spent daily budget and a future start as well as
+  // missing funds, so "Not funded" was wrong more often than it was right.
+  not_funded: 'Not serving',
 }
 
 /**
- * An approved campaign with no funding is `active` in the database and not
- * serving in reality. Showing it as "Active" is how an advertiser spends a
- * week wondering why nothing is delivering.
+ * An approved campaign that cannot serve right now (no funds, no live ads, a
+ * spent budget, outside its dates) is `active` in the database and not serving
+ * in reality. Showing it as "Active" is how an advertiser spends a week
+ * wondering why nothing is delivering. The key says `not_funded` for history;
+ * the reason is `NotServingReason`.
  */
 export function placementDisplayStatus(campaign: {
   status: AdCampaignStatus

@@ -140,14 +140,14 @@ describe('derived metrics', () => {
 })
 
 describe('display status', () => {
-  it('labels an approved but unfunded campaign "Not funded"', () => {
+  it('labels an approved campaign that cannot serve "Not serving"', () => {
     // It is `active` in the database and not serving in reality. Showing it as
     // "Active" is how an advertiser spends a week wondering why nothing
     // delivers.
     expect(
       placementDisplayStatus({ status: 'active', billingActive: false }),
     ).toBe('not_funded')
-    expect(PLACEMENT_STATUS_LABELS.not_funded).toBe('Not funded')
+    expect(PLACEMENT_STATUS_LABELS.not_funded).toBe('Not serving')
   })
 
   it('is exactly active AND not billing_active', () => {
