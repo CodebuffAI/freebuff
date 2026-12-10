@@ -12,6 +12,7 @@ import {
 } from './sponsored-conversion'
 import {
   SPONSORED_DESKTOP_SKILL_FETCH_MIN,
+  SPONSORED_SKILL_FIT_VERSIONS_MIN_CLIENT,
   SPONSORED_SKILL_FORMAT_2_MIN_CLIENT,
   SPONSORED_SKILL_MCP_SERVER_MIN_CLIENT,
   SPONSORED_SKILL_MIN_CLIENT,
@@ -172,6 +173,94 @@ describe('format 2 needs a build that parses it', () => {
     ).toBeNull()
     expect(
       sponsoredSkillClientRefusal({ client: 'desktop', clientVersion: 'desktop/0.0.173', skillRef: ref, skill: { packages: [], format: 1 } }),
+    ).toBeNull()
+  })
+})
+
+describe('a skill with fit.routes.node.versions needs a build that parses it', () => {
+  const ref = { id: 'acme-versions', version: '2.0.0' }
+  const withVersions = {
+    packages: [],
+    format: 2,
+    fit: { routes: { node: { versions: { react: '>=19', next: '>=15' } } } },
+  }
+
+  test('older Desktop and CLI builds are refused, run-spec included', () => {
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/0.0.211',
+        skillRef: ref,
+        skill: withVersions,
+        runSpecVersion: 1,
+      }),
+    ).toBe('desktop_too_old')
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'cli',
+        clientVersion: 'cli/0.2.38',
+        skillRef: ref,
+        skill: withVersions,
+        runSpecVersion: 1,
+      }),
+    ).toBe('cli_too_old')
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: null,
+        skillRef: ref,
+        skill: withVersions,
+      }),
+    ).toBe('client_version_unknown')
+  })
+
+  test('builds at the floor, dev builds, web, and skills without versions pass', () => {
+    expect(SPONSORED_SKILL_FIT_VERSIONS_MIN_CLIENT).toEqual({
+      desktop: '0.0.212',
+      cli: '0.2.39',
+    })
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/0.0.212',
+        skillRef: ref,
+        skill: withVersions,
+        runSpecVersion: 1,
+      }),
+    ).toBeNull()
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'cli',
+        clientVersion: 'cli/0.2.39',
+        skillRef: ref,
+        skill: withVersions,
+        runSpecVersion: 1,
+      }),
+    ).toBeNull()
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/dev',
+        skillRef: ref,
+        skill: withVersions,
+      }),
+    ).toBeNull()
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'web',
+        clientVersion: null,
+        skillRef: ref,
+        skill: withVersions,
+      }),
+    ).toBeNull()
+    expect(
+      sponsoredSkillClientRefusal({
+        client: 'desktop',
+        clientVersion: 'desktop/0.0.211',
+        skillRef: ref,
+        skill: { packages: [], format: 2, fit: { routes: { node: {} } } },
+        runSpecVersion: 1,
+      }),
     ).toBeNull()
   })
 })

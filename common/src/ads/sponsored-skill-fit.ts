@@ -24,6 +24,9 @@
 
 import {
   isSponsoredFitFileName,
+  MAX_DEPENDENCY_NAME_CHARS,
+  parsePackageJsonDependencies,
+  sponsoredFitFloor,
   sponsoredFitGlobDecidable,
   sponsoredFitRoutes,
   expandSponsoredGlobBraces,
@@ -56,7 +59,6 @@ export const MAX_REPO_FACT_MANIFESTS = 16
 export const MAX_REPO_FACT_DEPENDENCY_NAMES = 400
 /** The largest manifest the builder reads; a bigger one is listed with no names. */
 export const MAX_REPO_FACT_MANIFEST_BYTES = 256 * 1024
-const MAX_DEPENDENCY_NAME_CHARS = 214
 
 export type SponsoredRepoManifestEcosystem = 'npm' | 'pypi'
 
@@ -71,6 +73,13 @@ export type SponsoredRepoManifest = {
    * training log (Owen, 2026-10-14): memory only.
    */
   names: string[]
+  /**
+   * npm only: for each name pinned as one plain version (`plainNpmMajor`) in
+   * any section, the lowest such major, and nothing else of its version.
+   * Same rule as `names`: memory only. Absent from facts built before clients
+   * emit `majors`, which makes every version floor unknown.
+   */
+  majors?: Record<string, number>
   /** Every name in the file is in `names` (not cut by a cap, and it parsed). */
   complete: boolean
 }
@@ -140,6 +149,10 @@ export async function sponsoredRepoFacts(input: {
         : manifestDependencyNames(basename, text)
     const names = parsed.names.slice(0, Math.max(0, budget))
     budget -= names.length
+    // BACKCOMPAT(cod-2509-majors-emit): do not emit `majors` onto manifests yet;
+    // deployed `freebuff/web` validates manifests with `.strict()` and drops the
+    // whole `repoFacts` on unknown keys. Enable emission in the follow-up PR once
+    // the schema expansion is live in production.
     manifests.push({
       path,
       ecosystem,
@@ -215,31 +228,20 @@ function outsideStrings(line: string): string {
 export function manifestDependencyNames(
   basename: string,
   text: string,
-): { names: string[]; complete: boolean } {
+): { names: string[]; complete: boolean; majors?: Record<string, number> } {
   const names = new Set<string>()
   let complete = true
   const add = (name: string | null) => {
     if (name && name.length <= MAX_DEPENDENCY_NAME_CHARS) names.add(name)
   }
   if (basename === 'package.json') {
-    try {
-      const parsed = JSON.parse(text.replace(/^﻿/, '')) as unknown
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-        return { names: [], complete: false }
-      for (const field of [
-        'dependencies',
-        'devDependencies',
-        'peerDependencies',
-        'optionalDependencies',
-      ]) {
-        const deps = (parsed as Record<string, unknown>)[field]
-        if (deps && typeof deps === 'object' && !Array.isArray(deps))
-          for (const key of Object.keys(deps)) add(key)
-      }
-    } catch {
-      return { names: [], complete: false }
+    const parsed = parsePackageJsonDependencies(text, MAX_DEPENDENCY_NAME_CHARS)
+    if (!parsed.complete) return { names: [], complete: false }
+    const plainMajors: Record<string, number> = {}
+    for (const [name, major] of parsed.majors) {
+      if (name !== '__proto__') plainMajors[name] = major
     }
-    return { names: [...names], complete }
+    return { names: parsed.names, complete: true, majors: plainMajors }
   }
   const lines = text.replace(/^﻿/, '').split(/\r?\n/)
   if (/^requirements[^/]*\.txt$/.test(basename)) {
@@ -367,6 +369,8 @@ export type SponsoredFitMisfitReason =
   | 'os'
   | 'no_manifest'
   | 'no_route'
+  /** A manifest pins a dependency below the route's `versions` minimum. */
+  | 'version'
   | 'file_missing'
   | 'file_content'
   | 'file_present'
@@ -415,6 +419,15 @@ function manifestAt(facts: Facts, path: string): SponsoredRepoManifest | null {
   return facts.manifests.find((manifest) => manifest.path === path) ?? null
 }
 
+function manifestVersionPlaceholder(
+  manifest: SponsoredRepoManifest | null,
+  name: string,
+): string {
+  const majors = manifest?.majors
+  if (majors && Object.hasOwn(majors, name)) return String(majors[name])
+  return '*'
+}
+
 /**
  * A manifest as text a check's regex can read: package.json as a JSON
  * object of its dependencies, a Python manifest as one requirement per line.
@@ -424,7 +437,7 @@ export function sponsoredManifestProjection(
   manifest: SponsoredRepoManifest,
 ): string {
   if (manifest.ecosystem === 'npm')
-    return `{\n${manifest.names.map((name) => `  "${name}": "*"`).join(',\n')}\n}\n`
+    return `{\n${manifest.names.map((name) => `  ${JSON.stringify(name)}: "*"`).join(',\n')}\n}\n`
   return `${manifest.names.join('\n')}\n`
 }
 
@@ -435,6 +448,8 @@ export function sponsoredFitCheckDecidable(check: SponsoredSkillCheck): boolean 
       return sponsoredFitGlobDecidable(check.path)
     case 'file_contains':
       return (check.changedOnly ?? true) === false && sponsoredFitGlobDecidable(check.path)
+    case 'npm_version_floor':
+      return sponsoredFitGlobDecidable(check.path)
     case 'package_declared':
     case 'no_privileged_secrets':
     case 'changes_within':
@@ -449,6 +464,7 @@ const SPONSORED_FIT_TEST_KINDS: readonly string[] = [
   'file_exists',
   'file_contains',
   'package_declared',
+  'npm_version_floor',
 ]
 
 /**
@@ -540,19 +556,73 @@ export function evaluateSponsoredFitCheck(
       if (facts.paths.includes('package.json')) return 'unknown'
       return provenAbsent(facts, 'package.json') ? 'fail' : 'unknown'
     }
+    case 'npm_version_floor':
+      return versionsVerdict(facts, pathsMatching(facts, check.path), check.versions)
     default:
       return 'unknown'
   }
+}
+
+/**
+ * A route's `versions` over its manifests, matching the compiled `fit-versions`
+ * check: `fail` when any manifest pins a constrained dependency below its
+ * minimum as a plain version; `unknown` when a manifest declares one and its
+ * facts predate `majors`, or when the listing/manifest is incomplete so an
+ * unlisted `package.json` or truncated dependency could still violate a floor.
+ */
+function versionsVerdict(
+  facts: Facts,
+  files: string[],
+  versions: Record<string, string> | null,
+): SponsoredFitCheckVerdict {
+  if (!versions || Object.keys(versions).length === 0) return 'pass'
+  let unknown = !facts.complete
+  for (const path of files) {
+    const manifest = manifestAt(facts, path)
+    if (!manifest) {
+      if (path.split('/').at(-1) === 'package.json') unknown = true
+      continue
+    }
+    if (manifest.ecosystem !== 'npm') continue
+    if (!manifest.complete) unknown = true
+    for (const [name, minimum] of Object.entries(versions)) {
+      const floor = sponsoredFitFloor(minimum)
+      if (!Number.isInteger(floor) || floor <= 0) continue
+      if (!manifest.names.includes(name)) continue
+      if (!manifest.majors) unknown = true
+      else if (
+        Object.hasOwn(manifest.majors, name) &&
+        manifest.majors[name]! < floor
+      )
+        return 'fail'
+    }
+  }
+  return unknown ? 'unknown' : 'pass'
 }
 
 function routeVerdict(
   facts: Facts,
   ecosystem: SponsoredFitRouteEcosystem,
   dependencies: string[] | null,
-): SponsoredFitCheckVerdict {
+  versions: Record<string, string> | null = null,
+): SponsoredFitCheckVerdict | 'version' {
   const glob = `**/{${SPONSORED_FIT_ECOSYSTEMS[ecosystem].manifests.join(',')}}`
   const files = pathsMatching(facts, glob)
   if (!files.length) return provenAbsent(facts, glob) ? 'fail' : 'unknown'
+  const named = namedRouteVerdict(facts, ecosystem, dependencies, files)
+  if (named === 'fail') return 'fail'
+  const versioned = versionsVerdict(facts, files, versions)
+  if (versioned === 'fail') return 'version'
+  return versioned === 'unknown' ? 'unknown' : named
+}
+
+/** Whether one of the route's manifests declares one of its dependencies. */
+function namedRouteVerdict(
+  facts: Facts,
+  ecosystem: SponsoredFitRouteEcosystem,
+  dependencies: string[] | null,
+  files: string[],
+): SponsoredFitCheckVerdict {
   if (!dependencies) return 'pass'
   const wanted = new Set(
     ecosystem === 'python' ? dependencies.map(normalizePypiName) : dependencies,
@@ -582,13 +652,15 @@ function fitBlockVerdict(
   if (!facts) return { verdict: 'unknown' }
   const routes = sponsoredFitRoutes(fit)
   const verdicts = routes.map((route) =>
-    routeVerdict(facts, route.ecosystem, route.dependencies),
+    routeVerdict(facts, route.ecosystem, route.dependencies, route.versions),
   )
   let route: SponsoredFitCheckVerdict = verdicts.includes('pass')
     ? 'pass'
     : verdicts.includes('unknown')
       ? 'unknown'
       : 'fail'
+  if (route === 'fail' && verdicts.includes('version'))
+    return { verdict: 'fail', reason: 'version' }
   if (route === 'fail') {
     const anyManifest = routes.some(
       (r) =>
@@ -613,6 +685,8 @@ function checkMisfitReason(check: SponsoredSkillCheck): SponsoredFitMisfitReason
       return 'file_missing'
     case 'package_declared':
       return 'package_missing'
+    case 'npm_version_floor':
+      return 'version'
     case 'file_contains':
       return check.absent ? 'file_present' : 'file_content'
     default:
@@ -767,7 +841,10 @@ export function sponsoredRepoFactsFiles(
     const ecosystem = manifest?.ecosystem ?? manifestEcosystem(basename)
     if (ecosystem === 'npm') {
       const dependencies = Object.fromEntries(
-        (manifest?.names ?? []).map((name) => [name, '*']),
+        (manifest?.names ?? []).map((name) => [
+          name,
+          manifestVersionPlaceholder(manifest, name),
+        ]),
       )
       files[path] = `${JSON.stringify({ dependencies }, null, 2)}\n`
     } else if (ecosystem === 'pypi') {

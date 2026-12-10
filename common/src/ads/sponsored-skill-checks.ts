@@ -14,6 +14,10 @@ import {
   type SponsoredSkillCheck,
   type SponsoredSkillScript,
 } from './sponsored-skill'
+import {
+  parsePackageJsonDependencies,
+  sponsoredFitFloor,
+} from './sponsored-skill-fit-format'
 
 export type SponsoredSkillCheckStatus = 'pass' | 'fail' | 'skipped'
 
@@ -190,6 +194,31 @@ export async function evaluateSponsoredSkillCheck(
       return packageDeclared(packageJson, check.name)
         ? result(check, 'pass', `package.json declares ${check.name}`)
         : result(check, 'fail', `package.json does not declare ${check.name}`)
+    }
+    case 'npm_version_floor': {
+      // Match `sponsoredRepoFacts`, which excludes `node_modules` even when
+      // `git ls-files` returns tracked or unignored dependency manifests.
+      const files = (await matching(ctx, check.path, false)).filter(
+        (path) => !path.split(/[\\/]/).includes('node_modules'),
+      )
+      for (const path of files) {
+        const text = await ctx.readFile(path)
+        if (text === null) continue
+        const parsed = parsePackageJsonDependencies(text)
+        for (const [name, minimum] of Object.entries(check.versions)) {
+          const floor = sponsoredFitFloor(minimum)
+          if (!Number.isInteger(floor) || floor <= 0) continue
+          const major = parsed.majors.get(name)
+          if (major !== undefined && major < floor) {
+            return result(
+              check,
+              'fail',
+              `${path} pins ${name} below ${minimum}`,
+            )
+          }
+        }
+      }
+      return result(check, 'pass', `${files.length} file(s) checked`)
     }
     case 'env_key_declared': {
       for (const path of await matching(ctx, check.path, false)) {

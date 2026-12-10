@@ -103,6 +103,17 @@ export const SPONSORED_SKILL_MCP_SERVER_MIN_CLIENT = {
   cli: '0.2.39',
 } as const
 
+/**
+ * The first build of each client that parses `fit.routes.node.versions`
+ * (`sponsored-skill-fit-format.ts`). Older builds reject `versions` as an
+ * unknown route field in `parseSponsoredSkillFit`, so they cannot parse or
+ * drive a skill declaring version floors (run-spec builds included).
+ */
+export const SPONSORED_SKILL_FIT_VERSIONS_MIN_CLIENT = {
+  desktop: '0.0.212',
+  cli: '0.2.39',
+} as const
+
 export type SponsoredSkillClientRefusal =
   /** A Desktop or CLI user agent whose version cannot be read. */
   | 'client_version_unknown'
@@ -147,6 +158,9 @@ export function sponsoredSkillClientRefusal(input: {
     format?: number
     conversion?: unknown
     mcpServer?: string
+    fit?: {
+      routes?: Record<string, unknown>
+    }
   } | null
   /** The procedure text the skill renders to, when the caller has it. */
   procedure?: string | null
@@ -192,6 +206,21 @@ export function sponsoredSkillClientRefusal(input: {
       compareSponsoredSkillVersions(
         version,
         SPONSORED_SKILL_MCP_SERVER_MIN_CLIENT[input.client],
+      ) < 0
+    )
+      return input.client === 'desktop' ? 'desktop_too_old' : 'cli_too_old'
+  }
+  if (
+    skillUsesFitVersions(input.skill) &&
+    (input.client === 'desktop' || input.client === 'cli')
+  ) {
+    const version = clientVersionOf(input.client, input.clientVersion)
+    if (version === null) return 'client_version_unknown'
+    if (
+      version !== 'dev' &&
+      compareSponsoredSkillVersions(
+        version,
+        SPONSORED_SKILL_FIT_VERSIONS_MIN_CLIENT[input.client],
       ) < 0
     )
       return input.client === 'desktop' ? 'desktop_too_old' : 'cli_too_old'
@@ -322,6 +351,27 @@ function procedureHeaderHasMcpServer(
   if (typeof procedure !== 'string') return false
   const header = procedure.replace(/\r\n?/g, '\n').split('\n\n', 1)[0] ?? ''
   return declaredOutcomeEvidence(header).mcpServers.length > 0
+}
+
+function skillUsesFitVersions(
+  skill: {
+    fit?: {
+      routes?: Record<string, unknown>
+    }
+  } | null,
+): boolean {
+  const routes = skill?.fit?.routes
+  if (!routes) return false
+  return Object.values(routes).some((route) => {
+    if (!route || typeof route !== 'object' || !('versions' in route))
+      return false
+    const versions = (route as { versions?: unknown }).versions
+    return (
+      typeof versions === 'object' &&
+      versions !== null &&
+      Object.keys(versions).length > 0
+    )
+  })
 }
 
 function maxVersion(a: string, b: string | undefined): string {

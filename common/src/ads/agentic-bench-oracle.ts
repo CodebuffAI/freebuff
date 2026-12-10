@@ -133,6 +133,10 @@ function staticallyDecidable(
     const re = sponsoredSkillGlob(check.path)
     if (contentless(snapshot).some((path) => re.test(path))) return false
   }
+  if (check.kind === 'npm_version_floor') {
+    const re = sponsoredSkillGlob(check.path)
+    if (contentless(snapshot).some((path) => re.test(path))) return false
+  }
   return true
 }
 

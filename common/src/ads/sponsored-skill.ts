@@ -127,6 +127,8 @@ export type SponsoredSkillCheck = {
       changedOnly?: boolean
     }
   | { kind: 'package_declared'; name: string }
+  /** Compiled from `fit.routes.node.versions`: no matching `package.json` pins a listed dependency below its floor. */
+  | { kind: 'npm_version_floor'; path: string; versions: Record<string, string> }
   | { kind: 'env_key_declared'; path: string; key: string }
   | { kind: 'credential_provided'; envKey: string }
   /** User steps only: the user answered Yes to this step's `request_sponsored_signup` prompt. */
