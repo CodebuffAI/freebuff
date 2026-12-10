@@ -432,7 +432,8 @@ export const productFunnelPropertiesSchema = z
      *  (the workspace's `sendTransitFailure`), so its outcome is the automatic Retry's. */
     auto_retried: z.boolean().optional(),
     /** `publish:failed` and `preview:failed`, beside `reason`: a stable code for
-     *  what failed (`SitePublishFailureCode`, `previewFailureCode`), never its text. */
+     *  what failed (`SitePublishFailureCode`, `previewFailureCode`), never its text.
+     *  A Desktop `project:failed` carries `localProjectFailure`'s reason here. */
     failure_code: z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
