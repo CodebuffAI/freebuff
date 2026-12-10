@@ -447,6 +447,18 @@ export const productFunnelPropertiesSchema = z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
       .optional(),
+    /** `publish` after the project's own build failed and the agent was asked to
+     *  fix it (`useSitePublish` `autoFix`): whether that turn finished, so the
+     *  press built again, and the first build's code and reason. */
+    auto_fix: z.enum(['fixed', 'not_fixed']).optional(),
+    first_failure_code: z
+      .string()
+      .regex(/^[a-z0-9_]{1,40}$/)
+      .optional(),
+    first_failure_reason: z
+      .string()
+      .regex(/^[a-z0-9_]{1,40}$/)
+      .optional(),
     /** `preview:failed`: an expected state, not a fault (no app running yet). */
     expected: z.boolean().optional(),
     /** `turn_review`: the review's verdict, `none` when it judged no change. */
