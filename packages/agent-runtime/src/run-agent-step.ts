@@ -54,6 +54,7 @@ import {
   automaticCompactionIsWorthwhile,
   automaticCompactionPostCeiling,
   compactionOverBudgetMessage,
+  isContextOverflowRefusal,
 } from './compaction'
 import {
   applyConversationSummary,
@@ -2867,9 +2868,12 @@ export async function loopAgentSteps(
     if (refused)
       currentAgentState.messageHistory =
         currentAgentState.messageHistory.filter((m) => !refused.includes(m))
+    const overflowed =
+      !!agentTemplate.compactContext &&
+      isContextOverflowRefusal(statusCode, errorMessage)
     // Not after a refusal: an unpaid request, a refused message or a history
     // over its budget would only be refused again.
-    if (statusCode !== 402 && !refused && !stoppedOverBudget)
+    if (statusCode !== 402 && !refused && !stoppedOverBudget && !overflowed)
       startSummaryAfterTurnStopped()
     // End the failed turn in the root's history, as a cancellation is ended
     // above: left bare, its prompt joins the next one in the live request
@@ -2883,6 +2887,34 @@ export async function loopAgentSteps(
           ),
         ),
       ]
+    }
+    // The provider has measured this history: over the window. Recorded as
+    // over budget, so the next turn compacts before its first request instead
+    // of sending the same history into the same refusal.
+    if (overflowed) {
+      currentAgentState.contextTokenBaseline = {
+        model: agentTemplate.model,
+        tokens: maxContextLength + 1,
+        estimatedTokens: estimateContextTokens({
+          agentState: {
+            ...currentAgentState,
+            contextTokenBaseline: undefined,
+          },
+          model: agentTemplate.model,
+          systemPrompt: system,
+          toolsForTokenCount,
+        }),
+        scale: 1,
+      }
+      logger.warn(
+        {
+          metric: 'context_overflow_refused',
+          model: agentTemplate.model,
+          runId,
+          max_context_length: maxContextLength,
+        },
+        'Provider refused the prompt as too long; the next turn compacts first',
+      )
     }
     // A failed turn still leaves history behind, and the host still shows the
     // user a context reading before their next message.
