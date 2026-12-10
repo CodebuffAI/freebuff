@@ -294,16 +294,16 @@ export const freebuffModelCatalogSchema = z.object({
    *  model. A client that does not read it shows no picker. Absent: no
    *  switch. */
   hybridModelPicker: z.boolean().optional(),
-  /** The new picker (every arm of `powerful_toggle_2026_12`, and tier 1/2
-   *  full access's slider alone; same module): whichever picker the other
-   *  flags draw, its reasoning slider is the filled one (Instant, Balanced,
-   *  High), shown wherever the model has more than one level. A client that
-   *  does not read it draws that picker with its old slider. */
+  /** The new picker (the Powerful sequence, and tier 1/2 full access's
+   *  slider alone; same module): whichever picker the other flags draw, its
+   *  reasoning slider is the filled one (Instant, Balanced, High), shown
+   *  wherever the model has more than one level. A client that does not read
+   *  it draws that picker with its old slider. */
   filledSlider: z.boolean().optional(),
-  /** `powerful_toggle_2026_12`'s `no_toggle` arm, sent with
-   *  `hybridModelPicker`: the Powerful, Balanced, Free sequence with no
-   *  switch, so the account cannot turn it off to list every model. A client
-   *  that does not read it draws the switch. */
+  /** Sent with `hybridModelPicker` to an account that had no model list
+   *  (same module): the Powerful, Balanced, Free sequence with no switch, so
+   *  the account cannot turn it off to list every model. A client that does
+   *  not read it draws the switch. */
   powerfulFixed: z.boolean().optional(),
   /** Who has Ultra (web/src/server/free-session/ultra-effort.ts): the
    *  hosted workspace's reasoning slider has Ultra past the model's top
