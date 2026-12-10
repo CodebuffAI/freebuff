@@ -2,7 +2,7 @@
 
 [English](./README.md) | [简体中文](./README.zh-CN.md) | Bahasa Indonesia
 
-**Agent coding AI gratis terbesar, dan lebih dari satu juta developer memakainya.** Kamu bisa memakai model coding yang kuat tanpa batas secara gratis, karena iklan mendanai Freebuff — tanpa langganan, tanpa kartu kredit, dan tanpa API key.
+**Agent coding AI gratis terbesar, dan lebih dari satu juta developer memakainya.** Kamu bisa memakai model coding yang kuat tanpa batas secara gratis, karena iklan mendanai Freebuff: tanpa langganan, tanpa kartu kredit, dan tanpa API key.
 
 Selain itu, [Freebuff](https://freebuff.com) menghadirkan agent coding khusus dan model kelas frontier ke desktop, browser, terminal, dan ponselmu. Salah satunya, DeepSeek V4.1 Flash menyamai performa Claude Opus 5 pada benchmark. Lalu, tim di balik [Codebuff](https://codebuff.com) membangun Freebuff dengan dukungan Y Combinator.
 
@@ -56,11 +56,11 @@ Tidak hanya itu, Freebuff Desktop juga menjalankan agent Claude Code dan Codex y
 
 Lalu, bagaimana cara semua bagian itu bekerja sama? Freebuff memakai 9 subagent khusus, bukan satu model dan satu prompt untuk setiap tugas. Karena pembagian tugas itu, setiap agent bisa fokus pada satu peran. Pada akhirnya, agent mengumpulkan konteks, merencanakan langkahnya, mengedit atau meneliti, menjalankan tool, lalu meninjau hasilnya untukmu.
 
-- **Konteks codebase** — Agent pencari file memetakan bagian proyek yang relevan sebelum agent lain mulai mengedit.
-- **Implementasi dan peninjauan** — Agent membagi pekerjaan, membuat perubahan, menjalankan perintah, lalu meninjau diff-nya sendiri dengan undo per giliran.
-- **Riset dan penggunaan browser** — Agent menyelidiki dokumentasi dan menguji aplikasi langsung di browser yang sebenarnya.
-- **Pekerjaan lokal paralel** — Desktop mengisolasi setiap agent yang berjalan bersamaan dalam git worktree yang terpisah.
-- **Hosting bawaan** — Browser workspace dan website builder menyediakan sandbox, pratinjau langsung, dan penerbitan satu klik untukmu.
+- **Konteks codebase**: Agent pencari file memetakan bagian proyek yang relevan sebelum agent lain mulai mengedit.
+- **Implementasi dan peninjauan**: Agent membagi pekerjaan, membuat perubahan, menjalankan perintah, lalu meninjau diff-nya sendiri dengan undo per giliran.
+- **Riset dan penggunaan browser**: Agent menyelidiki dokumentasi dan menguji aplikasi langsung di browser yang sebenarnya.
+- **Pekerjaan lokal paralel**: Desktop mengisolasi setiap agent yang berjalan bersamaan dalam git worktree yang terpisah.
+- **Hosting bawaan**: Browser workspace dan website builder menyediakan sandbox, pratinjau langsung, dan penerbitan satu klik untukmu.
 
 ## Akses gratis tanpa batas
 
