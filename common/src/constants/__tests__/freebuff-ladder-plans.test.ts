@@ -17,10 +17,10 @@ import {
 } from '../freebuff-subscriptions'
 
 describe("the cost ladder's plans", () => {
-  test('Premium is $15 and Ultra $25, monthly, with no intro price', () => {
+  test('Premium is $15 and Ultra $25 a month, first month $8 and $16', () => {
     expect(FREEBUFF_LADDER_SUBSCRIPTION_TIERS.map((t) => [t.id, t.priceUsd, t.introPriceUsd])).toEqual([
-      ['premium', 15, 15],
-      ['ultra', 25, 25],
+      ['premium', 15, 8],
+      ['ultra', 25, 16],
     ])
   })
 

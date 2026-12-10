@@ -225,9 +225,10 @@ export const FREEBUFF_FREE_TIER_ALLOWANCE = Object.freeze({
 
 /**
  * The first-month introduction ENDS at the close of Oct 24, 2026, Pacific
- * (23:59:59 PDT; this is the first instant it no longer applies). Every tier's
- * intro ends together: offers quote list price and checkout attaches no intro
- * coupon from this instant on.
+ * (23:59:59 PDT; this is the first instant it no longer applies). Every
+ * classic tier's intro ends together: offers quote list price and checkout
+ * attaches no intro coupon from this instant on. The cost ladder's plans are
+ * not bound by it (`freebuffSubscriptionTierIntroOpen`).
  */
 export const FREEBUFF_SUBSCRIPTION_INTRO_ENDS_AT = '2026-10-25T07:00:00.000Z'
 const INTRO_ENDS_AT_MS = Date.parse(FREEBUFF_SUBSCRIPTION_INTRO_ENDS_AT)
@@ -238,6 +239,19 @@ export function freebuffSubscriptionIntroOpen(
   now: Date = new Date(Date.now()),
 ): boolean {
   return now.getTime() < INTRO_ENDS_AT_MS
+}
+
+/** Whether `tierId`'s first-month price is offered at `now`: the classic
+ *  tiers' introduction ended (`FREEBUFF_SUBSCRIPTION_INTRO_ENDS_AT`); the cost
+ *  ladder's plans have their own, with no end date (product, 2026-12-10). */
+export function freebuffSubscriptionTierIntroOpen(
+  tierId: string,
+  now: Date = new Date(Date.now()),
+): boolean {
+  return (
+    isFreebuffLadderSubscriptionTier(tierId) ||
+    freebuffSubscriptionIntroOpen(now)
+  )
 }
 
 export const FREEBUFF_SUBSCRIPTION_TIERS: readonly FreebuffSubscriptionTier<FreebuffClassicSubscriptionTierId>[] =
@@ -295,9 +309,14 @@ export const FREEBUFF_SUBSCRIPTION_TIERS: readonly FreebuffSubscriptionTier<Free
  * grants the pools of the classic tier it is built on
  * (`FREEBUFF_LADDER_POOL_TIER`): Premium Starter's, Ultra Plus's. They differ
  * in price and in what they open: Premium the Max reasoning level, Ultra Max
- * and Ultra (`freebuffPlanOpensUltra`). Monthly only, with no introductory
- * price: `yearlyPriceUsd` is 0 because no yearly price is ever configured for
- * them, so a yearly checkout is refused (`stripePriceIdForTier` finds none).
+ * and Ultra (`freebuffPlanOpensUltra`). Monthly only: `yearlyPriceUsd` is 0
+ * because no yearly price is ever configured for them, so a yearly checkout
+ * is refused (`stripePriceIdForTier` finds none).
+ *
+ * First month $8 and $16 (product, 2026-12-10, Victor), once per account like
+ * every intro, with no end date (`freebuffSubscriptionTierIntroOpen`). The
+ * charge is the Stripe coupon (`freebuff_intro_premium_700c`,
+ * `freebuff_intro_ultra_900c`, each limited to its own product).
  */
 export const FREEBUFF_LADDER_SUBSCRIPTION_TIERS: readonly FreebuffSubscriptionTier<FreebuffLadderSubscriptionTierId>[] =
   Object.freeze([
@@ -307,7 +326,7 @@ export const FREEBUFF_LADDER_SUBSCRIPTION_TIERS: readonly FreebuffSubscriptionTi
       displayName: 'Premium',
       priceUsd: 15,
       yearlyPriceUsd: 0,
-      introPriceUsd: 15,
+      introPriceUsd: 8,
     },
     {
       ...ladderPools('plus'),
@@ -315,7 +334,7 @@ export const FREEBUFF_LADDER_SUBSCRIPTION_TIERS: readonly FreebuffSubscriptionTi
       displayName: 'Ultra',
       priceUsd: 25,
       yearlyPriceUsd: 0,
-      introPriceUsd: 25,
+      introPriceUsd: 16,
     },
   ] satisfies FreebuffSubscriptionTier<FreebuffLadderSubscriptionTierId>[])
 
