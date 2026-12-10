@@ -1,5 +1,13 @@
 import { z } from 'zod/v4'
 
+import {
+  TEMPLATE_DESCRIPTION_MAX,
+  TEMPLATE_INTEGRATIONS_MAX,
+  TEMPLATE_NAME_MAX,
+  TEMPLATE_TAG_MAX,
+  TEMPLATE_TAGS_MAX,
+} from './listing'
+
 /**
  * Starter templates: the published catalogue and how to fetch it.
  *
@@ -29,11 +37,11 @@ const httpsUrl = z.string().url().refine((url) => url.startsWith('https://'), 'T
 export const templateCatalogEntrySchema = z
   .object({
     id: z.string().regex(TEMPLATE_ID),
-    name: z.string().min(1).max(80),
-    description: z.string().min(1).max(300),
+    name: z.string().min(1).max(TEMPLATE_NAME_MAX),
+    description: z.string().min(1).max(TEMPLATE_DESCRIPTION_MAX),
     kind: z.enum(['site', 'app']),
-    integrations: z.array(templateIntegrationSchema).max(3),
-    tags: z.array(z.string().min(1).max(40)).max(12),
+    integrations: z.array(templateIntegrationSchema).max(TEMPLATE_INTEGRATIONS_MAX),
+    tags: z.array(z.string().min(1).max(TEMPLATE_TAG_MAX)).max(TEMPLATE_TAGS_MAX),
     /** A 16:10 screenshot of the template's most representative view. */
     preview: httpsUrl,
     archive: z
