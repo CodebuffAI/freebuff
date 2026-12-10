@@ -392,22 +392,25 @@ const ORIGINAL_PLACEMENT_SLOTS = [
   // separately (`common/src/ads/buffy-bubble.ts`). Drawn in the web workspace's
   // Buffy thread, which hosted Desktop shows; the `Desktop-` source keeps the
   // name-based surface classifiers right, and each has a `:web` copy.
+  // OFF since 2026-12-09 (`BUFFY_BUBBLE_AD_LIVE`): never served, and
+  // `available: false` keeps it out of self-serve. Buffy's ads are its inline
+  // ids (`common/src/ads/buffy-placements.ts`).
   {
     id: 'Desktop-Buffy-Bubble',
     surface: 'cli_chat',
-    available: true,
+    available: false,
     format: 'bubble',
   },
   {
     id: 'Desktop-Buffy-Bubble-Image',
     surface: 'cli_chat',
-    available: true,
+    available: false,
     format: 'bubble',
   },
   {
     id: 'Desktop-Buffy-Bubble-Carousel',
     surface: 'cli_chat',
-    available: true,
+    available: false,
     format: 'bubble',
   },
   // The partner slots -- two in Desktop, two in the CLI. `available: false`

@@ -227,6 +227,7 @@ describe('copy and configuration', () => {
     // The branded (display-ad) units are sellable exactly when live, and none
     // is live yet (`DISPLAY_AD_SERVING_LIVE`). The inline link is operator-run
     // behind the `inlineAdStyle` arm, so it stays out of the self-serve picker.
+    // Buffy chat's bubble is off (`BUFFY_BUBBLE_AD_LIVE`), so it is not sold.
     const darkInline = new Set([
       'Inline-Link-After-Agent-Desktop',
       'Inline-Link-After-Agent-Web',
@@ -240,6 +241,7 @@ describe('copy and configuration', () => {
         slot.format !== 'partner' &&
           slot.format !== 'billboard' &&
           slot.format !== 'branded' &&
+          slot.format !== 'bubble' &&
           !darkInline.has(slot.id),
       ])
     }
