@@ -222,6 +222,20 @@ export type CloudHistorySharer = {
    * is connected, never anything of the login itself.
    */
   agents?: { claudeCode: boolean; codex: boolean; antigravity?: boolean }
+  /**
+   * On a chat's attachment for its editor: the harness and model the chat's turns run on, which a
+   * teammate's send keeps (web shares.ts `sharedTurnRequest`). `freebuff`: on the teammate's own
+   * hour; `agent` (Claude Code, Codex, Antigravity) and `byok`: on the owner's login or key. Null
+   * before the chat's first turn, when any Freebuff model may start it. Never the key or login
+   * itself. Absent from older servers.
+   */
+  harness?: CloudSharedHarness | null
+}
+export type CloudSharedHarness = {
+  kind: 'freebuff' | 'agent' | 'byok'
+  model: string
+  /** `agent`: which CLI (`./agents`). */
+  agent?: string
 }
 /**
  * Open a side chat beside a chat: read-only and hidden from chat lists. Copies settled turns when
