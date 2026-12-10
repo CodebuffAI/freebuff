@@ -14,6 +14,7 @@ export interface AnalyticsClient {
     distinctId: string
     event: string
     properties?: Record<string, any>
+    uuid?: string
   }) => void
   flush: () => Promise<void>
 }

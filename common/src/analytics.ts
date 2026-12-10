@@ -49,11 +49,13 @@ export function trackEvent({
   event,
   userId,
   properties,
+  uuid,
   logger,
 }: {
   event: AnalyticsEvent
   userId: string
   properties?: Record<string, any>
+  uuid?: string
   logger: Logger
 }) {
   // Don't track events in non-production environments
@@ -86,6 +88,7 @@ export function trackEvent({
       distinctId: userId,
       event,
       properties,
+      ...(uuid ? { uuid } : {}),
     })
   } catch (error) {
     logger.error({ error }, 'Failed to track event')
