@@ -93,10 +93,11 @@ describe('buildLayer2Skill', () => {
     const procedure = renderSponsoredSkillProcedure(result.skill)
     expect(conversionDefinitionFromProcedure(procedure)).toEqual(conversion)
     expect(procedure).toContain('report_sponsored_conversion')
+    // The CLI and web run it with the check skipped; only a Desktop is gated.
     for (const client of ['cli', 'web'] as const) {
       expect(
         sponsoredConversionClientRefusal({ client, skill: result.skill }),
-      ).toBe('conversion_tools_missing')
+      ).toBeNull()
     }
     expect(
       sponsoredConversionClientRefusal({

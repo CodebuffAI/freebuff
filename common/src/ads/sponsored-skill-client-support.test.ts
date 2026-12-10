@@ -175,7 +175,7 @@ describe('format 2 needs a build that parses it', () => {
   })
 })
 
-describe('a conversion skill needs a Desktop build with the conversion tools', () => {
+describe('a conversion skill: Desktop needs the tools, every other client skips the check', () => {
   const ref = { id: 'acme-thing', version: '4.0.0' }
   const v1 = {
     id: 'acme-signup',
@@ -217,6 +217,7 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
       '',
       'Goal: x',
     ].join('\n')
+  const plainProcedure = ['skill: acme-thing@4.0.0 sha256:' + '0'.repeat(64), '', 'Goal: x'].join('\n')
   const decide = (
     client: 'desktop' | 'cli' | 'web' | null,
     clientVersion: string | null,
@@ -272,7 +273,7 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
     describe(`version ${name}`, () => {
       const skill = skillWith(conversion)
 
-      test('every CLI build is refused, run-spec or not, dev included', () => {
+      test('every CLI build is judged as for the same skill without one, run-spec or not', () => {
         for (const clientVersion of [
           'cli/0.2.20',
           'cli/0.2.29',
@@ -280,21 +281,24 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
           'cli/dev',
           null,
         ]) {
-          expect(decide('cli', clientVersion, { skill }), String(clientVersion)).toBe(
-            'conversion_tools_missing',
-          )
-          expect(
-            decide('cli', clientVersion, { skill, runSpecVersion: 1 }),
-            String(clientVersion),
-          ).toBe('conversion_tools_missing')
+          for (const runSpecVersion of [undefined, 1])
+            expect(
+              decide('cli', clientVersion, { skill, runSpecVersion }),
+              `${clientVersion} ${runSpecVersion}`,
+            ).toBe(
+              decide('cli', clientVersion, {
+                skill: skillWith(undefined),
+                runSpecVersion,
+              }),
+            )
         }
+        expect(decide('cli', 'cli/0.2.40', { skill })).toBeNull()
+        expect(decide('cli', 'cli/0.2.40', { skill, runSpecVersion: 1 })).toBeNull()
       })
 
-      test('the web client is refused, run-spec or not', () => {
-        expect(decide('web', null, { skill })).toBe('conversion_tools_missing')
-        expect(decide('web', null, { skill, runSpecVersion: 1 })).toBe(
-          'conversion_tools_missing',
-        )
+      test('the web client runs it, run-spec or not', () => {
+        expect(decide('web', null, { skill })).toBeNull()
+        expect(decide('web', null, { skill, runSpecVersion: 1 })).toBeNull()
       })
 
       test('a Desktop that does not advertise the tools is refused, whatever its version', () => {
@@ -321,11 +325,9 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
         }
       })
 
-      test('an unknown client is refused', () => {
-        expect(decide(null, null, { skill })).toBe('client_version_unknown')
-        expect(decide(null, null, { skill, ...TOOLS, runSpecVersion: 1 })).toBe(
-          'client_version_unknown',
-        )
+      test('an unknown client runs it', () => {
+        expect(decide(null, null, { skill })).toBeNull()
+        expect(decide(null, null, { skill, ...TOOLS, runSpecVersion: 1 })).toBeNull()
       })
 
       test('a Desktop that advertises the tools runs it, dev included', () => {
@@ -360,13 +362,9 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
         }
       })
 
-      test('the CLI and web are refused even if they send the capability', () => {
-        expect(decide('cli', 'cli/0.2.40', { skill, ...TOOLS })).toBe(
-          'conversion_tools_missing',
-        )
-        expect(decide('web', null, { skill, ...TOOLS })).toBe(
-          'conversion_tools_missing',
-        )
+      test('the CLI and web run it whatever capability they send', () => {
+        expect(decide('cli', 'cli/0.2.40', { skill, ...TOOLS })).toBeNull()
+        expect(decide('web', null, { skill, ...TOOLS })).toBeNull()
       })
 
       test('a skill the server could not read is judged by its procedure text', () => {
@@ -374,8 +372,9 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
         expect(decide('desktop', 'desktop/0.0.191', { skill: null, procedure })).toBe(
           'desktop_too_old',
         )
+        // The CLI: as an unread skill without one.
         expect(decide('cli', 'cli/0.2.40', { skill: null, procedure })).toBe(
-          'conversion_tools_missing',
+          decide('cli', 'cli/0.2.40', { skill: null, procedure: plainProcedure }),
         )
         expect(
           decide('desktop', 'desktop/0.0.191', { skill: null, procedure, ...TOOLS }),
@@ -395,11 +394,11 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
 
   test('a malformed or CRLF conversion line still counts', () => {
     expect(
-      decide('cli', 'cli/0.2.40', {
+      decide('desktop', 'desktop/0.0.191', {
         skill: null,
         procedure: 'skill: acme-thing@4.0.0 sha256:x\r\nconversion-definition: {nope',
       }),
-    ).toBe('conversion_tools_missing')
+    ).toBe('desktop_too_old')
   })
 
   test('skills without a conversion are unaffected', () => {
@@ -430,15 +429,9 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
 
   test('the conversion-only check decides from the procedure text alone', () => {
     const procedure = procedureWith(v1)
-    expect(sponsoredConversionClientRefusal({ client: 'cli', procedure })).toBe(
-      'conversion_tools_missing',
-    )
-    expect(sponsoredConversionClientRefusal({ client: 'web', procedure })).toBe(
-      'conversion_tools_missing',
-    )
-    expect(sponsoredConversionClientRefusal({ client: null, procedure })).toBe(
-      'client_version_unknown',
-    )
+    // Only a Desktop is ever refused: every other client skips the check.
+    for (const client of ['cli', 'web', null] as const)
+      expect(sponsoredConversionClientRefusal({ client, procedure })).toBeNull()
     expect(
       sponsoredConversionClientRefusal({ client: 'desktop', procedure }),
     ).toBe('desktop_too_old')
@@ -456,13 +449,13 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
       ).toBeNull()
   })
 
-  test('a free-text procedure with a conversion line is gated like a skill', () => {
+  test('a free-text procedure with a conversion line is gated on Desktop like a skill', () => {
     const procedure = ['Do the thing.', CONVERSION_DIRECTIVE + JSON.stringify(v2)].join('\n')
     const freeText = { skillRef: null, skill: null, procedure }
-    expect(decide('cli', 'cli/0.2.40', freeText)).toBe('conversion_tools_missing')
-    expect(decide('web', null, freeText)).toBe('conversion_tools_missing')
+    expect(decide('cli', 'cli/0.2.40', freeText)).toBeNull()
+    expect(decide('web', null, freeText)).toBeNull()
     expect(decide('desktop', 'desktop/0.0.191', freeText)).toBe('desktop_too_old')
-    expect(decide(null, null, freeText)).toBe('client_version_unknown')
+    expect(decide(null, null, freeText)).toBeNull()
     expect(decide('desktop', 'desktop/0.0.191', { ...freeText, ...TOOLS })).toBeNull()
   })
 
@@ -473,9 +466,42 @@ describe('a conversion skill needs a Desktop build with the conversion tools', (
       const procedure = renderSponsoredSkillProcedure(skill)
       const skillRef = sponsoredSkillDirective(procedure)
       expect(skillRef).not.toBeNull()
+      // The CLI and web: exactly as for the same skill without one, read
+      // from the skill or from its procedure alone.
+      const plainProcedure = renderSponsoredSkillProcedure(shipped)
+      for (const [client, clientVersion] of [
+        ['cli', 'cli/0.2.40'],
+        ['web', null],
+      ] as const) {
+        expect(
+          sponsoredSkillClientRefusal({ client, clientVersion, skillRef, skill }),
+        ).toBe(
+          sponsoredSkillClientRefusal({
+            client,
+            clientVersion,
+            skillRef: sponsoredSkillDirective(plainProcedure),
+            skill: shipped,
+          }),
+        )
+        expect(
+          sponsoredSkillClientRefusal({
+            client,
+            clientVersion,
+            skillRef,
+            skill: null,
+            procedure,
+          }),
+        ).toBe(
+          sponsoredSkillClientRefusal({
+            client,
+            clientVersion,
+            skillRef: sponsoredSkillDirective(plainProcedure),
+            skill: null,
+            procedure: plainProcedure,
+          }),
+        )
+      }
       for (const [client, clientVersion, want, conversionToolsVersion] of [
-        ['cli', 'cli/0.2.40', 'conversion_tools_missing', 1],
-        ['web', null, 'conversion_tools_missing', 1],
         ['desktop', 'desktop/0.0.191', 'desktop_too_old', undefined],
         ['desktop', 'desktop/0.0.190', null, 1],
       ] as const) {

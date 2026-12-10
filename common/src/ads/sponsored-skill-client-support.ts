@@ -106,13 +106,6 @@ export type SponsoredSkillClientRefusal =
    * procedure names, so it has no spec to deliver.
    */
   | 'skill_unresolved'
-  /**
-   * The skill carries a conversion definition and this client has no
-   * conversion tools in any build: the CLI and the web (Cloud) client. No
-   * update fixes it, only running the offer in Desktop. A Desktop that does
-   * not advertise the tools is `desktop_too_old`.
-   */
-  | 'conversion_tools_missing'
 
 /**
  * Why `clientVersion` (`desktop/<v>` or `cli/<v>`, from
@@ -148,8 +141,9 @@ export function sponsoredSkillClientRefusal(input: {
   /** The request's `conversionToolsVersion`, as sent. */
   conversionToolsVersion?: unknown
 }): SponsoredSkillClientRefusal | null {
-  // CONVERSION FIRST, for every client, run-spec, web and free text
-  // included: only a Desktop build with the conversion tools can run it.
+  // CONVERSION FIRST, for every Desktop, run-spec and free text included: a
+  // Desktop without the tools the definition needs is told to update. Every
+  // other client runs it with the check skipped.
   const conversion = sponsoredConversionClientRefusal(input)
   if (conversion) return conversion
   if (!input.skillRef) return null
@@ -212,21 +206,32 @@ export function sponsoredSkillClientRefusal(input: {
  * conversion definition, or null when it carries none or the client can.
  * Needs no skill lookup when `procedure` is the rendered text, which always
  * carries the `conversion-definition:` line of a skill that has one.
+ *
+ * Only a Desktop is ever refused. A conversion definition asks for a
+ * measurement, the sign-up check, not for anything the run needs, and it
+ * charges nothing (the Accept is the charge). So a client with no
+ * conversion tools in any build (the CLI, the web client, an unknown user
+ * agent) runs the skill and the check is skipped: its run spec's prompt
+ * drops the assessment paragraph (`buildSponsoredRunSpec`), and the run's
+ * pending assessment closes as `not_assessed` when it reports. Refusing them
+ * instead left every such campaign with a sliver of the agentic traffic
+ * (Dec 2026: ~$116 a week against $450 a day of caps). A Desktop is still
+ * refused when it lacks the tools the definition needs, because a Desktop
+ * that knows the definition would try to run the check, and an update fixes
+ * it.
  */
 export function sponsoredConversionClientRefusal(input: {
   client: 'desktop' | 'cli' | 'web' | null
   skill?: { conversion?: unknown } | null
   procedure?: string | null
   conversionToolsVersion?: unknown
-}): 'conversion_tools_missing' | 'desktop_too_old' | 'client_version_unknown' | null {
+}): 'desktop_too_old' | null {
   if (
     input.skill?.conversion == null &&
     !procedureCarriesConversion(input.procedure)
   )
     return null
-  if (input.client === 'cli' || input.client === 'web')
-    return 'conversion_tools_missing'
-  if (input.client !== 'desktop') return 'client_version_unknown'
+  if (input.client !== 'desktop') return null
   const definition =
     input.skill?.conversion ??
     conversionDefinitionFromProcedure(input.procedure)

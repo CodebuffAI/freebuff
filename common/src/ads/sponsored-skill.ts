@@ -1608,25 +1608,21 @@ export function sponsoredSkillConsentView(
  * tool), is never offered on web. A `path` tool's pinned `release` does not
  * change that until something installs it on web.
  *
- * Nor is a skill that carries a conversion definition (`conversion`, either
- * version): its assessment needs Desktop's in-app browser and conversion
- * tools, which the web client does not have (`sponsoredSkillClientRefusal`
- * refuses its Accept the same way).
+ * A conversion definition does not refuse it: its sign-up check needs
+ * Desktop's in-app browser and conversion tools, so a web run skips the
+ * check and the run's assessment closes as `not_assessed`
+ * (`sponsoredConversionClientRefusal`).
  */
-export type SponsoredSkillWebRefusal =
-  | 'skill_os'
-  | 'skill_path_tool'
-  | 'skill_conversion'
+export type SponsoredSkillWebRefusal = 'skill_os' | 'skill_path_tool'
 /**
  * Whether Cloud's sponsored agent can run this skill: on its Linux VM, or, for
  * a Cloud device chat, contained on the user's computer (`os`). A path tool is
  * refused either way: its pinned release installs only on the VM.
  */
 export function sponsoredSkillWebRefusal(
-  skill: Pick<SponsoredSkill, 'requirements' | 'tools' | 'conversion'>,
+  skill: Pick<SponsoredSkill, 'requirements' | 'tools'>,
   os: SponsoredSkillOs = 'linux',
 ): SponsoredSkillWebRefusal | null {
-  if (skill.conversion != null) return 'skill_conversion'
   if (!skill.requirements.os.includes(os)) return 'skill_os'
   if (skill.tools.some((tool) => tool.source === 'path'))
     return 'skill_path_tool'

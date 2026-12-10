@@ -35,6 +35,7 @@ import {
   sponsoredProcedurePrompt,
   sponsoredProcedureRuntimeInputsSection,
 } from './sponsored-procedure-inputs'
+import { CONVERSION_DIRECTIVE } from './sponsored-conversion'
 import { declaredRunCredentials } from './sponsored-run-credentials'
 import {
   SPONSORED_RUN_SPEC_SLOTS,
@@ -455,6 +456,33 @@ export function renderSponsoredRunTaskContext(
     .join('\n\n')
 }
 
+/** How every version of the rendered assessment paragraph begins. */
+const CONVERSION_ASSESSMENT_PARAGRAPH = 'Conversion assessment'
+
+/**
+ * `procedure` without its sign-up check: the `conversion-definition:`
+ * directive and the assessment paragraph `renderSponsoredSkillProcedure`
+ * writes after it (every version's starts "Conversion assessment"). For a
+ * client with no conversion tools, which runs the skill with the check
+ * skipped (`sponsoredConversionClientRefusal`): told to call tools it does
+ * not have, a run would spend turns on them. A procedure with no check comes
+ * back unchanged.
+ */
+export function sponsoredProcedureWithoutConversion(
+  procedure: string,
+): string {
+  const lines = procedure.split('\n')
+  if (!lines.some((line) => line.startsWith(CONVERSION_DIRECTIVE)))
+    return procedure
+  return lines
+    .filter(
+      (line) =>
+        !line.startsWith(CONVERSION_DIRECTIVE) &&
+        !line.startsWith(CONVERSION_ASSESSMENT_PARAGRAPH),
+    )
+    .join('\n')
+}
+
 /**
  * The run spec the funded Accept returns to a client that sent
  * `runSpecVersion`. `skill` must be the server-resolved skill the procedure
@@ -473,7 +501,20 @@ export function buildSponsoredRunSpec(input: {
    * `install_package` tool. Absent or false leaves the prompt byte-identical.
    */
   installTool?: boolean
+  /**
+   * The client advertised the conversion tools (`conversionToolsVersion`).
+   * `false` drops the sign-up check from the prompt
+   * ({@link sponsoredProcedureWithoutConversion}): the client runs the skill
+   * and its check is skipped. Absent leaves the prompt byte-identical.
+   */
+  conversionTools?: boolean
 }): SponsoredRunSpec {
+  // The MODEL's copy only: the spec's procedure, its hash and the skill stay
+  // the reviewed ones, so a client still matches them.
+  const promptProcedure =
+    input.conversionTools === false
+      ? sponsoredProcedureWithoutConversion(input.procedure)
+      : input.procedure
   return {
     v: SPONSORED_RUN_SPEC_VERSION,
     procedure: input.procedure,
@@ -484,12 +525,13 @@ export function buildSponsoredRunSpec(input: {
     promptTemplate: isLayer2Skill(input.skill)
       ? buildSponsoredRunLayer1PromptTemplate({
           ...input,
+          procedure: promptProcedure,
           packages: input.skill?.packages ?? [],
         })
       : buildSponsoredRunPromptTemplate({
           surface: input.surface,
           inPlace: input.inPlace,
-          procedure: input.procedure,
+          procedure: promptProcedure,
           advertiserLink: input.advertiserLink,
           deferredSignup: sponsoredRunDeferredSignup(input),
           ...(input.installTool ? { installTool: true } : {}),

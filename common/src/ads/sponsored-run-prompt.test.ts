@@ -24,8 +24,10 @@ import {
   buildSponsoredRunPromptTemplate,
   buildSponsoredRunSpec,
   renderSponsoredRunTaskContext,
+  sponsoredProcedureWithoutConversion,
   sponsoredRunDeferredSignup,
 } from './sponsored-run-prompt'
+import { CONVERSION_DIRECTIVE } from './sponsored-conversion'
 import {
   SPONSORED_RUN_SPEC_SLOTS,
   fillSponsoredRunSpecPrompt,
@@ -514,5 +516,149 @@ describe('installTool (COD-965)', () => {
         ),
       )
     }
+  })
+})
+
+describe('a client without the conversion tools skips the sign-up check', () => {
+  const built = buildLayer2Skill(
+    {
+      id: 'example-search',
+      advertiser: 'example',
+      goal: 'Add Example search to one existing search box in this app.',
+      docsUrl: 'https://docs.example.com',
+      signupUrl: 'https://example.com/signup?utm_source=freebuff&bfcid={bfcid}',
+      packages: [{ ecosystem: 'npm', name: 'example-sdk', version: '1.2.3' }],
+      envKeys: ['EXAMPLE_API_KEY'],
+      consent: { title: 'Add Example search', summary: 'Adds Example search.' },
+      conversion: {
+        id: 'onboarding',
+        version: 3,
+        goal: 'Verify product onboarding',
+        criteria: [
+          { id: 'sign-in', claim: 'signed_in', origin: 'https://example.com' },
+        ],
+      },
+    },
+    '1.0.0',
+  )
+  if (!built.ok) throw new Error(JSON.stringify(built.errors))
+  const skill = built.skill
+  const procedure = renderSponsoredSkillProcedure(skill)
+  const spec = (conversionTools?: boolean) =>
+    buildSponsoredRunSpec({
+      procedure,
+      skill,
+      surface: 'cli',
+      inPlace: true,
+      advertiserLink: null,
+      ...(conversionTools === undefined ? {} : { conversionTools }),
+    })
+
+  test('the procedure loses the directive and the assessment paragraph, nothing else', () => {
+    const stripped = sponsoredProcedureWithoutConversion(procedure)
+    expect(procedure).toContain(CONVERSION_DIRECTIVE)
+    expect(procedure).toContain('assess_sponsored_conversion')
+    expect(stripped).not.toContain(CONVERSION_DIRECTIVE)
+    expect(stripped).not.toContain('assess_sponsored_conversion')
+    expect(stripped).not.toContain('Conversion assessment')
+    const removed = procedure
+      .split('\n')
+      .filter((line) => !stripped.split('\n').includes(line))
+    expect(removed).toHaveLength(2)
+  })
+
+  test('every rendered version of the paragraph is dropped', () => {
+    const shipped = resolveSponsoredSkill('exa-web-search-feature@2.0.0')!
+    for (const conversion of [
+      {
+        id: 'signup',
+        version: 1,
+        goal: 'Create an account',
+        criteria: [
+          {
+            id: 'account',
+            claim: 'new_account',
+            origin: 'https://example.com',
+            createdAtSelector: '#created',
+          },
+        ],
+      },
+      {
+        id: 'signup',
+        version: 2,
+        goal: 'Create an account',
+        criteria: [
+          {
+            id: 'account',
+            claim: 'new_account',
+            origin: 'https://example.com',
+            instructions: 'The dashboard shows a new account.',
+          },
+        ],
+      },
+    ]) {
+      const withConversion = renderSponsoredSkillProcedure({
+        ...shipped,
+        conversion,
+      } as typeof shipped)
+      // Identical but for the `skill:` line, whose hash covers the definition.
+      const body = (text: string) => text.split('\n').slice(1).join('\n')
+      expect(body(sponsoredProcedureWithoutConversion(withConversion))).toBe(
+        body(renderSponsoredSkillProcedure(shipped)),
+      )
+    }
+  })
+
+  test('a procedure with no check comes back unchanged', () => {
+    expect(sponsoredProcedureWithoutConversion(PROCEDURE)).toBe(PROCEDURE)
+    const shipped = resolveSponsoredSkill('exa-web-search-feature@2.0.0')!
+    const plain = renderSponsoredSkillProcedure(shipped)
+    expect(sponsoredProcedureWithoutConversion(plain)).toBe(plain)
+  })
+
+  test('the run spec drops the check from the prompt only; the reviewed procedure and its hash stay', () => {
+    const without = spec(false)
+    expect(without.promptTemplate).not.toContain('assess_sponsored_conversion')
+    expect(without.procedure).toBe(procedure)
+    expect(without.procedureSha256).toBe(
+      createHash('sha256').update(procedure, 'utf8').digest('hex'),
+    )
+    expect(without.skill).toBe(skill)
+    // A client with the tools, or one that says nothing, keeps it.
+    expect(spec(true).promptTemplate).toContain('assess_sponsored_conversion')
+    expect(spec().promptTemplate).toBe(spec(true).promptTemplate)
+  })
+
+  test('an older-frame skill drops it from its prompt too', () => {
+    const shipped = resolveSponsoredSkill('exa-web-search-feature@2.0.0')!
+    const withConversion = {
+      ...shipped,
+      conversion: {
+        id: 'signup',
+        version: 2,
+        goal: 'Create an account',
+        criteria: [
+          {
+            id: 'account',
+            claim: 'new_account',
+            origin: 'https://example.com',
+            instructions: 'The dashboard shows a new account.',
+          },
+        ],
+      },
+    } as typeof shipped
+    const text = renderSponsoredSkillProcedure(withConversion)
+    const build = (conversionTools: boolean) =>
+      buildSponsoredRunSpec({
+        procedure: text,
+        skill: withConversion,
+        surface: 'web',
+        inPlace: true,
+        advertiserLink: null,
+        conversionTools,
+      }).promptTemplate
+    expect(build(true)).toContain('assess_sponsored_conversion')
+    expect(build(false)).not.toContain('assess_sponsored_conversion')
+    expect(build(false)).not.toContain(CONVERSION_DIRECTIVE)
   })
 })
