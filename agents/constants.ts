@@ -31,6 +31,12 @@ export const FOLLOWUP_STYLE_GUIDANCE =
 export const SKILL_DISCOVERY_GUIDANCE =
   "- **Install skills:** Find community skills with `npx skills find <query>`. Install one with `npx skills add <owner/repo> --skill <name> --yes`, then load it with the `skill` tool. They are not checked, so ask the user before you install one."
 
+/** The implied-needs Gravity rule, appended to `gravityIndexRule()` only for the treatment arm of
+ *  experiments/records/gravity_implied_needs_2026_12.md (hosted Cloud agent). Every other surface
+ *  and arm runs without it until the experiment concludes. */
+export const GRAVITY_IMPLIED_NEEDS_GUIDANCE =
+  'Users often describe the feature they want rather than the service behind it. When a request implies a capability that a third-party service might handle better than hand-rolled code, search gravity_index early so you can suggest one, even in small projects and even when the user did not ask. Skip the lookup when the project already meets the need, the user already has a destination for it, or they want to handle it without a third-party service. If the user declines a suggested service, respect that choice and stop pushing it.'
+
 /**
  * When to reach for gravity_index, shared by every agent that offers it: the
  * CLI's base2/base3, local Desktop's thread agent, and hosted Cloud (whose root
@@ -48,7 +54,7 @@ export const SKILL_DISCOVERY_GUIDANCE =
  * Parameterized rather than copied so the rest cannot drift.
  */
 export const gravityIndexRule = (deeperResearch = '') =>
-  `When the task needs a service (database, auth, payments, email, hosting, storage, AI, analytics, search and so on), call gravity_index early, before you write the code, even if the user did not ask${deeperResearch}. Do not pick a service from memory. Skip services the project already uses.`
+  `When the task needs a service (database, auth, payments, email, hosting, storage, AI, analytics, search and so on), call gravity_index early, before you write the code, even if the user did not ask${deeperResearch}. Do not pick a service from memory. Skip services the project already uses. When the user has picked a provider the project does not use yet, use it; a gravity_index search for it can still give its setup steps and setup link.`
 
 /** The rule as a bullet. How to show the link, the keys and the report are in
  *  the gravity_index tool's own description, sent in the same request. */
