@@ -266,10 +266,12 @@ describe('every state, at every width', () => {
     }
   })
 
-  test('the offer has a real button, and the chord is named beside it', async () => {
+  test('the offer has real buttons and no key legend under them', async () => {
     const frame = await render(blockFor(SPONSORED_ROW_FIXTURES.offered), 60)
     expect(frame).toContain('[ Set it up ]')
-    expect(frame).toContain('⌃O details')
+    expect(frame).toContain('Not now')
+    expect(frame).not.toContain('⌃O details')
+    expect(frame).not.toContain('/ads:accept-proposal')
   })
 
   test('a delivered run offers the undo, and says nothing was committed', async () => {

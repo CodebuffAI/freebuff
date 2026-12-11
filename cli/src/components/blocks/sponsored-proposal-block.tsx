@@ -422,6 +422,14 @@ export const SponsoredProposalBlock: React.FC<{
 
   const inner = Math.max(1, width - 2)
   const expanded = block.menuOpen === true && !refreshUnavailable
+  // The offer's two buttons, on the collapsed dock.
+  const showButtons =
+    view.state === 'offered' &&
+    !answered &&
+    !refreshUnavailable &&
+    !consent &&
+    !expanded &&
+    !run
   // At the narrowest widths the disclosure and the advertiser must both survive;
   // the body is what goes first and the headline is what goes last.
   const showBody =
@@ -445,9 +453,12 @@ export const SponsoredProposalBlock: React.FC<{
         borderColor: theme.muted,
         paddingLeft: 1,
         paddingRight: 1,
-        overflow: 'hidden',
       }}
     >
+      {/* The clip lives on this inner box, not the bordered one: OpenTUI
+          offsets a bordered box's mouse clip by its border, so the card's
+          last row (the buttons, now the hint is gone) took no clicks. */}
+      <box style={{ width: '100%', flexDirection: 'column', overflow: 'hidden' }}>
       {stackHeader ? (
         <box style={{ width: '100%', flexDirection: 'column' }}>
           <text style={{ fg: theme.muted, wrapMode: 'none' }}>
@@ -703,12 +714,7 @@ export const SponsoredProposalBlock: React.FC<{
       {/* THE BUTTONS: the offer's two answers, clickable, on the collapsed
           dock. `Set it up` opens the consent; `Not now` is the decline R-2
           owes every state. */}
-      {view.state === 'offered' &&
-        !answered &&
-        !refreshUnavailable &&
-        !consent &&
-        !expanded &&
-        !run && (
+      {showButtons && (
           // STACKED below 24 columns: side by side, `[ Set it up ]  Not now`
           // clipped to `[ Set it u Not n` at the 20-column floor, which is two
           // buttons nobody can read.
@@ -747,11 +753,13 @@ export const SponsoredProposalBlock: React.FC<{
           </box>
         )}
 
-      {!answered && !refreshUnavailable && (
+      {/* No key legend under an offer's own buttons: they are the way in. */}
+      {!answered && !refreshUnavailable && !showButtons && (
         <text style={{ fg: theme.muted, wrapMode: 'none' }}>
           {hintFor(hintMode(block, acceptable), inner)}
         </text>
       )}
+      </box>
     </box>
   )
 }

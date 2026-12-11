@@ -6,8 +6,8 @@
 │ dep…             │
 │ [ Set it up ]    │
 │ Not now          │
-│ ⌃O details       │
 └──────────────────┘
+
 
 
 
@@ -29,8 +29,8 @@
 │ Acme Deploys                       SPONSORED │
 │ Add one-click deploys to this project        │
 │ [ Set it up ]  Not now                       │
-│ ⌃O details · /ads:accept-proposal            │
 └──────────────────────────────────────────────┘
+
 
 
 
@@ -55,8 +55,8 @@
 │ Acme Deploys                                   SPONSORED │
 │ Add one-click deploys to this project                    │
 │ [ Set it up ]  Not now                                   │
-│ ⌃O details · /ads:accept-proposal                        │
 └──────────────────────────────────────────────────────────┘
+
 
 
 
@@ -718,8 +718,8 @@
 │ operating        │
 │ system.          │
 │ Not now          │
-│ ⌃O details       │
 └──────────────────┘
+
 
 
 
@@ -735,8 +735,8 @@
 │ commands inside the workspace on this        │
 │ operating system.                            │
 │ Not now                                      │
-│ ⌃O details · /ads:dismiss-proposal           │
 └──────────────────────────────────────────────┘
+
 
 
 
@@ -760,8 +760,8 @@
 │ no way to keep an advertiser’s commands inside the       │
 │ workspace on this operating system.                      │
 │ Not now                                                  │
-│ ⌃O details · /ads:dismiss-proposal                       │
 └──────────────────────────────────────────────────────────┘
+
 
 
 
