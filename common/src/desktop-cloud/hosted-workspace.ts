@@ -80,6 +80,11 @@ export type HostedWorkspaceStatus = {
   deviceId?: string
   /** Local installation receipt, not an account or browser preference. */
   projectSetupCompleted?: boolean
+  /** This orchestrator forks a rolled-back Antigravity chat's session at its kept turn
+   *  (`resumeSessionAt` on `harness_start`, ACP `session/fork` with `_meta.jetbrains.air.fork`).
+   *  Reported here as well as on `HostedWorkspaceHost` so an orchestrator hot bundle enables
+   *  mid-chat Antigravity edits without waiting for a full Desktop shell release. */
+  antigravityRollback?: true
   accountId: string | null
   enabled: boolean
   connections: HostedWorkspaceConnection[]
@@ -581,6 +586,10 @@ export type HostedWorkspaceHost = {
   /** This native build branches an Antigravity session via ACP `session/fork` (`forkSession` on
    *  `harness_start`), so Fork and Side chat work on Antigravity chats. Older builds omit it. */
   antigravityFork?: true
+  /** This native build forks a rolled-back Antigravity chat's session at its kept turn
+   *  (`resumeSessionAt` on `harness_start`, ACP `session/fork` with `_meta.jetbrains.air.fork`),
+   *  so Edit is offered on mid-chat messages. Older builds omit it. */
+  antigravityRollback?: true
   files?: import('./hosted-files').HostedFilesHost
   git?: import('./hosted-git').HostedGitHost
   /** A local Claude Code or Codex chat's background tasks and subagents (`hosted-tasks.ts`). Older

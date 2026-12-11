@@ -405,9 +405,10 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
        */
       forkSession: z.literal(true).optional(),
       /**
-       * With `forkSession`, after a Claude Code chat was rolled back (claude-turn-marks.ts): the
-       * branch keeps the session only up to this transcript entry. A Desktop without it refuses the
-       * request (the schema is strict), never resuming the turns the user rolled back.
+       * With `forkSession`, after a Claude Code, Codex or Antigravity chat was rolled back
+       * (claude-turn-marks.ts): the branch keeps the session only up to this transcript entry,
+       * native turn, or ACP `messageId`. A Desktop without it refuses the request (the schema is
+       * strict), never resuming the turns the user rolled back.
        */
       resumeSessionAt: z.string().regex(CLAUDE_TRANSCRIPT_ID).optional(),
       /**
@@ -538,6 +539,7 @@ const DESKTOP_WORDED = [
   /^Your Google account has no Antigravity plan\./,
   /^Antigravity CLI is not installed on this computer\./,
   /^Antigravity couldn’t reach Google to verify your sign-in\./,
+  /^This Antigravity CLI can’t roll back to that message\./,
   /^Your organization’s Claude Code policy disables autonomous permission mode\b/,
   /^Freebuff stopped this turn after its Claude Code elevation guard failed\./,
   /\. Update it to keep using this agent, or switch to another from the selector\.$/,
