@@ -149,14 +149,20 @@ export async function sponsoredRepoFacts(input: {
         : manifestDependencyNames(basename, text)
     const names = parsed.names.slice(0, Math.max(0, budget))
     budget -= names.length
-    // BACKCOMPAT(cod-2509-majors-emit): do not emit `majors` onto manifests yet;
-    // deployed `freebuff/web` validates manifests with `.strict()` and drops the
-    // whole `repoFacts` on unknown keys. Enable emission in the follow-up PR once
-    // the schema expansion is live in production.
+    const majors = parsed.majors
+      ? Object.fromEntries(
+          names.flatMap((name) =>
+            Object.hasOwn(parsed.majors!, name)
+              ? [[name, parsed.majors![name]!]]
+              : [],
+          ),
+        )
+      : undefined
     manifests.push({
       path,
       ecosystem,
       names,
+      ...(majors ? { majors } : {}),
       complete: parsed.complete && names.length === parsed.names.length,
     })
   }
