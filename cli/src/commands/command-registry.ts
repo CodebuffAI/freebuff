@@ -224,14 +224,15 @@ export const COMMAND_REGISTRY: CommandDefinition[] = [
       clearInput(params)
     },
   }),
-  // Phase 2 (COD-339): accept, and the two commands that only mean anything
-  // once a run has left a branch behind. `accept-proposal` opens the CONSENT
-  // and starts nothing -- the screen is the decision, and it is refusable.
+  // Phase 2 (COD-339 / COD-2529): one-click Accept matching Desktop and Web.
+  // The offered card shows the in-place disclosure (and account-creation notice
+  // when applicable) before Accept; `/ads:accept-proposal` starts the run
+  // through the same callback as `[ Set it up ]`.
   defineCommand({
     name: 'ads:accept-proposal',
     handler: (params) => {
       const message = handleProposalAccept(useChatStore.getState().messages)
-      // Null means the consent screen is up, which is visible on its own.
+      // Null means one-click Accept started; the dock reflects progress on its own.
       if (message) params.setMessages((prev) => [...prev, getSystemMessage(message)])
       params.saveToHistory(params.inputValue.trim())
       clearInput(params)

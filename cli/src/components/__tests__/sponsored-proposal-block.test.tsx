@@ -164,90 +164,71 @@ describe('every state, at every width', () => {
       blockFor(SPONSORED_ROW_FIXTURES.offered, {
         refreshUnavailable: true,
         menuOpen: true,
-        consent: CONSENT,
       }),
       60,
     )
     expect(frame).toContain('Could not refresh this proposal')
-    expect(frame).not.toContain('Set it up for me')
+    expect(frame).not.toContain('Set it up')
     expect(frame).not.toContain('/ads:accept-proposal')
-    expect(frame).not.toContain('> No')
   })
 
-  test('the run never starts from the Accept: it opens a consent that can refuse', async () => {
-    // COD-336 item 4, adapted for a surface with no second process to draw a
-    // dialog from. The property that has to hold is that the control which
-    // says "Set it up for me" reaches a SCREEN, and only the screen can
-    // approve — so a single keypress can never run an advertiser's procedure.
+  test('the offered card shows the in-place disclosure and, when creates_account is set, the account notice', async () => {
     setSponsoredCliAvailability('available')
-    const calls: string[] = []
-    useMessageBlockStore.getState().setCallbacks({
-      onSponsoredProposalAccept: (target: string) =>
-        calls.push(`accept:${target}`),
-      onSponsoredProposalConsent: (target: string, approved: boolean) =>
-        calls.push(`consent:${target}:${approved}`),
-    } as never)
-    const consented = await render(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, { consent: CONSENT }),
-      60,
-    )
-    // Two choices (COD-410) under the card's one line (#3989): that it edits
-    // files here, that nothing is committed, and that it can be undone. The
-    // line names the consent's sponsor and never pitches it. The folder is named because it is now the whole
-    // of what changes; there is no branch to name.
-    // Read across the box's wrapped lines: borders and breaks are layout.
-    const flat = consented.replace(/[│\s]+/g, ' ')
-    expect(flat).toContain(
-      'Acme Deploys Edits files here, commits nothing, undo anytime',
-    )
-    expect(consented).toContain(CONSENT.folder)
-    expect(consented).not.toContain('its own branch')
-    expect(consented).toContain('> No')
-    expect(consented).toContain('  Yes')
-    // The procedure is one key away, not on the screen by default.
-    expect(consented).not.toContain(CONSENT.procedure)
-    const withSteps = await render(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, {
-        consent: CONSENT,
-        procedureOpen: true,
+    const plain = await render(blockFor(SPONSORED_ROW_FIXTURES.offered), 60)
+    expect(plain).toContain('Edits files here, commits nothing, undo anytime')
+    expect(plain).not.toContain('account using your email')
+
+    const instant = await render(
+      blockFor({
+        ...SPONSORED_ROW_FIXTURES.offered,
+        offer_plan: {
+          step_count: 3,
+          needs_user: ['Acme key'],
+          estimate_seconds: null,
+          creates_account: true,
+        },
       }),
       60,
     )
-    expect(withSteps).toContain(CONSENT.procedure)
+    const flat = instant.replace(/[│\s]+/g, ' ')
+    expect(flat).toContain(
+      'This will create your Acme Deploys account using your email.',
+    )
+    expect(instant).toContain('[ Set it up ]')
   })
 
-  test('a hostile advertiser name cannot restyle the sentence or move the choices', async () => {
-    // The name is the only advertiser-authored text left on the consent, which makes it the whole
-    // attack surface. It goes through the SAME clamp the desktop bridge applies -- bidi overrides
-    // and controls escaped rather than dropped, length capped -- so it cannot flip the sentence
-    // around it, and it cannot push the two choices off the card.
+  test('a hostile advertiser name cannot restyle the card or hide the buttons', async () => {
     const hostile = `\u202eEVIL\u200b${'x'.repeat(4_000)}`
     const out = await render(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, {
-        consent: { ...CONSENT, advertiserName: hostile },
+      blockFor({
+        ...SPONSORED_ROW_FIXTURES.offered,
+        advertiser_name: hostile,
+        offer_plan: {
+          step_count: 2,
+          needs_user: ['Key'],
+          estimate_seconds: null,
+          creates_account: true,
+        },
       }),
       60,
     )
     expect(out).not.toContain('\u202e')
-    expect(out).toContain('\\u202e')
     expect(out).toContain('Edits files here')
-    expect(out).toContain('> No')
-    expect(out).toContain('  Yes')
+    expect(out).toContain('[ Set it up ]')
+    expect(out).toContain('Not now')
   })
 
-  test('a nameless consent states a refusal and offers only the refusal', async () => {
-    // Blank is not a legal render: a sentence about nobody asks a human to consent to nothing.
-    // Desktop disables Yes; a terminal has no disabled button, so the choice is simply not there.
+  test('a nameless offer states a refusal and hides Accept', async () => {
     const out = await render(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, {
-        consent: { ...CONSENT, advertiserName: '   ' },
+      blockFor({
+        ...SPONSORED_ROW_FIXTURES.offered,
+        advertiser_name: '   ',
       }),
       60,
     )
-    // wrapped, so the assertion is on the words rather than on where the line breaks
     expect(out).toContain('could not say who is asking')
-    expect(out).toContain('> No')
-    expect(out).not.toContain('Yes')
+    expect(out).not.toContain('[ Set it up ]')
+    expect(out).toContain('Not now')
   })
 
   test('R-2 every state offers the same one decline, and names it', async () => {
@@ -335,6 +316,38 @@ describe('every state, at every width', () => {
       'Checking step 2/4: Wire the client',
     )
     expect(await draw('delivered')).not.toContain('Checking step')
+  })
+
+  test('a running dock shows Instant setup inline status without claiming needsYou', async () => {
+    const setup = await createTestRenderer({ width: 60, height: 24 })
+    const root = createRoot(setup.renderer)
+    flushSync(() => {
+      root.render(
+        <SponsoredProposalBlock
+          block={blockFor(SPONSORED_ROW_FIXTURES.offered, {
+            runStarted: true,
+          })}
+          availableWidth={60}
+          run={{
+            phase: 'running',
+            changedFiles: [],
+            undone: false,
+            needsYou: false,
+            instantPending: true,
+          }}
+        />,
+      )
+    })
+    try {
+      await setup.renderOnce()
+      const frame = setup.captureCharFrame()
+      expect(frame).toContain('Running in this conversation. Esc stops it.')
+      expect(frame).toContain('Setting up your Acme Deploys account…')
+      expect(frame).not.toContain('Waiting for you below')
+    } finally {
+      flushSync(() => root.unmount())
+      setup.renderer.destroy()
+    }
   })
 })
 
@@ -565,20 +578,54 @@ describe('checked-in frames', () => {
 })
 
 /**
- * The consent screen and the machine that cannot run one.
- *
- * Separated from the state loop above because neither is a STATE of the row: a
- * consent is a screen over an `offered` card, and the Windows refusal is the
- * same `offered` card on a different machine.
+ * Extra frames not represented by the bare state loop: an offered card with
+ * pre-approved Instant setup (`creates_account`), a running dock during the
+ * Instant setup POST (`instantPending`), and the Windows refusal card.
  */
 async function extraSections(): Promise<string[]> {
   const out: string[] = []
+  const instantRow = {
+    ...SPONSORED_ROW_FIXTURES.offered,
+    offer_plan: {
+      step_count: 3,
+      needs_user: ['Acme key'],
+      estimate_seconds: null,
+      creates_account: true as const,
+    },
+  }
   for (const width of WIDTHS) {
-    const frame = await render(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, { consent: CONSENT }),
-      width,
+    const frame = await render(blockFor(instantRow), width)
+    out.push(
+      `=== offered-instant-setup @ ${width} ===\n${frame.replace(/[ \t]+$/gm, '')}`,
     )
-    out.push(`=== consent @ ${width} ===\n${frame.replace(/[ \t]+$/gm, '')}`)
+  }
+  for (const width of WIDTHS) {
+    const setup = await createTestRenderer({ width, height: 24 })
+    const root = createRoot(setup.renderer)
+    flushSync(() => {
+      root.render(
+        <SponsoredProposalBlock
+          block={blockFor(SPONSORED_ROW_FIXTURES.offered, { runStarted: true })}
+          availableWidth={width}
+          run={{
+            phase: 'running',
+            changedFiles: [],
+            undone: false,
+            needsYou: false,
+            instantPending: true,
+          }}
+        />,
+      )
+    })
+    try {
+      await setup.renderOnce()
+      out.push(
+        `=== running-instant-pending @ ${width} ===\n${setup.captureCharFrame().replace(/[ \t]+$/gm, '')}`,
+      )
+    } finally {
+      flushSync(() => root.unmount())
+      setup.renderer.destroy()
+    }
   }
   setSponsoredCliAvailability('unavailable:windows-no-containment')
   try {
@@ -624,13 +671,8 @@ describe('the block itself', () => {
     expect(closed.toLowerCase()).not.toContain('accept')
     expect(hintFor('acceptable')).toContain('/ads:accept-proposal')
 
-    // The two spans where the card owns the keyboard, and chat's is disabled
-    // for exactly them.
     expect(hintFor('menu')).toContain('esc close')
-    expect(hintFor('consent')).toContain('esc cancel')
-    for (const mode of ['menu', 'consent'] as const) {
-      expect(hintFor(mode).length, mode).toBeLessThanOrEqual(44)
-    }
+    expect(hintFor('menu').length).toBeLessThanOrEqual(44)
   })
 
   test('a narrow hint never clips a command mid-token', () => {
@@ -655,30 +697,13 @@ describe('the block itself', () => {
     }
   })
 
-  test('the consent screen is the only way a run can start', () => {
-    // `hintMode` is the card's own account of what is reachable, and the
-    // property being pinned is that ACCEPT and CONSENT are never the same
-    // state: accept opens the screen, and only the screen can approve.
+  test('hintMode tracks open menu vs acceptable vs closed', () => {
     const offered = blockFor(SPONSORED_ROW_FIXTURES.offered)
     expect(hintMode(offered, true)).toBe('acceptable')
     expect(hintMode(offered, false)).toBe('closed')
-    expect(hintMode({ ...offered, consent: CONSENT }, true)).toBe('consent')
-    // An open consent outranks an open menu: opening it closes the menu, so
-    // the two are never both live and one Enter never has two handlers.
-    expect(
-      hintMode({ ...offered, consent: CONSENT, menuOpen: true }, true),
-    ).toBe('consent')
+    expect(hintMode({ ...offered, menuOpen: true }, true)).toBe('menu')
   })
 })
-
-const CONSENT = {
-  advertiserName: 'Acme Deploys',
-  headline: 'Add one-click deploys',
-  body: 'A sponsored agent can wire Acme Deploys into your repo.',
-  folder: '/home/dev/app',
-  procedure: 'Add the Acme deploy hook to package.json.',
-  runId: 'run-1',
-}
 
 /**
  * WHAT THE CARD DOES WITH A KEYPRESS, which is the finding this section exists
@@ -712,13 +737,10 @@ describe('the card claims no bare keys while its menu is closed', () => {
         calls.push(['menu', target, open]),
       onSponsoredProposalDisclose: (target, open) =>
         calls.push(['disclose', target, open]),
-      onSponsoredProposalAccept: (target) => calls.push(['accept', target]),
-      onSponsoredProposalConsent: (target, approved) =>
-        calls.push(['consent', target, approved]),
+      onSponsoredProposalAccept: (target, accountNoticeShown) =>
+        calls.push(['accept', target, accountNoticeShown]),
       onSponsoredProposalControl: (target, control) =>
         calls.push(['control', target, control]),
-      onSponsoredProposalProcedure: (target, open) =>
-        calls.push(['procedure', target, open]),
       onSponsoredProposalUndo: () => calls.push(['undo']),
     })
     const setup = await createTestRenderer({
@@ -777,25 +799,31 @@ describe('the card claims no bare keys while its menu is closed', () => {
     expect(card.calls).toEqual([])
   })
 
-  test('clicking Set it up OPENS the consent; clicking Not now declines', async () => {
-    // The mouse is the terminal's button. It reaches the same two callbacks
-    // the keyboard does -- and `Set it up` reaches the SCREEN, never a run.
+  test('clicking Set it up accepts with accountNoticeShown; clicking Not now declines', async () => {
     const card = await mount(blockFor(SPONSORED_ROW_FIXTURES.offered))
     await card.click('[ Set it up ]')
-    expect(card.calls).toEqual([['accept', 'acme/deploys']])
+    expect(card.calls).toEqual([['accept', 'acme/deploys', false]])
     await card.click('Not now')
     expect(card.calls).toEqual([
-      ['accept', 'acme/deploys'],
+      ['accept', 'acme/deploys', false],
       ['control', 'acme/deploys', 'dismiss'],
     ])
   })
 
-  test('v shows the reviewed procedure while the consent is open', async () => {
+  test('clicking Set it up on an Instant-setup offer passes accountNoticeShown: true', async () => {
     const card = await mount(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, { consent: CONSENT }),
+      blockFor({
+        ...SPONSORED_ROW_FIXTURES.offered,
+        offer_plan: {
+          step_count: 3,
+          needs_user: ['Acme key'],
+          estimate_seconds: null,
+          creates_account: true,
+        },
+      }),
     )
-    await card.press(() => card.input.pressKey('v'))
-    expect(card.calls).toEqual([['procedure', 'acme/deploys', true]])
+    await card.click('[ Set it up ]')
+    expect(card.calls).toEqual([['accept', 'acme/deploys', true]])
   })
 
   test('enter does not open a pull request either, even when the row has one', async () => {
@@ -821,59 +849,26 @@ describe('the card claims no bare keys while its menu is closed', () => {
     ])
   })
 
-  test('the menu Accept OPENS the consent and starts nothing', async () => {
-    // The whole of COD-336 item 4 on this surface, as a keypress test: the
-    // first item of the menu reaches `onSponsoredProposalAccept`, which draws
-    // a screen. It does NOT reach a control, and nothing anywhere is written.
+  test('the menu Accept passes accountNoticeShown matching the rendered card', async () => {
     const card = await mount(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, { menuOpen: true }),
+      blockFor(
+        {
+          ...SPONSORED_ROW_FIXTURES.offered,
+          offer_plan: {
+            step_count: 3,
+            needs_user: ['Acme key'],
+            estimate_seconds: null,
+            creates_account: true,
+          },
+        },
+        { menuOpen: true },
+      ),
     )
     await card.press(() => card.input.pressEnter())
     expect(card.calls).toEqual([
       ['menu', 'acme/deploys', false],
-      ['accept', 'acme/deploys'],
+      ['accept', 'acme/deploys', true],
     ])
-  })
-
-  test('the consent starts on Not now, and Esc refuses without writing anything', async () => {
-    // A caret that started on "run it" is a screen an impatient Enter answers
-    // yes, so index 0 is the refusal -- and Esc is a refusal too, reported as
-    // `false` rather than as nothing, so the caller closes the screen.
-    const card = await mount(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, { consent: CONSENT }),
-    )
-    await card.press(() => card.input.pressEnter())
-    expect(card.calls).toEqual([['consent', 'acme/deploys', false]])
-    await card.press(() => card.input.pressEscape())
-    expect(card.calls).toEqual([
-      ['consent', 'acme/deploys', false],
-      ['consent', 'acme/deploys', false],
-    ])
-  })
-
-  test('the consent approves only after the caret is moved onto the run', async () => {
-    const card = await mount(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, { consent: CONSENT }),
-    )
-    await card.press(() => card.input.pressArrow('down'))
-    await card.press(() => card.input.pressEnter())
-    expect(card.calls).toEqual([['consent', 'acme/deploys', true]])
-  })
-
-  test('an open consent takes the keys, and the menu behind it takes none', async () => {
-    // Opening the consent closes the menu, so the two are never both live --
-    // but the block is a plain record and nothing stops both flags being set.
-    // The card resolves it in one direction, always, so one Enter has one
-    // handler.
-    const card = await mount(
-      blockFor(SPONSORED_ROW_FIXTURES.offered, {
-        consent: CONSENT,
-        menuOpen: true,
-      }),
-    )
-    await card.press(() => card.input.pressArrow('down'))
-    await card.press(() => card.input.pressEnter())
-    expect(card.calls).toEqual([['consent', 'acme/deploys', true]])
   })
 
   test('Esc closes the MENU and never answers the proposal', async () => {

@@ -17,7 +17,7 @@ import {
   sponsoredRunFor,
   sponsoredTaskEvidence,
 } from './utils/sponsored-run'
-import type { SponsoredRun } from './utils/sponsored-run'
+import { startSponsoredProposalAccept } from './utils/sponsored-proposal-accept'
 import {
   refreshSponsoredProposalNow,
   useSponsoredProposal,
@@ -109,7 +109,7 @@ import { useReviewStore } from './state/review-store'
 import { useFeedbackStore } from './state/feedback-store'
 import { useMessageBlockStore } from './state/message-block-store'
 import { reportActivity } from './utils/activity-tracker'
-import { stopActiveRun } from './utils/active-run'
+import { getChatEpoch, stopActiveRun } from './utils/active-run'
 import { trackEvent } from './utils/analytics'
 import { showClipboardMessage } from './utils/clipboard'
 import { readClipboardImage } from './utils/clipboard-image'
@@ -366,18 +366,13 @@ export const Chat = ({
   // transcript rather than kept as its own flag: the menu is a property of a
   // block, and a second source of truth would go stale the moment a block is
   // answered or replaced while its menu is open.
-  //
-  // AN OPEN CONSENT COUNTS TOO (COD-339), and it matters more than the menu
-  // does: its Enter answers "run an advertiser's procedure on this machine",
-  // and an Enter that also reached the composer would send a prompt at the same
-  // time as it approved a run.
   const sponsoredProposalMenuOpen = useMemo(
     () =>
       messages.some((message) =>
         message.blocks?.some(
           (block) =>
             isSponsoredProposalBlock(block) &&
-            (block.menuOpen === true || block.consent !== undefined) &&
+            block.menuOpen === true &&
             block.answered !== true,
         ),
       ),
@@ -395,6 +390,7 @@ export const Chat = ({
           checkingStep: sponsoredRunSnapshot.checkingStep,
           runningSince: sponsoredRunSnapshot.runningSince,
           needsYou: sponsoredRunSnapshot.account !== null,
+          instantPending: sponsoredRunSnapshot.instantPending,
           steps: sponsoredRunSnapshot.steps,
         }
       : null
@@ -506,127 +502,33 @@ export const Chat = ({
     },
   )
 
+  const sponsoredAcceptBusyRef = useRef(false)
+
   /**
-   * Accept, in two halves (COD-339, COD-336 item 4).
-   *
-   * The first half OPENS the consent and writes nothing upstream: it reads the
-   * exact reviewed procedure through the preview route and mints the run id
-   * the Accept will carry. A refusal is therefore free -- there is nothing to
-   * undo.
+   * One-click Accept, matching Desktop and Freebuff Web (#11819): fetches the
+   * exact reviewed procedure through the preview route, then calls funded
+   * Accept bound to that `procedureSha256` and queues the local run.
    */
-  const handleSponsoredProposalAccept = useEvent((target: string) => {
-    const block = findProposalBlock(target)
-    if (
-      !block ||
-      block.busy ||
-      block.answered ||
-      block.refreshUnavailable ||
-      block.consent
-    )
-      return
-    patchProposalBlock(target, { busy: true, menuOpen: false })
-    void (async () => {
-      // Anything that THROWS (the project folder gone, its identity
-      // unreadable) must still hand the card back, or it stays busy with
-      // both of its buttons dead until the CLI restarts.
-      let consent: Awaited<ReturnType<SponsoredRun['consentFor']>>
-      try {
-        consent = await sponsoredRunFor(getProjectRoot()).consentFor(
-          block.proposal,
-          sponsoredTaskEvidence(messagesRef.current),
-        )
-      } catch (error) {
-        logger.debug({ error }, '[sponsored-run] consent failed')
-        consent = {
-          ok: false,
-          message: 'Could not review this sponsored task. Try again.',
-        }
-      }
-      if (!consent.ok) {
-        patchProposalBlock(target, { busy: false })
-        setMessages((prev) => [...prev, getSystemMessage(consent.message)])
-        return
-      }
-      patchProposalBlock(target, {
-        busy: false,
-        consent: {
-          advertiserName: consent.consent.advertiserName,
-          headline: consent.consent.headline,
-          body: consent.consent.body,
-          folder: consent.consent.folder,
-          procedure: consent.consent.procedure,
-          runId: consent.runId,
+  const handleSponsoredProposalAccept = useEvent(
+    (target: string, accountNoticeShown: boolean = false) => {
+      void startSponsoredProposalAccept({
+        target,
+        accountNoticeShown,
+        deps: {
+          findProposalBlock,
+          patchProposalBlock,
+          getTaskEvidence: () => sponsoredTaskEvidence(messagesRef.current),
+          getProjectRoot,
+          getChatEpoch,
+          getAuthToken,
+          getRun: sponsoredRunFor,
+          postSystemMessage: (text) =>
+            setMessages((prev) => [...prev, getSystemMessage(text)]),
+          logDebug: (error, message) => logger.debug({ error }, message),
+          busyRef: sponsoredAcceptBusyRef,
         },
-        consentIndex: 0,
-        procedureOpen: false,
       })
-    })()
-  })
-
-  /**
-   * The consent's answer.
-   *
-   * A REFUSAL CLOSES THE SCREEN AND DOES NOTHING ELSE. Not a dismiss, not a
-   * decline recorded upstream -- the user said "not now" to running something,
-   * which is not the same as saying they never want to see it, and conflating
-   * the two would spend a control they did not press.
-   */
-  const handleSponsoredProposalConsent = useEvent(
-    (target: string, approved: boolean) => {
-      const block = findProposalBlock(target)
-      const consent = block?.consent
-      if (!block || !consent) return
-      patchProposalBlock(target, { consent: undefined, consentIndex: 0 })
-      if (!approved) return
-      patchProposalBlock(target, { busy: true })
-      void (async () => {
-        // As at the consent: a throw must hand the card back, not leave it
-        // busy with both answers dead.
-        let outcome: Awaited<ReturnType<SponsoredRun['accept']>>
-        try {
-          outcome = await sponsoredRunFor(getProjectRoot()).accept(
-            block.proposal,
-            consent.runId,
-            sponsoredTaskEvidence(messagesRef.current),
-          )
-        } catch (error) {
-          logger.debug({ error }, '[sponsored-run] accept failed')
-          outcome = {
-            ok: false,
-            message: 'Could not start this sponsored task. Try again.',
-          }
-        }
-        // `runStarted` is what makes the poller watch: the row upstream still
-        // reads `offered` until the first poll after the accept, and keying the
-        // cadence on the state alone would slow it down at exactly the moment
-        // watching starts to matter.
-        patchProposalBlock(target, {
-          busy: false,
-          ...(outcome.ok ? { runStarted: true } : {}),
-        })
-        // THE TURN IS NOT STARTED HERE. The chat runtime starts it once the
-        // conversation is free, and holds the user's queue behind it.
-        if (outcome.ok) return
-        setMessages((prev) => [
-          ...prev,
-          getSystemMessage(
-            'message' in outcome
-              ? outcome.message
-              : 'The sponsored task was not started.',
-          ),
-        ])
-        // The procedure changed after review: show the new one rather than
-        // leaving a refusal on a card whose Accept would meet it again.
-        if ('reviewAgain' in outcome && outcome.reviewAgain) {
-          handleSponsoredProposalAccept(target)
-        }
-      })()
     },
-  )
-
-  const handleSponsoredProposalProcedure = useEvent(
-    (target: string, open: boolean) =>
-      patchProposalBlock(target, { procedureOpen: open }),
   )
 
   /**
@@ -1976,8 +1878,6 @@ export const Chat = ({
       onSponsoredProposalMenu: handleSponsoredProposalMenu,
       onSponsoredProposalDisclose: handleSponsoredProposalDisclose,
       onSponsoredProposalAccept: handleSponsoredProposalAccept,
-      onSponsoredProposalConsent: handleSponsoredProposalConsent,
-      onSponsoredProposalProcedure: handleSponsoredProposalProcedure,
       onSponsoredProposalUndo: handleSponsoredProposalUndo,
       onSponsoredProposalControl: handleSponsoredProposalControl,
     })

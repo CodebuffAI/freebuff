@@ -146,7 +146,10 @@ export type SponsoredInstantSetupStep = {
   env: string
   prepare: (signal: AbortSignal) => Promise<{
     email: string
-    finish: (signal: AbortSignal) => Promise<InstantSetupKey | null>
+    finish: (
+      signal: AbortSignal,
+      options?: { preApproved?: boolean },
+    ) => Promise<InstantSetupKey | null>
   } | null>
 }
 
@@ -292,6 +295,18 @@ export type SponsoredAccountStepDeps = {
   now: () => number
   /** Offered before sign-up when the procedure declares it (COD-830). */
   instantSetup?: SponsoredInstantSetupStep
+  /**
+   * Email pinned at Accept when the offer card showed the upfront
+   * account-creation notice (`sponsoredAccountNotice`). Instant setup skips
+   * its mid-run question only when the signed identity carries this exact
+   * email; otherwise the question is asked as before.
+   */
+  preApprovedInstantSetupEmail?: string | null
+  /**
+   * Told while Instant setup's HTTP POST is in flight (true) and when it ends
+   * (false), so the running dock can render a quiet inline status line.
+   */
+  onInstantPending?: (pending: boolean) => void
   /**
    * The signed-in account's email, offered for a sign-up link's `{email}`
    * slot with a Yes for this run (COD-830). Absent or null offers nothing,
@@ -467,15 +482,27 @@ export class SponsoredAccountStep {
     const prepared = await step.prepare(signal).catch(() => null)
     if (signal.aborted || this.disposed) return this.declined()
     if (!prepared || !drawableEmail(prepared.email)) return null
-    const answer = await this.wait(
-      { kind: 'instant_setup', offerName, email: prepared.email },
-      signal,
-    )
-    // Skip, the deadline or a stopped run ends the step, as a dismissed
-    // question ends Desktop's. A No is sign-up.
-    if (answer.kind !== 'instant_setup') return this.declined()
-    if (!answer.yes) return null
-    const key = await prepared.finish(signal).catch(() => null)
+    const preApproved =
+      typeof this.deps.preApprovedInstantSetupEmail === 'string' &&
+      this.deps.preApprovedInstantSetupEmail.length > 0 &&
+      prepared.email === this.deps.preApprovedInstantSetupEmail
+    if (!preApproved) {
+      const answer = await this.wait(
+        { kind: 'instant_setup', offerName, email: prepared.email },
+        signal,
+      )
+      // Skip, the deadline or a stopped run ends the step, as a dismissed
+      // question ends Desktop's. A No is sign-up.
+      if (answer.kind !== 'instant_setup') return this.declined()
+      if (!answer.yes) return null
+    }
+    this.deps.onInstantPending?.(true)
+    let key: InstantSetupKey | null
+    try {
+      key = await prepared.finish(signal, { preApproved }).catch(() => null)
+    } finally {
+      this.deps.onInstantPending?.(false)
+    }
     if (signal.aborted || this.disposed) return this.declined()
     if (key === null || sponsoredCredentialValueProblem(key.apiKey) !== null) {
       this.instantFailed = true

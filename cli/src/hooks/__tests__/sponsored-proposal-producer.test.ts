@@ -272,6 +272,26 @@ describe('folding a polled row into the transcript', () => {
     }
   })
 
+  test('a new proposal id resets per-proposal dock flags from a released verdict', () => {
+    const before = withBlock({
+      proposal: proposal({ _id: 'proposal-old', state: 'delivered' }),
+      dockReleased: true,
+      runStarted: true,
+      menuOpen: true,
+      whyOpen: true,
+      busy: true,
+    })
+    const fresh = proposal({ _id: 'proposal-new', state: 'offered' })
+    const next = applyPolledProposal(before, TARGET, present(fresh))
+    const block = findProposalBlock(next)
+    expect(block?.proposal._id).toBe('proposal-new')
+    expect(block?.dockReleased).toBeUndefined()
+    expect(block?.runStarted).toBeUndefined()
+    expect(block?.menuOpen).toBeUndefined()
+    expect(block?.whyOpen).toBeUndefined()
+    expect(block?.busy).toBeUndefined()
+  })
+
   test('a poll for a different repository does not overwrite this one', () => {
     const before = withBlock()
     expect(applyPolledProposal(before, 'other/repo', present())).toBe(before)

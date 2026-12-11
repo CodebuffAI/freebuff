@@ -445,6 +445,104 @@ describe('Instant setup (COD-830)', () => {
     expect(calls.prepare).toBe(0)
     expect(h.step.asking?.kind).toBe('credentials')
   })
+
+  test('pre-approved Instant setup skips the question when the grant email matches, toggles pending, and saves the key', async () => {
+    let finishOptions: { preApproved?: boolean } | undefined
+    const pending: boolean[] = []
+    const step: SponsoredInstantSetupStep = {
+      env: 'ACME_API_KEY',
+      prepare: async () => ({
+        email: 'ada@example.com',
+        finish: async (_signal, options) => {
+          finishOptions = options
+          expect(pending).toEqual([true])
+          return { apiKey: KEY }
+        },
+      }),
+    }
+    const h = harness({
+      signup,
+      instantSetup: step,
+      preApprovedInstantSetupEmail: 'ada@example.com',
+      onInstantPending: (value) => pending.push(value),
+    })
+    const answered = await h.step.request(new AbortController().signal)
+    expect(answered.status).toBe('confirmed')
+    expect(h.shown).toEqual([])
+    expect(pending).toEqual([true, false])
+    expect(finishOptions).toEqual({ preApproved: true })
+    expect(h.held.env()).toEqual({ ACME_API_KEY: KEY })
+    expect(h.saved).toEqual([{ ACME_API_KEY: KEY }])
+    expect(h.step.signupConfirmed).toBe(true)
+  })
+
+  test('pre-approved Instant setup falls back to asking when the pinned email no longer matches', async () => {
+    const { step, calls } = instant(async () => KEY)
+    const h = harness({
+      signup,
+      instantSetup: step,
+      preApprovedInstantSetupEmail: 'old@example.com',
+    })
+    const result = h.step.request(new AbortController().signal)
+    await tick()
+    expect(h.step.asking).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme',
+      email: 'ada@example.com',
+    })
+    expect(calls.finish).toBe(0)
+    h.step.answer({ kind: 'instant_setup', yes: false })
+    await tick()
+    expect(h.step.asking).toMatchObject({ kind: 'signin' })
+    h.step.dispose()
+    await result
+  })
+
+  test('pre-approved Instant setup that returns no key clears pending and falls back to manual sign-up with instantFailed', async () => {
+    const pending: boolean[] = []
+    const { step } = instant(async () => null)
+    const h = harness({
+      instantSetup: step,
+      preApprovedInstantSetupEmail: 'ada@example.com',
+      onInstantPending: (value) => pending.push(value),
+    })
+    const result = h.step.request(new AbortController().signal)
+    await tick()
+    expect(pending).toEqual([true, false])
+    expect(h.step.asking).toMatchObject({
+      kind: 'credentials',
+      instantFailed: true,
+    })
+    h.step.dispose()
+    await result
+  })
+
+  test('pre-approved Instant setup aborted mid-POST clears pending and keeps nothing', async () => {
+    const pending: boolean[] = []
+    let posting: AbortSignal | null = null
+    const { step } = instant(
+      (signal) =>
+        new Promise((resolve) => {
+          posting = signal
+          signal.addEventListener('abort', () => resolve(KEY))
+        }),
+    )
+    const h = harness({
+      signup,
+      instantSetup: step,
+      preApprovedInstantSetupEmail: 'ada@example.com',
+      onInstantPending: (value) => pending.push(value),
+    })
+    const result = h.step.request(new AbortController().signal)
+    await tick()
+    expect(pending).toEqual([true])
+    h.step.dispose()
+    expect(posting!.aborted).toBe(true)
+    expect((await result).status).toBe('declined')
+    expect(pending).toEqual([true, false])
+    expect(h.held.env()).toBeUndefined()
+    expect(h.saved).toEqual([])
+  })
 })
 
 describe('the sign-up link’s {email} slot (COD-830)', () => {

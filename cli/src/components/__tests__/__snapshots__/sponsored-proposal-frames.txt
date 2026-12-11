@@ -4,13 +4,13 @@
 │ Acme Deploys     │
 │ Add one-click    │
 │ dep…             │
+│ Edits files      │
+│ here, commits    │
+│ nothing, undo    │
+│ anytime          │
 │ [ Set it up ]    │
 │ Not now          │
 └──────────────────┘
-
-
-
-
 
 
 
@@ -28,10 +28,10 @@
 ┌──────────────────────────────────────────────┐
 │ Acme Deploys                       SPONSORED │
 │ Add one-click deploys to this project        │
+│ Edits files here, commits nothing, undo      │
+│ anytime                                      │
 │ [ Set it up ]  Not now                       │
 └──────────────────────────────────────────────┘
-
-
 
 
 
@@ -54,9 +54,9 @@
 ┌──────────────────────────────────────────────────────────┐
 │ Acme Deploys                                   SPONSORED │
 │ Add one-click deploys to this project                    │
+│ Edits files here, commits nothing, undo anytime          │
 │ [ Set it up ]  Not now                                   │
 └──────────────────────────────────────────────────────────┘
-
 
 
 
@@ -622,21 +622,23 @@
 
 
 
-=== consent @ 20 ===
+=== offered-instant-setup @ 20 ===
 ┌──────────────────┐
 │ SPONSORED        │
 │ Acme Deploys     │
 │ Add one-click    │
 │ dep…             │
-│ Acme Deploys     │
 │ Edits files      │
 │ here, commits    │
 │ nothing, undo    │
 │ anytime          │
-│ Folder: /home/de │
-│ > No             │
-│   Yes            │
-│ enter · esc      │
+│ This will        │
+│ create your      │
+│ Acme Deploys     │
+│ account using    │
+│ your email.      │
+│ [ Set it up ]    │
+│ Not now          │
 └──────────────────┘
 
 
@@ -646,18 +648,15 @@
 
 
 
-
-
-=== consent @ 48 ===
+=== offered-instant-setup @ 48 ===
 ┌──────────────────────────────────────────────┐
 │ Acme Deploys                       SPONSORED │
 │ Add one-click deploys to this project        │
-│ Acme Deploys  Edits files here, commits      │
-│ nothing, undo anytime                        │
-│ Folder: /home/dev/app                        │
-│ > No                                         │
-│   Yes                                        │
-│ ↑↓ · enter choose · v steps · esc cancel     │
+│ Edits files here, commits nothing, undo      │
+│ anytime                                      │
+│ This will create your Acme Deploys account   │
+│ using your email.                            │
+│ [ Set it up ]  Not now                       │
 └──────────────────────────────────────────────┘
 
 
@@ -674,17 +673,96 @@
 
 
 
-=== consent @ 60 ===
+
+=== offered-instant-setup @ 60 ===
 ┌──────────────────────────────────────────────────────────┐
 │ Acme Deploys                                   SPONSORED │
 │ Add one-click deploys to this project                    │
-│ Acme Deploys  Edits files here, commits nothing, undo    │
-│ anytime                                                  │
-│ Folder: /home/dev/app                                    │
-│ > No                                                     │
-│   Yes                                                    │
-│ ↑↓ · enter choose · v steps · esc cancel                 │
+│ Edits files here, commits nothing, undo anytime          │
+│ This will create your Acme Deploys account using your    │
+│ email.                                                   │
+│ [ Set it up ]  Not now                                   │
 └──────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== running-instant-pending @ 20 ===
+┌──────────────────┐
+│ SPONSORED        │
+│ Acme Deploys     │
+│ Add one-click    │
+│ dep…             │
+│ Running          │
+│ Running in this  │
+│ Setting up your  │
+│ Acme Deploys     │
+│ account…         │
+│ ⌃O details       │
+└──────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== running-instant-pending @ 48 ===
+┌──────────────────────────────────────────────┐
+│ Acme Deploys                       SPONSORED │
+│ Add one-click deploys to this project        │
+│ Running                                      │
+│ Running in this conversation. Esc stops it.  │
+│ Setting up your Acme Deploys account…        │
+│ ⌃O details · /ads:dismiss-proposal           │
+└──────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+=== running-instant-pending @ 60 ===
+┌──────────────────────────────────────────────────────────┐
+│ Acme Deploys                                   SPONSORED │
+│ Add one-click deploys to this project                    │
+│ Running                                                  │
+│ Running in this conversation. Esc stops it.              │
+│ Setting up your Acme Deploys account…                    │
+│ ⌃O details · /ads:dismiss-proposal                       │
+└──────────────────────────────────────────────────────────┘
+
+
 
 
 

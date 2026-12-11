@@ -66,8 +66,16 @@ export type SponsoredInstantSetupFallback =
 export type SponsoredInstantSetupOutcome =
   | { outcome: 'offered' }
   | { outcome: 'not_offered'; reason: SponsoredInstantSetupFallback }
-  | { outcome: 'connected'; account: 'created' | 'existing' | null }
-  | { outcome: 'fell_back'; reason: SponsoredInstantSetupFallback }
+  | {
+      outcome: 'connected'
+      account: 'created' | 'existing' | null
+      preApproved: boolean
+    }
+  | {
+      outcome: 'fell_back'
+      reason: SponsoredInstantSetupFallback
+      preApproved: boolean
+    }
 
 /**
  * The account step's Instant setup for one run: Desktop's `prepare`, then the
@@ -124,7 +132,8 @@ export function sponsoredInstantSetupStep(input: {
       report({ outcome: 'offered' })
       return {
         email: first.email,
-        finish: async (finishSignal) => {
+        finish: async (finishSignal, options) => {
+          const preApproved = options?.preApproved === true
           if (finishSignal.aborted) return null
           let grant = first
           // The assertion lives five minutes and the question waits as long
@@ -139,7 +148,11 @@ export function sponsoredInstantSetupStep(input: {
               problem(fresh) !== null ||
               fresh.email !== first.email
             ) {
-              report({ outcome: 'fell_back', reason: 'grant_expired' })
+              report({
+                outcome: 'fell_back',
+                reason: 'grant_expired',
+                preApproved,
+              })
               return null
             }
             grant = fresh
@@ -154,10 +167,14 @@ export function sponsoredInstantSetupStep(input: {
           }).catch(() => null)
           if (finishSignal.aborted) return null
           if (!key) {
-            report({ outcome: 'fell_back', reason: 'no_key' })
+            report({ outcome: 'fell_back', reason: 'no_key', preApproved })
             return null
           }
-          report({ outcome: 'connected', account: key.account ?? null })
+          report({
+            outcome: 'connected',
+            account: key.account ?? null,
+            preApproved,
+          })
           return key
         },
       }

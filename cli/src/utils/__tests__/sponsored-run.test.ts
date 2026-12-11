@@ -377,17 +377,28 @@ describe('the funded accept', () => {
     expect(g.service.state.phase).toBe('idle')
   })
 
-  test('a changed procedure asks for a fresh review instead of refusing', async () => {
+  test('a changed procedure clears the preview binding and refuses without auto-retry', async () => {
+    let acceptCalls = 0
     const f = fakes({
-      accept: async () => ({
-        ok: false,
-        status: 409,
-        message: 'This sponsored task changed after you reviewed it.',
-        code: 'procedure_changed',
-      }),
+      accept: async () => {
+        acceptCalls += 1
+        return {
+          ok: false,
+          status: 409,
+          message: 'This sponsored task changed before it could start.',
+          code: 'procedure_changed',
+        }
+      },
     })
-    const { outcome } = await acceptThrough(f)
-    expect(outcome).toMatchObject({ ok: false, reviewAgain: true })
+    const { consent, outcome } = await acceptThrough(f)
+    expect(outcome).toEqual({
+      ok: false,
+      message: 'This sponsored task changed before it could start.',
+    })
+    // Preview binding was cleared, so re-accepting without a fresh preview refuses.
+    const staleRetry = await f.service.accept(PROPOSAL, consent.runId, reviewedTask())
+    expect(staleRetry.ok).toBe(false)
+    expect(acceptCalls).toBe(1)
   })
 
   test('a task context that changed after review refuses before any write', async () => {
@@ -1513,8 +1524,21 @@ describe('Instant setup (COD-830)', () => {
     })
   }
 
-  async function signupTool(f: ReturnType<typeof fakes>) {
-    await acceptThrough(f)
+  async function signupTool(
+    f: ReturnType<typeof fakes>,
+    options?: { accountNoticeShown?: boolean; afterAccept?: () => void },
+  ) {
+    const consent = await f.service.consentFor(PROPOSAL, reviewedTask())
+    if (!consent.ok) throw new Error(consent.message)
+    const accepted = await f.service.accept(
+      PROPOSAL,
+      consent.runId,
+      reviewedTask(),
+      options,
+    )
+    if (!accepted.ok)
+      throw new Error('message' in accepted ? accepted.message : 'declined')
+    options?.afterAccept?.()
     const plan = await f.service.startTurn()
     const tool = plan!.customToolDefinitions.find(
       (definition) => definition.toolName === 'request_sponsored_signup',
@@ -1594,5 +1618,113 @@ describe('Instant setup (COD-830)', () => {
     expect(JSON.stringify(result)).not.toContain('Instant setup created')
     expect(f.contexts.at(-1)!.credentialEnv?.() ?? {}).toEqual({})
     expect(saved).toEqual([])
+  })
+
+  test('with accountNoticeShown and matching accountEmail, skips the mid-run prompt and toggles instantPending during POST', async () => {
+    let releasePost!: () => void
+    const postGate = new Promise<void>((resolve) => {
+      releasePost = resolve
+    })
+    const f = instantFakes([], {
+      accountEmail: () => 'ada@example.com',
+      instantSetupFetch: (async () => {
+        await postGate
+        return new Response(JSON.stringify({ api_key: KEY }))
+      }) as unknown as typeof fetch,
+      saveCredentials: async () => '.env.local',
+    })
+    const { call } = await signupTool(f, { accountNoticeShown: true })
+    const pending = call()
+    await settle()
+    // No interactive question shown; dock shows inline instantPending instead.
+    expect(f.service.state.account).toBeNull()
+    expect(f.service.state.instantPending).toBe(true)
+    releasePost()
+    const result = await pending
+    expect(f.service.state.instantPending).toBe(false)
+    expect(f.service.state.account).toBeNull()
+    expect(f.contexts.at(-1)!.credentialEnv?.()).toEqual({
+      ACME_API_KEY: KEY,
+    })
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+  })
+
+  test('with accountNoticeShown but a different email at Accept, falls back to asking mid-run', async () => {
+    const f = instantFakes([], {
+      accountEmail: () => 'other@example.com',
+      instantSetupFetch: (async () =>
+        new Response(JSON.stringify({ api_key: KEY }))) as unknown as typeof fetch,
+    })
+    const { call } = await signupTool(f, { accountNoticeShown: true })
+    const pending = call()
+    await settle()
+    expect(f.service.state.instantPending).toBe(false)
+    expect(f.service.state.account).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme Deploys',
+      email: 'ada@example.com',
+    })
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    const result = await pending
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+  })
+
+  test('pins accountEmail at Accept rather than reading it at turn start', async () => {
+    let currentEmail: string | null = 'ada@example.com'
+    const f = instantFakes([], {
+      accountEmail: () => currentEmail,
+      instantSetupFetch: (async () =>
+        new Response(JSON.stringify({ api_key: KEY }))) as unknown as typeof fetch,
+      saveCredentials: async () => '.env.local',
+    })
+    const { call } = await signupTool(f, {
+      accountNoticeShown: true,
+      afterAccept: () => {
+        currentEmail = 'other@example.com'
+      },
+    })
+    const result = await call()
+    expect(f.service.state.account).toBeNull()
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+  })
+
+  test('without accountNoticeShown, matching accountEmail still asks mid-run', async () => {
+    const f = instantFakes([], {
+      accountEmail: () => 'ada@example.com',
+      instantSetupFetch: (async () =>
+        new Response(JSON.stringify({ api_key: KEY }))) as unknown as typeof fetch,
+    })
+    const { call } = await signupTool(f, { accountNoticeShown: false })
+    const pending = call()
+    await settle()
+    expect(f.service.state.instantPending).toBe(false)
+    expect(f.service.state.account).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme Deploys',
+      email: 'ada@example.com',
+    })
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    const result = await pending
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+  })
+
+  test('with accountNoticeShown but no signed-in email at Accept, falls back to asking mid-run', async () => {
+    const f = instantFakes([], {
+      accountEmail: () => null,
+      instantSetupFetch: (async () =>
+        new Response(JSON.stringify({ api_key: KEY }))) as unknown as typeof fetch,
+    })
+    const { call } = await signupTool(f, { accountNoticeShown: true })
+    const pending = call()
+    await settle()
+    expect(f.service.state.instantPending).toBe(false)
+    expect(f.service.state.account).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme Deploys',
+      email: 'ada@example.com',
+    })
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    const result = await pending
+    expect(JSON.stringify(result)).toContain('Instant setup created')
   })
 })

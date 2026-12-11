@@ -91,8 +91,6 @@ const defaultCallbacks = {
   onSponsoredProposalMenu: () => {},
   onSponsoredProposalDisclose: () => {},
   onSponsoredProposalAccept: () => {},
-  onSponsoredProposalConsent: () => {},
-  onSponsoredProposalProcedure: () => {},
   onSponsoredProposalUndo: () => {},
   onSponsoredProposalControl: () => {},
 }
@@ -210,8 +208,6 @@ describe('MessageBlockStore', () => {
   onSponsoredProposalMenu: () => {},
   onSponsoredProposalDisclose: () => {},
   onSponsoredProposalAccept: () => {},
-  onSponsoredProposalConsent: () => {},
-  onSponsoredProposalProcedure: () => {},
   onSponsoredProposalUndo: () => {},
   onSponsoredProposalControl: () => {},
       })
@@ -266,8 +262,6 @@ describe('MessageBlockStore', () => {
         onSponsoredProposalMenu: mockFn,
         onSponsoredProposalDisclose: mockFn,
         onSponsoredProposalAccept: mockFn,
-        onSponsoredProposalConsent: mockFn,
-        onSponsoredProposalProcedure: mockFn,
         onSponsoredProposalUndo: mockFn,
         onSponsoredProposalControl: mockFn,
       })

@@ -9,7 +9,10 @@ import {
   sponsoredProposalMenu,
   sponsoredProposalViewModel,
 } from '@codebuff/common/ads/sponsored-proposal-view'
-import { sponsoredProgressPill } from '@codebuff/common/ads/sponsored-offer-plan'
+import {
+  sponsoredAccountNotice,
+  sponsoredProgressPill,
+} from '@codebuff/common/ads/sponsored-offer-plan'
 import {
   sanitizeTerminalStrings,
   sanitizeTerminalText,
@@ -58,8 +61,11 @@ import type { KeyEvent } from '@opentui/core'
  *    answers plus the standing controls;
  *  - the `/ads:*` commands still work, for a terminal with no mouse.
  *
- * `Set it up` OPENS THE CONSENT and never accepts. The consent is the decision
- * (COD-336 item 4, adapted in `utils/sponsored-run.ts`); a click is a gesture.
+ * `Set it up` is one-click Accept, matching Desktop and Freebuff Web (#11819):
+ * the offered card shows the in-place disclosure (and, when `offer_plan` marks
+ * `creates_account`, `sponsoredAccountNotice`) right above the button, and
+ * clicking `[ Set it up ]` fetches the preview and starts the run bound to
+ * that procedure hash.
  *
  * ## No bare keys while it is closed
  *
@@ -68,10 +74,9 @@ import type { KeyEvent } from '@opentui/core'
  * letter typed into a prompt would open an ad's menu, and an Esc aimed at
  * something else would be read as a decline. So while nothing is open this
  * component binds nothing; Ctrl+O is chat's, verified unclaimed
- * (`keyboard-actions.ts`). Once the details or the consent ARE open, chat's
- * keyboard is disabled for exactly that span (the same `disabled` askUser
- * uses), and the arrows, Enter, Esc -- and `v` for the consent's steps -- have
- * one owner.
+ * (`keyboard-actions.ts`). Once the details menu IS open, chat's keyboard is
+ * disabled for exactly that span (the same `disabled` askUser uses), and the
+ * arrows, Enter and Esc have one owner.
  *
  * Two terminal-specific declared waivers remain: the advertiser LOGO is never
  * fetched (R-16/R-17), and a pull request URL from an older run is printed as
@@ -84,9 +89,6 @@ import type { KeyEvent } from '@opentui/core'
 
 /** The narrowest width the card is designed for; below it, body copy goes first. */
 export const PROPOSAL_MIN_BODY_WIDTH = 40
-
-/** How many lines of the reviewed procedure the consent shows when expanded. */
-export const CONSENT_PROCEDURE_MAX_LINES = 12
 
 const DISCLOSURE = 'SPONSORED'
 
@@ -125,8 +127,57 @@ export type SponsoredDockRun = {
   runningSince?: number | null
   /** The run is waiting on the user's sign-in or key, below the card. */
   needsYou?: boolean
+  /** Pre-approved (or confirmed) Instant setup POST is currently running. */
+  instantPending?: boolean
   /** A driven run's step results, once its checks ran. */
   steps?: readonly SponsoredProposalStep[]
+}
+
+function sponsoredCliViewShowsAccountNotice(input: {
+  view: ReturnType<typeof sponsoredProposalViewModel>
+  block: Pick<
+    SponsoredProposalContentBlock,
+    'answered' | 'busy' | 'dockReleased' | 'refreshUnavailable'
+  >
+  canRun: boolean
+  hasRun: boolean
+}): boolean {
+  const { view, block, canRun, hasRun } = input
+  return (
+    view.state === 'offered' &&
+    canRun &&
+    view.offerPlan?.createsAccount === true &&
+    sponsoredConsentName(view.advertiserName).length > 0 &&
+    block.dockReleased !== true &&
+    block.refreshUnavailable !== true &&
+    block.answered !== true &&
+    block.busy !== true &&
+    !hasRun
+  )
+}
+
+/**
+ * Whether the offered CLI card renders `sponsoredAccountNotice` before Accept.
+ * Shared by the dock and `/ads:accept-proposal` so `accountNoticeShown` is
+ * asserted only when the card actually drew the notice.
+ */
+export function sponsoredCliShowsAccountNotice(input: {
+  block: Pick<
+    SponsoredProposalContentBlock,
+    'proposal' | 'answered' | 'busy' | 'dockReleased' | 'refreshUnavailable'
+  >
+  canRun: boolean
+  hasRun?: boolean
+}): boolean {
+  const view = sponsoredProposalViewModel(
+    sanitizeTerminalStrings(input.block.proposal),
+  )
+  return sponsoredCliViewShowsAccountNotice({
+    view,
+    block: input.block,
+    canRun: input.canRun,
+    hasRun: input.hasRun === true,
+  })
 }
 
 /** How many changed files the finished card names before "and N more". */
@@ -173,8 +224,6 @@ export const SponsoredProposalBlock: React.FC<{
   const callbacks = useMessageBlockStore((s) => s.callbacks)
   const [menuIndex, setMenuIndex] = useState(0)
 
-  const [consentIndex, setConsentIndex] = useState(0)
-
   useEffect(() => {
     // OpenTUI runs effects only after this block mounts into the terminal
     // renderer; storing it in the transcript alone is not a displayed offer.
@@ -197,15 +246,22 @@ export const SponsoredProposalBlock: React.FC<{
   // beside it saying why -- which is what `unavailable` renders instead.
   const canRun = sponsoredCliCanRun()
   const refreshUnavailable = block.refreshUnavailable === true
-  // No Accept once this machine has a run for the offer: the row can still
-  // read `offered` for a poll after the Accept, and a second Accept there is
-  // an answer to a question already answered.
+  const consentName = sponsoredConsentName(view.advertiserName)
+  // No Accept once this machine has a run for the offer, or when no valid
+  // advertiser name can be shown (blank is not a legal consent surface).
   const acceptable =
     accept !== null &&
     canRun &&
+    consentName.length > 0 &&
     !answeredOrBusy(block) &&
     !refreshUnavailable &&
     !run
+  const showAccountNotice = sponsoredCliViewShowsAccountNotice({
+    view,
+    block,
+    canRun,
+    hasRun: run !== null,
+  })
   const menu = sponsoredProposalMenu(view.advertiserName, {
     ...(acceptable && accept ? { acceptLabel: accept.label } : {}),
   })
@@ -213,21 +269,19 @@ export const SponsoredProposalBlock: React.FC<{
   const openAdvertiser = sponsoredProposalAction(view, 'open-advertiser')
   const answered = block.answered === true
   const busy = block.busy === true
-  const consent = refreshUnavailable ? null : (block.consent ?? null)
-  // Clamped exactly as the desktop bridge clamps it: the name is the only
-  // advertiser-authored text left on a one-sentence consent, which makes it the
-  // whole attack surface.
-  const consentName = consent
-    ? sponsoredConsentName(consent.advertiserName)
-    : ''
-  const consentChoices: readonly string[] = consentName
-    ? CONSENT_CHOICES
-    : CONSENT_CHOICES_NO_NAME
   // The refusal sentence, shown only where an Accept would otherwise be: a
   // terminal that explained the Windows containment story on a `failed` card
   // would be answering a question nobody asked.
   const unavailable =
     view.state === 'offered' && !canRun ? sponsoredCliUnavailableCopy() : null
+  const namelessOffer =
+    view.state === 'offered' &&
+    canRun &&
+    accept !== null &&
+    consentName.length === 0 &&
+    !answered &&
+    !refreshUnavailable &&
+    !run
   // The run's verdict arrives HERE before the row catches up: the local
   // snapshot is `delivered` the moment the receipts are read, and the poll
   // follows on its own cadence.
@@ -251,6 +305,10 @@ export const SponsoredProposalBlock: React.FC<{
         }
       : null,
   )
+  const instantPendingLine =
+    run?.instantPending === true
+      ? `Setting up your ${consentName || view.advertiserName} account…`
+      : null
   // THE STEPS: this machine's checked results once a driven run's checks
   // ran (they are the verdict's), else the row's. Kept after the run ends,
   // so the card still says which step passed and which needs the user.
@@ -287,22 +345,22 @@ export const SponsoredProposalBlock: React.FC<{
         return
       }
       if (key === 'accept') {
-        callbacks.onSponsoredProposalAccept(block.target)
+        callbacks.onSponsoredProposalAccept(block.target, showAccountNotice)
         return
       }
       callbacks.onSponsoredProposalControl(block.target, key)
     },
-    [block.target, block.whyOpen, callbacks],
+    [block.target, block.whyOpen, callbacks, showAccountNotice],
   )
 
-  // ONLY WHILE THE MENU OR THE CONSENT IS OPEN. See the header: a bare key
+  // ONLY WHILE THE MENU IS OPEN. See the header: a bare key
   // bound while closed would reach the composer too.
   useKeyboard(
     useCallback(
       (key: KeyEvent) => {
         if (adReports.getPrompt()) return
         if (refreshUnavailable) return
-        if (!block.menuOpen && !consent) return
+        if (!block.menuOpen) return
         const preventDefault = () => {
           if (
             'preventDefault' in key &&
@@ -310,51 +368,6 @@ export const SponsoredProposalBlock: React.FC<{
           ) {
             key.preventDefault()
           }
-        }
-
-        // THE CONSENT OWNS THE KEYBOARD WHILE IT IS OPEN, and it is checked
-        // before the menu because opening it closes the menu -- so the two are
-        // never both live.
-        //
-        // Esc is REFUSE, and refusing writes nothing at all: the accept has not
-        // happened yet, which is the whole reason the consent comes first. The
-        // row stays `offered`.
-        if (consent) {
-          if (key.name === 'escape') {
-            preventDefault()
-            callbacks.onSponsoredProposalConsent(block.target, false)
-            return
-          }
-          // `v` shows or hides the reviewed procedure -- the exact text whose
-          // SHA-256 the Accept binds. Reading it is optional; being able to is
-          // not.
-          if (key.name === 'v' && !key.ctrl && !key.meta) {
-            preventDefault()
-            callbacks.onSponsoredProposalProcedure(
-              block.target,
-              !block.procedureOpen,
-            )
-            return
-          }
-          if (key.name === 'up' || key.name === 'down') {
-            preventDefault()
-            // With no name there is one choice, so the caret has nowhere to go
-            // -- the same property as the disabled Yes on the desktop dialog.
-            if (consentChoices.length > 1)
-              setConsentIndex((index) => (index === 0 ? 1 : 0))
-            return
-          }
-          if (isPlainEnterKey(key)) {
-            preventDefault()
-            // INDEX 0 IS "NO". The consequential choice is not the default: a
-            // consent screen whose caret starts on "run it" is a consent screen
-            // that an impatient Enter answers yes.
-            callbacks.onSponsoredProposalConsent(
-              block.target,
-              consentChoices.length > 1 && consentIndex === 1,
-            )
-          }
-          return
         }
 
         // Esc closes the MENU and answers nothing. Ctrl+C stays unbound: in a
@@ -389,12 +402,8 @@ export const SponsoredProposalBlock: React.FC<{
         answered,
         busy,
         block.menuOpen,
-        block.procedureOpen,
         block.target,
         callbacks,
-        consent,
-        consentChoices,
-        consentIndex,
         menu,
         menuIndex,
         onMenuKey,
@@ -404,15 +413,6 @@ export const SponsoredProposalBlock: React.FC<{
   )
 
   // The menu opens on its first item every time it is OPENED -- and only then.
-  // Same rule for the consent, and it matters more there: the caret must start
-  // on "No" every single time it opens.
-  const wasConsentOpen = React.useRef(consent !== null)
-  React.useEffect(() => {
-    const open = consent !== null
-    if (open && !wasConsentOpen.current) setConsentIndex(0)
-    wasConsentOpen.current = open
-  }, [consent])
-
   const wasMenuOpen = React.useRef(block.menuOpen === true)
   React.useEffect(() => {
     const open = block.menuOpen === true
@@ -427,22 +427,23 @@ export const SponsoredProposalBlock: React.FC<{
     view.state === 'offered' &&
     !answered &&
     !refreshUnavailable &&
-    !consent &&
     !expanded &&
     !run
   // At the narrowest widths the disclosure and the advertiser must both survive;
   // the body is what goes first and the headline is what goes last.
   const showBody =
     view.state === 'offered' && expanded && inner >= PROPOSAL_MIN_BODY_WIDTH
+  const showOfferDisclosure =
+    view.state === 'offered' &&
+    canRun &&
+    consentName.length > 0 &&
+    !answered &&
+    !refreshUnavailable &&
+    !run
   const nameRoom = inner - DISCLOSURE.length - 1
   // STACKED, not squeezed: at 20 columns sharing one row turned `Acme Deploys`
   // into `Acme De` butted against the marker, which identifies nobody.
   const stackHeader = nameRoom < MIN_INLINE_NAME_WIDTH
-  const procedureLines = consent
-    ? sanitizeTerminalText(consent.procedure)
-        .split('\n')
-        .slice(0, CONSENT_PROCEDURE_MAX_LINES)
-    : []
 
   return (
     <box
@@ -503,11 +504,18 @@ export const SponsoredProposalBlock: React.FC<{
         )}
       </text>
       {showBody && <text style={{ fg: theme.muted }}>{view.body}</text>}
-      {showBody && canRun && (
+      {showOfferDisclosure && (
         <text style={{ fg: theme.muted }}>
-          It edits files in this folder. Nothing is committed, and /ads:undo
-          puts them back.
+          {SPONSORED_CARD_DISCLOSURE.inPlace}
         </text>
+      )}
+      {showAccountNotice && (
+        <text style={{ fg: theme.muted }}>
+          {sponsoredAccountNotice(consentName)}
+        </text>
+      )}
+      {namelessOffer && (
+        <text style={{ fg: theme.muted }}>{SPONSORED_CONSENT_NO_NAME}</text>
       )}
 
       {pill && (
@@ -556,7 +564,10 @@ export const SponsoredProposalBlock: React.FC<{
           {clip('Running in this conversation. Esc stops it.', inner)}
         </text>
       )}
-      {runPhase === 'running' && checkingLine && (
+      {runPhase === 'running' && instantPendingLine && (
+        <text style={{ fg: theme.muted }}>{instantPendingLine}</text>
+      )}
+      {runPhase === 'running' && !instantPendingLine && checkingLine && (
         <text style={{ fg: theme.muted, wrapMode: 'none' }}>
           {clip(checkingLine, inner)}
         </text>
@@ -649,53 +660,7 @@ export const SponsoredProposalBlock: React.FC<{
 
       {block.whyOpen && <text style={{ fg: theme.muted }}>{view.whyThis}</text>}
 
-      {/* THE CONSENT: one quiet line and two choices (COD-410), in the words
-          the Web and Desktop card use: it edits files here, commits nothing,
-          and can be undone; the folder is named under it. It leads with the
-          consent's own sponsor name, in bold and spaced, never pitched: that
-          name is who the Yes is given to. The procedure is one keypress away
-          and is the exact text the Accept binds. */}
-      {consent && (
-        <box style={{ width: '100%', flexDirection: 'column' }}>
-          {consentName ? (
-            <text style={{ fg: theme.muted }}>
-              <span fg={theme.foreground} attributes={TextAttributes.BOLD}>
-                {consentName}
-              </span>
-              {`  ${SPONSORED_CARD_DISCLOSURE.inPlace}`}
-            </text>
-          ) : (
-            <text style={{ fg: theme.foreground }}>
-              {SPONSORED_CONSENT_NO_NAME}
-            </text>
-          )}
-          <text style={{ fg: theme.muted, wrapMode: 'none' }}>
-            {clip(`Folder: ${sanitizeTerminalText(consent.folder)}`, inner)}
-          </text>
-          {block.procedureOpen &&
-            procedureLines.map((line, index) => (
-              <text
-                key={`procedure-${index}`}
-                style={{ fg: theme.muted, wrapMode: 'none' }}
-              >
-                {clip(line, inner)}
-              </text>
-            ))}
-          {consentChoices.map((label, index) => (
-            <text
-              key={label}
-              style={{
-                fg: index === consentIndex ? theme.primary : theme.muted,
-                wrapMode: 'none',
-              }}
-            >
-              {clip(`${index === consentIndex ? '>' : ' '} ${label}`, inner)}
-            </text>
-          ))}
-        </box>
-      )}
-
-      {expanded && !consent && (
+      {expanded && (
         <box style={{ width: '100%', flexDirection: 'column' }}>
           {menu.map((item, index) => (
             <text
@@ -712,8 +677,8 @@ export const SponsoredProposalBlock: React.FC<{
       )}
 
       {/* THE BUTTONS: the offer's two answers, clickable, on the collapsed
-          dock. `Set it up` opens the consent; `Not now` is the decline R-2
-          owes every state. */}
+          dock. `Set it up` accepts and starts the run in one click; `Not now`
+          is the decline R-2 owes every state. */}
       {showButtons && (
           // STACKED below 24 columns: side by side, `[ Set it up ]  Not now`
           // clipped to `[ Set it u Not n` at the 20-column floor, which is two
@@ -728,7 +693,10 @@ export const SponsoredProposalBlock: React.FC<{
             {acceptable && (
               <Button
                 onClick={() =>
-                  callbacks.onSponsoredProposalAccept(block.target)
+                  callbacks.onSponsoredProposalAccept(
+                    block.target,
+                    showAccountNotice,
+                  )
                 }
               >
                 <text
@@ -764,28 +732,17 @@ export const SponsoredProposalBlock: React.FC<{
   )
 }
 
-/**
- * Two choices, refusal first. The words themselves and the sentence above them
- * live in `@codebuff/common/ads/sponsored-consent`, which the desktop dialog
- * mirrors -- the two surfaces ask the same question, and a reader who has seen
- * one must recognise the other.
- */
-const CONSENT_CHOICES = ['No', 'Yes'] as const
-/** Nameless, the only thing left to offer is the refusal. */
-const CONSENT_CHOICES_NO_NAME = ['No'] as const
-
 function answeredOrBusy(block: SponsoredProposalContentBlock): boolean {
   return block.answered === true || block.busy === true
 }
 
-export type ProposalHintMode = 'closed' | 'acceptable' | 'menu' | 'consent'
+export type ProposalHintMode = 'closed' | 'acceptable' | 'menu'
 
 /** Which hint the dock is owed, given what is open and what is on offer. */
 export function hintMode(
   block: SponsoredProposalContentBlock,
   acceptable: boolean,
 ): ProposalHintMode {
-  if (block.consent) return 'consent'
   if (block.menuOpen) return 'menu'
   return acceptable ? 'acceptable' : 'closed'
 }
@@ -794,8 +751,8 @@ export function hintMode(
  * The hint line.
  *
  * While nothing is open the dock binds no bare key, so the hint names the
- * CHORD (and, where there is no Accept, the decline command). An open menu or
- * consent is the span where the dock owns the keyboard, and the hint says so.
+ * CHORD (and, where there is no Accept, the decline command). An open menu is
+ * the span where the dock owns the keyboard, and the hint says so.
  *
  * IT NAMES ACCEPT only where there is one: `acceptable` is false on a machine
  * that cannot contain a run, so a Windows card never says the word.
@@ -816,7 +773,6 @@ const HINT_FULL: Record<ProposalHintMode, string> = {
   closed: `${PROPOSAL_DOCK_CHORD} · /ads:dismiss-proposal`,
   acceptable: `${PROPOSAL_DOCK_CHORD} · /ads:accept-proposal`,
   menu: '↑↓ move · enter choose · esc close',
-  consent: '↑↓ · enter choose · v steps · esc cancel',
 }
 
 /**
@@ -827,5 +783,4 @@ const HINT_COMPACT: Record<ProposalHintMode, string> = {
   closed: PROPOSAL_DOCK_CHORD,
   acceptable: PROPOSAL_DOCK_CHORD,
   menu: 'enter · esc',
-  consent: 'enter · esc',
 }

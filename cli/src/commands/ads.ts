@@ -1,4 +1,11 @@
+import {
+  SPONSORED_CONSENT_NO_NAME,
+  sponsoredConsentName,
+} from '@codebuff/common/ads/sponsored-consent'
+import { sanitizeTerminalText } from '@codebuff/common/util/terminal-safe-text'
+import { sponsoredCliShowsAccountNotice } from '../components/blocks/sponsored-proposal-block'
 import { useMessageBlockStore } from '../state/message-block-store'
+import { useSponsoredRunStore } from '../state/sponsored-run-store'
 
 import { getAuthToken } from '../utils/auth'
 import { setSponsoredProposalPrefs } from '../utils/sponsored-proposal-api'
@@ -128,25 +135,39 @@ export const handleProposalNeverAdvertiser = (
   )
 
 /**
- * `/ads:accept-proposal` — open the consent screen for the offer in the dock.
+ * `/ads:accept-proposal` — accept and start the offer in the dock.
  *
- * IT STARTS NOTHING. The command is the gesture, as the dock's `Set it up`
- * button and its menu item are; the consent is the decision, and only the
- * consent can approve a run (COD-336 item 4, adapted for a terminal in
- * `utils/sponsored-run.ts`). Returns null when it opened one.
+ * Goes through the same one-click Accept callback as the card's `[ Set it up ]`
+ * button and menu item, refusing nameless offers and only asserting
+ * `accountNoticeShown` when the card is currently on screen showing the notice.
  */
 export function handleProposalAccept(messages: ChatMessage[]): string | null {
   const block = liveSponsoredProposal(messages)
-  if (!block) return 'No sponsored proposal on screen.'
+  if (!block || block.dockReleased) return 'No sponsored proposal on screen.'
   if (block.refreshUnavailable) return proposalRefreshUnavailableMessage()
-  if (block.proposal.state !== 'offered') {
+  const runSnapshot = useSponsoredRunStore.getState().snapshot
+  const hasRun =
+    runSnapshot !== null &&
+    runSnapshot.proposalId === block.proposal._id &&
+    runSnapshot.phase !== 'idle'
+  if (block.proposal.state !== 'offered' || hasRun) {
     return 'That sponsored task has already been answered.'
   }
   const unavailable = sponsoredCliUnavailableCopy()
   if (unavailable) return unavailable
+  if (
+    !sponsoredConsentName(sanitizeTerminalText(block.proposal.advertiser_name))
+  ) {
+    return SPONSORED_CONSENT_NO_NAME
+  }
+  const noticeShown = sponsoredCliShowsAccountNotice({
+    block,
+    canRun: true,
+    hasRun: false,
+  })
   useMessageBlockStore
     .getState()
-    .callbacks.onSponsoredProposalAccept(block.target)
+    .callbacks.onSponsoredProposalAccept(block.target, noticeShown)
   return null
 }
 

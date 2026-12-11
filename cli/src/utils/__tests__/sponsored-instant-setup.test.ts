@@ -280,11 +280,21 @@ describe('the grant and the Yes around it', () => {
     expect(h.sent).toEqual([{ url: ENDPOINT, body: { assertion: ASSERTION } }])
     expect(h.outcomes).toEqual([
       { outcome: 'offered' },
-      { outcome: 'connected', account: 'created' },
+      { outcome: 'connected', account: 'created', preApproved: false },
     ])
     const logged = JSON.stringify(h.outcomes)
     for (const secret of [EMAIL, ASSERTION, KEY])
       expect(logged).not.toContain(secret)
+
+    const pre = harness([grant()])
+    const prePrepared = await pre.step.prepare(signal())
+    expect(
+      (await prePrepared!.finish(signal(), { preApproved: true }))?.apiKey,
+    ).toBe(KEY)
+    expect(pre.outcomes).toEqual([
+      { outcome: 'offered' },
+      { outcome: 'connected', account: 'created', preApproved: true },
+    ])
   })
 
   test('a grant that would lapse is replaced, and only by one carrying the same email', async () => {
@@ -310,16 +320,18 @@ describe('the grant and the Yes around it', () => {
     expect(other.outcomes.at(-1)).toEqual({
       outcome: 'fell_back',
       reason: 'grant_expired',
+      preApproved: false,
     })
   })
 
   test('a POST that brings back no key falls back', async () => {
     const h = harness([grant()], () => new Response('nope', { status: 500 }))
     const prepared = await h.step.prepare(signal())
-    expect(await prepared!.finish(signal())).toBeNull()
+    expect(await prepared!.finish(signal(), { preApproved: true })).toBeNull()
     expect(h.outcomes.at(-1)).toEqual({
       outcome: 'fell_back',
       reason: 'no_key',
+      preApproved: true,
     })
   })
 })

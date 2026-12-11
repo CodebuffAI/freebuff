@@ -509,8 +509,8 @@ async function upstreamMessage(response: Response): Promise<string> {
 
 /**
  * The refusal's machine code beside its sentence. The run service needs the
- * code for exactly one decision: `procedure_changed` is answered by showing the
- * new task, where every other refusal is shown and left.
+ * code for exactly one decision: `procedure_changed` clears the preview binding
+ * and refuses without a silent retry so the user explicitly accepts again.
  */
 async function upstreamRefusal(
   response: Response,
@@ -581,7 +581,7 @@ const PROPOSAL_ERROR_SENTENCES: Record<string, string> = {
   offer_procedure_unavailable:
     'This sponsored task is no longer available. Nothing was started.',
   procedure_changed:
-    'This sponsored task changed after you reviewed it. Review the updated task to continue. Nothing was started.',
+    'This sponsored task changed before it could start. Try Set it up again to accept the updated task. Nothing was started.',
   accept_target_mismatch:
     'This sponsored task was offered for a different project. Nothing was started.',
   accept_surface_mismatch:

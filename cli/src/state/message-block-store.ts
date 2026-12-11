@@ -83,21 +83,17 @@ export interface MessageBlockCallbacks {
    * Keyed by TARGET (`owner/name`), never by message: a repository has one live
    * offer, and declining it in one place must not leave it standing in another.
    *
-   * ACCEPT IS TWO CALLBACKS, not one, and that is the COD-336 consent gate
-   * expressed in the type. `onSponsoredProposalAccept` OPENS the consent and
-   * writes nothing anywhere; `onSponsoredProposalConsent` carries the user's
-   * answer to it, and only `true` starts a run. A single "accept" callback
-   * would be a control that runs an advertiser's procedure on one keypress,
-   * which is exactly the pattern this channel exists not to be.
+   * `onSponsoredProposalAccept` runs the one-click Accept flow (preview +
+   * funded Accept bound to `procedureSha256`), carrying `accountNoticeShown`
+   * when the rendered card showed `sponsoredAccountNotice` before Accept.
    */
   onSponsoredProposalMenu: (target: string, open: boolean) => void
   onSponsoredProposalDisclose: (target: string, open: boolean) => void
-  /** Open the consent screen. Starts nothing, writes nothing. */
-  onSponsoredProposalAccept: (target: string) => void
-  /** The consent's answer. `false` refuses and leaves the row `offered`. */
-  onSponsoredProposalConsent: (target: string, approved: boolean) => void
-  /** Expand or collapse the consent's reviewed procedure ("View steps"). */
-  onSponsoredProposalProcedure: (target: string, open: boolean) => void
+  /** Accept and start the offered sponsored task (one-click, bound to preview hash). */
+  onSponsoredProposalAccept: (
+    target: string,
+    accountNoticeShown?: boolean,
+  ) => void
   /** Put back the files the run changed (`/ads:undo`, and the dock's Undo). */
   onSponsoredProposalUndo: () => void
   /** Dismiss, report, never-this-advertiser, or the channel opt-out. */
@@ -157,8 +153,6 @@ const initialCallbacks: MessageBlockCallbacks = {
   onSponsoredProposalMenu: noop,
   onSponsoredProposalDisclose: noop,
   onSponsoredProposalAccept: noop,
-  onSponsoredProposalConsent: noop,
-  onSponsoredProposalProcedure: noop,
   onSponsoredProposalUndo: noop,
   onSponsoredProposalControl: noop,
 }
