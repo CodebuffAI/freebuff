@@ -28,6 +28,7 @@ import {
   parsePackageJsonDependencies,
   sponsoredFitFloor,
   sponsoredFitGlobDecidable,
+  sponsoredFitGlobNamesMobileFile,
   sponsoredFitRoutes,
   expandSponsoredGlobBraces,
   SPONSORED_FIT_ECOSYSTEMS,
@@ -52,8 +53,12 @@ import type {
 
 export * from './sponsored-skill-fit-format'
 
-/** At most this many fit paths in one facts object; more marks the listing incomplete. */
-export const MAX_REPO_FACT_PATHS = 256
+/**
+ * At most this many fit paths in one facts object; more marks the listing
+ * incomplete. Room for a large Android or Flutter monorepo's path-only mobile
+ * files beside its manifests.
+ */
+export const MAX_REPO_FACT_PATHS = 1024
 /** Owen, 2026-10-14: at most 16 manifests and 400 dependency names, in memory only. */
 export const MAX_REPO_FACT_MANIFESTS = 16
 export const MAX_REPO_FACT_DEPENDENCY_NAMES = 400
@@ -453,9 +458,16 @@ export function sponsoredFitCheckDecidable(check: SponsoredSkillCheck): boolean 
     case 'file_exists':
       return sponsoredFitGlobDecidable(check.path)
     case 'file_contains':
-      return (check.changedOnly ?? true) === false && sponsoredFitGlobDecidable(check.path)
+      return (
+        (check.changedOnly ?? true) === false &&
+        sponsoredFitGlobDecidable(check.path) &&
+        !sponsoredFitGlobNamesMobileFile(check.path)
+      )
     case 'npm_version_floor':
-      return sponsoredFitGlobDecidable(check.path)
+      return (
+        sponsoredFitGlobDecidable(check.path) &&
+        !sponsoredFitGlobNamesMobileFile(check.path)
+      )
     case 'package_declared':
     case 'no_privileged_secrets':
     case 'changes_within':
@@ -785,6 +797,10 @@ export function sponsoredRepoFactsSummary(facts: SponsoredRepoFacts | null | und
     if (basename === 'composer.json') return 'php'
     if (basename === 'Gemfile') return 'ruby'
     if (basename === 'pom.xml' || basename.startsWith('build.gradle')) return 'java'
+    if (basename === 'AndroidManifest.xml') return 'android'
+    if (basename === 'pubspec.yaml' || basename === 'pubspec.lock') return 'flutter'
+    if (['Podfile', 'Podfile.lock', 'Package.swift', 'Package.resolved', 'project.pbxproj'].includes(basename))
+      return 'ios'
     return null
   }
   const all = new Set<string>()

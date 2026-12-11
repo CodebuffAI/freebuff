@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
+import { SPONSORED_FIT_FILE_NAMES } from './sponsored-skill-fit-format'
+import { SPONSORED_FIT_READ_NAMES } from './sponsored-skill-fit'
 import {
   cloudWorktreeCapabilitySchema,
   sponsoredCapabilitySchema,
@@ -263,6 +265,32 @@ describe('the cloud execution is server-assigned', () => {
 })
 
 describe('the worktree fit facts (Track A5)', () => {
+  test('the command lists every fit basename and reads only the designated files', () => {
+    const root = mkdtempSync(join(tmpdir(), 'web-fit-paths-'))
+    try {
+      expect(spawnSync('git', ['init', '-q'], { cwd: root }).status).toBe(0)
+      const paths = SPONSORED_FIT_FILE_NAMES.map((name) => {
+        if (name === 'AndroidManifest.xml') return 'android/app/src/main/AndroidManifest.xml'
+        if (name === 'project.pbxproj') return 'App.xcodeproj/project.pbxproj'
+        return name.replace('*', '-dev')
+      })
+      for (const path of paths) {
+        const file = join(root, path)
+        mkdirSync(join(file, '..'), { recursive: true })
+        writeFileSync(file, 'example content')
+      }
+      const run = spawnSync('sh', ['-c', WEB_CAPABILITY_COMMAND], { cwd: root, encoding: 'utf8' })
+      expect(run.status).toBe(0)
+      const facts = parseWebWorktreeFacts(run.stdout)
+      expect(facts.fitPaths?.sort()).toEqual(paths.sort())
+      expect([...(facts.fitFiles?.keys() ?? [])].sort()).toEqual(
+        SPONSORED_FIT_READ_NAMES.map((name) => name.replace('*', '-dev')).sort(),
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test('the command prints the fit manifests, shallowest first, and the facts parse on the route', async () => {
     const root = mkdtempSync(join(tmpdir(), 'web-fit-'))
     try {

@@ -118,6 +118,25 @@ export const SPONSORED_FIT_ECOSYSTEMS: {
 }
 
 /**
+ * Mobile build files: listed by path, never read. Older clients omit them
+ * yet report `complete`, so nothing may require them absent
+ * (`fit.mustNotExist`) or read them (`file_contains`, `npm_version_floor`).
+ */
+const SPONSORED_FIT_MOBILE_NAMES = [
+  'AndroidManifest.xml',
+  'settings.gradle',
+  'settings.gradle.kts',
+  'libs.versions.toml',
+  'pubspec.yaml',
+  'pubspec.lock',
+  'Podfile',
+  'Podfile.lock',
+  'Package.swift',
+  'Package.resolved',
+  'project.pbxproj',
+] as const
+
+/**
  * The CLOSED set of basenames (globs over one path segment) the fit oracle
  * knows a repository's listing for: every manifest above, the lockfiles, the
  * other ecosystems' manifests (reported, never routed yet) and the marker
@@ -150,6 +169,7 @@ export const SPONSORED_FIT_FILE_NAMES = [
   'pom.xml',
   'build.gradle',
   'build.gradle.kts',
+  ...SPONSORED_FIT_MOBILE_NAMES,
   // Markers a skill may require to be absent.
   '.coderabbit.yaml',
   '.coderabbit.yml',
@@ -356,6 +376,15 @@ export function sponsoredFitGlobDecidable(glob: string): boolean {
   })
 }
 
+/** Whether `glob` can match a mobile build file, which facts list but never read. */
+export function sponsoredFitGlobNamesMobileFile(glob: string): boolean {
+  return expandSponsoredGlobBraces(glob).some((alternative) =>
+    (SPONSORED_FIT_MOBILE_NAMES as readonly string[]).includes(
+      alternative.split('/').at(-1) ?? '',
+    ),
+  )
+}
+
 function validRouteGlob(glob: unknown): glob is string {
   return (
     typeof glob === 'string' &&
@@ -363,7 +392,8 @@ function validRouteGlob(glob: unknown): glob is string {
     glob.length <= 200 &&
     !glob.startsWith('/') &&
     !glob.split('/').includes('..') &&
-    sponsoredFitGlobDecidable(glob)
+    sponsoredFitGlobDecidable(glob) &&
+    !sponsoredFitGlobNamesMobileFile(glob)
   )
 }
 
