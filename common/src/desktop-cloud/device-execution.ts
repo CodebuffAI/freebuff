@@ -17,6 +17,9 @@ export const DEVICE_READ_BYTES = 64 * 1024
 export const DEVICE_DIRECTORY_ENTRIES = 100
 export const DEVICE_OPERATION_MS = 25_000
 export const DEVICE_HEARTBEAT_MS = 10_000
+/** The most sessions one `POST device-execution/presence` may renew: Desktop's 32 folder
+ * connections, with room for a reconnect's new session beside the old one. */
+export const DEVICE_PRESENCE_BATCH_MAX = 64
 /** The longest ago a wake's command may be told to have ended; Desktop tells an older one as this old.
  * Well inside the two days of Stops Cloud compares it with. */
 export const DEVICE_WAKE_AGE_MAX_MS = 24 * 60 * 60_000
@@ -753,6 +756,8 @@ export const deviceCapabilities = z
     readOnlyOpener: z.literal(true).optional(),
     /** Renews presence only for a heartbeat the computer answered (api.ts, `presence`). */
     presenceAck: z.literal(true).optional(),
+    /** Takes every folder's heartbeat answers in one `POST presence` (devicePresenceBatchRequest). */
+    presenceBatch: z.literal(true).optional(),
     sideParentScope: z.literal(true).optional(),
     cloudTools: z.literal(true).optional(),
     codexServiceTier: z.literal(true).optional(),
@@ -777,6 +782,22 @@ export const deviceCapabilities = z
 export const DEVICE_SESSION_HEADER = 'x-freebuff-device-session'
 export const DEVICE_TOKEN_HEADER = 'x-freebuff-device-token'
 export const DEVICE_PROJECT_HEADER = 'x-freebuff-device-project'
+
+/** `POST device-execution/presence`: one computer's heartbeat answers for all its folders, each
+ * session with its own device token, so one request renews what took one per folder. */
+export const devicePresenceBatchRequest = z
+  .object({
+    sessions: z
+      .array(z.object({ id: deviceIdSchema, token: z.string().min(1).max(128) }).strict())
+      .min(1)
+      .max(DEVICE_PRESENCE_BATCH_MAX),
+  })
+  .strict()
+/** `missed`: no live stream binding in Redis (a rotation, an expired session). Desktop answers
+ * those one at a time on `POST <session>/presence`, which authenticates against Postgres. */
+export const devicePresenceBatchResponse = z
+  .object({ renewed: z.array(deviceIdSchema), missed: z.array(deviceIdSchema) })
+  .strict()
 
 /** Deterministic UUID-shaped identity from a SHA-256 digest; never a credential. */
 export function deviceIdentity(hex: string): string {
