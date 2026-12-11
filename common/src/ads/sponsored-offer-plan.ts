@@ -31,6 +31,7 @@
  * surface reads one off the wire.
  */
 
+import { declaredInstantSetup } from './sponsored-instant-setup'
 import {
   formatSponsoredStepCount,
   parseSponsoredProcedureSteps,
@@ -101,6 +102,13 @@ export type SponsoredOfferPlan = {
   needsUser: string[]
   /** Null when there is neither run history nor a step count to go on. */
   estimateSeconds: number | null
+  /**
+   * The procedure declares Instant setup (`instant-setup:`), so a hosted run
+   * can create the advertiser account with the user's email without asking
+   * mid-run when the offer said so before Accept ({@link sponsoredAccountNotice}).
+   * Absent otherwise.
+   */
+  createsAccount?: true
 }
 
 /** The wire shape, on the proposal row as `offer_plan`. */
@@ -108,6 +116,16 @@ export type SponsoredOfferPlanWire = {
   step_count: number | null
   needs_user: string[]
   estimate_seconds: number | null
+  creates_account?: true
+}
+
+/**
+ * The offer's account notice, said before Accept whenever the run would
+ * create the advertiser account by itself: the Accept is the only consent
+ * that run asks for, so the card must say what it covers.
+ */
+export function sponsoredAccountNotice(advertiserName: string): string {
+  return `This will create your ${advertiserName} account using your email.`
 }
 
 /**
@@ -159,6 +177,7 @@ export function sponsoredOfferPlan(input: {
       perfectRunSeconds: input.perfectRunSeconds ?? [],
       stepCount,
     }),
+    ...(declaredInstantSetup(input.procedure) ? { createsAccount: true } : {}),
   }
 }
 
@@ -182,6 +201,7 @@ export function sponsoredOfferPlanToWire(
     step_count: plan.stepCount,
     needs_user: plan.needsUser,
     estimate_seconds: plan.estimateSeconds,
+    ...(plan.createsAccount ? { creates_account: true } : {}),
   }
 }
 
@@ -217,6 +237,7 @@ export function sponsoredOfferPlanFromWire(
     stepCount: stepCount === 0 ? null : stepCount,
     needsUser: dedupeNeeds(needsUser),
     estimateSeconds: estimateSeconds === 0 ? null : estimateSeconds,
+    ...(wire.creates_account === true ? { createsAccount: true } : {}),
   }
 }
 
