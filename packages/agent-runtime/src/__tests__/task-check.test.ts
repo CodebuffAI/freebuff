@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   BACKGROUND_WAKE_METADATA_KEY,
   TASK_CHECK_SAMPLE_RATE,
+  TASK_CHECK_TOOL_NAME,
 } from '@codebuff/common/constants/agent-turn-kpis'
 
 import { checkTask, shouldCheckTask } from '../task-check'
@@ -51,7 +52,11 @@ describe('checkTask', () => {
       lines,
     }
   }
-  function replying(chunks: Array<{ type: 'text'; text: string } | { type: 'error'; message: string }>): SummaryStream {
+  type Chunk =
+    | { type: 'text'; text: string }
+    | { type: 'error'; message: string }
+    | { type: 'tool-call'; toolName: string; toolCallId: string; input: unknown }
+  function replying(chunks: Chunk[]): SummaryStream {
     return (() =>
       (async function* () {
         for (const chunk of chunks) yield chunk
@@ -59,9 +64,35 @@ describe('checkTask', () => {
   }
   const history = [] as never[]
 
-  test('a one-word answer is read and logs nothing', async () => {
+  const call = (input: unknown): Chunk => ({
+    type: 'tool-call',
+    toolName: TASK_CHECK_TOOL_NAME,
+    toolCallId: 'c1',
+    input,
+  })
+
+  test('the tool call is the answer, with its feedback cleaned', async () => {
     const { logger, lines } = recordingLogger()
-    expect(await checkTask({ history, system: 's', logger, stream: replying([{ type: 'text', text: 'Yes' }]) })).toBe('yes')
+    const items = [' No tool to open a PR. ', '', 'a', 'b', 'c']
+    expect(
+      await checkTask({ history, system: 's', logger, stream: replying([call({ delivered: 'no', feedback: items })]) }),
+    ).toEqual({ answer: 'no', feedback: ['No tool to open a PR.', 'a', 'b'] })
+    expect(lines).toEqual([])
+  })
+
+  test('a tool call with input that does not parse is no answer', async () => {
+    const { logger, lines } = recordingLogger()
+    expect(
+      await checkTask({ history, system: 's', logger, stream: replying([call({ delivered: 'maybe' }), { type: 'text', text: 'yes' }]) }),
+    ).toBeNull()
+    expect(lines).toEqual([
+      expect.objectContaining({ data: expect.objectContaining({ metric: 'task_check_unanswered', reason: 'invalid_tool_input' }) }),
+    ])
+  })
+
+  test('a one-word answer without the tool still counts, with no feedback', async () => {
+    const { logger, lines } = recordingLogger()
+    expect(await checkTask({ history, system: 's', logger, stream: replying([{ type: 'text', text: 'Yes' }]) })).toEqual({ answer: 'yes', feedback: [] })
     expect(lines).toEqual([])
   })
 

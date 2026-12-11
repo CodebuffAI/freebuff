@@ -1,20 +1,25 @@
 /**
  * The task check: on a random share of user turns, once the turn ends, the
- * agent's own model reads the conversation and answers whether it has
- * delivered what the user asked so far (TASK_CHECK_PROMPT). One request after
- * the same system prompt, tools and history, so the provider serves it from
- * its warm cache. It runs in the background, nothing joins the history, and
- * the server leaves it out of the turn's cost (TASK_CHECK_METADATA_KEY).
+ * agent's own model reads the conversation and answers, by calling
+ * TASK_CHECK_TOOL_NAME, whether it has delivered what the user asked so far,
+ * and what would make the product better (TASK_CHECK_PROMPT). One request
+ * after the same system prompt, tools and history, so the provider serves it
+ * from its warm cache. It runs in the background, nothing joins the history,
+ * and the server leaves it out of the turn's cost (TASK_CHECK_METADATA_KEY).
  */
 
 import {
   BACKGROUND_WAKE_METADATA_KEY,
+  cleanTaskCheckFeedback,
+  isAgentTurnAgent,
   readTaskCheck,
   TASK_CHECK_METADATA_KEY,
   TASK_CHECK_PROMPT,
   TASK_CHECK_SAMPLE_RATE,
   TASK_CHECK_TIMEOUT_MS,
+  TASK_CHECK_TOOL_NAME,
 } from '@codebuff/common/constants/agent-turn-kpis'
+import { toolParams } from '@codebuff/common/tools/list'
 import { getErrorObject } from '@codebuff/common/util/error'
 import { systemMessage, userMessage } from '@codebuff/common/util/messages'
 
@@ -24,6 +29,31 @@ import type { SummaryStream } from './conversation-summary'
 import type { TaskCheckAnswer } from '@codebuff/common/constants/agent-turn-kpis'
 import type { Logger } from '@codebuff/common/types/contracts/logger'
 import type { Message } from '@codebuff/common/types/messages/codebuff-message'
+
+/** The task check's result: the answer, and the feedback it gave, if any. */
+export type TaskCheckResult = {
+  answer: TaskCheckAnswer
+  feedback: string[]
+}
+
+/** Every user turn lists the task check's tool, whether or not it is drawn
+ *  for the check, so the tool list is the same on every request. */
+export function offersTaskCheckTool(params: {
+  isRoot: boolean
+  agentId: string
+}): boolean {
+  return params.isRoot && isAgentTurnAgent(params.agentId)
+}
+
+/** The tool call's input as a result, or null when it does not parse. */
+export function readTaskCheckToolInput(input: unknown): TaskCheckResult | null {
+  const parsed = toolParams[TASK_CHECK_TOOL_NAME].inputSchema.safeParse(input)
+  if (!parsed.success) return null
+  return {
+    answer: parsed.data.delivered,
+    feedback: cleanTaskCheckFeedback(parsed.data.feedback ?? []),
+  }
+}
 
 /** Whether this turn gets a task check: a user turn (`turnTallied`), not a
  *  wake nobody sent (BACKGROUND_WAKE_METADATA_KEY), and drawn in the sample. */
@@ -43,7 +73,7 @@ export async function checkTask(params: {
   system: string
   stream: SummaryStream
   logger: Logger
-}): Promise<TaskCheckAnswer | null> {
+}): Promise<TaskCheckResult | null> {
   try {
     const stream = params.stream({
       messages: [
@@ -58,31 +88,47 @@ export async function checkTask(params: {
       onUsageReceived: () => {},
     })
     let text = ''
+    let result: TaskCheckResult | null = null
+    let toolCalled = false
     for (;;) {
       const next = await stream.next()
       if (next.done) break
-      if (next.value.type === 'error') throw new Error(next.value.message)
-      if (next.value.type === 'text') text += next.value.text
+      const chunk = next.value
+      if (chunk.type === 'error') throw new Error(chunk.message)
+      if (chunk.type === 'text') text += chunk.text
+      if (
+        chunk.type === 'tool-call' &&
+        chunk.toolName === TASK_CHECK_TOOL_NAME &&
+        !toolCalled
+      ) {
+        toolCalled = true
+        result = readTaskCheckToolInput(chunk.input)
+      }
     }
-    const answer = readTaskCheck(text)
-    // About two thirds of sampled checks gave no answer on 12-09, and why was
-    // logged at debug only. The reply is the model's own (one word asked for).
-    if (answer === null)
+    // A model that answers in words instead of the tool still counts.
+    if (!toolCalled) {
+      const answer = readTaskCheck(text)
+      if (answer) result = { answer, feedback: [] }
+    }
+    if (result === null)
       params.logger.info(
         {
           metric: 'task_check_unanswered',
-          reason: 'unreadable',
+          reason: toolCalled ? 'invalid_tool_input' : 'unreadable',
           replyChars: text.length,
           reply: text.slice(0, 80),
         },
-        'Task check gave no answer: the reply was not one of yes, no, undecided',
+        'Task check gave no answer',
       )
-    return answer
+    return result
   } catch (error) {
     params.logger.info(
       {
         metric: 'task_check_unanswered',
-        reason: error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'error',
+        reason:
+          error instanceof Error && error.name === 'TimeoutError'
+            ? 'timeout'
+            : 'error',
         error: getErrorObject(error),
       },
       'Task check gave no answer: its request failed',

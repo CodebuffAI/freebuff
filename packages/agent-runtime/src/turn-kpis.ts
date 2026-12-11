@@ -5,7 +5,10 @@
  * on the AgentState that hosts persist: nothing of it outlives the turn.
  */
 
-import type { TurnKpis } from '@codebuff/common/constants/agent-turn-kpis'
+import type {
+  TaskCheckAnswer,
+  TurnKpis,
+} from '@codebuff/common/constants/agent-turn-kpis'
 
 type Tally = {
   startedAt: number
@@ -82,7 +85,7 @@ export function endTurnTally(runId: string): void {
 /** The turn's numbers, once, for its FINISH. */
 export function takeTurnKpis(
   runId: string,
-  taskCheck?: TurnKpis['taskCheck'],
+  taskCheck?: { answer: TaskCheckAnswer; feedback: string[] },
 ): TurnKpis | undefined {
   const tally = tallies.get(runId)
   if (!tally) return undefined
@@ -96,6 +99,9 @@ export function takeTurnKpis(
         : Math.max(0, tally.firstTokenAt - tally.startedAt),
     toolCalls: tally.toolCalls,
     badToolCalls: tally.badToolCalls,
-    ...(taskCheck ? { taskCheck } : {}),
+    ...(taskCheck ? { taskCheck: taskCheck.answer } : {}),
+    ...(taskCheck?.feedback.length
+      ? { taskCheckFeedback: taskCheck.feedback }
+      : {}),
   }
 }

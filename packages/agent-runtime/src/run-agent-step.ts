@@ -2,7 +2,10 @@ import { contextPrunerBudgetForModel } from '@codebuff/common/constants/model-co
 import { isRootStepReminderMessage } from '@codebuff/common/util/system-reminder'
 import { compactionThreshold } from '@codebuff/common/constants/compaction-policy'
 import { BYOK_RUN_ID_PREFIX } from '@codebuff/common/constants/byok'
-import { isAgentTurnAgent } from '@codebuff/common/constants/agent-turn-kpis'
+import {
+  isAgentTurnAgent,
+  TASK_CHECK_TOOL_NAME,
+} from '@codebuff/common/constants/agent-turn-kpis'
 import {
   clearCompactionRequestMetadata,
   SUMMARY_COMPACTION_VERSION,
@@ -82,7 +85,11 @@ import {
 import { getAgentStreamFromTemplate } from './prompt-agent-stream'
 import { capToolResultImages } from './util/tool-images'
 import { reviewTurn } from './turn-review'
-import { checkTask, shouldCheckTask } from './task-check'
+import {
+  checkTask,
+  offersTaskCheckTool,
+  shouldCheckTask,
+} from './task-check'
 import { beginTurnTally, endTurnTally, takeTurnKpis } from './turn-kpis'
 import { isThinkOnlyResponse } from './util/think-tags'
 import {
@@ -1299,6 +1306,20 @@ export async function loopAgentSteps(
     agentTemplate = {
       ...agentTemplate,
       toolNames: [...agentTemplate.toolNames, PROJECT_PROFILE_TOOL_NAME],
+    }
+  }
+  // The task check is answered with its tool (task-check.ts): every user
+  // turn lists it, so the check's request shares the turn's cached tool list.
+  // Called during the turn, it refuses.
+  if (
+    offersTaskCheckTool({
+      isRoot: !initialAgentState.parentId,
+      agentId: agentTemplate.id,
+    })
+  ) {
+    agentTemplate = {
+      ...agentTemplate,
+      toolNames: [...agentTemplate.toolNames, TASK_CHECK_TOOL_NAME],
     }
   }
 

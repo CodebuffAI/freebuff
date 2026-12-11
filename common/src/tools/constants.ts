@@ -19,6 +19,8 @@ export const TOOLS_WHICH_WONT_FORCE_NEXT_STEP = [
   'suggest_prompts',
   'task_completed',
   'report_project_profile',
+  // Not report_task_check: called during a turn it refuses, and the model must
+  // get another step to read the refusal and carry on.
 ]
 
 // List of all available tools
@@ -47,6 +49,7 @@ export const toolNames = [
   'read_url',
   'render_ui',
   'report_project_profile',
+  'report_task_check',
   'run_file_change_hooks',
   'run_terminal_command',
   'set_messages',

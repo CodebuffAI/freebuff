@@ -47,6 +47,9 @@ export type TurnKpis = {
   badToolCalls: number
   /** The task check's answer, on the turns it ran on and answered. */
   taskCheck?: TaskCheckAnswer
+  /** The task check's feedback on the product, when it gave any
+   *  (TASK_CHECK_MAX_FEEDBACK items, each at most TASK_CHECK_FEEDBACK_CHARS). */
+  taskCheckFeedback?: string[]
 }
 
 /** The share of user turns the task check runs on, chosen at random. */
@@ -66,22 +69,43 @@ export const BACKGROUND_WAKE_METADATA_KEY = 'freebuff_background_wake'
 
 export const TASK_CHECK_TIMEOUT_MS = 5 * 60_000
 
+/** The internal tool the task check is answered with. It is in every user
+ *  turn's tool list, so the check's request matches the turn's cached prefix,
+ *  and refuses when the agent calls it on its own. */
+export const TASK_CHECK_TOOL_NAME = 'report_task_check'
+
+/** At most this many feedback items are kept, each cut to this length. */
+export const TASK_CHECK_MAX_FEEDBACK = 3
+export const TASK_CHECK_FEEDBACK_CHARS = 500
+
 /**
  * Asked of the agent's own model after the turn, with the turn's full history
- * in front of it. Only what the user has asked counts, not what they might
- * ask later or what they never asked for.
+ * in front of it, answered by calling TASK_CHECK_TOOL_NAME. Only what the user
+ * has asked counts, not what they might ask later or what they never asked
+ * for. The feedback is what would make the product better, for us to read.
  */
-export const TASK_CHECK_PROMPT = `Stop working. Do not call any tools. Answer one question about this conversation.
+export const TASK_CHECK_PROMPT = `Stop working. Call ${TASK_CHECK_TOOL_NAME} once and do nothing else.
 
-Based only on what the user has asked so far, has the agent delivered it?
-
+delivered: based only on what the user has asked so far, has the agent delivered it?
 - yes: everything the user asked for so far is done.
 - no: the user asked for something the agent has not delivered.
 - undecided: there is no task yet, the work is still in progress, or the conversation does not show whether it was delivered.
+Judge only on what the user asked. Do not count things the user never asked for.
 
-Judge the agent only on what the user asked. Do not count things the user never asked for.
+feedback: what would have helped you do this user's work better, or made the product better for them? For example: a tool or capability you were missing, a tool that failed or gave bad results, instructions that were unclear or wrong, or something the user wanted or complained about that the product can't do. Up to ${TASK_CHECK_MAX_FEEDBACK} items, one short sentence each, specific enough for an engineer to act on. Leave out the user's code, keys and personal details. Leave it empty if nothing.`
 
-Reply with exactly one word: yes, no or undecided.`
+/** What the tool answers when the agent calls it without being asked. */
+export const TASK_CHECK_TOOL_REFUSAL =
+  "This tool only works when a message asks you for the task check. Do not call it again. Carry on with the user's request."
+
+/** The feedback as kept: trimmed, empty items dropped, at most
+ *  TASK_CHECK_MAX_FEEDBACK items of at most TASK_CHECK_FEEDBACK_CHARS. */
+export function cleanTaskCheckFeedback(items: readonly string[]): string[] {
+  return items
+    .map((item) => item.trim().slice(0, TASK_CHECK_FEEDBACK_CHARS))
+    .filter((item) => item.length > 0)
+    .slice(0, TASK_CHECK_MAX_FEEDBACK)
+}
 
 /** The answer in a task-check reply, or null when it is not one. */
 export function readTaskCheck(reply: string): TaskCheckAnswer | null {
