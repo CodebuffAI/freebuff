@@ -177,6 +177,18 @@ describe('format 2 needs a build that parses it', () => {
   })
 })
 
+test('mobile fit routes require current Desktop and CLI builds, including run-spec clients', () => {
+  const skill = { packages: [], format: 2, fit: { routes: { android: {} } } }
+  const overrides = { skill, skillRef: { id: 'mobile-fixture', version: '1.0.0' }, runSpecVersion: 1 }
+  expect(refusal('desktop/0.0.211', overrides)).toBe('desktop_too_old')
+  expect(refusal('cli/0.2.38', overrides)).toBe('cli_too_old')
+  expect(refusal('desktop/0.0.212', overrides)).toBeNull()
+  expect(refusal('cli/0.2.39', overrides)).toBeNull()
+  expect(refusal('desktop/dev', overrides)).toBeNull()
+  expect(refusal('cli/dev', overrides)).toBeNull()
+  expect(refusal(null, { ...overrides, client: 'web' })).toBeNull()
+})
+
 describe('a skill with fit.routes.node.versions needs a build that parses it', () => {
   const ref = { id: 'acme-versions', version: '2.0.0' }
   const withVersions = {

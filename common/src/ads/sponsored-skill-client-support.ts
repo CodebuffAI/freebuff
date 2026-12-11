@@ -48,6 +48,7 @@ import {
 import { declaredOutcomeEvidence } from './sponsored-run-outcomes'
 import { clientRunsSponsoredRunSpec } from './sponsored-run-spec'
 import { compareSponsoredSkillVersions } from './sponsored-skill'
+import { isMobileFitEcosystem } from './sponsored-skill-fit-format'
 
 /** Desktop 0.0.172: declared installs (#6427) and the server skill fetch. */
 export const SPONSORED_DESKTOP_SKILL_FETCH_MIN = '0.0.172'
@@ -110,6 +111,11 @@ export const SPONSORED_SKILL_MCP_SERVER_MIN_CLIENT = {
  * drive a skill declaring version floors (run-spec builds included).
  */
 export const SPONSORED_SKILL_FIT_VERSIONS_MIN_CLIENT = {
+  desktop: '0.0.212',
+  cli: '0.2.39',
+} as const
+
+export const SPONSORED_SKILL_MOBILE_MIN_CLIENT = {
   desktop: '0.0.212',
   cli: '0.2.39',
 } as const
@@ -210,17 +216,19 @@ export function sponsoredSkillClientRefusal(input: {
     )
       return input.client === 'desktop' ? 'desktop_too_old' : 'cli_too_old'
   }
-  if (
-    skillUsesFitVersions(input.skill) &&
-    (input.client === 'desktop' || input.client === 'cli')
-  ) {
+  const fitFloor = skillUsesFitVersions(input.skill)
+    ? SPONSORED_SKILL_FIT_VERSIONS_MIN_CLIENT
+    : skillUsesMobileFitRoute(input.skill)
+      ? SPONSORED_SKILL_MOBILE_MIN_CLIENT
+      : null
+  if (fitFloor && (input.client === 'desktop' || input.client === 'cli')) {
     const version = clientVersionOf(input.client, input.clientVersion)
     if (version === null) return 'client_version_unknown'
     if (
       version !== 'dev' &&
       compareSponsoredSkillVersions(
         version,
-        SPONSORED_SKILL_FIT_VERSIONS_MIN_CLIENT[input.client],
+        fitFloor[input.client],
       ) < 0
     )
       return input.client === 'desktop' ? 'desktop_too_old' : 'cli_too_old'
@@ -351,6 +359,12 @@ function procedureHeaderHasMcpServer(
   if (typeof procedure !== 'string') return false
   const header = procedure.replace(/\r\n?/g, '\n').split('\n\n', 1)[0] ?? ''
   return declaredOutcomeEvidence(header).mcpServers.length > 0
+}
+
+function skillUsesMobileFitRoute(
+  skill: Parameters<typeof sponsoredSkillClientRefusal>[0]['skill'],
+): boolean {
+  return Object.keys(skill?.fit?.routes ?? {}).some(isMobileFitEcosystem)
 }
 
 function skillUsesFitVersions(

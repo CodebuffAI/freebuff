@@ -34,6 +34,7 @@ import { parseSponsoredProcedureSteps } from './sponsored-procedure-steps'
 import { sha256Hex } from '../util/hash'
 import {
   compileSponsoredSkillFit,
+  isMobileFitEcosystem,
   parseSponsoredSkillFit,
   sponsoredFitRoutes,
   type SponsoredSkillFit,
@@ -795,6 +796,11 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
     })
   }
   const format2 = value.format === 2
+  const mobileOnly =
+    format2 &&
+    isRecord(value.fit) &&
+    isRecord(value.fit.routes) &&
+    Object.keys(value.fit.routes).some(isMobileFitEcosystem)
   if (format2) {
     const os =
       isRecord(value.requirements) && Array.isArray(value.requirements.os)
@@ -894,14 +900,20 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
       }
     }
     list('os', SPONSORED_SKILL_OS)
-    list('packageManagers', SPONSORED_SKILL_PACKAGE_MANAGERS)
+    if (!mobileOnly) list('packageManagers', SPONSORED_SKILL_PACKAGE_MANAGERS)
     const fitRoutes =
       format2 && isRecord(value.fit) && isRecord(value.fit.routes)
         ? Object.keys(value.fit.routes)
         : null
     // `frameworks` is the JS-only enum: a format-2 skill with no node route
     // lists none, and one with a node route must list at least one.
-    if (fitRoutes && !fitRoutes.includes('node')) {
+    if (mobileOnly) {
+      for (const field of ['runtimes', 'packageManagers', 'frameworks']) {
+        const items = requirements[field]
+        if (!Array.isArray(items) || items.length !== 0)
+          errors.push({ path: `requirements.${field}`, message: 'must be empty for a mobile skill' })
+      }
+    } else if (fitRoutes && !fitRoutes.includes('node')) {
       if (
         !Array.isArray(requirements.frameworks) ||
         requirements.frameworks.length !== 0
@@ -929,7 +941,7 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
     const runtimes = requirements.runtimes
     if (
       !Array.isArray(runtimes) ||
-      runtimes.length === 0 ||
+      (!mobileOnly && runtimes.length === 0) ||
       !runtimes.every(
         (runtime) =>
           isRecord(runtime) &&
@@ -961,6 +973,8 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
   }
 
   const packages = Array.isArray(value.packages) ? value.packages : null
+  if (mobileOnly && packages?.length)
+    errors.push({ path: 'packages', message: 'must be empty for a mobile skill' })
   if (!packages) errors.push({ path: 'packages', message: 'must be a list' })
   if (packages && packages.length > MAX_SKILL_PACKAGES) {
     errors.push({
@@ -1029,6 +1043,8 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
   })
 
   const tools = new Set<string>()
+  if (mobileOnly && Array.isArray(value.tools) && value.tools.length)
+    errors.push({ path: 'tools', message: 'must be empty for a mobile skill' })
   if (!Array.isArray(value.tools))
     errors.push({ path: 'tools', message: 'must be a list' })
   else {
@@ -1248,6 +1264,8 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
     })
   }
   for (const check of allChecks(skill)) {
+    if (mobileOnly && check.kind === 'script_passes')
+      errors.push({ path: check.id, message: 'script_passes is unavailable for mobile skills' })
     if (
       check.kind === 'credential_provided' &&
       !credentials.some((credential) => credential.env === check.envKey)

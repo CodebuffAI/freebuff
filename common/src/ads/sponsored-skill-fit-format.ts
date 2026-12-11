@@ -26,7 +26,15 @@ import type {
 } from './sponsored-skill'
 
 /** The ecosystems a fit route can name. Add one (go, php …) when a skill needs it. */
-export const SPONSORED_FIT_ROUTE_ECOSYSTEMS = ['node', 'python'] as const
+const MOBILE_FIT_ECOSYSTEMS = ['android', 'flutter', 'ios'] as const
+type MobileFitEcosystem = (typeof MOBILE_FIT_ECOSYSTEMS)[number]
+const SPONSORED_MOBILE_FIT_ECOSYSTEMS = new Set<string>(MOBILE_FIT_ECOSYSTEMS)
+export const SPONSORED_FIT_ROUTE_ECOSYSTEMS = ['node', 'python', ...MOBILE_FIT_ECOSYSTEMS] as const
+
+export function isMobileFitEcosystem(ecosystem: string): ecosystem is MobileFitEcosystem {
+  return SPONSORED_MOBILE_FIT_ECOSYSTEMS.has(ecosystem)
+}
+
 export type SponsoredFitRouteEcosystem =
   (typeof SPONSORED_FIT_ROUTE_ECOSYSTEMS)[number]
 
@@ -76,7 +84,7 @@ type EcosystemTable<F extends string> = {
 export const SPONSORED_FIT_ECOSYSTEMS: {
   readonly node: EcosystemTable<SponsoredNodeFramework>
   readonly python: EcosystemTable<SponsoredPythonFramework>
-} = {
+} & Readonly<Record<MobileFitEcosystem, EcosystemTable<never>>> = {
   node: {
     manifests: ['package.json'],
     frameworks: {
@@ -115,12 +123,17 @@ export const SPONSORED_FIT_ECOSYSTEMS: {
       gradio: ['gradio'],
     },
   },
+  android: { manifests: ['AndroidManifest.xml'], frameworks: {} },
+  flutter: { manifests: ['pubspec.yaml'], frameworks: {} },
+  ios: { manifests: ['project.pbxproj', 'Podfile'], frameworks: {} },
 }
 
 /**
  * Mobile build files: listed by path, never read. Older clients omit them
- * yet report `complete`, so nothing may require them absent
- * (`fit.mustNotExist`) or read them (`file_contains`, `npm_version_floor`).
+ * yet report `complete`, so nothing may read them (`file_contains`,
+ * `npm_version_floor`) and only a mobile fit block may require them absent
+ * (`fit.mustNotExist`): its route needs a mobile file, so on a listing
+ * without them it fails before `mustNotExist` is read.
  */
 const SPONSORED_FIT_MOBILE_NAMES = [
   'AndroidManifest.xml',
@@ -216,6 +229,9 @@ export type SponsoredSkillFit = {
   routes: {
     node?: SponsoredNodeFitRoute
     python?: SponsoredFitRoute<SponsoredPythonFramework>
+    android?: Record<string, never>
+    flutter?: Record<string, never>
+    ios?: Record<string, never>
   }
   /** Fit files that must not exist (e.g. `.coderabbit.yaml`). Paths are repo-relative globs. */
   mustNotExist?: string[]
@@ -385,7 +401,10 @@ export function sponsoredFitGlobNamesMobileFile(glob: string): boolean {
   )
 }
 
-function validRouteGlob(glob: unknown): glob is string {
+function validRouteGlob(
+  glob: unknown,
+  { mobileNames }: { mobileNames: boolean },
+): glob is string {
   return (
     typeof glob === 'string' &&
     glob.length > 0 &&
@@ -393,7 +412,7 @@ function validRouteGlob(glob: unknown): glob is string {
     !glob.startsWith('/') &&
     !glob.split('/').includes('..') &&
     sponsoredFitGlobDecidable(glob) &&
-    !sponsoredFitGlobNamesMobileFile(glob)
+    (mobileNames || !sponsoredFitGlobNamesMobileFile(glob))
   )
 }
 
@@ -460,6 +479,13 @@ export function parseSponsoredSkillFit(
         errors.push({ path: at, message: 'must be an object' })
         continue
       }
+      if (isMobileFitEcosystem(ecosystem)) {
+        if (Object.keys(routes).length !== 1)
+          errors.push({ path: at, message: "a mobile route must be the fit block's only route" })
+        for (const key of Object.keys(route))
+          errors.push({ path: `${at}.${key}`, message: 'mobile routes accept no fields' })
+        continue
+      }
       for (const key of Object.keys(route)) {
         if (!['frameworks', 'anyDependency', 'versions'].includes(key))
           errors.push({ path: `${at}.${key}`, message: 'is not a route field' })
@@ -523,7 +549,12 @@ export function parseSponsoredSkillFit(
       !Array.isArray(value.mustNotExist) ||
       value.mustNotExist.length === 0 ||
       value.mustNotExist.length > MAX_FIT_MUST_NOT_EXIST ||
-      !value.mustNotExist.every(validRouteGlob)
+      !value.mustNotExist.every((glob) =>
+        validRouteGlob(glob, {
+          mobileNames:
+            isRecord(routes) && Object.keys(routes).some(isMobileFitEcosystem),
+        }),
+      )
     )
       errors.push({
         path: 'fit.mustNotExist',
@@ -546,7 +577,10 @@ export function sponsoredFitVocabularyText(): string {
         deps.length === 1 && deps[0] === name ? name : `${name} (${deps.join(' or ')})`,
       )
       .join(', ')
-    return `${ecosystem} (manifests ${table.manifests.join(', ')}): ${frameworks}`
+    const manifests = table.manifests.join(', ')
+    return frameworks
+      ? `${ecosystem} (manifests ${manifests}): ${frameworks}`
+      : `${ecosystem} (manifests ${manifests}; no frameworks yet)`
   }).join('\n')
 }
 
@@ -566,6 +600,9 @@ export function requirementsForFit(
   },
   nodeFrameworks: readonly string[],
 ): Record<string, unknown> {
+  const os = [...(fit.os ?? ['darwin', 'linux', 'win32'])]
+  if (Object.keys(fit.routes).some(isMobileFitEcosystem))
+    return { ...requirements, os, runtimes: [], packageManagers: [], frameworks: [] }
   const runtimes = Array.isArray(requirements.runtimes)
     ? [...(requirements.runtimes as Array<Record<string, unknown>>)]
     : []
@@ -574,7 +611,7 @@ export function requirementsForFit(
   if (fit.routes.python && !named.has('python')) runtimes.push({ name: 'python' })
   return {
     ...requirements,
-    os: [...(fit.os ?? ['darwin', 'linux', 'win32'])],
+    os,
     runtimes,
     frameworks: fit.routes.node ? [...nodeFrameworks] : [],
   }
@@ -649,6 +686,8 @@ function routePattern(route: {
       ? `"(?:${route.dependencies.map(escapeRegex).join('|')})"\\s*:`
       : `${FILE_START}\\s*\\{`
   }
+  if (isMobileFitEcosystem(route.ecosystem))
+    throw new Error('mobile fit routes do not match dependencies')
   return route.dependencies
     ? `${PYTHON_LINE}(?:${route.dependencies.map(pypiNameRegex).join('|')})${PYTHON_NAME_END}`
     : `${FILE_START}(?!\\s*\\{)`
@@ -680,9 +719,14 @@ export function compileSponsoredSkillFit(
 ): SponsoredSkillCheck[] {
   const routes = sponsoredFitRoutes(fit)
   const path = sponsoredFitManifestGlob(fit)
-  const ecosystems = routes.map((route) =>
-    route.ecosystem === 'node' ? 'a package.json' : 'a Python manifest',
-  )
+  const labels: Record<SponsoredFitRouteEcosystem, string> = {
+    node: 'a package.json',
+    python: 'a Python manifest',
+    android: 'an Android app (AndroidManifest.xml)',
+    flutter: 'a Flutter pubspec.yaml',
+    ios: 'an Xcode project or Podfile',
+  }
+  const ecosystems = routes.map((route) => labels[route.ecosystem])
   const checks: SponsoredSkillCheck[] = [
     {
       id: SPONSORED_FIT_CHECK_IDS.manifest,

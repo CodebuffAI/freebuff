@@ -34,6 +34,7 @@ import {
   type SponsoredRepoFacts,
   type SponsoredSkillFitVerdict,
 } from './sponsored-skill-fit'
+import { sponsoredFitGlobDecidable } from './sponsored-skill-fit-format'
 import {
   sponsoredSkillFitEcosystems,
   sponsoredSkillGlob,
@@ -126,10 +127,17 @@ function staticallyDecidable(
   check: SponsoredSkillCheck,
   snapshot: BenchSnapshot,
 ): boolean {
+  // `^` matches any text, so an absent `^` check is decided by presence
+  // alone, mobile build files included (a mobile fit's `mustNotExist`).
+  if (
+    check.kind === 'file_contains' &&
+    check.absent &&
+    check.pattern === '^' &&
+    check.changedOnly === false
+  )
+    return sponsoredFitGlobDecidable(check.path)
   if (!sponsoredFitCheckDecidable(check)) return false
   if (check.kind === 'file_contains') {
-    // `^` matches any text, so an absent `^` check is decided by presence alone.
-    if (check.absent && check.pattern === '^') return true
     const re = sponsoredSkillGlob(check.path)
     if (contentless(snapshot).some((path) => re.test(path))) return false
   }
