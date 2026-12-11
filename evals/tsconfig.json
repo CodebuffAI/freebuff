@@ -9,5 +9,5 @@
     }
   },
   "include": ["**/*.ts"],
-  "exclude": ["node_modules", "test-repos", "gamebench/out"]
+  "exclude": ["node_modules", "test-repos", "gamebench/out", "gamebench/fgi/starter"]
 }
