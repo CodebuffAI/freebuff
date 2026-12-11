@@ -2,6 +2,7 @@ import { env, DEBUG_ANALYTICS } from '@codebuff/common/env'
 
 import { createPostHogClient, type AnalyticsClient } from './analytics-core'
 import { AnalyticsEvent } from './constants/analytics-events'
+import { shouldSendToPostHog } from './util/log-mirror'
 
 import type { TrackEventFn } from '@codebuff/common/types/contracts/analytics'
 import type { Logger } from '@codebuff/common/types/contracts/logger'
@@ -65,6 +66,7 @@ export function trackEvent({
     }
     return
   }
+  if (!shouldSendToPostHog(event)) return
 
   if (!client) {
     try {

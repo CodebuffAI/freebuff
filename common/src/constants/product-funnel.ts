@@ -493,6 +493,8 @@ export const productFunnelPropertiesSchema = z
     /** `turn_review` shown/selected: the turn finished while this page watched it run,
      *  so false is an older turn drawn again (a reload, a chat reopened, a scroll back). */
     live: z.boolean().optional(),
+    /** `turn_review:shown` with `live: false`: the share of runs kept, so a count is n / sample_rate. */
+    sample_rate: z.number().gt(0).lte(1).optional(),
     /** `turn_action`: a button on the turn, or a `/undo` `/redo` typed in the composer. */
     source: z.enum(['button', 'slash']).optional(),
     /** `send:clicked`: a message typed, the review's recommended next message taken into the

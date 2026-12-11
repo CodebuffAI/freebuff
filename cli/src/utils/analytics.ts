@@ -9,7 +9,10 @@ import {
   DEBUG_ANALYTICS,
 } from '@codebuff/common/env'
 import { shouldTrackAnalyticsEvent } from '@codebuff/common/util/analytics-sampling'
-import { shouldMirrorAnalyticsEvent } from '@codebuff/common/util/log-mirror'
+import {
+  shouldMirrorAnalyticsEvent,
+  shouldSendToPostHog,
+} from '@codebuff/common/util/log-mirror'
 
 import {
   getOrCreatePersistentAnonymousId,
@@ -254,7 +257,7 @@ export function trackEvent(
     return false
   }
 
-  if (client) {
+  if (client && shouldSendToPostHog(event)) {
     try {
       client.capture({
         distinctId,
