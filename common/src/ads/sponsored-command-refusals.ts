@@ -2,12 +2,16 @@
  * Shell commands a sponsored run may not use, whatever the procedure says
  * (COD-665, interim).
  *
- * Two classes, each drawn from a run that went past the intended boundary:
+ * Command classes refused in every sponsored run:
  *
  * - `database`: dropping, resetting, wiping, rolling back or force-seeding a
  *   database, which may be one the user's main checkout (or production) uses;
  * - `container`: building, starting, stopping, removing or pushing containers
- *   and images, which may be the user's running services.
+ *   and images, which may be the user's running services;
+ * - `native_build`: running native mobile build, package-sync or device tools,
+ *   which run the project's build scripts (unsandboxed on Windows) and can
+ *   hang the run; the agent edits the files and the developer's next build
+ *   runs them.
  *
  * The same walk also answers three more kinds:
  *
@@ -28,6 +32,7 @@
 export type SponsoredCommandRefusalKind =
   | 'database'
   | 'container'
+  | 'native_build'
   | 'git'
   | 'unverifiable'
 
@@ -55,7 +60,7 @@ const MAX_DEPTH = 6
 
 /** Which refusal classes the walk checks on a given pass. */
 type Judge = {
-  /** Whether to check database, container, task-runner and SQL classes. */
+  /** Whether to check database, container, native build, task-runner and SQL classes. */
   commandClasses: boolean
   /** Git subcommands to refuse; null when git is not being judged. */
   git: ReadonlySet<string> | null
@@ -498,6 +503,12 @@ function refusedContainerScript(script: string): boolean {
   )
 }
 
+// Only the conventional entry points (`android`, `ios`, `build:ios`,
+// `expo:prebuild`, `pod-install`): `lint:android` or a bare `prebuild` (npm's
+// pre-`build` hook) is usually not a native build.
+const NATIVE_BUILD_SCRIPT =
+  /^(((build|run)[:\-_])?(android|ios)|expo[:\-_]prebuild|pods?([:\-_]install)?)$/
+
 /** The refusal for running the script or task `name`, or null. */
 function refusedScript(
   runner: string,
@@ -509,6 +520,10 @@ function refusedScript(
   }
   if (refusedContainerScript(name)) {
     return { kind: 'container', invocation: `${runner} ${name}` }
+  }
+  // `npm run android` is `expo run:android` or `react-native run-android`.
+  if (NATIVE_BUILD_SCRIPT.test(name.toLowerCase())) {
+    return { kind: 'native_build', invocation: `${runner} ${name}` }
   }
   return null
 }
@@ -523,6 +538,18 @@ const CONTAINER_ENGINES: ReadonlySet<string> = new Set([
 const COMPOSE_COMMANDS: ReadonlySet<string> = new Set([
   'docker-compose',
   'podman-compose',
+])
+const NATIVE_BUILD_TOOLS: ReadonlySet<string> = new Set([
+  'gradle',
+  'gradlew',
+  'flutter',
+  'dart',
+  'pod',
+  'xcodebuild',
+  'swift',
+  'carthage',
+  'install-expo-modules',
+  'pod-install',
 ])
 
 /** Top-level engine subcommands that only read. Everything else is refused. */
@@ -722,6 +749,9 @@ const PREFIX_COMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
     call: [],
     source: [],
     '.': [],
+    xcrun: ['-sdk', '--sdk', '-toolchain', '--toolchain'],
+    arch: ['-arch', '-d', '-e'],
+    fvm: [],
   }).map(([name, options]) => [name, new Set(options)]),
 )
 
@@ -1270,6 +1300,22 @@ function analyzeSegment(
     const found = containerRefusal(head, args)
     if (found) return { kind: 'container', invocation: found }
   }
+
+  if (NATIVE_BUILD_TOOLS.has(head)) {
+    return { kind: 'native_build', invocation: head }
+  }
+  if (head === 'expo') {
+    const sub = args[nextWord(args, 0, NO_OPTIONS)]?.text.toLowerCase()
+    if (sub === 'prebuild' || sub?.startsWith('run:')) {
+      return { kind: 'native_build', invocation: `expo ${sub}` }
+    }
+  }
+  if (head === 'react-native') {
+    const sub = args[nextWord(args, 0, NO_OPTIONS)]?.text.toLowerCase()
+    if (sub && /^(run|build)-/.test(sub)) {
+      return { kind: 'native_build', invocation: `react-native ${sub}` }
+    }
+  }
   return null
 }
 
@@ -1543,6 +1589,12 @@ function installInvocation(head: string, args: Token[]): string | null {
     }
   }
 
+  if (
+    head === 'expo' &&
+    args[nextWord(args, 0, NO_OPTIONS)]?.text.toLowerCase() === 'install'
+  ) {
+    return 'expo install'
+  }
   return null
 }
 
@@ -1656,6 +1708,8 @@ export function sponsoredCommandRefusal(
       return `Refusing \`${refused.invocation}\`: a sponsored task may not drop, reset, wipe, roll back or force-seed a database. The database this project points at may be one the user's other checkouts, or production, rely on. ${STOP_AND_REPORT}`
     case 'container':
       return `Refusing \`${refused.invocation}\`: a sponsored task may not build, start, stop, restart, remove or push containers or images; they may be the user's running services, including production. Read-only commands such as \`docker ps\`, \`docker logs\` and \`docker compose config\` are allowed. ${STOP_AND_REPORT}`
+    case 'native_build':
+      return `Refusing \`${refused.invocation}\`: a sponsored task does not run native build, package-sync or device commands; the developer's next build runs them. Do not run it another way. Make the project-file changes it depends on (such as the Podfile, pubspec.yaml or Gradle files) with your editing tools, carry on with the procedure, and tell the user the full command to run themselves.`
     case 'git':
       return sponsoredGitRefusal(refused.invocation.replace(/^git /, ''))
     case 'unverifiable':
