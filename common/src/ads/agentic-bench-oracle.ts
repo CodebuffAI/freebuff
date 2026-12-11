@@ -89,7 +89,7 @@ export function benchRunToolchains(
   // The route this repository takes: the first the skill offers that the
   // repository has a manifest for, else the skill's first.
   const route =
-    routes.find((r) => (r === 'node' ? hasNode : hasPython)) ?? routes[0]
+    routes.find((r) => (r === 'node' && hasNode) || (r === 'python' && hasPython)) ?? routes[0]
   const needs = new Set<BenchToolchain>()
   if (route === 'node') needs.add('node')
   if (route === 'python') {
