@@ -16,6 +16,21 @@ export const SKILLS_DIR_NAME = 'skills'
 export const SKILL_FILE_NAME = 'SKILL.md'
 
 /**
+ * How many category folders deep a skill may be nested under a skills root
+ * (`skills/a/b/my-skill/SKILL.md`). Shared by session-start discovery and the
+ * mid-session lookup so the two cannot disagree about what exists.
+ */
+export const MAX_SKILL_NESTING_DEPTH = 6
+
+/**
+ * Directories never searched for skills: hidden folders and dependency trees.
+ * Shared by both skill lookups for the same reason as the depth limit.
+ */
+export function isSkippedSkillDir(name: string): boolean {
+  return name.startsWith('.') || name === 'node_modules'
+}
+
+/**
  * Validation regex for skill names.
  * - 1-64 characters
  * - Lowercase alphanumeric with single hyphen separators

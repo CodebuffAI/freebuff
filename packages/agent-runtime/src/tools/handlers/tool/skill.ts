@@ -1,4 +1,9 @@
-import { SKILLS_DIR_NAME, SKILL_FILE_NAME } from '@codebuff/common/constants/skills'
+import {
+  MAX_SKILL_NESTING_DEPTH,
+  SKILLS_DIR_NAME,
+  SKILL_FILE_NAME,
+  isSkippedSkillDir,
+} from '@codebuff/common/constants/skills'
 import { parseSkillFileContent } from '@codebuff/common/util/parse-skill'
 import type { SkillDefinition } from '@codebuff/common/types/skill'
 import {
@@ -16,6 +21,53 @@ import type {
   CodebuffToolOutput,
 } from '@codebuff/common/tools/list'
 import type { ProjectFileContext } from '@codebuff/common/util/file'
+
+/**
+ * Finds `<root>/<category folders...>/<target>/SKILL.md`, descending through category folders
+ * the same way `loadSkills` discovers them: sorted order, first match wins, and
+ * a folder that holds a SKILL.md is a skill, never searched further.
+ *
+ * Runs on every skill tool call, so cost matters: it does one readdir per
+ * category folder and one stat per entry, and never enters a skill's own
+ * folder. That is fine for the tens of skills a skills root holds; revisit
+ * with a cache if a root ever holds thousands.
+ */
+function findSkillFile(
+  root: string,
+  target: string,
+  depth: number = 0,
+): string | null {
+  if (depth > MAX_SKILL_NESTING_DEPTH) return null
+  let entries: string[]
+  try {
+    entries = fs.readdirSync(root).sort()
+  } catch {
+    return null
+  }
+  for (const entry of entries) {
+    if (isSkippedSkillDir(entry)) continue
+    const dir = path.join(root, entry)
+    try {
+      if (!fs.statSync(dir).isDirectory()) continue
+    } catch {
+      continue
+    }
+    const skillFile = path.join(dir, SKILL_FILE_NAME)
+    let hasSkillFile = false
+    try {
+      hasSkillFile = fs.statSync(skillFile).isFile()
+    } catch {
+      hasSkillFile = false
+    }
+    if (hasSkillFile) {
+      if (entry === target) return skillFile
+      continue
+    }
+    const found = findSkillFile(dir, target, depth + 1)
+    if (found) return found
+  }
+  return null
+}
 
 /**
  * Dynamically load a single skill from disk.
@@ -55,16 +107,10 @@ async function loadSkillFromDisk(
   ]
 
   for (const skillsDir of skillsDirs) {
-    const skillDir = path.join(skillsDir, skillName)
-    const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
+    const skillFilePath = findSkillFile(skillsDir, skillName)
+    if (!skillFilePath) continue
 
     try {
-      // Check if the skill directory and file exist
-      const stat = fs.statSync(skillDir)
-      if (!stat.isDirectory()) continue
-
-      fs.statSync(skillFilePath) // Will throw if file doesn't exist
-
       // Same parser as session-start discovery, so a skill created mid-session
       // is held to the same rules (YAML-only frontmatter, name matches dir).
       const skill = parseSkillFileContent(

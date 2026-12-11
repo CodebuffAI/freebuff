@@ -3,6 +3,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
+import { MAX_SKILL_NESTING_DEPTH } from '@codebuff/common/constants/skills'
+
 import { handleSkill } from '../skill'
 
 import type { ProjectFileContext } from '@codebuff/common/util/file'
@@ -14,12 +16,15 @@ function writeSkill(
   options: {
     disableModelInvocation?: boolean
     source?: '.agents' | '.claude'
+    /** Category folders between `skills/` and the skill folder. */
+    category?: string[]
   } = {},
 ) {
   const skillDir = path.join(
     projectRoot,
     options.source ?? '.claude',
     'skills',
+    ...(options.category ?? []),
     name,
   )
   fs.mkdirSync(skillDir, { recursive: true })
@@ -64,6 +69,42 @@ describe('handleSkill', () => {
       JSON.stringify(`${projectRoot.replace(/\\/g, '/')}/.claude/skills/demo/`),
     )
     expect(value.content).toContain("not the project's working directory")
+  })
+
+  it('finds a skill under nested category folders', async () => {
+    writeSkill(projectRoot, 'demo', 'nested', { category: ['devops', 'k8s'] })
+
+    const { output } = await callSkill('demo', { projectRoot, skills: {} })
+    const value = (output as any)[0].value
+
+    expect(value.description).toBe('nested')
+    expect(value.content).toContain(
+      JSON.stringify(`${projectRoot.replace(/\\/g, '/')}/.claude/skills/devops/k8s/demo/`),
+    )
+  })
+
+  it('uses the first same-named skill in sorted order, as loadSkills does', async () => {
+    writeSkill(projectRoot, 'demo', 'from b', { category: ['b-second'] })
+    writeSkill(projectRoot, 'demo', 'from a', { category: ['a-first'] })
+
+    const { output } = await callSkill('demo', { projectRoot, skills: {} })
+
+    expect((output as any)[0].value.description).toBe('from a')
+  })
+
+  it('ignores hidden folders, node_modules, skills inside a skill, and too-deep nesting', async () => {
+    writeSkill(projectRoot, 'hidden', 'x', { category: ['.cache'] })
+    writeSkill(projectRoot, 'vendored', 'x', { category: ['node_modules'] })
+    writeSkill(projectRoot, 'outer', 'x')
+    writeSkill(projectRoot, 'inner', 'x', { category: ['outer', 'examples'] })
+    writeSkill(projectRoot, 'too-deep', 'x', {
+      category: Array.from({ length: MAX_SKILL_NESTING_DEPTH + 1 }, (_, i) => `l${i}`),
+    })
+
+    for (const name of ['hidden', 'vendored', 'inner', 'too-deep']) {
+      const { output } = await callSkill(name, { projectRoot, skills: {} })
+      expect((output as any)[0].value.content).toContain(`Skill '${name}' not found`)
+    }
   })
 
   it('never evaluates a JavaScript frontmatter block found on disk', async () => {
