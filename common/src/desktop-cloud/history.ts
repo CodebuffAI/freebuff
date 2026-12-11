@@ -8,6 +8,12 @@ export type CloudHistoryPage<T> = { items: T[]; nextCursor: string | null }
  */
 export type CloudHistoryChatSearchPage = CloudHistoryPage<CloudHistoryChat> & {
   titleMatches?: CloudHistoryChat[]
+  /**
+   * On the first page of the main feed (`!cursor && !projectId && !search && !archived`),
+   * the caller's own unarchived pinned chats from all of history so older pinned chats sync
+   * across devices without N+1 `getChat` requests. Absent from older servers.
+   */
+  pinnedItems?: CloudHistoryChat[]
 }
 export type CloudHistoryProject = {
   /** Multiplayer: set when another account shared this project, or a chat in it, with the caller. */
@@ -133,6 +139,16 @@ export type CloudHistoryChat = {
   latestRun: CloudHistoryRun | null
   /** The sidebar "finished" dot, shared by every device. Absent from older servers. */
   attention?: CloudHistoryAttention
+  /** Code mode's Settled state, shared by every device. Null when unsettled; absent from older servers. */
+  settled?: CloudHistorySettled | null
+  /**
+   * Code mode's Snoozed state, shared by every device. Null when unsnoozed; absent from older
+   * servers. When `until <= now`, clients treat the chat as woken (top of Active + unread) until
+   * opened, with zero server expiry writes.
+   */
+  snoozed?: CloudHistorySnoozed | null
+  /** Sidebar Pinned timestamp, shared by every device. Null when unpinned; absent from older servers. */
+  pinnedAt?: string | null
   /**
    * The chat's session claim, the attachment's `instanceId`: a Desktop purchase this chat
    * holds names it as `holderInstanceId`. Empty when it has none. Absent from older servers.
@@ -163,6 +179,86 @@ export type CloudHistoryAttention = {
   at: string | null
 }
 export type CloudHistoryAttentionAck = { throughRevision: number }
+/**
+ * Code mode's Settled folder, shared by every device: settling moves a finished chat out of the
+ * top list without archiving it. `runId` pins the chat's latest run when settled so a newer
+ * turn unsettles it automatically.
+ */
+export type CloudHistorySettled = {
+  at: string
+  runId: string | null
+}
+export type CloudHistorySettledChange = {
+  chatId: string
+  settled: boolean
+  /**
+   * When settling, the chat's latest run ID as seen by the caller (or null when the chat has no
+   * run). If a newer run arrived on the server meanwhile, the server skips settling that chat.
+   */
+  runId?: string | null
+  /** Optional ISO timestamp (e.g. when migrating local settled timestamps); clamped to server now. */
+  at?: string
+}
+export type CloudHistorySettledUpdate = {
+  chats: CloudHistorySettledChange[]
+}
+export type CloudHistorySettledResult = {
+  chats: Array<{
+    id: string
+    settled: CloudHistorySettled | null
+  }>
+}
+export const CLOUD_HISTORY_SETTLED_BATCH_MAX = 200
+export const CLOUD_HISTORY_SETTLED_BODY_MAX = 64 * 1024
+/**
+ * Code mode's Snoozed folder, shared by every device: snoozing hides a chat until `until`.
+ * `runId` pins the chat's latest run when snoozed so a newer turn unsnoozes it automatically.
+ */
+export type CloudHistorySnoozed = {
+  until: string
+  runId: string | null
+}
+export type CloudHistorySnoozedChange = {
+  chatId: string
+  snoozed: boolean
+  /** Required ISO timestamp when `snoozed: true`; clamped server-side to at most `CLOUD_HISTORY_SNOOZE_MAX_DAYS` ahead. */
+  until?: string
+  /**
+   * When snoozing, the chat's latest run ID as seen by the caller (or null when the chat has no
+   * run). If a newer run arrived on the server meanwhile, the server skips snoozing that chat.
+   */
+  runId?: string | null
+}
+export type CloudHistorySnoozedUpdate = {
+  chats: CloudHistorySnoozedChange[]
+}
+export type CloudHistorySnoozedResult = {
+  chats: Array<{
+    id: string
+    snoozed: CloudHistorySnoozed | null
+  }>
+}
+export const CLOUD_HISTORY_SNOOZED_BATCH_MAX = 200
+export const CLOUD_HISTORY_SNOOZED_BODY_MAX = 64 * 1024
+export const CLOUD_HISTORY_SNOOZE_MAX_DAYS = 365
+/** Sidebar Pinned chats, shared by every device without bumping `updatedAt` or `metadataRevision`. */
+export type CloudHistoryPinnedChange = {
+  chatId: string
+  pinned: boolean
+  /** Optional ISO timestamp (e.g. when migrating local pin timestamps); clamped to server now. */
+  at?: string
+}
+export type CloudHistoryPinnedUpdate = {
+  chats: CloudHistoryPinnedChange[]
+}
+export type CloudHistoryPinnedResult = {
+  chats: Array<{
+    id: string
+    pinnedAt: string | null
+  }>
+}
+export const CLOUD_HISTORY_PINNED_BATCH_MAX = 200
+export const CLOUD_HISTORY_PINNED_BODY_MAX = 64 * 1024
 /** Attaching observes the existing session; it never admits or purchases one. */
 export type CloudHistoryAttachment = {
   chat: CloudHistoryChat
@@ -369,7 +465,10 @@ export function createCloudHistoryClient(
       | CloudHistorySideChat
       | CloudHistoryBlankSideChat
       | CloudHistoryChatRollback
-      | CloudHistoryAttentionAck,
+      | CloudHistoryAttentionAck
+      | CloudHistorySettledUpdate
+      | CloudHistorySnoozedUpdate
+      | CloudHistoryPinnedUpdate,
     search?: string,
     method: 'GET' | 'PATCH' | 'POST' = update ? 'PATCH' : 'GET',
     archived?: boolean,
@@ -479,6 +578,36 @@ export function createCloudHistoryClient(
         { signal },
         undefined,
         { throughRevision },
+      ),
+    setChatsSettled: (
+      update: CloudHistorySettledUpdate,
+      signal?: AbortSignal,
+    ) =>
+      get<CloudHistorySettledResult>(
+        'settled',
+        { signal },
+        undefined,
+        update,
+      ),
+    setChatsSnoozed: (
+      update: CloudHistorySnoozedUpdate,
+      signal?: AbortSignal,
+    ) =>
+      get<CloudHistorySnoozedResult>(
+        'snoozed',
+        { signal },
+        undefined,
+        update,
+      ),
+    setChatsPinned: (
+      update: CloudHistoryPinnedUpdate,
+      signal?: AbortSignal,
+    ) =>
+      get<CloudHistoryPinnedResult>(
+        'pinned',
+        { signal },
+        undefined,
+        update,
       ),
     listRuns: (chatId: string, page?: CloudHistoryOptions) =>
       get<CloudHistoryPage<CloudHistoryRun>>(`chats/${id(chatId)}/runs`, page),
