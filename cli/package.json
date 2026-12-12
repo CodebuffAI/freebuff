@@ -31,6 +31,7 @@
   },
   "dependencies": {
     "@codebuff/sdk": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@opentui/core": "0.3.4",
     "@opentui/react": "0.3.4",
     "@tanstack/react-query": "^5.90.12",

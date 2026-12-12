@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test'
 
-import { parseArgs } from '../cli-args'
+import { createCliProgram, parseArgs } from '../cli-args'
 
 describe('CLI Argument Parsing', () => {
   test('accepts login as a command, not an unexpected argument', () => {
@@ -45,6 +45,21 @@ describe('CLI Argument Parsing', () => {
         version: '1.0.0',
       }).trustAgents,
     ).toBe(false)
+  })
+  test('help output documents --mcp usage without referencing codebuff', () => {
+    let help = ''
+    const program = createCliProgram({ version: '1.0.0' })
+    program.configureOutput({
+      writeOut: (str) => {
+        help += str
+      },
+    })
+    program.outputHelp()
+    expect(help).toContain('--mcp')
+    expect(help).toContain('freebuff --mcp')
+    expect(help).toContain('run_worker_task')
+    expect(help).not.toContain('src/entry.ts')
+    expect(help).not.toMatch(/\bcodebuff\b/i)
   })
 
   test('parses --continue with and without a conversation id', () => {
