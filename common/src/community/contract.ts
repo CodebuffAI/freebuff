@@ -255,6 +255,13 @@ export type CommunityPost = {
    */
   ownPicture?: true
   /**
+   * One of Freebuff's own games: the starter template it is built from, as
+   * the published catalogue names it. Remix opens Freebuff with it
+   * (`freebuff.com/?template=<id>`). Absent for anything else, and while the
+   * template is not in the catalogue.
+   */
+  template?: string
+  /**
    * Sent on a post's own page, and only as `false`: the site refuses to be
    * shown inside another page, so it is opened and not framed.
    */
