@@ -11,6 +11,7 @@ import {
   createToolInputHandler,
 } from './sdk-event-handlers'
 
+import type { AgentUsageData } from '@codebuff/common/types/contracts/llm'
 import type { PrintModeEvent } from '@codebuff/common/types/print-mode'
 import type { EventHandlerState, StreamChunkEvent } from './sdk-event-handlers'
 import type { Logger } from '@codebuff/common/types/contracts/logger'
@@ -52,6 +53,9 @@ export type CreateRunConfigParams = {
   onBackgroundCommandExit?: (exit: BackgroundCommandExit) => void
   /** See RunOptions.promptIsContinuation. */
   promptIsContinuation?: boolean
+  /** Provider-reported usage for each root-agent model request (see
+   *  RunOptions.onUsage). Recorded per turn in chat-messages.json. */
+  onUsage?: (usage: AgentUsageData) => void
   /** Best-effort native analytics observers, independent of UI projection. */
   observeEvent?: (event: PrintModeEvent) => void
   observeChunk?: (event: StreamChunkEvent) => void
@@ -190,6 +194,7 @@ export const createRunConfig = (params: CreateRunConfigParams) => {
     drainSteeringMessages,
     onBackgroundCommandExit,
     promptIsContinuation,
+    onUsage: params.onUsage,
     fileFilter: ((filePath: string) => {
       if (isSensitiveFile(filePath)) return { status: 'blocked' }
       return { status: 'allow' }
