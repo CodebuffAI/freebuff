@@ -4,7 +4,6 @@
  */
 
 import path from 'path'
-import { gzip } from 'node:zlib'
 
 import { BYOK_OPENROUTER_HEADER } from '@codebuff/common/constants/byok'
 import { isFreeMode } from '@codebuff/common/constants/free-agents'
@@ -19,6 +18,7 @@ import {
 } from '@codebuff/common/constants/sse-compression'
 import { FREEBUFF_GATE_CODES } from '@codebuff/common/types/freebuff-session'
 import { isAbortError, isFetchIdleTimeoutError, isTransientNetworkError } from '@codebuff/common/util/error'
+import { gzipOnePass } from '@codebuff/common/util/zlib-one-pass'
 import {
   OpenAICompatibleChatLanguageModel,
   VERSION,
@@ -532,13 +532,9 @@ export function resetGzipRequestBodyRefusalForTests(): void {
   gzipRefusedUntil = 0
 }
 
-function gzipAsync(input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
-  return new Promise((resolve, reject) => {
-    gzip(input, { level: GZIP_REQUEST_LEVEL }, (error, result) => {
-      if (error) reject(error)
-      else resolve(new Uint8Array(result.buffer, result.byteOffset, result.byteLength))
-    })
-  })
+async function gzipAsync(input: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  const result = await gzipOnePass(input, { level: GZIP_REQUEST_LEVEL })
+  return new Uint8Array(result.buffer, result.byteOffset, result.byteLength)
 }
 
 /**
