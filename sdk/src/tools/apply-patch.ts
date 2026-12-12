@@ -168,6 +168,9 @@ function advanceCursorToAnchor(
         break
       }
     }
+    if (!found) {
+      throw new Error(`Anchor not found: ${anchor}`)
+    }
   }
 
   return cursor
