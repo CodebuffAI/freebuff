@@ -168,9 +168,16 @@ export const CLOUD_CODEX_MODELS: readonly CloudCliModel[] = [
     serviceTiers: CLOUD_CODEX_FAST_AND_ULTRAFAST,
   },
   {
+    id: 'gpt-6.3-astra',
+    label: 'GPT-6.3-Astra',
+    tagline: 'Most capable and intuitive model',
+    efforts: CLOUD_CODEX_THROUGH_ULTRA,
+    serviceTiers: CLOUD_CODEX_FAST_ONLY,
+  },
+  {
     id: 'gpt-6.2-astra',
     label: 'GPT-6.2-Astra',
-    tagline: 'Most capable model for complex coding and professional work',
+    tagline: 'Previous generation model for complex coding and professional work',
     efforts: CLOUD_CODEX_THROUGH_ULTRA,
     serviceTiers: CLOUD_CODEX_FAST_AND_ULTRAFAST,
   },
