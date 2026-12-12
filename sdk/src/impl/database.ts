@@ -94,6 +94,8 @@ async function fetchWithRetry(
 
       // Retryable error - log and continue to retry
       if (attempt < MAX_RETRIES_PER_MESSAGE) {
+        // Discard this body before retrying so its connection can be released.
+        await response.body?.cancel().catch(() => {})
         logger?.warn(
           { status: response.status, attempt: attempt + 1, url: String(url) },
           `Retryable HTTP error, retrying in ${backoffDelay}ms`,
