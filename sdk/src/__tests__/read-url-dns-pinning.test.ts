@@ -60,6 +60,10 @@ function flippingResolver(...answers: string[][]) {
 
 const PUBLIC = '93.184.216.34'
 
+/** The one refusal for a host that has no public address (ssrf.ts). */
+const unreachable = (host: string) =>
+  `Could not fetch "${host}": it does not resolve to a public address`
+
 describe('readUrl pins the connection to the address it validated', () => {
   it('refuses a name that answers public for the check and private for the connection', async () => {
     hits = []
@@ -74,8 +78,7 @@ describe('readUrl pins the connection to the address it validated', () => {
     expect(hits).toEqual([])
     expect(result[0].value).toEqual({
       url: `http://localhost:${port}/secret`,
-      errorMessage:
-        'Host "localhost" resolves to a private or reserved address (127.0.0.1)',
+      errorMessage: unreachable('localhost'),
     })
     // Resolved by the check, and again by the connection through the same
     // validating resolver.
@@ -91,7 +94,7 @@ describe('readUrl pins the connection to the address it validated', () => {
     })
     expect(hits).toEqual([])
     expect(result[0].value).toMatchObject({
-      errorMessage: expect.stringContaining('(10.0.0.7)'),
+      errorMessage: unreachable('localhost'),
     })
   })
 
@@ -111,7 +114,7 @@ describe('readUrl pins the connection to the address it validated', () => {
       })
       expect(hits).toEqual([])
       expect(result[0].value).toMatchObject({
-        errorMessage: expect.stringContaining(`(${address})`),
+        errorMessage: unreachable('localhost'),
       })
     })
   }
@@ -130,7 +133,8 @@ describe('readUrl pins the connection to the address it validated', () => {
     })
     expect(hits.map((hit) => hit.path)).toEqual(['/redirect-internal'])
     expect(result[0].value).toMatchObject({
-      errorMessage: expect.stringContaining('(127.0.0.2)'),
+      // The second hop's host, refused before its request.
+      errorMessage: unreachable('internal.example'),
     })
   })
 })
@@ -160,7 +164,7 @@ describe('pinnedFetch', () => {
         lookupHost,
         isBlocked: allowLoopback,
       }),
-    ).rejects.toThrow('resolves to a private or reserved address (10.9.9.9)')
+    ).rejects.toThrow('it does not resolve to a public address')
     expect(hits).toEqual([])
   })
 
