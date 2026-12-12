@@ -307,6 +307,8 @@ export type CommunityShelf = {
   title: string
   /** The group its posts are from, where it has one: what "See all" opens. */
   group?: CommunityGroup
+  /** A row chosen by hand (`daily`, `originals`): Home shows it right under its Top 10. */
+  picked?: true
   posts: CommunityPost[]
 }
 
