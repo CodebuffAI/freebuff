@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test'
 
-import { isThinkOnlyResponse, stripThinkTags } from '../think-tags'
+import {
+  cutAtOpenThinkTag,
+  isThinkOnlyResponse,
+  removePairedThinkBlocks,
+  stripThinkTags,
+} from '../think-tags'
 
 describe('stripThinkTags', () => {
   it('strips paired think tags', () => {
@@ -45,5 +50,37 @@ describe('isThinkOnlyResponse', () => {
     expect(isThinkOnlyResponse('Done.')).toBe(false)
     expect(isThinkOnlyResponse('<think>x</think>\nDone.')).toBe(false)
     expect(isThinkOnlyResponse('</think>\nDone.')).toBe(false)
+  })
+})
+
+// The model's text is a BYOK endpoint's to choose: these must stay linear.
+describe('think tag scans on hostile text', () => {
+  const fragments = ['<think>', '</think>', 'a', ' ', '\n', '<', '</thi', 'nk>', '<th']
+  let seed = 7
+  const random = () => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31
+    return seed / 2 ** 31
+  }
+  const randomText = () =>
+    Array.from({ length: Math.floor(random() * 24) }, () =>
+      fragments[Math.floor(random() * fragments.length)],
+    ).join('')
+
+  it('removes paired blocks and cuts an open tag exactly as the regexes did', () => {
+    for (let i = 0; i < 5000; i++) {
+      const text = randomText()
+      const paired = text.replace(/<think>[\s\S]*?<\/think>/g, '')
+      expect(removePairedThinkBlocks(text)).toBe(paired)
+      expect(cutAtOpenThinkTag(paired)).toBe(paired.replace(/<think>[\s\S]*$/g, ''))
+    }
+  })
+
+  it('answers in linear time for a megabyte of unclosed opens', () => {
+    const text = 'x' + '<think>'.repeat(150_000)
+    const started = performance.now()
+    expect(isThinkOnlyResponse(text)).toBe(false)
+    expect(stripThinkTags(text)).toBe('x')
+    // The regexes took ~40 s here (0.6 s at 128 KB, four times per doubling).
+    expect(performance.now() - started).toBeLessThan(1000)
   })
 })
