@@ -315,6 +315,64 @@ export type CommunityPostPage = {
   post: CommunityPost
   comments: CommunityComment[]
   related: CommunityPost[]
+  /** Who played it longest, and the viewer's own time. Absent from an older server. */
+  playtime?: CommunityPostPlaytime
+  /** Where it stands among the live posts of its group. Absent from an older server. */
+  stats?: CommunityPostStats
+}
+
+/** A member's time played on a board: everyone's, or one game's. */
+export type CommunityPlaytimeEntry = {
+  rank: number
+  user: CommunityUser
+  seconds: number
+}
+
+/** A game's own time-played board. */
+export type CommunityPostPlaytime = {
+  /** Everyone's time on it, in seconds. */
+  total: number
+  leaders: CommunityPlaytimeEntry[]
+  /** The viewer's own time on it; null for a visitor or before they have played. */
+  mine: number | null
+}
+
+/**
+ * Where a post stands among the live posts of its group, 1 being first:
+ * by likes, by plays (opens) and by time played. `playtime` is null while
+ * nobody has played it.
+ */
+export type CommunityPostStats = {
+  group: CommunityGroup
+  of: number
+  likes: number
+  plays: number
+  playtime: number | null
+}
+
+/** A maker on the makers board: the likes their games earned. */
+export type CommunityMakerEntry = {
+  rank: number
+  user: CommunityUser
+  likes: number
+  games: number
+}
+
+/**
+ * The play page's heartbeat: every beat reports the seconds played since the
+ * last, never more than `max`; the server credits no more than has passed.
+ */
+export const COMMUNITY_PLAY_BEAT = { every: 30, max: 60 } as const
+
+/** 45 → "45s", 754 → "12m", 7_260 → "2h 1m", 360_000 → "100h". */
+export function formatCommunityDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  if (total < 60) return `${total}s`
+  const minutes = Math.floor(total / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return hours >= 100 || !rest ? `${hours}h` : `${hours}h ${rest}m`
 }
 
 export type CommunityProfileLinks = {
