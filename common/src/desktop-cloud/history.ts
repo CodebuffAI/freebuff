@@ -358,6 +358,15 @@ export type CloudHistorySideChat = {
 export type CloudHistoryBlankSideChat = {
   chatId: string
 }
+/** `POST role-card-chats`: a new chat holding a role card's prompt and written reply (role-cards.ts). */
+export type CloudHistoryRoleCardChat = {
+  chatId: string
+  cardId: string
+  /** A Code card's cloud project; a Chat card's chat has none. */
+  projectId?: string
+  /** The model the person's turns will use, recorded on the written turn. */
+  model?: string
+}
 /** `GET chats/:id/side`: why opening a side chat would be refused right now, or null when it opens. */
 export type CloudHistorySideChatAvailability = { unavailable: string | null }
 /** The ids of the turns a side chat copied from its parent start with this; its own turns' never
@@ -541,6 +550,8 @@ export function createCloudHistoryClient(
       get<CloudHistoryChat>(`chats/${id(chatId)}/side`, { signal }, undefined, side, undefined, 'POST'),
     openBlankSideChat: (side: CloudHistoryBlankSideChat, signal?: AbortSignal) =>
       get<CloudHistoryChat>('side-chats', { signal }, undefined, side, undefined, 'POST'),
+    startRoleCardChat: (start: CloudHistoryRoleCardChat, signal?: AbortSignal) =>
+      get<CloudHistoryChat>('role-card-chats', { signal }, undefined, start, undefined, 'POST'),
     /** Why opening a side chat of this chat would be refused right now, or null when it would open. */
     sideChatAvailability: (chatId: string, cutAtTurn: readonly SideChatCutHarness[] | null, signal?: AbortSignal) =>
       get<CloudHistorySideChatAvailability>(
