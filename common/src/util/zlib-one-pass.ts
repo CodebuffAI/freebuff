@@ -51,6 +51,28 @@ function gzipTrailerSize(input: Uint8Array): number {
   )
 }
 
+/** Deflate's largest possible expansion, per zlib's documentation (1032:1). */
+const MAX_DEFLATE_RATIO = 1032
+
+/**
+ * The output piece for gunzipping `input`. The trailer is the sender's word,
+ * so it is believed only up to what `input` could possibly decode to: a short
+ * body cannot reserve a 16 MB piece. An honest trailer is never cut, since
+ * gzip's own best ratio stays under deflate's limit.
+ */
+export function gunzipPieceBytes(
+  input: Uint8Array,
+  maxOutputLength: number,
+): number {
+  const expected = Math.min(
+    gzipTrailerSize(input),
+    input.byteLength * MAX_DEFLATE_RATIO,
+    maxOutputLength,
+  )
+  // One byte over: a piece filled exactly makes zlib ask for another.
+  return chunkSize(expected + 1)
+}
+
 /**
  * `gunzip` in one pass for an honest trailer. `maxOutputLength` is checked
  * after each piece, so inflation stops within one piece of it.
@@ -60,12 +82,10 @@ export function gunzipOnePass(
   options: { maxOutputLength: number },
 ): Promise<Buffer<ArrayBuffer>> {
   const { maxOutputLength } = options
-  // One byte over: a piece filled exactly makes zlib ask for another.
-  const expected = Math.min(gzipTrailerSize(input), maxOutputLength) + 1
   return new Promise((resolve, reject) => {
     gunzip(
       input,
-      { maxOutputLength, chunkSize: chunkSize(expected) },
+      { maxOutputLength, chunkSize: gunzipPieceBytes(input, maxOutputLength) },
       (error, result) => {
         if (error) reject(error)
         else resolve(exact(result))

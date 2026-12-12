@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
-import { gunzipOnePass, gzipOnePass } from '../zlib-one-pass'
+import { gunzipOnePass, gunzipPieceBytes, gzipOnePass } from '../zlib-one-pass'
 
 // JSON-like text with incompressible base64 runs, as a Cloud request body.
 function body(bytes: number): Buffer {
@@ -40,6 +40,24 @@ describe('gunzipOnePass', () => {
       await expect(
         gunzipOnePass(wire, { maxOutputLength: MAX }),
       ).rejects.toThrow()
+    }
+  })
+
+  it('sizes the piece by what a short body could decode to, not its trailer', () => {
+    const wire = gzipSync(Buffer.from('{"a":1}'))
+    wire.writeUInt32LE(0xffffffff, wire.byteLength - 4)
+    expect(gunzipPieceBytes(wire, MAX)).toBeLessThanOrEqual(
+      wire.byteLength * 1032 + 1,
+    )
+  })
+
+  it('keeps an honest trailer as the piece, even for the most compressible body', () => {
+    for (const raw of [Buffer.alloc(8 * 1024 * 1024), body(3_000_000)]) {
+      for (const level of [1, 6, 9]) {
+        expect(gunzipPieceBytes(gzipSync(raw, { level }), MAX)).toBe(
+          raw.byteLength + 1,
+        )
+      }
     }
   })
 
