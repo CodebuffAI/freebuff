@@ -47,6 +47,8 @@ export type CloudBrowserTab = {
   /** The Chromium target id. Stable for the tab's life, never reused. */
   id: string
   url: string
+  /** The destination is remembered but the page hasn't been requested yet. */
+  deferred?: true
   title: string
   /** The page's own icon, omitted for blank pages or unsupported URLs. */
   faviconUrl?: string
@@ -223,6 +225,7 @@ export function isCloudBrowserTab(value: unknown): value is CloudBrowserTab {
   if (!value || typeof value !== 'object') return false
   const t = value as Record<string, unknown>
   return typeof t.id === 'string' && typeof t.url === 'string' && typeof t.title === 'string' &&
+    (t.deferred === undefined || t.deferred === true) &&
     (t.faviconUrl === undefined || isCloudBrowserFaviconUrl(t.faviconUrl))
 }
 
