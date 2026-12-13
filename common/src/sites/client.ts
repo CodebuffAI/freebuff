@@ -374,6 +374,8 @@ export class SitesClient {
           domain_not_ready: 'Wait for DNS and HTTPS verification before making this domain primary.',
           domain_dns_unavailable: 'DNS could not be checked. Try again shortly.',
           domain_dns_changed: 'Restore the active domain’s DNS or remove it to return to the Freebuff URL.',
+          domain_registration_not_ready:
+            'The DNS is right; this domain’s HTTPS registration is still settling. The site keeps serving on it — check again in a few minutes.',
           domain_reconciliation_required: 'A provider registration needs reconciliation. Contact support before retrying.',
           domains_not_configured: 'Custom-domain hosting is not configured for this deployment.',
           // Our own limit refusals name the limit; they carry no request value.
