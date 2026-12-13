@@ -320,7 +320,13 @@ export function operationFailureCode(
   if (provider?.stage === 'worker_upload' && provider.codes?.includes(10021))
     return 'cloudflare_startup_failed'
   if (provider?.status === 429) return 'cloudflare_rate_limited'
-  if (result?.error === 'opennext_manifest_required') return 'deploy_rejected'
+  // Cloudflare only when Cloudflare answered: a provider block, or one of its
+  // own `cloudflare_*` errors. A failure Freebuff decided on its own — the
+  // content check, a missing OpenNext manifest, usage data we could not read —
+  // carries neither, and reporting it as `cloudflare_rejected` puts our own
+  // refusals in the vendor's column.
+  if (!provider && result?.error && !result.error.startsWith('cloudflare_'))
+    return 'deploy_rejected'
   return 'cloudflare_rejected'
 }
 
@@ -451,6 +457,10 @@ export function operationFailureMessage(operation: Operation): string {
     return 'Cloudflare usage data was temporarily unavailable while preparing the deployment. Publish again in a minute.'
   if (result?.error === 'opennext_manifest_required')
     return 'This environment hosts a Next.js app. Publish the Next.js project to it.'
+  // Freebuff's own check refused the content, and it names no reason: the same
+  // sentence the Sites client already shows for `site_content_refused`.
+  if (result?.error === 'site_content_refused')
+    return 'This site was not published because it appears to break the Freebuff hosting rules. If you think this is a mistake, contact support@freebuff.com.'
   return 'Cloudflare rejected the deployment.'
 }
 

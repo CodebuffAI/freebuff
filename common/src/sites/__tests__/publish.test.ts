@@ -6,6 +6,7 @@ import { delimiter, join, resolve } from 'node:path'
 import { SitesClientError } from '../errors'
 import { bundleSite } from '../local-files'
 import {
+  operationFailureCode,
   operationFailureMessage,
   operationFailureReason,
   packageInvocation,
@@ -326,6 +327,37 @@ test('a failed deployment names Cloudflare’s stage and code, or the startup ca
   expect(operationFailureReason({ id: 'a', state: 'failed', result: { error: 'operation_deadline' } })).toBe('op_operation_deadline')
   expect(operationFailureReason({ id: 'a', state: 'unknown' })).toBe('op_unknown')
   expect(operationFailureReason({ id: 'a', state: 'failed', result: {} })).toBeUndefined()
+})
+
+test('a failure Freebuff decided on its own is not reported as a Cloudflare rejection', () => {
+  const code = (result: Parameters<typeof operationFailureCode>[0]['result']) =>
+    operationFailureCode({ id: 'a', state: 'failed', result })
+  // Ours: no Cloudflare answer at all, so the vendor is not the one refusing.
+  for (const error of ['site_content_refused', 'sites_data_unavailable', 'opennext_manifest_required'])
+    expect(code({ error })).toBe('deploy_rejected')
+  // Cloudflare's, and still reported as such: its own error, or its diagnostics.
+  expect(code({ error: 'cloudflare_rejected' })).toBe('cloudflare_rejected')
+  expect(code({ error: 'cloudflare_upload_refused', provider: { status: 400 } })).toBe('cloudflare_rejected')
+  expect(code({ error: 'site_content_refused', provider: { status: 400, stage: 'worker_upload' } })).toBe('cloudflare_rejected')
+  expect(code({})).toBe('cloudflare_rejected')
+  // The earlier branches still win over the new one.
+  expect(code({ error: 'request_interrupted' })).toBe('cloudflare_unconfirmed')
+  expect(code({ error: 'operation_deadline' })).toBe('timeout')
+  expect(code({ error: 'cloudflare_rejected', provider: { status: 429 } })).toBe('cloudflare_rate_limited')
+  expect(
+    code({ error: 'cloudflare_rejected', provider: { stage: 'worker_upload', codes: [10021], status: 400 } }),
+  ).toBe('cloudflare_startup_failed')
+})
+
+test('a content refusal says Freebuff refused it, naming no reason, not Cloudflare', () => {
+  const message = operationFailureMessage({
+    id: 'a',
+    state: 'failed',
+    result: { error: 'site_content_refused' },
+  })
+  expect(message).toContain('Freebuff hosting rules')
+  expect(message).toContain('support@freebuff.com')
+  expect(message).not.toContain('Cloudflare')
 })
 
 test('a successful publication receipt cannot announce done if the environment is now unpublished', async () => {
