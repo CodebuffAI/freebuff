@@ -136,6 +136,15 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Freebuff Sites does not support the compatibility flags', 'worker_compat_flags'],
   ['The build did not produce a deployment.', 'no_manifest'],
   ['The deployment is still running.', 'deploy_time_limit'],
+  // The three `deploy_rejected` failures `publishSite` decides on its own: a
+  // Sites refusal carries its own `sites_*` token, but these come from reading
+  // the operation or the environment back, so the message is all there is.
+  // Without them every one reads as `other`, which was the largest named
+  // `deploy_rejected` bucket in the publish funnel.
+  ['Could not create the database ', 'storage_not_created'],
+  ['Could not create the storage bucket ', 'storage_not_created'],
+  ['Publication was not confirmed.', 'publication_unconfirmed'],
+  ['The deployment succeeded, but this environment is unpublished.', 'unpublished_after_deploy'],
   ['Publishing failed. Try again, or ask the agent to publish.', 'exception'],
   ['Publishing stopped before it finished.', 'stream_ended'],
   ['This chat is already publishing.', 'already_publishing'],

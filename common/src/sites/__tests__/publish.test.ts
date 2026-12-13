@@ -217,6 +217,80 @@ test('a failure reason names the step in Publish’s own messages and nothing el
   expect(sitePublishFailureReason('Your free hosting allowance includes 20 published sites.')).toBe('other')
 })
 
+test('each deploy_rejected failure publishSite decides itself names its own cause', () => {
+  // The exact strings publishSite builds; a Sites refusal keeps its `sites_*`
+  // token instead, and these three carried none, so all three read as `other`.
+  expect(sitePublishFailureReason('Could not create the database APP_DB. Check deployment activity in Manage site.')).toBe('storage_not_created')
+  expect(sitePublishFailureReason('Could not create the storage bucket FILES. Check deployment activity in Manage site.')).toBe('storage_not_created')
+  expect(sitePublishFailureReason('Publication was not confirmed. Check deployment activity in Manage site.')).toBe('publication_unconfirmed')
+  expect(sitePublishFailureReason('The deployment succeeded, but this environment is unpublished. Check Publication in Manage site.')).toBe('unpublished_after_deploy')
+  // The one beside them that already had a token keeps it.
+  expect(sitePublishFailureReason('The deployment is still running. Check deployment activity in Manage site.')).toBe('deploy_time_limit')
+})
+
+test('the message publishSite writes for each of those is the one the reason reads', async () => {
+  // The mapping is by message, so a reword that is not made here would quietly
+  // put the failure back in `other`: drive the real failures, not the strings.
+  const storage = fakeSites()
+  const refuseStorage = {
+    ...storage,
+    tool: async (name: string, args: Record<string, unknown>) =>
+      name === 'sites_add_storage'
+        ? { operation: { id: 's', state: 'failed' } }
+        : storage.tool(name, args),
+  }
+  const storageFailed = await publishSite({
+    environment: 'preview',
+    siteId: SITE,
+    tool: refuseStorage.tool,
+    prepare: async () => prepared({ storage: { d1: ['APP_DB'], r2: [] } }),
+    onEvent: () => {},
+    id: storage.id,
+  })
+  expect(storageFailed).toMatchObject({ type: 'error', code: 'deploy_rejected' })
+  expect(sitePublishFailureReason((storageFailed as { message: string }).message)).toBe('storage_not_created')
+
+  // `sites_set_published` answers, but the environment reads back unpublished.
+  const stuck = fakeSites({ unpublished_at: '2026-10-19T00:00:00Z' })
+  const neverPublished = {
+    ...stuck,
+    tool: async (name: string, args: Record<string, unknown>) =>
+      name === 'sites_set_published'
+        ? { operation: { id: 'publication', state: 'succeeded' } }
+        : stuck.tool(name, args),
+  }
+  const unpublished = await publishSite({
+    environment: 'production',
+    siteId: SITE,
+    tool: neverPublished.tool,
+    prepare: async () => prepared(),
+    onEvent: () => {},
+    id: stuck.id,
+  })
+  expect(unpublished).toMatchObject({ type: 'error', code: 'deploy_rejected' })
+  expect(sitePublishFailureReason((unpublished as { message: string }).message)).toBe('unpublished_after_deploy')
+
+  // The publication operation itself not succeeding.
+  const refusedPublication = fakeSites({ unpublished_at: '2026-10-19T00:00:00Z' })
+  const refuse = {
+    ...refusedPublication,
+    tool: async (name: string, args: Record<string, unknown>) =>
+      name === 'sites_set_published'
+        ? { operation: { id: 'publication', state: 'failed' } }
+        : refusedPublication.tool(name, args),
+  }
+  const unconfirmed = await publishSite({
+    environment: 'production',
+    siteId: SITE,
+    tool: refuse.tool,
+    prepare: async () => prepared(),
+    onEvent: () => {},
+    id: refusedPublication.id,
+  })
+  expect(unconfirmed).toMatchObject({ type: 'error', code: 'deploy_rejected' })
+  expect(sitePublishFailureReason((unconfirmed as { message: string }).message)).toBe('publication_unconfirmed')
+})
+
 test('a deployment still running is polled by its operation id', async () => {
   let polls = 0
   const result = await publishSite({
