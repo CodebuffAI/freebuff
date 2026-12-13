@@ -300,6 +300,26 @@ export function labPrefillQuestion(
 }
 
 /**
+ * MIRRORED: the rest of Desktop's Instant setup and `{email}` prefill
+ * questions (COD-830): their headers and what each answer does. The CLI's
+ * account step draws them from here, so it says what Desktop and the web
+ * card say.
+ */
+export const LAB_INSTANT_SETUP_HEADER = 'Instant setup'
+export function labInstantSetupYesDescription(email: string): string {
+  return `Send ${email} and continue.`
+}
+export const LAB_INSTANT_SETUP_NO_DESCRIPTION =
+  'Set up the account yourself instead.'
+export const LAB_PREFILL_HEADER = 'Sign-up email'
+export const LAB_PREFILL_YES_DESCRIPTION =
+  'Open the sign-up page with your email filled in.'
+export const LAB_PREFILL_NO_DESCRIPTION = 'Open the sign-up page without it.'
+/** What the Lab's and the web run's cards say when a Yes fell back to sign-up. */
+export const LAB_INSTANT_SETUP_FAILED =
+  'Instant setup didn’t work, so sign up instead.'
+
+/**
  * How long a lab run waits on its account step. Desktop's question has no
  * timer of its own and waits as long as the run's grant can fund it
  * (COD-828), because the "Needs you" notification brings the user back. A

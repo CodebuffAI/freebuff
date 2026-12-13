@@ -613,7 +613,7 @@ export function sponsoredPreflightRefusalKind(
   const body = lower.slice(at)
   if (/this skill supports [^;]*; this run is on/.test(body)) return 'os'
   if (
-    /no file matches |no (?:changed )?file matching .*? contains |no (?:changed )?file matches |, which must not appear|package\.json is missing|package\.json does not declare|declares [a-z0-9_]+=/.test(
+    /no file matches |no (?:changed )?file matching .*? contains |no (?:changed )?file matches |, which must not appear|package\.json is missing|package\.json does not declare|pins [^\s]+ below >=|declares [a-z0-9_]+=/.test(
       body,
     )
   )

@@ -161,7 +161,6 @@ export function applyPolledProposal(
                     ...block,
                     refreshUnavailable: true,
                     menuOpen: false,
-                    consent: undefined,
                   }
                 : block,
             ),
@@ -192,21 +191,26 @@ export function applyPolledProposal(
       )
         ? {
             ...message,
-            blocks: message.blocks.map((block) =>
-              isSponsoredProposalBlock(block) &&
-              block.target === target &&
-              block.answered !== true
-                ? {
-                    ...block,
-                    proposal,
-                    busy:
-                      block.proposal._id === proposal._id
-                        ? block.busy
-                        : undefined,
-                    refreshUnavailable: undefined,
-                  }
-                : block,
-            ),
+            blocks: message.blocks.map((block) => {
+              if (
+                !isSponsoredProposalBlock(block) ||
+                block.target !== target ||
+                block.answered === true
+              ) {
+                return block
+              }
+              const sameProposal = block.proposal._id === proposal._id
+              return {
+                ...block,
+                proposal,
+                busy: sameProposal ? block.busy : undefined,
+                dockReleased: sameProposal ? block.dockReleased : undefined,
+                runStarted: sameProposal ? block.runStarted : undefined,
+                menuOpen: sameProposal ? block.menuOpen : undefined,
+                whyOpen: sameProposal ? block.whyOpen : undefined,
+                refreshUnavailable: undefined,
+              }
+            }),
           }
         : message,
     )

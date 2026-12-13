@@ -16,6 +16,7 @@ import { useWhyDidYouUpdateById } from '../hooks/use-why-did-you-update'
 import { getCliEnv } from '../utils/env'
 import { type MarkdownPalette } from '../utils/markdown-renderer'
 import { formatCwd } from '../utils/path-helpers'
+import { useQuickStatusLine } from '../utils/quick-status'
 
 import type { FeedbackCategory } from '@codebuff/common/constants/feedback'
 
@@ -107,6 +108,24 @@ const MessageAttachments = memo(({
     </box>
   )
 })
+
+/**
+ * The reply's quick status line (utils/quick-status.ts) while its turn works:
+ * drawn in the reply's own type, ahead of its words and steps.
+ */
+const QuickStatusLine = ({
+  messageId,
+  isComplete,
+  textColor,
+}: {
+  messageId: string
+  isComplete?: boolean
+  textColor: string
+}) => {
+  const line = useQuickStatusLine(messageId, isComplete)
+  if (!line) return null
+  return <text style={{ wrapMode: 'word', fg: textColor }}>{line}</text>
+}
 
 export const MessageBlock = memo(({
   messageId,
@@ -268,6 +287,13 @@ export const MessageBlock = memo(({
         )}
 
       <box style={{ flexDirection: 'column', gap: 1, width: '100%' }}>
+        {isAi && !isComplete && (
+          <QuickStatusLine
+            messageId={messageId}
+            isComplete={isComplete}
+            textColor={resolvedTextColor}
+          />
+        )}
         {blocks ? (
           <box
             ref={blocksBoxRef}

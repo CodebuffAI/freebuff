@@ -17,6 +17,9 @@ export const DEVICE_READ_BYTES = 64 * 1024
 export const DEVICE_DIRECTORY_ENTRIES = 100
 export const DEVICE_OPERATION_MS = 25_000
 export const DEVICE_HEARTBEAT_MS = 10_000
+/** The most sessions one `POST device-execution/presence` may renew: Desktop's 32 folder
+ * connections, with room for a reconnect's new session beside the old one. */
+export const DEVICE_PRESENCE_BATCH_MAX = 64
 /** The longest ago a wake's command may be told to have ended; Desktop tells an older one as this old.
  * Well inside the two days of Stops Cloud compares it with. */
 export const DEVICE_WAKE_AGE_MAX_MS = 24 * 60 * 60_000
@@ -83,6 +86,11 @@ export const deviceExecutionContext = z
     agenticOffers: z.literal(true).optional(),
     /** Answers `sponsored_exec`: Cloud's sponsored agent may run its commands here, contained. */
     sponsoredExec: z.literal(true).optional(),
+    /** Honours `sponsored_exec`'s `secretOutput`: that command's output never enters its receipt. */
+    sponsoredSecretOutput: z.literal(true).optional(),
+    /** Answers its stream's heartbeats (`POST presence`): Cloud then renews its presence only for
+     * that answer, so a sleeping computer goes offline in 30 s instead of at its next rotation. */
+    presenceAck: z.literal(true).optional(),
     /** Honours `scope.warmup`: a new Cloud chat's first turn runs here read-only while it moves (warmup.ts). */
     readOnlyOpener: z.literal(true).optional(),
     /** Honours `scope.sideParentId`: a side chat's read-only turn runs in its parent's own worktree. */
@@ -91,6 +99,10 @@ export const deviceExecutionContext = z
     cloudTools: z.literal(true).optional(),
     /** Runs `harness_start` with `harness: 'antigravity'` (Google's agy CLI over ACP). */
     antigravityHarness: z.literal(true).optional(),
+    /** Branches Antigravity sessions via ACP `session/fork` (chat forks, side chats, turn reviews). */
+    antigravityFork: z.literal(true).optional(),
+    /** Honours `harness_start`'s `serviceTier` for Codex inference speed (`fast` | `ultrafast`). */
+    codexServiceTier: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     /** Answers `local_mcp_call` and publishes its local MCP servers (local-mcp.ts). Desktop's
      * account-wide local MCP connection registers with only this; it is no folder's binding. */
@@ -102,6 +114,13 @@ export const deviceExecutionContext = z
     rg: z.string().max(4096),
   })
   .strict()
+/**
+ * A registration's context as the broker stored it. Registration stays strict, but during a roll
+ * the build that stored it can be newer than the one reading it: Desktop asks for a capability
+ * before web knows it, so a new build accepts the key and an old one would refuse every run on that
+ * folder. A read drops keys it does not know.
+ */
+export const storedDeviceExecutionContext = z.object(deviceExecutionContext.shape)
 export const deviceExecRequest = z
   .object({
     method: z.literal('exec'),
@@ -300,6 +319,12 @@ export const deviceSponsoredExecRequest = z
     command: z.string().min(1).max(200_000),
     outputLimit: z.number().int().min(1).max(DEVICE_EXEC_OUTPUT_BYTES),
     grant: deviceSponsoredExecGrant.optional(),
+    /**
+     * The command prints a secret Cloud wrote it to fetch (Instant setup's minted key): the
+     * computer answers its output once and journals its receipt without it. Sent only to a
+     * computer that registered `sponsoredSecretOutput`; an older Desktop parses this strictly.
+     */
+    secretOutput: z.literal(true).optional(),
     timeoutSeconds: z
       .number()
       .int()
@@ -363,6 +388,7 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
       effort: z
         .enum(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
         .optional(),
+      serviceTier: z.enum(['fast', 'ultrafast']).optional(),
       images: z
         .array(
           z.object({
@@ -382,9 +408,10 @@ export const deviceHarnessRequest = z.discriminatedUnion('method', [
        */
       forkSession: z.literal(true).optional(),
       /**
-       * With `forkSession`, after a Claude Code chat was rolled back (claude-turn-marks.ts): the
-       * branch keeps the session only up to this transcript entry. A Desktop without it refuses the
-       * request (the schema is strict), never resuming the turns the user rolled back.
+       * With `forkSession`, after a Claude Code, Codex or Antigravity chat was rolled back
+       * (claude-turn-marks.ts): the branch keeps the session only up to this transcript entry,
+       * native turn, or ACP `messageId`. A Desktop without it refuses the request (the schema is
+       * strict), never resuming the turns the user rolled back.
        */
       resumeSessionAt: z.string().regex(CLAUDE_TRANSCRIPT_ID).optional(),
       /**
@@ -514,6 +541,8 @@ const DESKTOP_WORDED = [
   /^This agent runs your local (Claude Code|Codex CLI|Antigravity CLI), which is signed out\./,
   /^Your Google account has no Antigravity plan\./,
   /^Antigravity CLI is not installed on this computer\./,
+  /^Antigravity couldn’t reach Google to verify your sign-in\./,
+  /^This Antigravity CLI can’t roll back to that message\./,
   /^Your organization’s Claude Code policy disables autonomous permission mode\b/,
   /^Freebuff stopped this turn after its Claude Code elevation guard failed\./,
   /\. Update it to keep using this agent, or switch to another from the selector\.$/,
@@ -574,8 +603,15 @@ export function deviceHarnessFailureMessage(
   if (!harness) return null
   const label = HARNESS_LABEL[harness]
   const account = HARNESS_ACCOUNT[harness]
+  // Two Codex refusals that "send a message to try again" cannot clear. Both keep the unnamed
+  // failure's opening words, which sort the turn as the CLI's own (system-failed-sessions.ts).
+  if (harness === 'codex' && /\bthread \S+ already has an active writer\b/.test(message))
+    return 'Codex stopped on your computer: another Codex process still has this chat open. Close it in the Codex app or terminal, or quit and reopen Freebuff Desktop, then send your message again.'
+  // A chat started on the account's ChatGPT sign-in (codexLoginConfig) stays on that provider.
+  if (harness === 'codex' && /model provider .freebuff_chatgpt., which is no longer configured/.test(message))
+    return 'Codex stopped on your computer: this chat uses your ChatGPT sign-in from Model Providers, which Codex didn’t get this time. Check that Codex is still signed in there, then send your message again, or start a new chat.'
   if (
-    /\b(hit your (usage )?limit|usage limit reached|(5-hour|weekly|session) limit reached)\b/i.test(
+    /\b(hit your (usage )?limit|usage limit reached|(5-hour|weekly|session) limit reached|quota exhausted|resource_exhausted|rate limit exceeded|too many requests)\b/i.test(
       message,
     )
   ) {
@@ -588,6 +624,13 @@ export function deviceHarnessFailureMessage(
     )
   if (unsupported)
     return `Your ChatGPT plan can’t use ${unsupported[1]} in Codex. Choose another model from the model picker.`
+  if (
+    harness === 'antigravity' &&
+    /\b(model\b.*\b(not supported|unavailable|not available|not found)|unsupported option)\b/i.test(
+      message,
+    )
+  )
+    return `Your Google account can’t use that model in Antigravity. Choose another model from the model picker.`
   if (/spend cap set by the owner of your workspace/i.test(message))
     return `Your ${account} workspace’s spend cap for ${label} is used up. Ask a workspace owner to raise it, or ${PICK_FREEBUFF}.`
   if (/\bworkspace is out of credits\b/i.test(message))
@@ -634,6 +677,18 @@ export const deviceResult = z.union([
 export type DeviceToolScope = z.infer<typeof deviceToolScope>
 export type DeviceRequest = z.infer<typeof deviceRequest>
 export type DeviceResult = z.infer<typeof deviceResult>
+/**
+ * The refusal of an operation this build cannot read (a newer Cloud's), if the frame is one for
+ * this session and folder. Answering it ends the step at once; ignoring it, or dropping the
+ * link, left the step to its timeout.
+ */
+export function unreadableOperationRefusal(raw: unknown, sessionId: string, bindingId: string) {
+  const frame = raw as { type?: unknown; operation?: Record<string, unknown> } | null
+  const op = frame?.type === 'operation' ? frame.operation : undefined
+  if (!op || op.sessionId !== sessionId || op.bindingId !== bindingId || !deviceIdSchema.safeParse(op.id).success)
+    return undefined
+  return { id: op.id as string, result: { kind: 'error', code: 'refused' } satisfies DeviceResult }
+}
 /**
  * How long a device operation may take: the server's deadline for a mutating one, from when it
  * is posted, and Desktop's cap on its own work, from when it arrives. A read's server deadline
@@ -708,9 +763,16 @@ export const deviceCapabilities = z
     connectChat: z.literal(true).optional(),
     agenticOffers: z.literal(true).optional(),
     sponsoredExec: z.literal(true).optional(),
+    /** Accepts `sponsoredSecretOutput` in a registration's context. */
+    sponsoredSecretOutput: z.literal(true).optional(),
     readOnlyOpener: z.literal(true).optional(),
+    /** Renews presence only for a heartbeat the computer answered (api.ts, `presence`). */
+    presenceAck: z.literal(true).optional(),
+    /** Takes every folder's heartbeat answers in one `POST presence` (devicePresenceBatchRequest). */
+    presenceBatch: z.literal(true).optional(),
     sideParentScope: z.literal(true).optional(),
     cloudTools: z.literal(true).optional(),
+    codexServiceTier: z.literal(true).optional(),
     antigravityHarness: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
     localMcp: z.literal(true).optional(),
@@ -732,6 +794,22 @@ export const deviceCapabilities = z
 export const DEVICE_SESSION_HEADER = 'x-freebuff-device-session'
 export const DEVICE_TOKEN_HEADER = 'x-freebuff-device-token'
 export const DEVICE_PROJECT_HEADER = 'x-freebuff-device-project'
+
+/** `POST device-execution/presence`: one computer's heartbeat answers for all its folders, each
+ * session with its own device token, so one request renews what took one per folder. */
+export const devicePresenceBatchRequest = z
+  .object({
+    sessions: z
+      .array(z.object({ id: deviceIdSchema, token: z.string().min(1).max(128) }).strict())
+      .min(1)
+      .max(DEVICE_PRESENCE_BATCH_MAX),
+  })
+  .strict()
+/** `missed`: no live stream binding in Redis (a rotation, an expired session). Desktop answers
+ * those one at a time on `POST <session>/presence`, which authenticates against Postgres. */
+export const devicePresenceBatchResponse = z
+  .object({ renewed: z.array(deviceIdSchema), missed: z.array(deviceIdSchema) })
+  .strict()
 
 /** Deterministic UUID-shaped identity from a SHA-256 digest; never a credential. */
 export function deviceIdentity(hex: string): string {

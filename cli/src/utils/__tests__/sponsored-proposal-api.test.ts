@@ -10,6 +10,7 @@ const {
   fetchSponsoredProposal,
   previewSponsoredProposal,
   reportSponsoredRunState,
+  requestSponsoredInstantSetup,
   resolveSponsoredPackage,
   sponsoredProcedureSha256,
 } = await import('../sponsored-proposal-api')
@@ -449,5 +450,62 @@ describe('resolveSponsoredPackage (install_package, COD-965)', () => {
         )
       ).allowed,
     ).toBe(false)
+  })
+})
+
+describe('requestSponsoredInstantSetup (Instant setup, COD-830)', () => {
+  const grant = {
+    assertion: 'header.payload.signature',
+    endpoint: 'https://api.acme.example/freebuff/instant-setup',
+    env: 'ACME_API_KEY',
+    email: 'ada@example.com',
+    expiresAt: 1_800_000_300_000,
+  }
+
+  test('POSTs the run token to the proposal’s signing route, with the session bearer', async () => {
+    const seen: Array<{ url: string; init?: RequestInit }> = []
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      seen.push({ url, init })
+      return new Response(JSON.stringify(grant), { status: 200 })
+    }) as unknown as typeof fetch
+    expect(
+      await requestSponsoredInstantSetup(
+        'proposal-1',
+        'run-token-1',
+        'session-token',
+      ),
+    ).toEqual(grant)
+    expect(seen[0]!.url).toEndWith(
+      '/api/v1/ads/proposal/proposal-1/instant-setup',
+    )
+    expect(seen[0]!.init?.method).toBe('POST')
+    expect(
+      (seen[0]!.init?.headers as Record<string, string>).authorization,
+    ).toBe('Bearer session-token')
+    expect(JSON.parse(String(seen[0]!.init?.body))).toEqual({
+      runToken: 'run-token-1',
+    })
+  })
+
+  test('a refusal (no verified email, no signing keys, an ended run) or an answer that is not a grant is none', async () => {
+    for (const status of [409, 503, 401])
+      for (const body of [{ error: 'refused' }, grant]) {
+        respond(body, status)
+        expect(
+          await requestSponsoredInstantSetup(
+            'proposal-1',
+            'run-token-1',
+            'session-token',
+          ),
+        ).toBeNull()
+      }
+    respond({ ...grant, assertion: '' })
+    expect(
+      await requestSponsoredInstantSetup(
+        'proposal-1',
+        'run-token-1',
+        'session-token',
+      ),
+    ).toBeNull()
   })
 })

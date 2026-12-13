@@ -150,5 +150,5 @@ export const STYLE_PACK_COMPONENTS = [
 
 /** The catalog block for the agent guide: one line per pack. */
 export const STYLE_PACK_GUIDE_LINES = STYLE_PACK_CATALOG.map(
-  (entry) => `  - "${entry.id}" ${entry.name}: ${entry.line} For ${entry.use}. Not for ${entry.avoid}.`,
+  (entry) => `  - "${entry.id}": ${entry.line} For ${entry.use}.`,
 ).join('\n')

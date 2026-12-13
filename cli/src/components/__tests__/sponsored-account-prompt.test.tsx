@@ -30,6 +30,7 @@ afterEach(() => {
 async function mount(
   ask: SponsoredAccountAsk,
   reply: (answer: SponsoredAccountAnswer) => string | null = () => null,
+  armMs = 0,
 ) {
   const answers: SponsoredAccountAnswer[] = []
   const opened: string[] = []
@@ -40,6 +41,7 @@ async function mount(
     kittyKeyboard: true,
   })
   const root = createRoot(setup.renderer)
+  cleanup?.()
   cleanup = () => {
     flushSync(() => root.unmount())
     setup.renderer.destroy()
@@ -54,6 +56,7 @@ async function mount(
         }}
         onInterrupt={() => interrupts.push(1)}
         openUrl={(url) => opened.push(url)}
+        armMs={armMs}
       />,
     )
   })
@@ -104,6 +107,103 @@ describe('the sign-in question', () => {
       { kind: 'signin', confirmed: false },
       { kind: 'skip' },
     ])
+  })
+})
+
+describe('Instant setup and the {email} questions (COD-830)', () => {
+  test('Instant setup shows the email it would send; it starts on No, so Enter alone shares nothing; up then Enter is the Yes; Esc is a No', async () => {
+    const prompt = await mount({
+      kind: 'instant_setup',
+      offerName: 'Acme',
+      email: 'ada@example.com',
+    })
+    expect(prompt.frame()).toContain('ada@example.com')
+    await prompt.act(() => prompt.input.pressEnter())
+    await prompt.act(() => prompt.input.pressArrow('up'))
+    await prompt.act(() => prompt.input.pressEnter())
+    await prompt.act(() => prompt.input.pressEscape())
+    expect(prompt.answers).toEqual([
+      { kind: 'instant_setup', yes: false },
+      { kind: 'instant_setup', yes: true },
+      { kind: 'instant_setup', yes: false },
+    ])
+  })
+
+  test('the {email} question starts on No too', async () => {
+    const prompt = await mount({
+      kind: 'prefill',
+      offerName: 'Acme',
+      email: 'ada@example.com',
+    })
+    await prompt.act(() => prompt.input.pressEnter())
+    expect(prompt.answers).toEqual([{ kind: 'prefill', yes: false }])
+  })
+
+  test('typing into either email question, then Enter, stays a No', async () => {
+    for (const kind of ['instant_setup', 'prefill'] as const) {
+      const prompt = await mount({
+        kind,
+        offerName: 'Acme',
+        email: 'ada@example.com',
+      })
+      await prompt.act(() => prompt.input.typeText('yes, try it'))
+      expect(prompt.answers).toEqual([])
+      await prompt.act(() => prompt.input.pressEnter())
+      expect(prompt.answers).toEqual([{ kind, yes: false }])
+    }
+  })
+
+  test('right after an email question appears, keys the composer uses answer nothing; Esc still says No', async () => {
+    for (const kind of ['instant_setup', 'prefill'] as const) {
+      const prompt = await mount(
+        { kind, offerName: 'Acme', email: 'ada@example.com' },
+        () => null,
+        60_000,
+      )
+      await prompt.act(() => prompt.input.pressTab())
+      await prompt.act(() => prompt.input.pressArrow('up'))
+      await prompt.act(() => prompt.input.pressEnter())
+      expect(prompt.answers).toEqual([])
+      await prompt.act(() => prompt.input.pressEscape())
+      expect(prompt.answers).toEqual([{ kind, yes: false }])
+    }
+  })
+
+  test('down then Enter in one batch, from Yes, is a No', async () => {
+    for (const kind of ['instant_setup', 'prefill'] as const) {
+      const prompt = await mount({
+        kind,
+        offerName: 'Acme',
+        email: 'ada@example.com',
+      })
+      await prompt.act(() => prompt.input.pressArrow('up'))
+      await prompt.act(() => {
+        prompt.input.pressArrow('down')
+        prompt.input.pressEnter()
+      })
+      expect(prompt.answers).toEqual([{ kind, yes: false }])
+    }
+  })
+
+  test('Tab never picks Yes on an email question', async () => {
+    const prompt = await mount({
+      kind: 'instant_setup',
+      offerName: 'Acme',
+      email: 'ada@example.com',
+    })
+    await prompt.act(() => prompt.input.pressTab())
+    await prompt.act(() => prompt.input.pressEnter())
+    expect(prompt.answers).toEqual([{ kind: 'instant_setup', yes: false }])
+  })
+
+  test('Esc on the {email} question is a No, never a Yes', async () => {
+    const prompt = await mount({
+      kind: 'prefill',
+      offerName: 'Acme',
+      email: 'ada@example.com',
+    })
+    await prompt.act(() => prompt.input.pressEscape())
+    expect(prompt.answers).toEqual([{ kind: 'prefill', yes: false }])
   })
 })
 

@@ -25,6 +25,7 @@ import { readToolOutputParams } from './params/tool/read-tool-output'
 import { readUrlParams } from './params/tool/read-url'
 import { renderUIParams } from './params/tool/render-ui'
 import { reportProjectProfileParams } from './params/tool/report-project-profile'
+import { reportTaskCheckParams } from './params/tool/report-task-check'
 import { runFileChangeHooksParams } from './params/tool/run-file-change-hooks'
 import { runTerminalCommandParams } from './params/tool/run-terminal-command'
 import { setMessagesParams } from './params/tool/set-messages'
@@ -70,6 +71,7 @@ export const toolParams = {
   read_url: readUrlParams,
   render_ui: renderUIParams,
   report_project_profile: reportProjectProfileParams,
+  report_task_check: reportTaskCheckParams,
   run_file_change_hooks: runFileChangeHooksParams,
   run_terminal_command: runTerminalCommandParams,
   set_messages: setMessagesParams,

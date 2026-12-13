@@ -64,6 +64,7 @@ export type LocalConversationModels = {
     label: string
     tagline: string
     efforts: readonly ReasoningEffort[]
+    serviceTiers?: readonly import('./agents').CodexServiceTier[]
   }>
   providerLabel?: string
 }

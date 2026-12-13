@@ -125,3 +125,19 @@ export function compactionOverBudgetMessage(params: {
     : 'switch to a model with a larger context window'
   return `Compaction could not bring this conversation under the model's ${params.maxContextLength.toLocaleString('en-US')}-token context budget. History has been preserved. Start a new thread, or ${remedy}.`
 }
+
+/**
+ * Whether a provider refused the request because the prompt is longer than the
+ * model's window. The runtime sizes a context from the usage the last response
+ * reported; when that was low, no compaction ran and no later response can
+ * correct it, so every send is refused the same way.
+ */
+export function isContextOverflowRefusal(
+  statusCode: number | undefined,
+  message: string,
+): boolean {
+  return (
+    statusCode === 400 &&
+    /maximum context length|prompt is too long/i.test(message)
+  )
+}

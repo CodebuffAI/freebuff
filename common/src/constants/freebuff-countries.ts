@@ -32,13 +32,10 @@ export const FREE_MODE_TIER_TWO_COUNTRIES = new Set([
   'AT',
   'LU',
   'IS',
-  // From tier 3 on 2026-10-16: 14 days of ad revenue per ad-shown account put
-  // DE at 0.35x and CH at 0.33x the US, above tier 2's middle (NL 0.31x).
+  // Moved from tier 3 on 2026-10-16.
   'DE',
   'CH',
-  // From tier 3 on 2026-12-03: over 11-18..12-01 its Gravity revenue per
-  // active user-day was $0.36 against $0.17 inference cost (2.1x), level with
-  // DE and above NL ($0.35) and CH, and the only tier 3 country above cost.
+  // Moved from tier 3 on 2026-12-03.
   'FR',
 ])
 

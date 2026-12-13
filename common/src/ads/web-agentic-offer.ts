@@ -19,9 +19,11 @@ import { createHash } from 'node:crypto'
 import { SPONSORED_CLOUD_EXECUTION_SURFACE } from './sponsored-execution-surface'
 import {
   MAX_REPO_FACT_MANIFESTS,
+  SPONSORED_FIT_READ_NAMES,
   sponsoredRepoFacts,
   type SponsoredRepoFacts,
 } from './sponsored-skill-fit'
+import { SPONSORED_FIT_FILE_NAMES } from './sponsored-skill-fit-format'
 
 import type {
   CapabilityInspection,
@@ -65,12 +67,13 @@ const MAX_MANIFEST_BYTES = 200_000
 const GIT_STEP_TIMEOUT_S = 3
 /** Each fit file is printed up to this many bytes (a cut package.json reads as incomplete). */
 const MAX_FIT_FILE_BYTES = 64_000
-/** The fit files the command prints: manifests the fit oracle reads names from, and markers. */
-const FIT_FILE_PATTERN =
-  '(^|/)(package\\.json|pyproject\\.toml|requirements[^/]*\\.txt|setup\\.py|setup\\.cfg|Pipfile|\\.coderabbit\\.ya?ml)$'
-/** Every fit-file basename the oracle lists (`SPONSORED_FIT_FILE_NAMES`). */
-const FIT_NAME_PATTERN =
-  '(^|/)(package\\.json|pyproject\\.toml|requirements[^/]*\\.txt|setup\\.py|setup\\.cfg|Pipfile|package-lock\\.json|npm-shrinkwrap\\.json|pnpm-lock\\.yaml|pnpm-workspace\\.yaml|yarn\\.lock|bun\\.lockb?|uv\\.lock|poetry\\.lock|Pipfile\\.lock|deno\\.jsonc?|go\\.mod|Cargo\\.toml|composer\\.json|Gemfile|pom\\.xml|build\\.gradle(\\.kts)?|\\.coderabbit\\.ya?ml)$'
+function fitBasenamePattern(names: readonly string[]): string {
+  const alternatives = names.map((name) => name.replaceAll('.', '\\.').replaceAll('*', '[^/]*'))
+  return `(^|/)(${alternatives.join('|')})$`
+}
+
+const FIT_FILE_PATTERN = fitBasenamePattern(SPONSORED_FIT_READ_NAMES)
+const FIT_NAME_PATTERN = fitBasenamePattern(SPONSORED_FIT_FILE_NAMES)
 /** More fit paths than this marks the listing incomplete. */
 const MAX_FIT_PATHS = 2_000
 /** Room for every section at its cap: the worker passes it as the exec output limit. */

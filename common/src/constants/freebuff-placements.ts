@@ -158,7 +158,9 @@ export function isCatalogPlacementFormat(
 }
 
 /**
- * The formats that are a sponsor break.
+ * The formats that are a sponsor break. RETIRED 2026-12-10: Showcase, the
+ * only one left, is in `RETIRED_DISPLAY_PLACEMENT_IDS` and is neither sold nor
+ * served; the break rules below only judge campaigns that bought one before.
  *
  * NAMED, not derived as "everything except `inline`". The exclusion spelling
  * was correct while the only alternative to inline was a break, and it made
@@ -286,9 +288,7 @@ export function isFirstPartyOnlyFormat(format: PlacementFormat): boolean {
  * clients send. The three disagreeing is a campaign that silently never
  * delivers.
  *
- * Chat was previously listed as unavailable on the grounds of a Gravity
- * exclusivity term. That term does not exist, so chat is sellable -- and it is
- * where nearly all the volume is.
+ * Chat slots are sellable -- and they carry most of the ad volume.
  *
  * `Above-Input-CLI` (was `Single-Ad-Unit-1`) and
  * `Above-Input-Desktop` (was `Desktop-Below-Chat`) are live
@@ -379,35 +379,40 @@ const ORIGINAL_PLACEMENT_SLOTS = [
     available: true,
     format: 'inline',
   },
-  // The sponsor break that remains. Same surface as the inline Desktop slots
-  // on purpose -- see {@link PLACEMENT_FORMATS} for why the format and not the
-  // surface is what distinguishes it.
+  // RETIRED 2026-12-10, NOT SOLD, NOT SERVED (`RETIRED_DISPLAY_PLACEMENT_IDS`).
+  // The last sponsor break; it last served on 2026-10-30. Still registered
+  // only so its history keeps a label. Same surface as the inline Desktop
+  // slots on purpose -- see {@link PLACEMENT_FORMATS} for why the format and
+  // not the surface is what distinguishes it.
   {
     id: 'Desktop-Showcase',
     surface: 'cli_chat',
-    available: true,
+    available: false,
     format: 'showcase',
   },
   // Buffy chat's sponsored message bubble, in three looks an advertiser buys
   // separately (`common/src/ads/buffy-bubble.ts`). Drawn in the web workspace's
   // Buffy thread, which hosted Desktop shows; the `Desktop-` source keeps the
   // name-based surface classifiers right, and each has a `:web` copy.
+  // OFF since 2026-12-09 (`BUFFY_BUBBLE_AD_LIVE`): never served, and
+  // `available: false` keeps it out of self-serve. Buffy's ads are its inline
+  // ids (`common/src/ads/buffy-placements.ts`).
   {
     id: 'Desktop-Buffy-Bubble',
     surface: 'cli_chat',
-    available: true,
+    available: false,
     format: 'bubble',
   },
   {
     id: 'Desktop-Buffy-Bubble-Image',
     surface: 'cli_chat',
-    available: true,
+    available: false,
     format: 'bubble',
   },
   {
     id: 'Desktop-Buffy-Bubble-Carousel',
     surface: 'cli_chat',
-    available: true,
+    available: false,
     format: 'bubble',
   },
   // The partner slots -- two in Desktop, two in the CLI. `available: false`
@@ -458,8 +463,9 @@ const ORIGINAL_PLACEMENT_SLOTS = [
     available: false,
     format: 'partner',
   },
-  // Desktop's two billboards. `available: false` keeps them operator-placed
-  // until the console can upload billboard artwork.
+  // RETIRED 2026-12-10, NOT SOLD, NOT SERVED (`RETIRED_DISPLAY_PLACEMENT_IDS`):
+  // Desktop's two billboards. Every serve rail strips them at ingress; they
+  // are still registered only so historical delivery rows keep their labels.
   {
     id: 'Desktop-Billboard-Sidebar',
     surface: 'cli_chat',
@@ -607,7 +613,11 @@ export const PARTNER_PLACEMENT_IDS: readonly string[] = PLACEMENT_SLOTS.filter(
   (slot) => slot.format === 'partner',
 ).map((slot) => slot.id)
 
-/** Every billboard slot in the registry, in catalog order. */
+/**
+ * Every billboard slot in the registry, in catalog order. RETIRED 2026-12-10:
+ * neither is served (`RETIRED_DISPLAY_PLACEMENT_IDS`) and clients are told to
+ * ask for none (`billboardPlacementIds` in `ad-policy.ts`).
+ */
 export const BILLBOARD_PLACEMENT_IDS: readonly string[] =
   PLACEMENT_SLOTS.filter((slot) => slot.format === 'billboard').map(
     (slot) => slot.id,
@@ -955,13 +965,19 @@ export const PLACEMENT_STATUS_LABELS: Record<PlacementDisplayStatus, string> = {
   active: 'Active',
   paused: 'Paused',
   ended: 'Ended',
-  not_funded: 'Not funded',
+  // The bucket's own word, for when the reason is unknown. The console words
+  // each reason on its own (`statusView` in freebuff/web's console/status.ts):
+  // this state covers a spent daily budget and a future start as well as
+  // missing funds, so "Not funded" was wrong more often than it was right.
+  not_funded: 'Not serving',
 }
 
 /**
- * An approved campaign with no funding is `active` in the database and not
- * serving in reality. Showing it as "Active" is how an advertiser spends a
- * week wondering why nothing is delivering.
+ * An approved campaign that cannot serve right now (no funds, no live ads, a
+ * spent budget, outside its dates) is `active` in the database and not serving
+ * in reality. Showing it as "Active" is how an advertiser spends a week
+ * wondering why nothing is delivering. The key says `not_funded` for history;
+ * the reason is `NotServingReason`.
  */
 export function placementDisplayStatus(campaign: {
   status: AdCampaignStatus

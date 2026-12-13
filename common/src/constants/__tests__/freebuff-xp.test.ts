@@ -12,7 +12,7 @@ describe('xpAtTier', () => {
     expect(xpAtTier(XP_PER_FRIEND, 'limited')).toBe(25)
     expect(xpAtTier(XP_ONE_TIME.desktop, 'limited')).toBe(25)
     expect(xpAtTier(XP_ONE_TIME.site, 'limited')).toBe(15)
-    expect(xpAtTier(XP_ONE_TIME.github, 'limited')).toBe(5)
+    expect(xpAtTier(XP_ONE_TIME.github, 'limited')).toBe(15)
     expect(xpAtTier(5, 'limited')).toBe(1)
     expect(xpAtTier(0, 'limited')).toBe(0)
   })

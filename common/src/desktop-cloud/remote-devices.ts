@@ -7,6 +7,8 @@ export const remoteDevice = z.object({
   name: z.string().min(1).max(240),
   platform: z.enum(['darwin', 'linux', 'win32']),
   target: deviceExecutionTarget,
+  nativeHarnesses: z.boolean().optional(),
+  antigravityHarness: z.literal(true).optional(),
 })
 export type RemoteDevice = z.infer<typeof remoteDevice>
 export const projectRemoteDevices = z.object({

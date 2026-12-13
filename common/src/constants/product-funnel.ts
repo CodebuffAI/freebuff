@@ -153,6 +153,8 @@ export const REFERRAL_INVITE_VIA = Object.freeze({
   }),
   /** Settings → Usage → Share, the "year in Freebuff" card's link (docs/freebuff-account-hub.md). */
   year: Object.freeze({ link: 'year_link', email: 'year_email' }),
+  /** Freebuff Wrapped's Share, the year in review's picture and link (docs/referrals.md). */
+  wrapped: Object.freeze({ link: 'wrapped_link', email: 'wrapped_email' }),
   /** The invite dialog when lifetime tokens pass a tier (docs/referrals.md). */
   token_milestone: Object.freeze({
     link: 'token_milestone_link',
@@ -430,7 +432,8 @@ export const productFunnelPropertiesSchema = z
      *  (the workspace's `sendTransitFailure`), so its outcome is the automatic Retry's. */
     auto_retried: z.boolean().optional(),
     /** `publish:failed` and `preview:failed`, beside `reason`: a stable code for
-     *  what failed (`SitePublishFailureCode`, `previewFailureCode`), never its text. */
+     *  what failed (`SitePublishFailureCode`, `previewFailureCode`), never its text.
+     *  A Desktop `project:failed` carries `localProjectFailure`'s reason here. */
     failure_code: z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
@@ -439,11 +442,25 @@ export const productFunnelPropertiesSchema = z
     failure_stage: z
       .enum(['none', 'building', 'deploying', 'publishing'])
       .optional(),
-    /** `publish:failed`: the step or check one of Publish's own fixed messages
-     *  names (`sitePublishFailureReason`), `other` for any other, never its text. */
+    /** `publish:failed`: what refused it when the server said (a Sites or
+     *  Cloudflare `reason` token, up to 64 characters), else the step or check one
+     *  of Publish's own fixed messages names (`sitePublishFailureReason`), `other`
+     *  for any other, never its text. */
     failure_reason: z
       .string()
+      .regex(/^[a-z0-9_]{1,64}$/)
+      .optional(),
+    /** `publish` after the project's own build failed and the agent was asked to
+     *  fix it (`useSitePublish` `autoFix`): whether that turn finished, so the
+     *  press built again, and the first build's code and reason. */
+    auto_fix: z.enum(['fixed', 'not_fixed']).optional(),
+    first_failure_code: z
+      .string()
       .regex(/^[a-z0-9_]{1,40}$/)
+      .optional(),
+    first_failure_reason: z
+      .string()
+      .regex(/^[a-z0-9_]{1,64}$/)
       .optional(),
     /** `preview:failed`: an expected state, not a fault (no app running yet). */
     expected: z.boolean().optional(),
@@ -468,9 +485,13 @@ export const productFunnelPropertiesSchema = z
     review_offers_challenge: z.boolean().optional(),
     /** `turn_review:shown`: how many buttons the review offered. */
     review_action_count: z.number().int().min(0).max(9).optional(),
+    /** `turn_review:shown`: whether the review offered a recommended next message (`nextPrompt`). */
+    review_has_next_prompt: z.boolean().optional(),
     /** `turn_review` shown/selected: the turn finished while this page watched it run,
      *  so false is an older turn drawn again (a reload, a chat reopened, a scroll back). */
     live: z.boolean().optional(),
+    /** `turn_review:shown` with `live: false`: the share of runs kept, so a count is n / sample_rate. */
+    sample_rate: z.number().gt(0).lte(1).optional(),
     /** `turn_action`: a button on the turn, or a `/undo` `/redo` typed in the composer. */
     source: z.enum(['button', 'slash']).optional(),
     /** `send:clicked`: a message typed, the review's recommended next message taken into the

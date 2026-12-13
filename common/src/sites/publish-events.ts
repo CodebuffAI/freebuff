@@ -42,6 +42,19 @@ export const SITE_PUBLISH_FAILURE_CODES = [
 ] as const
 export type SitePublishFailureCode = (typeof SITE_PUBLISH_FAILURE_CODES)[number]
 const FAILURE_CODES = new Set<string>(SITE_PUBLISH_FAILURE_CODES)
+const REASON_TOKEN = /^[a-z0-9_]{1,64}$/
+
+/** `prefix_part`, lower-cased to [a-z0-9_] and cut to 64: a `reason` token. */
+export function sitePublishReasonToken(
+  prefix: string,
+  part: string | number,
+): string | undefined {
+  const token = `${prefix}_${part}`
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .slice(0, 64)
+  return REASON_TOKEN.test(token) ? token : undefined
+}
 export type SitePublishResult =
   | {
       type: 'done'
@@ -54,6 +67,11 @@ export type SitePublishResult =
       message: string
       /** Analytics only; absent from older servers and Desktops. */
       code?: SitePublishFailureCode
+      /**
+       * Analytics only: what refused it, when the server knows (a Sites error
+       * code, Cloudflare's stage and code). A token, never the message.
+       */
+      reason?: string
       /**
        * The environment was last deployed from another chat of the project:
        * publishing again with `replaceChatId: chatId` replaces it.
@@ -144,6 +162,38 @@ export function sitePublishFailureReason(message: string): string {
   if (step)
     return `${step[1] === 'Publishing' ? '' : 'next_'}failed_${PREPARATION_STEPS[step[2]!] ?? 'other_step'}`
   return FAILURE_MESSAGES.find(([start]) => text.startsWith(start))?.[1] ?? 'other'
+}
+
+/** Failures the project's own code causes, which the agent can change. */
+const AUTO_FIXABLE_CODES = new Set<SitePublishFailureCode>([
+  'build_failed',
+  'precheck_failed',
+  'cloudflare_startup_failed',
+])
+/** Of those, the ones the project cannot fix: the computer or workspace lacks a runtime, or a limit. */
+const NOT_THE_PROJECT = new Set([
+  'no_node',
+  'next_no_node',
+  'next_node_too_old',
+  'no_bun',
+  'build_time_limit',
+  'next_time_limit',
+  'program_not_sent',
+  'next_program_not_sent',
+])
+
+/**
+ * Whether a failed Publish press is the project's own build or startup failing
+ * in a way the agent can fix in the code, so the button asks the agent once
+ * and publishes again (useSitePublish `autoFix`). Never a refusal, a limit, a
+ * missing runtime or another chat's deploy.
+ */
+export function sitePublishAutoFixable(result: SitePublishResult): boolean {
+  if (result.type !== 'error' || result.replace || !result.code) return false
+  if (!AUTO_FIXABLE_CODES.has(result.code)) return false
+  return !NOT_THE_PROJECT.has(
+    result.reason ?? sitePublishFailureReason(result.message),
+  )
 }
 
 /**
@@ -242,6 +292,9 @@ function parseEvent(line: string): SitePublishEvent | null {
         message: value.message.slice(0, 4096),
         ...(typeof value.code === 'string' && FAILURE_CODES.has(value.code)
           ? { code: value.code }
+          : {}),
+        ...(typeof value.reason === 'string' && REASON_TOKEN.test(value.reason)
+          ? { reason: value.reason }
           : {}),
         ...(replace &&
         typeof replace.chatId === 'string' &&

@@ -161,10 +161,10 @@ export type FileAttachment = {
  * `@codebuff/common/ads/sponsored-proposal-view`, so the terminal card and the
  * web card cannot drift.
  *
- * ACCEPT ARRIVED IN PHASE 2 (COD-339) and runs LOCALLY, in a git worktree on
- * this machine, under the COD-336 boundary. It is reached by
- * `/ads:accept-proposal`, which opens the consent below rather than starting
- * anything.
+ * ACCEPT ARRIVED IN PHASE 2 (COD-339) and runs LOCALLY, in place on this
+ * machine, under the COD-336 boundary. Clicking `[ Set it up ]` (or typing
+ * `/ads:accept-proposal`) fetches the preview and accepts in one step,
+ * matching Desktop and Freebuff Web.
  */
 export type SponsoredProposalContentBlock = {
   type: 'sponsored-proposal'
@@ -172,27 +172,6 @@ export type SponsoredProposalContentBlock = {
   proposal: SponsoredProposalRow & { _id: string; advertiser_id: string }
   /** `owner/name` -- what the offer is about, and what a decline is keyed to. */
   target: string
-  /**
-   * The consent screen, open, with everything it names.
-   *
-   * The whole of it is known BEFORE the accept, which is what lets a refusal
-   * write nothing at all. The procedure is the exact reviewed text the preview
-   * route returned, whose SHA-256 the Accept binds -- so what the user can read
-   * here is what runs. There is no branch: an in-place run edits `folder`.
-   */
-  consent?: {
-    advertiserName: string
-    headline: string
-    body: string
-    folder: string
-    procedure: string
-    /** Minted for this review and carried into the accept. */
-    runId: string
-  }
-  /** Which consent choice the caret is on. Reset every time it opens. */
-  consentIndex?: number
-  /** The consent's reviewed procedure is expanded ("View steps"). */
-  procedureOpen?: boolean
   /**
    * The run behind this card has a verdict and the user has moved on: the
    * dock goes back to display ads. The card stays in history, and

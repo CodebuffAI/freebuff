@@ -4,7 +4,7 @@ import { compactionThreshold } from '@codebuff/common/constants/compaction-polic
 import { BYOK_RUN_ID_PREFIX } from '@codebuff/common/constants/byok'
 import {
   isAgentTurnAgent,
-  TASK_CHECK_SAMPLE_RATE,
+  TASK_CHECK_TOOL_NAME,
 } from '@codebuff/common/constants/agent-turn-kpis'
 import {
   clearCompactionRequestMetadata,
@@ -57,6 +57,7 @@ import {
   automaticCompactionIsWorthwhile,
   automaticCompactionPostCeiling,
   compactionOverBudgetMessage,
+  isContextOverflowRefusal,
 } from './compaction'
 import {
   applyConversationSummary,
@@ -84,7 +85,11 @@ import {
 import { getAgentStreamFromTemplate } from './prompt-agent-stream'
 import { capToolResultImages } from './util/tool-images'
 import { reviewTurn } from './turn-review'
-import { checkTask } from './task-check'
+import {
+  checkTask,
+  offersTaskCheckTool,
+  shouldCheckTask,
+} from './task-check'
 import { beginTurnTally, endTurnTally, takeTurnKpis } from './turn-kpis'
 import { isThinkOnlyResponse } from './util/think-tags'
 import {
@@ -1303,6 +1308,20 @@ export async function loopAgentSteps(
       toolNames: [...agentTemplate.toolNames, PROJECT_PROFILE_TOOL_NAME],
     }
   }
+  // The task check is answered with its tool (task-check.ts): every user
+  // turn lists it, so the check's request shares the turn's cached tool list.
+  // Called during the turn, it refuses.
+  if (
+    offersTaskCheckTool({
+      isRoot: !initialAgentState.parentId,
+      agentId: agentTemplate.id,
+    })
+  ) {
+    agentTemplate = {
+      ...agentTemplate,
+      toolNames: [...agentTemplate.toolNames, TASK_CHECK_TOOL_NAME],
+    }
+  }
 
   if (signal.aborted) {
     return {
@@ -1400,7 +1419,6 @@ export async function loopAgentSteps(
         ...params,
         spawnableAgents: modelSpawnableAgents(agentTemplate),
         agentTemplates: localAgentTemplates,
-        agentV2: agentTemplate.agentV2 === true,
       })
 
   const tools = useParentTools
@@ -1410,7 +1428,6 @@ export async function loopAgentSteps(
         windowedFileReads: agentTemplate.windowedFileReads === true,
         suppressCommitAttribution:
           agentTemplate.suppressCommitAttribution === true,
-        agentV2: agentTemplate.agentV2 === true,
         additionalToolDefinitions: async () => {
           if (!cachedAdditionalToolDefinitions) {
             cachedAdditionalToolDefinitions = await additionalToolDefinitions({
@@ -1794,7 +1811,10 @@ export async function loopAgentSteps(
    *  the user asked so far (task-check.ts). In the background, like the
    *  review, and left out of the turn's cost by the server. */
   const startTaskCheck = () =>
-    turnTallied && Math.random() < TASK_CHECK_SAMPLE_RATE
+    shouldCheckTask({
+      turnTallied,
+      metadata: params.extraCodebuffMetadata,
+    })
       ? checkTask({
           history: summaryRequestHistory(currentAgentState.messageHistory),
           system,
@@ -2869,9 +2889,12 @@ export async function loopAgentSteps(
     if (refused)
       currentAgentState.messageHistory =
         currentAgentState.messageHistory.filter((m) => !refused.includes(m))
+    const overflowed =
+      !!agentTemplate.compactContext &&
+      isContextOverflowRefusal(statusCode, errorMessage)
     // Not after a refusal: an unpaid request, a refused message or a history
     // over its budget would only be refused again.
-    if (statusCode !== 402 && !refused && !stoppedOverBudget)
+    if (statusCode !== 402 && !refused && !stoppedOverBudget && !overflowed)
       startSummaryAfterTurnStopped()
     // End the failed turn in the root's history, as a cancellation is ended
     // above: left bare, its prompt joins the next one in the live request
@@ -2885,6 +2908,34 @@ export async function loopAgentSteps(
           ),
         ),
       ]
+    }
+    // The provider has measured this history: over the window. Recorded as
+    // over budget, so the next turn compacts before its first request instead
+    // of sending the same history into the same refusal.
+    if (overflowed) {
+      currentAgentState.contextTokenBaseline = {
+        model: agentTemplate.model,
+        tokens: maxContextLength + 1,
+        estimatedTokens: estimateContextTokens({
+          agentState: {
+            ...currentAgentState,
+            contextTokenBaseline: undefined,
+          },
+          model: agentTemplate.model,
+          systemPrompt: system,
+          toolsForTokenCount,
+        }),
+        scale: 1,
+      }
+      logger.warn(
+        {
+          metric: 'context_overflow_refused',
+          model: agentTemplate.model,
+          runId,
+          max_context_length: maxContextLength,
+        },
+        'Provider refused the prompt as too long; the next turn compacts first',
+      )
     }
     // A failed turn still leaves history behind, and the host still shows the
     // user a context reading before their next message.

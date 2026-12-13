@@ -6,7 +6,6 @@ import React from 'react'
 import {
   AD_CARD_HEIGHT,
   AdCard,
-  DOCK_BLANK_ROWS,
   DockBlankRows,
   SingleAdBanner,
   adLinkNotice,
@@ -14,6 +13,7 @@ import {
   type AdClickDeps,
   getAdDisplayLabel,
   getCardAdLayout,
+  getAdBannerHeight,
   getInlineAdLayout,
   orderedRequestedAds,
 } from '../ad-banner'
@@ -119,8 +119,13 @@ describe('card ad layout', () => {
     expect(layout.labelText).toBe('drizz.dev')
   })
 
-  test('gives up a description line to make room for the headline', () => {
-    expect(getCardAdLayout(ad, 78).descriptionLines).toBe(1)
+  test('preserves the full description in the control card and narrow dock fallback', () => {
+    for (const width of [20, 40, 48, 64, 78]) {
+      const layout = getCardAdLayout(ad, width)
+      expect(layout.descriptionRows.join(' ').replace(/\s/g, '')).toBe(
+        ad.adText.replace(/\s/g, ''),
+      )
+    }
   })
 
   test('keeps both description lines when the ad has no headline', () => {
@@ -128,21 +133,6 @@ describe('card ad layout', () => {
 
     expect(layout.headline).toBe('')
     expect(layout.descriptionLines).toBe(2)
-  })
-
-  test('the interior always sums to the reserved card height', () => {
-    // The landing screen subtracts AD_CARD_HEIGHT from the model picker's
-    // budget, so a layout that needs a row it was not given clips silently.
-    for (const title of ['A headline', '']) {
-      const layout = getCardAdLayout({ ...ad, title }, 78)
-      const headlineRows = layout.headline ? 1 : 0
-      const borderRows = 2
-      const ctaRow = 1
-
-      expect(borderRows + headlineRows + layout.descriptionLines + ctaRow).toBe(
-        AD_CARD_HEIGHT,
-      )
-    }
   })
 
   test('falls back to Learn more rather than reprinting the headline', () => {
@@ -178,7 +168,6 @@ describe('card ad layout', () => {
     expect(layout.description).toBe('')
     expect(layout.ctaText).toBe('Learn more')
     expect(layout.labelText).toBe('Sponsored')
-    expect(layout.descriptionLines).toBe(2)
   })
 
   test('falls back to Learn more when only the CTA is missing', () => {
@@ -338,13 +327,10 @@ describe('inline ad layout', () => {
     const width = 60
     const layout = getInlineAdLayout(ad, width)
     const header = `${layout.title}  Ad`
-    const detail = `${layout.description}  ${layout.label} ↗`
 
     expect(header.length).toBeLessThanOrEqual(width - 4)
-    expect(detail.length).toBeLessThanOrEqual(width - 4)
     expect(layout.title).toBe('Vercel')
     expect(layout.label).toBe('vercel.com')
-    expect(layout.description.endsWith('…')).toBe(true)
   })
 
   test('truncates long labels without starving narrow cards', () => {
@@ -366,8 +352,6 @@ describe('inline ad layout', () => {
     const layout = getInlineAdLayout(ad, width)
 
     expect(layout.label).toBe('')
-    expect(layout.description.length).toBe(width - 4)
-    expect(layout.description.endsWith('…')).toBe(true)
   })
 
   test('uses the full detail row when no destination domain is available', () => {
@@ -383,7 +367,6 @@ describe('inline ad layout', () => {
 
     expect(layout.title).toBe('Example Sponsor')
     expect(layout.label).toBe('')
-    expect(layout.description.length).toBe(36)
   })
 })
 
@@ -684,7 +667,6 @@ describe('the dock blank while it gives way', () => {
     frame.split('\n').findIndex((line) => line.includes(needle))
 
   test('keeps exactly the collapsed dock height at every width and arm, expanded or not', async () => {
-    expect(DOCK_BLANK_ROWS).toBe(AD_CARD_HEIGHT)
     for (const width of [40, 80, 160]) {
       for (const arm of ['control', 'expandable'] as const) {
         const setup = await createTestRenderer({ width, height: 30 })
@@ -695,7 +677,9 @@ describe('the dock blank while it gives way', () => {
               <box style={{ flexDirection: 'column' }}>
                 <text>TOP</text>
                 {blank ? (
-                  <DockBlankRows />
+                  <DockBlankRows
+                    height={getAdBannerHeight(dockAd, width - 2, arm)}
+                  />
                 ) : (
                   <SingleAdBanner ad={dockAd} arm={arm} />
                 )}

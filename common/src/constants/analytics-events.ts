@@ -91,12 +91,6 @@ export enum AnalyticsEvent {
   // Sampled per eligible transcript slot; use response_id to recover the
   // response-length distribution without ingesting every user's full stream.
   CLI_INLINE_AD_SLOT_ELIGIBLE = 'cli.inline_ad_slot_eligible',
-  // Backend
-  CREDIT_GRANT = 'backend.credit_grant',
-  CREDIT_CONSUMED = 'backend.credit_consumed',
-  MALFORMED_TOOL_CALL_JSON = 'backend.malformed_tool_call_json',
-  UNKNOWN_TOOL_CALL = 'backend.unknown_tool_call',
-
   // Backend - Database Operations
   ADVISORY_LOCK_CONTENTION = 'backend.advisory_lock_contention',
   TRANSACTION_RETRY_THRESHOLD_EXCEEDED = 'backend.transaction_retry_threshold_exceeded',
@@ -112,40 +106,15 @@ export enum AnalyticsEvent {
   COOKIE_CONSENT_ACCEPTED = 'cookie_consent.accepted',
   COOKIE_CONSENT_DECLINED = 'cookie_consent.declined',
 
-  // Web - Onboarding
-  ONBOARDING_STEP_COMPLETED = 'onboarding_step_completed',
-  ONBOARDING_STEP_VIEWED = 'onboarding_step_viewed',
-  ONBOARDING_PM_SELECTED = 'onboarding_pm_selected',
-  ONBOARDING_EDITOR_OPENED = 'onboarding_editor_opened',
-
-  // Web - Onboard Page
-  ONBOARD_PAGE_CD_COMMAND_COPIED = 'onboard_page.cd_command_copied',
-  ONBOARD_PAGE_RUN_COMMAND_COPIED = 'onboard_page.run_command_copied',
-  ONBOARD_PAGE_INSTALL_COMMAND_COPIED = 'onboard_page.install_command_copied',
-
   // Web - Creator Attribution
   CODEBUFF_REFERRER_ATTRIBUTED = 'codebuff.referrer_attributed',
 
-  // Web - Install Dialog
-  INSTALL_DIALOG_CD_COMMAND_COPIED = 'install_dialog.cd_command_copied',
-  INSTALL_DIALOG_RUN_COMMAND_COPIED = 'install_dialog.run_command_copied',
-  INSTALL_DIALOG_INSTALL_COMMAND_COPIED = 'install_dialog.install_command_copied',
-
   // Web - Home Page
-  HOME_FEATURE_LEARN_MORE_CLICKED = 'home.feature_learn_more_clicked',
-  HOME_INSTALL_COMMAND_COPIED = 'home.install_command_copied',
-  HOME_TRY_FREE_CLICKED = 'home.try_free_clicked',
   HOME_TESTIMONIAL_CLICKED = 'home.testimonial_clicked',
-  HOME_CTA_INSTALL_GUIDE_CLICKED = 'home.cta_install_guide_clicked',
-  HOME_COMPETITION_TAB_CHANGED = 'home.competition_tab_changed',
 
   // Web - Demo Terminal
   DEMO_TERMINAL_COMMAND_EXECUTED = 'demo_terminal.command_executed',
   DEMO_TERMINAL_HELP_VIEWED = 'demo_terminal.help_viewed',
-  DEMO_TERMINAL_OPTIMIZE_REQUESTED = 'demo_terminal.optimize_requested',
-  DEMO_TERMINAL_FIX_MEMORY_LEAK = 'demo_terminal.fix_memory_leak',
-  DEMO_TERMINAL_REFACTOR_REQUESTED = 'demo_terminal.refactor_requested',
-  DEMO_TERMINAL_FEATURE_REQUESTED = 'demo_terminal.feature_requested',
   DEMO_TERMINAL_THEME_CHANGED = 'demo_terminal.theme_changed',
 
   // Web - UI Components
@@ -167,7 +136,6 @@ export enum AnalyticsEvent {
   // Web - Search API
   WEB_SEARCH_AUTH_ERROR = 'api.web_search_auth_error',
   WEB_SEARCH_VALIDATION_ERROR = 'api.web_search_validation_error',
-  WEB_SEARCH_INSUFFICIENT_CREDITS = 'api.web_search_insufficient_credits',
   WEB_SEARCH_ERROR = 'api.web_search_error',
   WEB_SEARCH_RATE_LIMITED = 'api.web_search_rate_limited',
 
@@ -249,8 +217,6 @@ export enum AnalyticsEvent {
   // freebuff/web/src/components/advertisers/analytics.knowledge.md.
   ADVERTISER_LANDING_VIEWED = 'advertiser.landing_viewed',
   ADVERTISER_LANDING_CTA_CLICKED = 'advertiser.landing_cta_clicked',
-  /** A hero surface tab (CLI/Desktop/Web/Mobile) was picked by hand. */
-  ADVERTISER_LANDING_SURFACE_SELECTED = 'advertiser.landing_surface_selected',
   ADVERTISER_EXPERT_FORM_OPENED = 'advertiser.expert_form_opened',
   ADVERTISER_EXPERT_FORM_SUBMITTED = 'advertiser.expert_form_submitted',
   ADVERTISER_EXPERT_FORM_FAILED = 'advertiser.expert_form_failed',
@@ -312,10 +278,8 @@ export enum AnalyticsEvent {
   ADVERTISER_CAMPAIGN_CHANGES_REQUESTED = 'advertiser.campaign_changes_requested',
 
   // Web - Token Count API
-  TOKEN_COUNT_REQUEST = 'api.token_count_request',
   TOKEN_COUNT_AUTH_ERROR = 'api.token_count_auth_error',
   TOKEN_COUNT_VALIDATION_ERROR = 'api.token_count_validation_error',
-  TOKEN_COUNT_ERROR = 'api.token_count_error',
 
   // Freebuff - Creator Attribution
   FREEBUFF_REFERRER_ATTRIBUTED = 'freebuff.referrer_attributed',
@@ -342,11 +306,6 @@ export enum AnalyticsEvent {
   // limited at that first use; `referrerId`. A later tier upgrade of the same
   // referral does not repeat it.
   FREEBUFF_REFERRAL_ACTIVATED = 'freebuff.referral.activated',
-  // The Desktop welcome's "Invite by email": a signed-in account sent its
-  // `/?ref=` link to a friend's address, which starts the Resend "Friend
-  // invited" sequence (freebuff-web `/api/workspace/referral-invite`).
-  // `domain`: the invitee's mail domain; never the address.
-  FREEBUFF_REFERRAL_INVITE_SENT = 'freebuff.referral.invite_sent',
   // Every invite placement in the web and hosted Desktop workspace ("Give your
   // friends unlimited free coding"; docs/referrals.md lists them). The name is
   // the first one's, the first-prompt card. `action`: shown | opened (a panel
@@ -399,33 +358,6 @@ export enum AnalyticsEvent {
   // id, so it never reaches PostHog. `outcome`: reversed | upheld; `stage`: signature
   // | reinstate; `reason` (upheld): the BanAppealRefusal; `reversed_count`; `appeal_id`.
   FREEBUFF_BAN_APPEAL_OUTCOME = 'freebuff.ban_appeal.outcome',
-  // Workspace waits (web and hosted Desktop), freebuff/web/src/components/workspace/workspace-timing.ts.
-  // `surface`: web | desktop; `sample_rate`: the share reported, where sampled.
-  // A sampled chat tab switch, from the click, key or sidebar row to the frame after it painted.
-  // `duration_ms`; `tab_count`: tabs open; `start`: warm (shown before, still mounted) |
-  // prerendered (mounted hidden after launch, never shown) | cold (mounted by the switch);
-  // `input`: click | keyboard | sidebar; `scope_changed`: it left another project; `seen_before`: the
-  // tab was shown before in this page load.
-  FREEBUFF_TAB_SWITCHED = 'freebuff.tab_switched',
-  // Once per page load: navigation start to the frame that drew the first chat (or the new-chat
-  // screen) after the saved tabs were restored. `duration_ms`; `screen`: chat | new_chat;
-  // `thread_cache` (chat only): hit (run list from disk at once) | late (from disk once it was read)
-  // | miss (from the network); `nav_type`: navigate | reload | back_forward | prerender (a reload,
-  // a build reload's included, is not a cold launch). Not sent when the window was hidden before
-  // it was ready.
-  FREEBUFF_WORKSPACE_READY = 'freebuff.workspace_ready',
-  // A sampled share of new chats (the button, the shortcut, "ask about"): from asking for one to
-  // the frame after the one that drew it, ready to type in. `duration_ms`.
-  FREEBUFF_NEW_CHAT_READY = 'freebuff.new_chat_ready',
-  // A sampled share of page loads: the visit's slowest interaction (INP, web-vitals), sent when the
-  // page is hidden or left. `inp_ms`; `rating`: good | needs-improvement | poor; `target`: the
-  // element's CSS selector; `interaction`: pointer | keyboard; `input_delay_ms`, `processing_ms`,
-  // `presentation_ms`: its parts; `script_*`: the longest script in it, when the browser says;
-  // `streaming`: a reply was streaming in on the page then.
-  FREEBUFF_WORKSPACE_INP = 'freebuff.workspace_inp',
-  // A sampled share of sends: from the press that sent a message to the frame after the one that
-  // drew the reply's first streamed preview. `duration_ms`.
-  FREEBUFF_FIRST_PREVIEW_PAINT = 'freebuff.first_preview_paint',
   // The workspace's Integrations page, to rank INTEGRATION_CATEGORIES by what
   // people want. `action`: category_opened (`category`) | connect_clicked
   // (`app`, `from`: a category id | search | connected, `position`: 0-based
@@ -446,16 +378,15 @@ export enum AnalyticsEvent {
   FREEBUFF_GET_STARTED_ELIGIBILITY_RESOLVED = 'freebuff.get_started_eligibility_resolved',
   FREEBUFF_GET_STARTED_CONNECT_GITHUB_CLICKED = 'freebuff.get_started_connect_github_clicked',
   FREEBUFF_GET_STARTED_WEB_CLICKED = 'freebuff.get_started_web_clicked',
-  // Deprecated (previous get-started designs — no longer fired):
-  FREEBUFF_GET_STARTED_INSTALL_COMMAND_COPIED = 'freebuff.get_started_install_command_copied',
-  FREEBUFF_GET_STARTED_HELP_EXPANDED = 'freebuff.get_started_help_expanded',
-  FREEBUFF_GET_STARTED_EDITOR_CLICKED = 'freebuff.get_started_editor_clicked',
 
   // Paid signup destinations. A handoff arrival is not a signup; compare the
   // signed-out entry with canonical web.signup and message_sent conversions.
   FREEBUFF_START_VIEWED = 'freebuff.start_viewed',
   FREEBUFF_START_SIGN_IN_CLICKED = 'freebuff.start_sign_in_clicked',
   FREEBUFF_START_SIGNED_IN = 'freebuff.start_signed_in',
+  FREEBUFF_START_HANDOFF_EXPOSED = 'freebuff.start_handoff_exposed',
+  FREEBUFF_START_HANDOFF_CLICKED = 'freebuff.start_handoff_clicked',
+  FREEBUFF_START_HANDOFF_EMAIL_RESULT = 'freebuff.start_handoff_email_result',
   // An Android visitor tapped the handoff's Google Play button.
   FREEBUFF_START_ANDROID_STORE_CLICKED = 'freebuff.start_android_store_clicked',
   // An iPhone or iPad visitor tapped the handoff's App Store button.
@@ -595,20 +526,12 @@ export enum AnalyticsEvent {
   FREEBUFF_AFFILIATE_SIGNUP = 'freebuff.affiliate.signup',
   FREEBUFF_AFFILIATE_ACTIVATION = 'freebuff.affiliate.activation',
   // Freebuff - Reddit ad funnel (filter in PostHog by reddit_click_id / utm_source)
-  FREEBUFF_REDDIT_FUNNEL_CLI_INSTALLED = 'freebuff.reddit_funnel.cli_installed',
   FREEBUFF_REDDIT_FUNNEL_LOGIN = 'freebuff.reddit_funnel.login',
   FREEBUFF_REDDIT_FUNNEL_SIGN_UP = 'freebuff.reddit_funnel.sign_up',
   FREEBUFF_REDDIT_FUNNEL_FIRST_PROMPT = 'freebuff.reddit_funnel.first_prompt',
   FREEBUFF_REDDIT_FUNNEL_RETENTION_1D = 'freebuff.reddit_funnel.retention_1d',
   FREEBUFF_REDDIT_FUNNEL_RETENTION_7D = 'freebuff.reddit_funnel.retention_7d',
   FREEBUFF_REDDIT_FUNNEL_RETENTION_24D = 'freebuff.reddit_funnel.retention_24d',
-  // Legacy surface-specific names retained for historical dashboards.
-  FREEBUFF_REDDIT_FUNNEL_FIRST_PROMPT_CLI = 'freebuff.reddit_funnel.first_prompt_cli',
-  FREEBUFF_REDDIT_FUNNEL_FIRST_PROMPT_WEB = 'freebuff.reddit_funnel.first_prompt_web',
-  FREEBUFF_REDDIT_FUNNEL_FIRST_PROMPT_CHAT = 'freebuff.reddit_funnel.first_prompt_chat',
-  FREEBUFF_REDDIT_FUNNEL_RETENTION_1D_CLI = 'freebuff.reddit_funnel.retention_1d_cli',
-  FREEBUFF_REDDIT_FUNNEL_RETENTION_7D_CLI = 'freebuff.reddit_funnel.retention_7d_cli',
-  FREEBUFF_REDDIT_FUNNEL_RETENTION_24D_CLI = 'freebuff.reddit_funnel.retention_24d_cli',
   FREEBUFF_REDDIT_FUNNEL_GRAVITY_AD_CLICK = 'freebuff.reddit_funnel.gravity_ad_click',
 
   // Freebuff web /chat ads experiment (server-rendered Gravity ads vs the
@@ -640,7 +563,6 @@ export enum AnalyticsEvent {
   DESKTOP_PROJECT_OPENED = 'desktop.project_opened',
   // Actual first successful creation; intent distinguishes automatic launch drafts from explicit actions.
   DESKTOP_PROJECT_CREATED = 'desktop.project_created',
-  DESKTOP_PROJECT_REMOVED = 'desktop.project_removed',
   DESKTOP_TURN_COMPLETED = 'desktop.turn_completed',
   DESKTOP_FUNNEL_STEP = 'desktop.funnel_step',
   DESKTOP_ACQUISITION_STEP = 'desktop.acquisition_step',
@@ -648,7 +570,6 @@ export enum AnalyticsEvent {
   DESKTOP_HARNESS_CHANGED = 'desktop.harness_changed',
   DESKTOP_MODEL_CHANGED = 'desktop.model_changed',
   DESKTOP_SKILL_RUN = 'desktop.skill_run',
-  DESKTOP_QUEUE_SEND_NOW = 'desktop.queue_send_now',
   // Feature-adoption catch-all. ONE event for the long tail of desktop
   // features (panels, worktrees, diffs, skills, terminal, preview, …), keyed
   // by a bounded `feature` property from
@@ -661,8 +582,6 @@ export enum AnalyticsEvent {
   // first-class desktop.* events above stay separate because they anchor
   // funnels (login, DAU, turns) or reliability alerts.
   DESKTOP_FEATURE_USED = 'desktop.feature_used',
-  DESKTOP_AUTORUN_TOGGLED = 'desktop.autorun_toggled',
-  DESKTOP_AUTORUN_SCOPE_SET = 'desktop.autorun_scope_set',
   // One per project understanding Desktop attempts, with its outcome (not_due,
   // check_failed, reported, …): services/project-understanding.ts.
   DESKTOP_PROJECT_UNDERSTANDING = 'desktop.project_understanding',
@@ -681,7 +600,6 @@ export enum AnalyticsEvent {
   DESKTOP_AD_DENSITY = 'desktop.ad_density',
   ADS_SHOWCASE_PRESENTED = 'ads.showcase_presented',
   DESKTOP_AD_CLICKED = 'desktop.ad_clicked',
-  DESKTOP_INLINE_AD_SLOT_ELIGIBLE = 'desktop.inline_ad_slot_eligible',
   // Mock display-ad placements (common/src/ads/display-ads/telemetry.ts):
   // analytics ONLY. Every row carries mock_creative: true and billable: false;
   // nothing is served behind them, so no ad_impression / ledger row, view ack
@@ -691,14 +609,6 @@ export enum AnalyticsEvent {
   DISPLAY_AD_DISMISS = 'display_ads.dismiss',
   DISPLAY_AD_RESTORE = 'display_ads.restore',
   DISPLAY_AD_ACTION = 'display_ads.action',
-  // Shutdown/crash lifecycle of harness CLI children: turns aborted at quit so
-  // their CLIs terminate, orphans from a dead orchestrator reaped at launch,
-  // and interrupted turns auto-resumed by recovery. Together these answer "how
-  // often do users hit the orphaned-CLI zombie?" in the field.
-  DESKTOP_SHUTDOWN_TURNS_ABORTED = 'desktop.shutdown_turns_aborted',
-  DESKTOP_ORPHANS_REAPED = 'desktop.orphans_reaped',
-  DESKTOP_WORKTREES_RECLAIMED = 'desktop.worktrees_reclaimed',
-  DESKTOP_TURNS_RESURRECTED = 'desktop.turns_resurrected',
   // Passive stall detector: a turn produced no harness stream activity for the
   // configured window. Telemetry ONLY — the turn is not aborted. Join to
   // desktop.turn_completed to tell a recovered long-silent tool call from a
@@ -723,7 +633,6 @@ export enum AnalyticsEvent {
   DESKTOP_EVENT_LOOP_HEALTH = 'desktop.event_loop_health',
   // Background lifecycle outcomes. Counts are bucketed and conflict changes
   // emit only on transitions, so periodic scans do not create cardinality or volume churn.
-  DESKTOP_THREADS_AUTO_ARCHIVED = 'desktop.threads_auto_archived',
   DESKTOP_DELIVERY_CONFLICT_CHANGED = 'desktop.delivery_conflict_changed',
   // Desktop sibling of CLI_HELPER_PROCESS_FLOOD (same payload, same census).
   DESKTOP_HELPER_PROCESS_FLOOD = 'desktop.helper_process_flood',

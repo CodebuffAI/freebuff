@@ -10,7 +10,7 @@ export const WARMUP_REFUSAL =
   'Do not end the task or report that permissions blocked it; Freebuff will continue the run in Cloud.'
 
 /** Appended to the warm-up agent's instructions, in every harness. */
-export const WARMUP_GUIDANCE = `This task runs in a cloud workspace that is still starting. For its first moments you have read-only access to the project: read, search and inspect freely. Tools that write files or run commands that could change them return a "this cloud workspace is still starting" message until it is ready, which can take a little time. That message is temporary, not a failure: keep exploring, then ask for the change again. Never end your turn or tell the user you could not do something because of it.`
+export const WARMUP_GUIDANCE = `This task runs in a cloud workspace that is still starting. Until it is ready you can only read and search. Tools that write return "this cloud workspace is still starting": that is not a failure. Keep reading, then try the change again. Do not end your turn because of it.`
 
 /** What a refused tool answers once the turn is moving to Cloud: the model never runs on. */
 export const WARMUP_MOVED = 'This step continues in the cloud workspace, which is ready now.'

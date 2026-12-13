@@ -1,10 +1,6 @@
 import z from 'zod/v4'
 
-import {
-  $getNativeToolCallExampleString,
-  coerceToObject,
-  jsonToolResultSchema,
-} from '../utils'
+import { coerceToObject, jsonToolResultSchema } from '../utils'
 
 import type { $ToolParams } from '../../constants'
 
@@ -45,65 +41,14 @@ const operationSchema = z.discriminatedUnion('type', [
 
 export type ApplyPatchOperation = z.infer<typeof operationSchema>
 
-const inputSchema = z
-  .object({
-    operation: z.preprocess(coerceToObject, operationSchema).describe(
-      'The file operation to perform. type is one of create_file, update_file, or delete_file.',
-    ),
-  })
-  .describe('Apply a file operation (create, update, or delete).')
+const inputSchema = z.object({
+  operation: z.preprocess(coerceToObject, operationSchema),
+})
 
-const description = `
-Use this tool to apply file operations using Codex-style apply_patch format.
-
-Each call performs a single operation on one file.
-
-Operation types:
-- create_file: Create a new file. Requires path and diff (lines prefixed with +).
-- update_file: Update an existing file. Requires path and diff (unified diff with @@ hunks).
-- delete_file: Delete a file. Requires only path.
-
-Example (create):
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    operation: {
-      type: 'create_file',
-      path: 'hello.txt',
-      diff: '@@\n+Hello world\n',
-    },
-  },
-  endsAgentStep,
-})}
-
-Example (update):
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    operation: {
-      type: 'update_file',
-      path: 'lib/fib.py',
-      diff: '@@\n-def fib(n):\n+def fibonacci(n):\n     if n <= 1:\n         return n\n-    return fib(n-1) + fib(n-2)\n+    return fibonacci(n-1) + fibonacci(n-2)\n',
-    },
-  },
-  endsAgentStep,
-})}
-
-Example (delete):
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    operation: {
-      type: 'delete_file',
-      path: 'old-file.txt',
-    },
-  },
-  endsAgentStep,
-})}
-`.trim()
+const description = `Change one file with a Codex-style patch.
+- create_file: path and diff, every line starts with +.
+- update_file: path and a unified diff with @@ hunks.
+- delete_file: path only.`
 
 export const applyPatchParams = {
   toolName,

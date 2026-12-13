@@ -103,8 +103,8 @@ const topics: Record<PageLabel, Topic[]> = {
   ],
   'Import setup': [
     {
-      label: 'Claude Code, Codex and Cursor',
-      keywords: 'import migrate setup settings skills agents instructions slash commands hooks mcp servers connectors',
+      label: 'Claude Code, Codex, Cursor and Antigravity',
+      keywords: 'import migrate setup settings skills agents instructions slash commands hooks mcp servers connectors antigravity agy',
       surface: 'web',
     },
   ],
@@ -167,6 +167,10 @@ const topics: Record<PageLabel, Topic[]> = {
     {
       label: 'Codex',
       keywords: 'codex openai chatgpt plan sign in api key cli install',
+    },
+    {
+      label: 'Antigravity',
+      keywords: 'antigravity agy google gemini sign in cli install update',
     },
     {
       label: 'Provider API key',

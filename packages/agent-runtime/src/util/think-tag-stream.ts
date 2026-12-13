@@ -1,3 +1,5 @@
+import { cutAtOpenThinkTag, removePairedThinkBlocks } from './think-tags'
+
 /**
  * Split a model's *content* stream into visible text and reasoning, for the
  * models that put their reasoning in `content` instead of `reasoning_content`.
@@ -109,9 +111,7 @@ export interface ThinkStreamFlushOptions {
  * going to be displayed.
  */
 export function stripThinkScaffolding(text: string): string {
-  return text
-    .replace(/<think>[\s\S]*?<\/think>/g, '')
-    .replace(/<think>[\s\S]*$/g, '')
+  return cutAtOpenThinkTag(removePairedThinkBlocks(text))
     .split(CLOSE_TAG)
     .join('')
 }
@@ -166,7 +166,7 @@ export function historyLeaksThinkTags(
       // must not arm the next step against a model that never leaked.
       const head = text.slice(0, IMPLICIT_OPEN_BUDGET_CHARS + CLOSE_TAG.length)
       if (!head.includes(CLOSE_TAG)) continue
-      if (head.replace(/<think>[\s\S]*?<\/think>/g, '').includes(CLOSE_TAG)) {
+      if (removePairedThinkBlocks(head).includes(CLOSE_TAG)) {
         return true
       }
     }
@@ -231,15 +231,25 @@ export class ThinkTagStream {
   push(chunk: string): ThinkStreamSegment[] {
     if (!chunk) return []
     const segments: ThinkStreamSegment[] = []
-    let buffer = this.partial + chunk
+    const buffer = this.partial + chunk
     this.partial = ''
+    // A cursor into the chunk, and each tag's next position from it, found
+    // again only once the cursor passes it. Re-searching the rest of the chunk
+    // for both tags at every tag made a chunk of nothing but `</think>`
+    // quadratic (a BYOK endpoint chooses the chunk; one `content` delta can be
+    // megabytes).
+    let pos = 0
+    let open = -2
+    let close = -2
+    const next = (tag: string, at: number) =>
+      at === -1 || at >= pos ? at : buffer.indexOf(tag, pos)
 
-    while (buffer.length > 0) {
+    while (pos < buffer.length) {
       if (this.inThinkBlock) {
-        const closeIdx = buffer.indexOf(CLOSE_TAG)
-        if (closeIdx === -1) break
-        const inside = buffer.slice(0, closeIdx)
-        buffer = buffer.slice(closeIdx + CLOSE_TAG.length)
+        close = next(CLOSE_TAG, close)
+        if (close === -1) break
+        const inside = buffer.slice(pos, close)
+        pos = close + CLOSE_TAG.length
         if (this.explicitBlock === 'midProse') {
           // The close proves the hold was a thought after all.
           const held = (this.midProse + inside).split(OPEN_TAG).join('')
@@ -258,25 +268,26 @@ export class ThinkTagStream {
         continue
       }
 
-      const openIdx = buffer.indexOf(OPEN_TAG)
-      const closeIdx = buffer.indexOf(CLOSE_TAG)
-      if (openIdx === -1 && closeIdx === -1) break
-      if (openIdx !== -1 && (closeIdx === -1 || openIdx < closeIdx)) {
-        this.addText(segments, buffer.slice(0, openIdx))
-        buffer = buffer.slice(openIdx + OPEN_TAG.length)
+      open = next(OPEN_TAG, open)
+      close = next(CLOSE_TAG, close)
+      if (open === -1 && close === -1) break
+      if (open !== -1 && (close === -1 || open < close)) {
+        this.addText(segments, buffer.slice(pos, open))
+        pos = open + OPEN_TAG.length
         this.inThinkBlock = true
         this.explicitBlock = this.sawText ? 'midProse' : 'head'
         continue
       }
       // Orphan close with nothing to close: drop the marker so it cannot reach
       // a transcript as prose, and keep the text around it as text.
-      this.addText(segments, buffer.slice(0, closeIdx))
-      buffer = buffer.slice(closeIdx + CLOSE_TAG.length)
+      this.addText(segments, buffer.slice(pos, close))
+      pos = close + CLOSE_TAG.length
     }
 
-    const hold = partialTagSuffixLength(buffer)
-    this.partial = buffer.slice(buffer.length - hold)
-    const rest = buffer.slice(0, buffer.length - hold)
+    const remaining = buffer.slice(pos)
+    const hold = partialTagSuffixLength(remaining)
+    this.partial = remaining.slice(remaining.length - hold)
+    const rest = remaining.slice(0, remaining.length - hold)
     if (this.inThinkBlock) this.addThinkContent(segments, rest)
     else this.addText(segments, rest)
     return segments

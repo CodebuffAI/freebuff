@@ -140,9 +140,8 @@ ${truncationNote}
  * native `/switch` arguments turned into paths; long scripts broken in a
  * heredoc. Windows-only tasks (services, scheduled tasks, the registry) still
  * need PowerShell, so it says how to run it rather than forbidding it. The
- * last two are the commonest Windows-only exit codes (Axiom
- * `desktop.terminal_command_timing`, 2026-12): the Store placeholder's 49
- * reached about 9% of Windows users a day.
+ * Store-placeholder `python` and missing `lsof` failures are handled by the
+ * hint on the failed command's result (shell-mismatch-hint.ts), not here.
  */
 export const windowsNote = `
 Note: terminal commands run in Git Bash on Windows, not cmd.exe or PowerShell.
@@ -150,8 +149,6 @@ Note: terminal commands run in Git Bash on Windows, not cmd.exe or PowerShell.
 - When a Windows-only task needs PowerShell, write the script to a \`.ps1\` file and run \`powershell.exe -NoProfile -ExecutionPolicy Bypass -File script.ps1\`. A short command with no quotes inside it can go in single quotes: \`powershell.exe -NoProfile -Command 'Get-Process node'\`. Never put PowerShell in bash double quotes: bash replaces \`$_\`, \`$env:NAME\` and backticks before PowerShell sees them.
 - Git Bash turns an argument that starts with \`/\` into a Windows path, so native switches such as \`/nologo\` break. Run such a command as \`MSYS2_ARG_CONV_EXCL='*' tool /switch\`, or from a \`.cmd\` or \`.ps1\` file.
 - Write a script longer than a few lines (Python, SQL, PowerShell) to a file and run the file, not through a heredoc or a \`-c\` one-liner.
-- \`python\` and \`python3\` are often the Microsoft Store placeholder (exit 49, "Python was not found"): run Python as \`py -3\`, or \`python\` where \`py\` is missing. If neither runs, Python is not installed: use node or bun, or ask the user before installing it.
-- There is no \`lsof\`, \`fuser\`, \`pkill\` or \`killall\`: find a port's process with \`netstat -ano | grep :3000\` (the last column is the PID) and stop it with \`taskkill //F //PID <pid>\`.
 `.trim()
 
 /**
@@ -187,61 +184,39 @@ ${shellNote}
 Shell: ${systemInfo.shell}
 Chrome: ${systemInfo.chromeAvailable ? 'installed' : 'not found'}
 
-<user_shell_config_files>
+${
+  // Left out when empty: an empty block only cost tokens.
+  Object.keys(shellConfigFiles).length
+    ? `<user_shell_config_files>
 ${Object.entries(shellConfigFiles)
   .map(([path, content]) => createMarkdownFileBlock(path, content))
   .join('\n')}
 ${closeXml('user_shell_config_files')}
 
-The following are the most recently read files according to the OS atime. This is cached from the start of this conversation:
+`
+    : ''
+}Files read most recently (OS atime, at the start of this conversation):
 <recently_read_file_paths_most_recent_first>
 ${lastReadFilePaths.join('\n')}
 ${closeXml('recently_read_file_paths_most_recent_first')}
 `.trim()
 }
 
+/**
+ * The files with uncommitted changes, as the conversation starts. Nothing
+ * when Git is not available. Repository counts (files, commits, contributors)
+ * are not sent to the model: the request metadata carries them
+ * (`repo_snapshot`, sdk/src/run.ts) for the prompt classifier.
+ */
 export const getGitChangesPrompt = (fileContext: ProjectFileContext) => {
   const { gitChanges } = fileContext
   if (!gitChanges) {
     return ''
   }
-
-  const historyCountPrefix =
-    gitChanges.historyScanTruncated || gitChanges.historyIsShallow
-      ? 'at least '
-      : ''
-  const contributorStats =
-    gitChanges.humanContributorCount !== undefined
-      ? [
-          `human_contributors: ${historyCountPrefix}${gitChanges.humanContributorCount}`,
-          `bot_contributors: ${historyCountPrefix}${gitChanges.botContributorCount ?? 0}`,
-        ]
-      : gitChanges.contributorCount !== undefined
-        ? [`contributor_identities: ${gitChanges.contributorCount}`]
-        : []
-  const stats = [
-    gitChanges.branch ? `branch: ${gitChanges.branch}` : undefined,
-    `repository_visibility: ${gitChanges.repositoryVisibility ?? 'unknown'}`,
-    gitChanges.fileCount !== undefined
-      ? `indexed_project_files: ${gitChanges.fileCountIsLowerBound ? 'at least ' : ''}${gitChanges.fileCount}`
-      : undefined,
-    gitChanges.testFileCount !== undefined
-      ? `detected_test_files: ${gitChanges.fileCountIsLowerBound ? 'at least ' : ''}${gitChanges.testFileCount}`
-      : undefined,
-    gitChanges.commitCount !== undefined
-      ? `${gitChanges.historyIsShallow ? 'commits_in_shallow_clone' : 'total_commits'}: ${gitChanges.commitCount}`
-      : undefined,
-    gitChanges.commitDatePercentiles
-      ? `${gitChanges.historyIsShallow ? 'commit_dates_available_history' : 'commit_dates'}: first=${gitChanges.commitDatePercentiles.p0}, p25=${gitChanges.commitDatePercentiles.p25}, p50=${gitChanges.commitDatePercentiles.p50}, p75=${gitChanges.commitDatePercentiles.p75}, p100=${gitChanges.commitDatePercentiles.p100}`
-      : undefined,
-    gitChanges.mergedPullRequestCount !== undefined
-      ? `merged_pull_requests_detected: ${historyCountPrefix}${gitChanges.mergedPullRequestCount}`
-      : undefined,
-    ...contributorStats,
-  ].filter((line): line is string => line !== undefined)
   const changedFiles = gitChanges.changedFiles ?? []
   const gitAvailable =
     gitChanges.gitAvailable ?? gitChanges.changedFiles !== undefined
+  if (!gitAvailable) return ''
   const changedFileCount = gitChanges.changedFileCount ?? changedFiles.length
   const countLabel = gitChanges.changedFileScanTruncated
     ? `at least ${changedFileCount}`
@@ -253,14 +228,9 @@ export const getGitChangesPrompt = (fileContext: ProjectFileContext) => {
       : `${changedFileCount}`
 
   return `
-Git repository summary captured at the start of the conversation. Repository visibility is a best-effort authenticated GitHub lookup; unknown does not imply private. Commit dates are chronological percentiles by committer date. A shallow clone labels them as available history rather than the full project timeline; truncated history omits them. Local file discovery respects repository ignore rules. Test files are detected from common language-agnostic path and filename conventions without reading file contents. Human and bot contributors are separated conservatively after Git mailmap alias canonicalization; aliases absent from .mailmap can still remain separate. Merged pull requests are detected from common merge and squash commit-subject formats, so histories that omit PR numbers can undercount them.
-<repository_stats>
-${stats.join('\n')}
-${closeXml('repository_stats')}
-
-Changed file paths (${gitAvailable ? changedFilesLabel : 'unavailable'}):
+Files with uncommitted changes when the conversation started (${changedFilesLabel}):
 <changed_file_paths>
-${gitAvailable ? (changedFiles.length > 0 ? changedFiles.join('\n') : '(none)') : '(Git metadata unavailable to this host)'}
+${changedFiles.length > 0 ? changedFiles.join('\n') : '(none)'}
 ${closeXml('changed_file_paths')}
 `.trim()
 }

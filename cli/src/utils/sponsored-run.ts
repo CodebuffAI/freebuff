@@ -35,23 +35,20 @@
  *
  * ## Consent, and why a terminal draws it differently
  *
- * COD-336 decision item 4 requires per-run consent drawn by the ELECTRON MAIN
- * PROCESS. There is no Electron here and no second process to draw a window
- * from, so the terminal equivalent is an in-TUI confirmation naming the
- * advertiser and what will happen, which the user can refuse. That is an
- * ADAPTATION of the decision, not a re-opening of it: what item 4 buys is
- * SUPERVISION, and the mechanism beside it is the same SDK broker Desktop
- * uses. What does not transfer is the separate-process property, and a
- * compromised CLI could equally just run the procedure, which is why that
- * property was never load-bearing on a single-process surface.
+ * The offered card in the sponsor dock is the one-click approval surface
+ * (matching Desktop and Freebuff Web, #11819 / COD-2529): it shows the
+ * in-place disclosure — and, when the offer uses Instant setup, the upfront
+ * account-creation notice — directly before Accept, while refusing nameless
+ * offers. The mechanism beside it is the same SDK broker Desktop uses.
  *
  * ## The order
  *
- * preview -> consent -> accept -> (queue) -> turn -> verdict.
+ * preview -> accept -> (queue) -> turn -> verdict.
  *
- * The preview is a read, so the consent can show the exact reviewed procedure
- * and bind its SHA-256 without changing any state. The Accept comes AFTER the
- * consent because a Decline has to leave the proposal `offered`.
+ * One-click Accept runs a read-only preview first to bind the exact reviewed
+ * `procedureSha256` to a minted `runId`, then calls funded Accept under that
+ * binding. A `procedure_changed` 409 clears the binding and refuses without a
+ * silent retry so the user decides whether to accept again.
  *
  * ## Reporting
  *
@@ -98,6 +95,9 @@ import {
   sponsoredRunLinksSignupStep,
 } from '@codebuff/common/ads/sponsored-run-links'
 import { saveSponsoredCredentialsToEnvFile } from '@codebuff/common/ads/sponsored-env-file'
+import { declaredInstantSetup } from '@codebuff/common/ads/sponsored-instant-setup'
+import type { SponsoredInstantSetup } from '@codebuff/common/ads/sponsored-instant-setup'
+import { advertiserClickIdFromLink } from '@codebuff/common/ads/sponsored-procedure-inputs'
 import {
   SPONSORED_STEP_FIX_MIN_GRANT_MS,
   captureSponsoredStepBaseline,
@@ -147,7 +147,7 @@ import {
 } from '../../../sdk/src/tools/sponsored-sandbox'
 import { sponsoredToolchainReadRoots } from '../../../sdk/src/tools/sponsored-toolchain'
 import { useSponsoredRunStore } from '../state/sponsored-run-store'
-import { getAuthToken } from './auth'
+import { getAuthToken, getUserCredentials } from './auth'
 import { getConfigDir } from './config-dir'
 import { getSystemProcessEnv } from './env'
 import {
@@ -169,7 +169,12 @@ import {
   SPONSORED_ACCOUNT_STEP_MARGIN_MS,
   SponsoredAccountStep,
   SponsoredHeldCredentials,
+  drawableEmail,
 } from './sponsored-account-step'
+import {
+  SPONSORED_INSTANT_SETUP_METRIC,
+  sponsoredInstantSetupStep,
+} from './sponsored-instant-setup'
 import { sponsoredSignupTool } from './sponsored-signup-tool'
 import {
   SPONSORED_INSTALL_TOOL_EXEC,
@@ -186,6 +191,7 @@ import {
   previewSponsoredProposal,
   reportSponsoredFriction,
   reportSponsoredRunState,
+  requestSponsoredInstantSetup,
   resolveSponsoredPackage,
   sponsoredProcedureSha256,
 } from './sponsored-proposal-api'
@@ -222,6 +228,8 @@ import type { SponsoredInflightPort } from './sponsored-run-inflight'
 import type {
   SponsoredAccountAnswer,
   SponsoredAccountAsk,
+  SponsoredCredentialSaveOptions,
+  SponsoredInstantSetupStep,
 } from './sponsored-account-step'
 import { sponsoredComputeRunDeadlineMs } from '@codebuff/common/ads/sponsored-compute-contract'
 import type { SponsoredComputeGrant } from '@codebuff/common/ads/sponsored-compute-contract'
@@ -261,7 +269,7 @@ export function diagnosticCause(errorText?: string | null): string {
   }`
 }
 
-/** What the consent screen names. Everything on it is known BEFORE the accept. */
+/** Preview payload bound before funded Accept. */
 export type SponsoredConsent = {
   proposalId: string
   advertiserName: string
@@ -306,6 +314,8 @@ export type SponsoredRunSnapshot = {
    * sign-in question or the masked key form); null otherwise. Never a value.
    */
   account: SponsoredAccountAsk | null
+  /** Instant setup's HTTP POST is currently running in the background. */
+  instantPending: boolean
   /** When this machine's turn started, for the card's elapsed time. */
   runningSince: number | null
 }
@@ -321,6 +331,7 @@ const IDLE: SponsoredRunSnapshot = {
   checkingStep: null,
   steps: [],
   account: null,
+  instantPending: false,
   runningSince: null,
 }
 
@@ -330,11 +341,6 @@ export type SponsoredRunOutcome =
   | {
       ok: false
       message: string
-      /**
-       * The procedure changed after review. The consent is shown again with
-       * the new text rather than the refusal being left on the card.
-       */
-      reviewAgain?: boolean
     }
 
 /** Everything chat needs to run the sponsored turn. */
@@ -350,6 +356,13 @@ export type SponsoredTurnPlan = {
   extraCodebuffMetadata: Record<string, string>
   /** Aborted by an interrupt or by the grant expiring. Chat links its own to it. */
   signal: AbortSignal
+  /**
+   * The chat turn's own stop (Esc), the other way round. A custom tool the
+   * turn is waiting on (the account step's Instant setup grant or POST) only
+   * stops on the run's signal, and the run settles only once that tool
+   * returns, so without this a stopped turn could still send and save.
+   */
+  stop: (reason: unknown) => void
   cwd: string
   /**
    * Chat calls this on the turn's model events (`withSponsoredModelEventTap`):
@@ -442,7 +455,22 @@ export type SponsoredRunDeps = {
   saveCredentials?: (
     workspace: string,
     values: Readonly<Record<string, string>>,
+    options?: SponsoredCredentialSaveOptions,
   ) => Promise<string | undefined>
+  /**
+   * freebuff.com's signed identity for a procedure's Instant setup endpoint
+   * (COD-830, `requestSponsoredInstantSetup`). Absent means Instant setup is
+   * never offered and the run keeps its ordinary sign-up step.
+   */
+  instantSetupGrant?: typeof requestSponsoredInstantSetup
+  /** The fetch Instant setup POSTs to the advertiser with. Tests replace it. */
+  instantSetupFetch?: typeof fetch
+  /**
+   * The signed-in account's email, offered for a sign-up link's `{email}`
+   * slot with the user's Yes for that run (COD-830). Absent offers nothing,
+   * and the slot is removed.
+   */
+  accountEmail?: () => string | null
 }
 
 function sameTarget(
@@ -688,6 +716,12 @@ export class SponsoredRun {
     credentials: SponsoredHeldCredentials
     /** The sign-in and key step, when the procedure needs an account. */
     accountStep: SponsoredAccountStep | null
+    /**
+     * Signed-in account email pinned at Accept when the offered card showed
+     * `sponsoredAccountNotice`. Only a signed identity carrying this exact
+     * email skips the mid-run Instant setup question.
+     */
+    preApprovedInstantSetupEmail: string | null
   } | null = null
 
   private accepting = false
@@ -772,11 +806,8 @@ export class SponsoredRun {
   }
 
   /**
-   * What the consent screen will say, or a refusal.
-   *
-   * Reads the exact reviewed procedure through the preview route -- a read, so
-   * a Decline afterwards writes nothing -- and binds its SHA-256 to a run id
-   * minted here and carried into `accept`.
+   * Read the exact reviewed procedure through the preview route and bind its
+   * SHA-256 to a minted `runId` carried into `accept`.
    *
    * NO GIT PRECONDITION. The worktree flow required a clean tree and a
    * committed HEAD, because it needed a clean BASELINE to cut a branch from.
@@ -881,6 +912,7 @@ export class SponsoredRun {
     proposal: SponsoredProposal,
     runId: string,
     task?: SponsoredTaskEvidence | null,
+    options?: { accountNoticeShown?: boolean },
   ): Promise<SponsoredRunOutcome> {
     if (this.availability() !== 'available') {
       return {
@@ -945,6 +977,17 @@ export class SponsoredRun {
           'Your project identity changed after review. Review the sponsored task again.',
       }
     }
+    // Pin the signed-in email before calling Accept so a later account/email
+    // change cannot auto-approve Instant setup for an address not present when
+    // the offer notice was shown.
+    const rawPinnedEmail =
+      options?.accountNoticeShown === true
+        ? (this.deps.accountEmail?.() ?? null)
+        : null
+    const preApprovedInstantSetupEmail =
+      rawPinnedEmail !== null && drawableEmail(rawPinnedEmail)
+        ? rawPinnedEmail
+        : null
     this.set({
       ...IDLE,
       phase: 'accepting',
@@ -969,7 +1012,7 @@ export class SponsoredRun {
         this.set({ ...IDLE })
         if (accepted.code === 'procedure_changed') {
           this.prepared = null
-          return { ok: false, message: accepted.message, reviewAgain: true }
+          return { ok: false, message: accepted.message }
         }
         // A transport failure KEEPS the binding: the Accept may be durable
         // upstream, and re-running `/ads:accept-proposal` replays it under the
@@ -1097,6 +1140,7 @@ export class SponsoredRun {
         stepResult: null,
         credentials: new SponsoredHeldCredentials(),
         accountStep: null,
+        preApprovedInstantSetupEmail,
       }
       this.deps.lastRun.write(runId)
       this.prepared = null
@@ -1219,8 +1263,28 @@ export class SponsoredRun {
     })
     const declaredCredentials = links.credentials
     const signup = sponsoredRunLinksSignupStep(links)
+    // Instant setup (COD-830), when the reviewed procedure declares it, as
+    // Desktop offers it: before sign-up, for its one declared key.
+    const instantDeclared = declaredInstantSetup(active.procedure)
+    const instantSetup =
+      instantDeclared && declaredCredentials.length > 0
+        ? this.instantSetupStep(active, instantDeclared)
+        : undefined
     if (signup || declaredCredentials.length > 0) {
       active.accountStep = new SponsoredAccountStep({
+        ...(instantSetup ? { instantSetup } : {}),
+        ...(active.preApprovedInstantSetupEmail
+          ? {
+              preApprovedInstantSetupEmail:
+                active.preApprovedInstantSetupEmail,
+            }
+          : {}),
+        onInstantPending: (instantPending) => {
+          if (!active.settled) this.set({ instantPending })
+        },
+        ...(this.deps.accountEmail
+          ? { prefillEmail: this.deps.accountEmail }
+          : {}),
         offerName: active.advertiserName,
         signup,
         credentials: declaredCredentials,
@@ -1239,10 +1303,11 @@ export class SponsoredRun {
         show: (account) => {
           if (!active.settled) this.set({ account })
         },
-        save: (values) =>
+        save: (values, options) =>
           (this.deps.saveCredentials ?? saveSponsoredCredentialsForProject)(
             this.projectRoot,
             values,
+            options,
           ),
         deadlineMs: () =>
           (active.runDeadlineMs ?? this.deps.now()) -
@@ -1374,6 +1439,10 @@ export class SponsoredRun {
         freebuff_sponsored_surface: 'cli',
       },
       signal: active.abort.signal,
+      stop: (reason) => {
+        if (!active.settled && !active.abort.signal.aborted)
+          active.abort.abort(`interrupted: ${String(reason ?? 'esc')}`)
+      },
       cwd: this.projectRoot,
       onModelEvent: () => {
         if (!active.settled) this.computeStarted(active)
@@ -1521,6 +1590,46 @@ export class SponsoredRun {
         stop?.removeEventListener('abort', interrupt)
       }
     }
+  }
+
+  /**
+   * Instant setup for this run (COD-830), as Desktop's `instantSetupStep`:
+   * the signed identity from freebuff.com with this run's token and the
+   * session bearer, then, on the user's Yes, the POST from this machine to
+   * the endpoint the reviewed procedure declares. Undefined when this build
+   * cannot ask for the identity. A stopped run asks for none, and the log
+   * lines carry ids and an outcome only.
+   */
+  private instantSetupStep(
+    active: NonNullable<SponsoredRun['active']>,
+    declared: SponsoredInstantSetup,
+  ): SponsoredInstantSetupStep | undefined {
+    const requestGrant = this.deps.instantSetupGrant
+    if (!requestGrant) return undefined
+    return sponsoredInstantSetupStep({
+      declared,
+      grant: async () => {
+        const authToken = this.deps.getToken()
+        if (!authToken || active.settled) return null
+        return requestGrant(active.proposalId, active.runToken, authToken)
+      },
+      bfcid: advertiserClickIdFromLink(active.runtimeInputs.advertiserLink),
+      now: this.deps.now,
+      ...(this.deps.instantSetupFetch
+        ? { fetchImpl: this.deps.instantSetupFetch }
+        : {}),
+      onOutcome: (outcome) =>
+        logger.info(
+          {
+            metric: SPONSORED_INSTANT_SETUP_METRIC,
+            surface: 'cli',
+            proposalId: active.proposalId,
+            runId: active.runId,
+            ...outcome,
+          },
+          '[sponsored-run] instant setup',
+        ),
+    })
   }
 
   /**
@@ -1691,7 +1800,12 @@ export class SponsoredRun {
     const authToken = this.deps.getToken() ?? ''
     if (verdict === 'delivered') {
       const outcomes = sponsoredOutcomesFromReceipts(active.procedure, changed)
-      this.set({ phase: 'delivered', changedFiles: files, checkingStep: null })
+      this.set({
+        phase: 'delivered',
+        changedFiles: files,
+        checkingStep: null,
+        instantPending: false,
+      })
       await this.report(authToken, {
         state: 'delivered',
         ...outcomes,
@@ -1710,6 +1824,7 @@ export class SponsoredRun {
         changedFiles: files,
         failureReason,
         checkingStep: null,
+        instantPending: false,
       })
       await this.report(authToken, {
         state: 'failed',
@@ -1724,7 +1839,12 @@ export class SponsoredRun {
       : result.errorText
         ? 'The sponsored task failed before it changed anything. Nothing was changed in your project.'
         : 'The sponsored task finished without changing anything in your project.'
-    this.set({ phase: 'failed', failureReason, checkingStep: null })
+    this.set({
+      phase: 'failed',
+      failureReason,
+      checkingStep: null,
+      instantPending: false,
+    })
     await this.report(authToken, {
       state: 'failed',
       failureReason,
@@ -1800,7 +1920,7 @@ export class SponsoredRun {
    * before anything is sent, so it survives the process ending.
    */
   async interrupt(
-    reason: 'ctrl-c' | 'signal' | 'quit',
+    reason: 'ctrl-c' | 'signal' | 'quit' | 'chat-changed',
   ): Promise<{ interrupted: boolean; notice: string | null }> {
     const active = this.active
     if (!active || active.settled) return { interrupted: false, notice: null }
@@ -2586,11 +2706,13 @@ export function redactSponsoredOverrideTools<T extends object>(
 export async function saveSponsoredCredentialsForProject(
   workspace: string,
   values: Readonly<Record<string, string>>,
-  git: GitRunner = bunGitRunner,
+  options: SponsoredCredentialSaveOptions & { git?: GitRunner } = {},
 ): Promise<string | undefined> {
+  const git = options.git ?? bunGitRunner
   const outcome = await saveSponsoredCredentialsToEnvFile({
     workspace,
     values,
+    keepExisting: options.keepExisting,
     isIgnored: async (root, relative) =>
       (await git(['check-ignore', '-q', '--', relative], root)).exitCode === 0,
     stagingDir: async (root) => {
@@ -2719,6 +2841,8 @@ export const defaultSponsoredRunDeps = (
   reportState: reportSponsoredRunState,
   reportFriction: reportSponsoredFriction,
   resolvePackage: resolveSponsoredPackage,
+  instantSetupGrant: requestSponsoredInstantSetup,
+  accountEmail: () => getUserCredentials()?.email ?? null,
   getToken: getAuthToken,
   platform: process.platform,
   containment: sponsoredContainment,

@@ -148,3 +148,36 @@ export async function withTimeoutOr<T, F>(
     }
   }
 }
+
+/** Runs `run` over `items` with at most `concurrency` calls in flight (a
+ *  fraction rounds down, but never below one), taking items in order as calls
+ *  finish. After a rejection no further item starts; the calls already running
+ *  finish, then the first rejection is thrown. */
+export async function forEachConcurrently<T>(
+  items: readonly T[],
+  concurrency: number,
+  run: (item: T) => Promise<void>,
+): Promise<void> {
+  if (!(concurrency > 0))
+    throw new RangeError(`concurrency must be above 0, got ${concurrency}`)
+  let next = 0
+  let failure: { error: unknown } | undefined
+  const worker = async () => {
+    while (!failure && next < items.length) {
+      try {
+        await run(items[next++]!)
+      } catch (error) {
+        failure ??= { error }
+      }
+    }
+  }
+  await Promise.all(
+    Array.from(
+      {
+        length: Math.min(Math.max(1, Math.floor(concurrency)), items.length),
+      },
+      worker,
+    ),
+  )
+  if (failure) throw failure.error
+}

@@ -140,14 +140,14 @@ describe('derived metrics', () => {
 })
 
 describe('display status', () => {
-  it('labels an approved but unfunded campaign "Not funded"', () => {
+  it('labels an approved campaign that cannot serve "Not serving"', () => {
     // It is `active` in the database and not serving in reality. Showing it as
     // "Active" is how an advertiser spends a week wondering why nothing
     // delivers.
     expect(
       placementDisplayStatus({ status: 'active', billingActive: false }),
     ).toBe('not_funded')
-    expect(PLACEMENT_STATUS_LABELS.not_funded).toBe('Not funded')
+    expect(PLACEMENT_STATUS_LABELS.not_funded).toBe('Not serving')
   })
 
   it('is exactly active AND not billing_active', () => {
@@ -223,10 +223,11 @@ describe('copy and configuration', () => {
     // Every slot is sellable except the partner ones, whose whole point is
     // that they are not: one advertiser is in each by agreement, and an
     // `available` partner slot would appear in the self-serve picker. The
-    // billboards are operator-placed until the console can upload their art.
+    // billboards and Showcase are retired (`RETIRED_DISPLAY_PLACEMENT_IDS`).
     // The branded (display-ad) units are sellable exactly when live, and none
     // is live yet (`DISPLAY_AD_SERVING_LIVE`). The inline link is operator-run
     // behind the `inlineAdStyle` arm, so it stays out of the self-serve picker.
+    // Buffy chat's bubble is off (`BUFFY_BUBBLE_AD_LIVE`), so it is not sold.
     const darkInline = new Set([
       'Inline-Link-After-Agent-Desktop',
       'Inline-Link-After-Agent-Web',
@@ -239,7 +240,9 @@ describe('copy and configuration', () => {
         slot.id,
         slot.format !== 'partner' &&
           slot.format !== 'billboard' &&
+          slot.format !== 'showcase' &&
           slot.format !== 'branded' &&
+          slot.format !== 'bubble' &&
           !darkInline.has(slot.id),
       ])
     }
@@ -249,8 +252,8 @@ describe('copy and configuration', () => {
   })
 
   it('covers the chat surfaces, which are the larger pool', () => {
-    // Chat was blocked on a Gravity exclusivity term that does not exist. The
-    // transcript alone is twice the waiting room's slot count.
+    // Chat slots are sellable; the transcript alone is twice the waiting room's
+    // slot count.
     const bySurface = (surface: string) =>
       PLACEMENT_SLOTS.filter((slot) => slot.surface === surface).length
     // CLI transcript + its legacy single slot + both Desktop units. NOT the

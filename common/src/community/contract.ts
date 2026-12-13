@@ -149,11 +149,12 @@ export function communityLeagueFloor(
   return plan ? 'silver' : 'bronze'
 }
 
-/** The verified mark, and the profile's company and contact fields: Plus ($25 a month) and up. */
+/** The verified mark, and the profile's company and contact fields: Plus ($25 a month) and up,
+ *  and the cost ladder's Ultra, also $25 with Plus's pools. */
 export function communityVerifiedPlan(
   plan: FreebuffSubscriptionTierId | null,
 ): boolean {
-  return plan === 'plus' || plan === 'pro'
+  return plan === 'plus' || plan === 'pro' || plan === 'ultra'
 }
 
 const DAY_MS = 86_400_000
@@ -254,6 +255,13 @@ export type CommunityPost = {
    */
   ownPicture?: true
   /**
+   * One of Freebuff's own games: the starter template it is built from, as
+   * the published catalogue names it. Remix opens Freebuff with it
+   * (`freebuff.com/?template=<id>`). Absent for anything else, and while the
+   * template is not in the catalogue.
+   */
+  template?: string
+  /**
    * Sent on a post's own page, and only as `false`: the site refuses to be
    * shown inside another page, so it is opened and not framed.
    */
@@ -299,6 +307,8 @@ export type CommunityShelf = {
   title: string
   /** The group its posts are from, where it has one: what "See all" opens. */
   group?: CommunityGroup
+  /** A row chosen by hand (`daily`, `originals`): Home shows it right under its Top 10. */
+  picked?: true
   posts: CommunityPost[]
 }
 
@@ -314,6 +324,64 @@ export type CommunityPostPage = {
   post: CommunityPost
   comments: CommunityComment[]
   related: CommunityPost[]
+  /** Who played it longest, and the viewer's own time. Absent from an older server. */
+  playtime?: CommunityPostPlaytime
+  /** Where it stands among the live posts of its group. Absent from an older server. */
+  stats?: CommunityPostStats
+}
+
+/** A member's time played on a board: everyone's, or one game's. */
+export type CommunityPlaytimeEntry = {
+  rank: number
+  user: CommunityUser
+  seconds: number
+}
+
+/** A game's own time-played board. */
+export type CommunityPostPlaytime = {
+  /** Everyone's time on it, in seconds. */
+  total: number
+  leaders: CommunityPlaytimeEntry[]
+  /** The viewer's own time on it; null for a visitor or before they have played. */
+  mine: number | null
+}
+
+/**
+ * Where a post stands among the live posts of its group, 1 being first:
+ * by likes, by plays (opens) and by time played. `playtime` is null while
+ * nobody has played it.
+ */
+export type CommunityPostStats = {
+  group: CommunityGroup
+  of: number
+  likes: number
+  plays: number
+  playtime: number | null
+}
+
+/** A maker on the makers board: the likes their games earned. */
+export type CommunityMakerEntry = {
+  rank: number
+  user: CommunityUser
+  likes: number
+  games: number
+}
+
+/**
+ * The play page's heartbeat: every beat reports the seconds played since the
+ * last, never more than `max`; the server credits no more than has passed.
+ */
+export const COMMUNITY_PLAY_BEAT = { every: 30, max: 60 } as const
+
+/** 45 → "45s", 754 → "12m", 7_260 → "2h 1m", 360_000 → "100h". */
+export function formatCommunityDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  if (total < 60) return `${total}s`
+  const minutes = Math.floor(total / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return hours >= 100 || !rest ? `${hours}h` : `${hours}h ${rest}m`
 }
 
 export type CommunityProfileLinks = {

@@ -116,8 +116,22 @@ export const FREEBUFF_SUBSCRIPTION_TIER_IDS = [
   // already existed from the withheld launch, so restoring it was this edit.
   'pro',
 ] as const
-export type FreebuffSubscriptionTierId =
+/**
+ * The cost ladder's plans (product, 2026-12-07, Victor): Premium and Ultra,
+ * offered only to the `cost_ladder` arm of `cost_ladder_2026_12`
+ * (web/src/server/free-session/cost-ladder.ts) in place of Starter, Plus and
+ * Pro, so the experiment compares the new slider with the new plans against
+ * the old picker with the old plans. Ordered like the classic ids: a higher
+ * index is a strictly larger plan.
+ */
+export const FREEBUFF_LADDER_SUBSCRIPTION_TIER_IDS = ['premium', 'ultra'] as const
+export type FreebuffLadderSubscriptionTierId =
+  (typeof FREEBUFF_LADDER_SUBSCRIPTION_TIER_IDS)[number]
+export type FreebuffClassicSubscriptionTierId =
   (typeof FREEBUFF_SUBSCRIPTION_TIER_IDS)[number]
+export type FreebuffSubscriptionTierId =
+  | FreebuffClassicSubscriptionTierId
+  | FreebuffLadderSubscriptionTierId
 
 export const FREEBUFF_SUBSCRIPTION_BILLING_INTERVALS = [
   'monthly',
@@ -137,8 +151,10 @@ export function isFreebuffSubscriptionBillingInterval(
   )
 }
 
-export interface FreebuffSubscriptionTier {
-  id: FreebuffSubscriptionTierId
+export interface FreebuffSubscriptionTier<
+  Id extends FreebuffSubscriptionTierId = FreebuffSubscriptionTierId,
+> {
+  id: Id
   displayName: string
   /** Every period after the first, in USD. */
   priceUsd: number
@@ -209,9 +225,10 @@ export const FREEBUFF_FREE_TIER_ALLOWANCE = Object.freeze({
 
 /**
  * The first-month introduction ENDS at the close of Oct 24, 2026, Pacific
- * (23:59:59 PDT; this is the first instant it no longer applies). Every tier's
- * intro ends together: offers quote list price and checkout attaches no intro
- * coupon from this instant on.
+ * (23:59:59 PDT; this is the first instant it no longer applies). Every
+ * classic tier's intro ends together: offers quote list price and checkout
+ * attaches no intro coupon from this instant on. The cost ladder's plans are
+ * not bound by it (`freebuffSubscriptionTierIntroOpen`).
  */
 export const FREEBUFF_SUBSCRIPTION_INTRO_ENDS_AT = '2026-10-25T07:00:00.000Z'
 const INTRO_ENDS_AT_MS = Date.parse(FREEBUFF_SUBSCRIPTION_INTRO_ENDS_AT)
@@ -224,7 +241,20 @@ export function freebuffSubscriptionIntroOpen(
   return now.getTime() < INTRO_ENDS_AT_MS
 }
 
-export const FREEBUFF_SUBSCRIPTION_TIERS: readonly FreebuffSubscriptionTier[] =
+/** Whether `tierId`'s first-month price is offered at `now`: the classic
+ *  tiers' introduction ended (`FREEBUFF_SUBSCRIPTION_INTRO_ENDS_AT`); the cost
+ *  ladder's plans have their own, with no end date (product, 2026-12-10). */
+export function freebuffSubscriptionTierIntroOpen(
+  tierId: string,
+  now: Date = new Date(Date.now()),
+): boolean {
+  return (
+    isFreebuffLadderSubscriptionTier(tierId) ||
+    freebuffSubscriptionIntroOpen(now)
+  )
+}
+
+export const FREEBUFF_SUBSCRIPTION_TIERS: readonly FreebuffSubscriptionTier<FreebuffClassicSubscriptionTierId>[] =
   Object.freeze([
     // Retuned 2026-08-31 to the MARKETED-TOTALS model. The numbers users see
     // are per-tier TOTALS (free allowance + plan): Free 4/14/40/$20, Starter
@@ -272,9 +302,144 @@ export const FREEBUFF_SUBSCRIPTION_TIERS: readonly FreebuffSubscriptionTier[] =
       // Sub-cap lifted, like the others.
       dailyPremiumSessions: 11,
     },
-  ] satisfies FreebuffSubscriptionTier[])
+  ] satisfies FreebuffSubscriptionTier<FreebuffClassicSubscriptionTierId>[])
 
-const TIERS_BY_ID = new Map(FREEBUFF_SUBSCRIPTION_TIERS.map((t) => [t.id, t]))
+/**
+ * The cost ladder's plans (`FREEBUFF_LADDER_SUBSCRIPTION_TIER_IDS`). Each
+ * grants the pools of the classic tier it is built on
+ * (`FREEBUFF_LADDER_POOL_TIER`): Premium Starter's, Ultra Plus's. They differ
+ * in price and in what they open: Premium the Max reasoning level, Ultra Max
+ * and Ultra (`freebuffPlanOpensUltra`). Monthly only: `yearlyPriceUsd` is 0
+ * because no yearly price is ever configured for them, so a yearly checkout
+ * is refused (`stripePriceIdForTier` finds none).
+ *
+ * First month $8 and $16 (product, 2026-12-10, Victor), once per account like
+ * every intro, with no end date (`freebuffSubscriptionTierIntroOpen`). The
+ * charge is the Stripe coupon (`freebuff_intro_premium_700c`,
+ * `freebuff_intro_ultra_900c`, each limited to its own product).
+ */
+export const FREEBUFF_LADDER_SUBSCRIPTION_TIERS: readonly FreebuffSubscriptionTier<FreebuffLadderSubscriptionTierId>[] =
+  Object.freeze([
+    {
+      ...ladderPools('starter'),
+      id: 'premium',
+      displayName: 'Premium',
+      priceUsd: 15,
+      yearlyPriceUsd: 0,
+      introPriceUsd: 8,
+    },
+    {
+      ...ladderPools('plus'),
+      id: 'ultra',
+      displayName: 'Ultra',
+      priceUsd: 25,
+      yearlyPriceUsd: 0,
+      introPriceUsd: 16,
+    },
+  ] satisfies FreebuffSubscriptionTier<FreebuffLadderSubscriptionTierId>[])
+
+/**
+ * How the plans page and Stripe Checkout sell the ladder's plans (product
+ * copy, 2026-12-07, Victor): a pitch line and three features each, and no
+ * hours, since the ladder shows none. "5x" and "10x more premium usage" are
+ * the Starter and Plus pools each grants (`FREEBUFF_LADDER_POOL_TIER`).
+ */
+export const FREEBUFF_LADDER_PLAN_COPY: Record<
+  FreebuffLadderSubscriptionTierId,
+  { pitch: string; features: readonly string[] }
+> = {
+  premium: {
+    pitch: 'Premium parallel usage all day long',
+    features: [
+      'Premium usage & Max mode',
+      '5x more premium usage',
+      'More speed, reasoning, & capabilities',
+    ],
+  },
+  ultra: {
+    pitch: 'Parallel ultra agents running all day and night',
+    features: [
+      'Premium usage, Max & Ultra mode',
+      '10x more premium usage',
+      'More speed, reasoning, & capabilities',
+    ],
+  },
+}
+
+/** What both ladder plans add, listed on each card under its own features.
+ *  Not in the Stripe description (`scripts/lib/freebuff-subscription-description.ts`),
+ *  which is the plan's pitch and features. The Discord role and community
+ *  status follow `entitlingSubscription`, whatever the tier. */
+export const FREEBUFF_LADDER_PLAN_PERKS: readonly string[] = [
+  'All features on all platforms',
+  'Subscriber status on Discord & community',
+  'Exclusive priority channels & support',
+]
+
+/** The classic tier whose pools each ladder plan grants. */
+export const FREEBUFF_LADDER_POOL_TIER: Record<
+  FreebuffLadderSubscriptionTierId,
+  FreebuffClassicSubscriptionTierId
+> = { premium: 'starter', ultra: 'plus' }
+
+function ladderPools(
+  id: FreebuffClassicSubscriptionTierId,
+): Pick<
+  FreebuffSubscriptionTier,
+  'dailySessions' | 'fiveDaySessions' | 'monthlySessions' | 'dailyPremiumSessions'
+> {
+  const tier = FREEBUFF_SUBSCRIPTION_TIERS.find((t) => t.id === id)!
+  return {
+    dailySessions: tier.dailySessions,
+    fiveDaySessions: tier.fiveDaySessions,
+    monthlySessions: tier.monthlySessions,
+    dailyPremiumSessions: tier.dailyPremiumSessions,
+  }
+}
+
+export function isFreebuffLadderSubscriptionTier(
+  id: string | null | undefined,
+): id is FreebuffLadderSubscriptionTierId {
+  return (FREEBUFF_LADDER_SUBSCRIPTION_TIER_IDS as readonly string[]).includes(id ?? '')
+}
+
+/**
+ * The tier whose pools a plan grants: a ladder plan's classic tier, any other
+ * id itself. Every pool keyed by tier (Freebucks plans, session windows) reads
+ * through this, so a ladder plan never needs pools of its own.
+ */
+export function freebuffSubscriptionPoolTierId(
+  id: string | null | undefined,
+): string | null | undefined {
+  return isFreebuffLadderSubscriptionTier(id) ? FREEBUFF_LADDER_POOL_TIER[id] : id
+}
+
+/** The plans an account is offered: the ladder's two, or the classic three. */
+export function freebuffSubscriptionLineup(
+  ladder: boolean,
+): readonly FreebuffSubscriptionTier[] {
+  return ladder ? FREEBUFF_LADDER_SUBSCRIPTION_TIERS : FREEBUFF_SUBSCRIPTION_TIERS
+}
+
+/** Whether two plans are in the same lineup, so one can change into the other. */
+export function freebuffSameSubscriptionLineup(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  return isFreebuffLadderSubscriptionTier(a) === isFreebuffLadderSubscriptionTier(b)
+}
+
+/** Whether a plan opens Ultra (the reasoning level past Max) at any access
+ *  tier: the ladder's Ultra plan. Premium opens Max alone. */
+export function freebuffPlanOpensUltra(id: string | null | undefined): boolean {
+  return id === 'ultra'
+}
+
+const TIERS_BY_ID = new Map(
+  [...FREEBUFF_SUBSCRIPTION_TIERS, ...FREEBUFF_LADDER_SUBSCRIPTION_TIERS].map(
+    (t) => [t.id, t],
+  ),
+)
 
 export function freebuffSubscriptionTier(
   id: string | null | undefined,
@@ -385,13 +550,18 @@ export function nextFreebuffSubscriptionTier(
   id: string | null | undefined,
 ): FreebuffSubscriptionTier | undefined {
   if (!id) return FREEBUFF_SUBSCRIPTION_TIERS[0]
-  const index = FREEBUFF_SUBSCRIPTION_TIERS.findIndex((t) => t.id === id)
-  return index === -1 ? undefined : FREEBUFF_SUBSCRIPTION_TIERS[index + 1]
+  const lineup = freebuffSubscriptionLineup(isFreebuffLadderSubscriptionTier(id))
+  const index = lineup.findIndex((t) => t.id === id)
+  return index === -1 ? undefined : lineup[index + 1]
 }
 
-/** Rank for comparing tiers. -1 when unknown, so callers can treat it as none. */
+/** Rank for comparing tiers within one lineup (a ladder plan ranks as the
+ *  classic tier whose pools it grants). -1 when unknown, so callers can treat
+ *  it as none. */
 export function freebuffSubscriptionTierRank(id: string | null | undefined) {
-  return FREEBUFF_SUBSCRIPTION_TIERS.findIndex((t) => t.id === id)
+  return FREEBUFF_SUBSCRIPTION_TIERS.findIndex(
+    (t) => t.id === freebuffSubscriptionPoolTierId(id),
+  )
 }
 
 /**

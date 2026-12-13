@@ -3,9 +3,12 @@ import { existsSync, statSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
+import { SitesClientError } from '../errors'
 import { bundleSite } from '../local-files'
 import {
+  operationFailureCode,
   operationFailureMessage,
+  operationFailureReason,
   packageInvocation,
   parseSitePreparationOutput,
   prepareSiteLocally,
@@ -15,9 +18,12 @@ import {
 import {
   readSitePublishStream,
   sitePublishFailureReason,
+  sitePublishAutoFixable,
   sitePublishName,
+  sitePublishReasonToken,
   sitePublishResponse,
   type SitePublishEvent,
+  type SitePublishFailureCode,
 } from '../publish-events'
 
 const roots: string[] = []
@@ -160,7 +166,7 @@ test('a refused tool call or a rejected deployment ends with an explanation', as
     prepare: async () => prepared(),
     onEvent: () => {},
   })
-  expect(refused).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Your free hosting allowance includes 20 published sites.' })
+  expect(refused).toEqual({ type: 'error', code: 'deploy_rejected', reason: 'sites_request_failed', message: 'Your free hosting allowance includes 20 published sites.' })
 
   const rejected = fakeSites({}, {
     operation: {
@@ -177,6 +183,7 @@ test('a refused tool call or a rejected deployment ends with an explanation', as
     onEvent: () => {},
   })
   expect(result.type === 'error' && result.message).toContain('failed startup validation')
+  expect(result).toMatchObject({ code: 'cloudflare_startup_failed', reason: 'cf_worker_upload_10021' })
 
   const broken = await publishSite({
     environment: 'preview',
@@ -277,7 +284,80 @@ test('publishing an unpublished environment reports the publication limit', asyn
     prepare: async () => prepared(),
     onEvent: () => {},
   })
-  expect(result).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Your free hosting allowance includes 20 published sites.' })
+  expect(result).toEqual({ type: 'error', code: 'deploy_rejected', reason: 'sites_request_failed', message: 'Your free hosting allowance includes 20 published sites.' })
+})
+
+test('a refused or unreachable Sites request names its own code, never its message', async () => {
+  const limited = await publishSite({
+    environment: 'preview',
+    tool: async () => ({ error: 'sites_request_failed', serverCode: 'sites_usage_limit', message: 'Your sites have reached a hosting allowance.' }),
+    prepare: async () => prepared(),
+    onEvent: () => {},
+  })
+  expect(limited).toMatchObject({ type: 'error', code: 'deploy_rejected', reason: 'sites_usage_limit' })
+
+  const lost = await publishSite({
+    environment: 'preview',
+    tool: async () => ({ error: 'sites_connection_failed', message: 'Couldn’t reach Sites. Check your connection and try again.' }),
+    prepare: async () => prepared(),
+    onEvent: () => {},
+  })
+  expect(lost).toMatchObject({ type: 'error', code: 'deploy_rejected', reason: 'sites_connection_failed' })
+
+  // A preparation failure keeps its step from the message (sitePublishFailureReason).
+  const build = await publishSite({
+    environment: 'preview',
+    tool: async () => ({}),
+    prepare: async () => {
+      throw new SitesClientError(400, 'site_prepare_failed', 'The site build failed.')
+    },
+    onEvent: () => {},
+  })
+  expect(build).toEqual({ type: 'error', code: 'build_failed', message: 'The site build failed.' })
+})
+
+test('a failed deployment names Cloudflare’s stage and code, or the startup cause, as its reason', () => {
+  expect(
+    operationFailureReason({ id: 'a', state: 'failed', result: { provider: { stage: 'worker_upload', codes: [10021], startup: { cause: 'node_builtin' } } } }),
+  ).toBe('startup_node_builtin')
+  expect(
+    operationFailureReason({ id: 'a', state: 'failed', result: { error: 'cloudflare_rejected', provider: { stage: 'asset upload', codes: [100324] } } }),
+  ).toBe('cf_asset_upload_100324')
+  expect(operationFailureReason({ id: 'a', state: 'failed', result: { provider: { status: 429 } } })).toBe('cf_status_429')
+  expect(operationFailureReason({ id: 'a', state: 'failed', result: { error: 'operation_deadline' } })).toBe('op_operation_deadline')
+  expect(operationFailureReason({ id: 'a', state: 'unknown' })).toBe('op_unknown')
+  expect(operationFailureReason({ id: 'a', state: 'failed', result: {} })).toBeUndefined()
+})
+
+test('a failure Freebuff decided on its own is not reported as a Cloudflare rejection', () => {
+  const code = (result: Parameters<typeof operationFailureCode>[0]['result']) =>
+    operationFailureCode({ id: 'a', state: 'failed', result })
+  // Ours: no Cloudflare answer at all, so the vendor is not the one refusing.
+  for (const error of ['site_content_refused', 'sites_data_unavailable', 'opennext_manifest_required'])
+    expect(code({ error })).toBe('deploy_rejected')
+  // Cloudflare's, and still reported as such: its own error, or its diagnostics.
+  expect(code({ error: 'cloudflare_rejected' })).toBe('cloudflare_rejected')
+  expect(code({ error: 'cloudflare_upload_refused', provider: { status: 400 } })).toBe('cloudflare_rejected')
+  expect(code({ error: 'site_content_refused', provider: { status: 400, stage: 'worker_upload' } })).toBe('cloudflare_rejected')
+  expect(code({})).toBe('cloudflare_rejected')
+  // The earlier branches still win over the new one.
+  expect(code({ error: 'request_interrupted' })).toBe('cloudflare_unconfirmed')
+  expect(code({ error: 'operation_deadline' })).toBe('timeout')
+  expect(code({ error: 'cloudflare_rejected', provider: { status: 429 } })).toBe('cloudflare_rate_limited')
+  expect(
+    code({ error: 'cloudflare_rejected', provider: { stage: 'worker_upload', codes: [10021], status: 400 } }),
+  ).toBe('cloudflare_startup_failed')
+})
+
+test('a content refusal says Freebuff refused it, naming no reason, not Cloudflare', () => {
+  const message = operationFailureMessage({
+    id: 'a',
+    state: 'failed',
+    result: { error: 'site_content_refused' },
+  })
+  expect(message).toContain('Freebuff hosting rules')
+  expect(message).toContain('support@freebuff.com')
+  expect(message).not.toContain('Cloudflare')
 })
 
 test('a successful publication receipt cannot announce done if the environment is now unpublished', async () => {
@@ -593,6 +673,19 @@ test('a refusal to replace another chat’s deploy reaches the button with what 
   expect(await readSitePublishStream(malformed)).toEqual({ type: 'error', message: 'Replace?' })
 })
 
+test('a failure’s reason token survives the stream; anything else is dropped', async () => {
+  const response = sitePublishResponse(async (onEvent) => {
+    onEvent({ type: 'error', code: 'deploy_rejected', reason: 'sites_usage_limit', message: 'Limit.' })
+  }, new AbortController().signal)
+  expect(await readSitePublishStream(response)).toEqual({ type: 'error', code: 'deploy_rejected', reason: 'sites_usage_limit', message: 'Limit.' })
+  const prose = sitePublishResponse(async (onEvent) => {
+    onEvent({ type: 'error', code: 'deploy_rejected', reason: 'Your key sk-123 was refused', message: 'Limit.' })
+  }, new AbortController().signal)
+  expect(await readSitePublishStream(prose)).toEqual({ type: 'error', code: 'deploy_rejected', message: 'Limit.' })
+  expect(sitePublishReasonToken('cf_asset upload', 100324)).toBe('cf_asset_upload_100324')
+  expect(sitePublishReasonToken('sites', 'x'.repeat(80))).toHaveLength(64)
+})
+
 test.skipIf(process.platform === 'win32')(
   'a Bun project builds locally even when Bun is not on PATH by using bundled FREEBUFF_BUN',
   async () => {
@@ -710,3 +803,22 @@ test('a failing build records its failure detail in freebuff-sites-build/build.l
   expect(log).toContain('Publishing failed at running the build script')
   expect(log).toContain('command failed')
 })
+
+test('only the project’s own build or startup failing is handed to the agent to fix', () => {
+  const error = (code: SitePublishFailureCode, message: string, reason?: string) =>
+    ({ type: 'error' as const, code, message, ...(reason ? { reason } : {}) })
+  expect(sitePublishAutoFixable(error('build_failed', 'Publishing failed while running the build script. Inspect freebuff-sites-build/build.log in the project.'))).toBe(true)
+  expect(sitePublishAutoFixable(error('precheck_failed', 'Freebuff could not find a supported website in this project.'))).toBe(true)
+  expect(sitePublishAutoFixable(error('cloudflare_startup_failed', 'The Worker failed startup validation.', 'startup_node_builtin'))).toBe(true)
+  // A missing runtime or a time limit is not the code's to fix.
+  expect(sitePublishAutoFixable(error('precheck_failed', 'This project installs with Bun, but Bun was not found on PATH.'))).toBe(false)
+  expect(sitePublishAutoFixable(error('precheck_failed', 'Publishing needs Node.js 20.19 or newer in the workspace PATH.'))).toBe(false)
+  expect(sitePublishAutoFixable(error('build_failed', 'Publishing was cancelled or the build exceeded its 15-minute limit.'))).toBe(false)
+  // Refusals, limits, Cloudflare's own trouble and another chat's deploy never are.
+  expect(sitePublishAutoFixable(error('deploy_rejected', 'Your free hosting allowance includes 20 published sites.', 'sites_usage_limit'))).toBe(false)
+  expect(sitePublishAutoFixable(error('cloudflare_rate_limited', 'Cloudflare is rate limiting deployments.'))).toBe(false)
+  expect(sitePublishAutoFixable({ type: 'error', code: 'other_chat_deploy', message: 'Replace?', replace: { chatId: 'c', chatTitle: 't', url: 'https://x.page' } })).toBe(false)
+  expect(sitePublishAutoFixable({ type: 'error', message: 'No code from an older server.' })).toBe(false)
+  expect(sitePublishAutoFixable({ type: 'done', siteId: SITE, environment: 'preview', url: 'https://x.page' })).toBe(false)
+})
+

@@ -35,7 +35,10 @@ const POST_ID: Record<SocialPostPlatform, (url: URL) => string | undefined> = {
     url.searchParams.get('story_fbid') ??
     url.searchParams.get('fbid') ??
     url.searchParams.get('v') ??
-    url.pathname.match(/\/(?:posts|videos|reel)\/([A-Za-z0-9]+)/)?.[1],
+    // A post or video link may put a title slug before its id.
+    url.pathname.match(
+      /\/(?:posts|videos|reel)\/(?:[^/]+\/)?(pfbid[A-Za-z0-9]+|\d+)(?:\/|$)/,
+    )?.[1],
 }
 
 const bareHost = (url: URL) =>

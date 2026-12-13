@@ -18,22 +18,42 @@ const UNICODE_PROPERTY_ESCAPE = /\\[pP]\{/
  *  value the tool defines, never a constraint, so it is left alone. */
 const SCHEMA_VALUE_KEYWORDS = new Set(['const', 'default', 'enum', 'examples'])
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
+/**
+ * The schema without Unicode-property `pattern`s; the same object when it has
+ * none. A subtree shared by several parents (web's `inlineLocalSchemaRefs`
+ * reuses one object for every site of a `$ref`) is walked once: walking it as
+ * a tree re-walked it at every path to it, exponential in how deep such refs
+ * nest (2 KB of schema froze a backend task for 39 s on 2026-12-10).
+ */
+export function withoutUnicodePropertyPatterns(schema: unknown): unknown {
+  return strip(schema, new WeakMap())
 }
 
-/** The schema without Unicode-property `pattern`s; the same object when it has none. */
-export function withoutUnicodePropertyPatterns(schema: unknown): unknown {
-  if (Array.isArray(schema)) {
-    let changed = false
-    const out = schema.map((item) => {
-      const next = withoutUnicodePropertyPatterns(item)
-      changed ||= next !== item
-      return next
-    })
-    return changed ? out : schema
-  }
-  if (!isRecord(schema)) return schema
+function strip(schema: unknown, seen: WeakMap<object, unknown>): unknown {
+  if (schema === null || typeof schema !== 'object') return schema
+  const known = seen.get(schema)
+  if (known !== undefined) return known
+  const result = Array.isArray(schema)
+    ? stripArray(schema, seen)
+    : stripRecord(schema as Record<string, unknown>, seen)
+  seen.set(schema, result)
+  return result
+}
+
+function stripArray(schema: unknown[], seen: WeakMap<object, unknown>): unknown {
+  let changed = false
+  const out = schema.map((item) => {
+    const next = strip(item, seen)
+    changed ||= next !== item
+    return next
+  })
+  return changed ? out : schema
+}
+
+function stripRecord(
+  schema: Record<string, unknown>,
+  seen: WeakMap<object, unknown>,
+): unknown {
   let changed = false
   const out: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(schema)) {
@@ -45,9 +65,7 @@ export function withoutUnicodePropertyPatterns(schema: unknown): unknown {
       changed = true
       continue
     }
-    const next = SCHEMA_VALUE_KEYWORDS.has(key)
-      ? value
-      : withoutUnicodePropertyPatterns(value)
+    const next = SCHEMA_VALUE_KEYWORDS.has(key) ? value : strip(value, seen)
     changed ||= next !== value
     out[key] = next
   }
