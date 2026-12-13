@@ -212,7 +212,8 @@ export class BoundedOutputBuffer {
   }
 }
 
-function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals) {
+/** Ends a shell and everything it started: its process group, or on Windows its tree (taskkill /T). */
+export function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals) {
   if (os.platform() === 'win32' && child.pid) {
     // Node's child.kill() only terminates the direct process on Windows. Since
     // the direct process is Git Bash, killing it first can orphan Bun/Node

@@ -678,6 +678,18 @@ export type DeviceToolScope = z.infer<typeof deviceToolScope>
 export type DeviceRequest = z.infer<typeof deviceRequest>
 export type DeviceResult = z.infer<typeof deviceResult>
 /**
+ * The refusal of an operation this build cannot read (a newer Cloud's), if the frame is one for
+ * this session and folder. Answering it ends the step at once; ignoring it, or dropping the
+ * link, left the step to its timeout.
+ */
+export function unreadableOperationRefusal(raw: unknown, sessionId: string, bindingId: string) {
+  const frame = raw as { type?: unknown; operation?: Record<string, unknown> } | null
+  const op = frame?.type === 'operation' ? frame.operation : undefined
+  if (!op || op.sessionId !== sessionId || op.bindingId !== bindingId || !deviceIdSchema.safeParse(op.id).success)
+    return undefined
+  return { id: op.id as string, result: { kind: 'error', code: 'refused' } satisfies DeviceResult }
+}
+/**
  * How long a device operation may take: the server's deadline for a mutating one, from when it
  * is posted, and Desktop's cap on its own work, from when it arrives. A read's server deadline
  * is shorter (DEVICE_OPERATION_MS or the caller's `answerMs`).
