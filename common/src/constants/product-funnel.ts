@@ -274,14 +274,16 @@ export function referralInviteUrl(
   return `${origin}/?ref=${encodeURIComponent(referralCode)}&${WELCOME_INVITE_VIA_PARAM}=${REFERRAL_INVITE_VIA[placement].link}`
 }
 
-/** The Desktop welcome's H1 test: one arm per account, stable, on every `welcome` event. */
+/** What every `welcome` event reports as `welcome_variant`: `flow_full_v2`
+ *  since the welcome A/B ended (2026-12-14, welcome-flow/steps.ts); the other
+ *  values are the H1 and A/B tests' arms, kept so their events still parse. */
 export const welcomeVariantSchema = z.enum([
   'unlocked',
   'give',
   'share',
   'paying',
-  // The click-through welcome flow's arms (welcome-flow/steps.ts): which steps
-  // it shows, or the one-screen welcome as it was (`flow_control`).
+  // The welcome A/B's arms: which steps the click-through showed, or the
+  // one-screen welcome (`flow_control`).
   'flow_control',
   'flow_full',
   'flow_no_integrations',
