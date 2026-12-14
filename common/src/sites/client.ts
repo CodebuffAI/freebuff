@@ -438,6 +438,12 @@ export class SitesClient {
           invalid_asset_config:
             'Asset headers and redirects must be valid UTF-8 text.',
           body_too_large: 'Request body exceeds the Sites limit.',
+          // Keep the server's sentence: the generic 502 text ("temporarily
+          // unavailable, try again shortly") asks for a retry that can never
+          // work, because the page is simply larger than Sites reads at once.
+          sites_data_too_large:
+            data.message ??
+            'This page of data is larger than the 2 MB Sites reads at once, so it cannot be shown here. Read the table from your own site, or keep its large values in a storage bucket instead.',
           account_suspended: 'Your account is suspended.',
           account_deleting: 'Account deletion is in progress.',
         }

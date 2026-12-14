@@ -362,6 +362,38 @@ describe('a rejected argument says which one', () => {
     }
   })
 
+  test('a page over the read cap says so, instead of the generic 502 retry copy', async () => {
+    // The server answers 502 for every provider-read failure, so the status
+    // alone says "temporarily unavailable, try again shortly". For this one
+    // the page is simply too big: the same size on every retry.
+    const client = (body: Record<string, unknown>) =>
+      new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'web',
+        getRetryDelayMs: 0,
+        fetcher: async () => Response.json(body, { status: 502 }),
+      })
+    const read = async (c: SitesClient) =>
+      (await c.runToolWithContext('sites_list', {}, '/workspace', 'build')) as {
+        message?: string
+      }
+
+    const capped = await read(client({ error: 'sites_data_too_large' }))
+    expect(capped.message).toContain('2 MB')
+    expect(capped.message).not.toContain('Try again shortly')
+
+    // The server's own sentence wins when it sends one.
+    const named = await read(
+      client({ error: 'sites_data_too_large', message: 'server text' }),
+    )
+    expect(named.message).toContain('server text')
+
+    // Every other provider-read failure keeps the generic 502 copy.
+    const other = await read(client({ error: 'sites_data_unavailable' }))
+    expect(other.message).toContain('Try again shortly')
+  })
+
   test('idempotent GET retries once on transient 502/503/504 or transport drop, never on mutations or timeouts', async () => {
     for (const failure of [
       () => new Response('<html>502 Bad Gateway</html>', { status: 502 }),
