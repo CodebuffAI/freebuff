@@ -379,6 +379,9 @@ export class SitesClient {
             'This domain is proxied by Cloudflare, which hides its CNAME. Set the record to DNS only (grey cloud), or use the TXT fallback. The site keeps serving on it.',
           domain_registration_not_ready:
             'The DNS is right; this domain’s HTTPS registration is still settling. The site keeps serving on it — check again in a few minutes.',
+          domain_registration_replacing:
+            data.message ??
+            'This domain’s HTTPS registration is being replaced. Nothing is wrong with your DNS — check again in a few minutes.',
           domain_reconciliation_required: 'A provider registration needs reconciliation. Contact support before retrying.',
           domains_not_configured: 'Custom-domain hosting is not configured for this deployment.',
           // Our own limit refusals name the limit; they carry no request value.
