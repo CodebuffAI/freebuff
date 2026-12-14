@@ -4,7 +4,7 @@ import { FILE_WRITE_GUARD_EVENT } from '@codebuff/common/util/axiom-only-log'
 import { generateCompactId } from '@codebuff/common/util/string'
 import { cloneDeepKeepingZod } from '../util/zod-safe-clone'
 
-import { getMCPToolData } from '../mcp'
+import { getMCPToolData, isMcpToolAllowed } from '../mcp'
 import { MCP_TOOL_SEPARATOR } from '../mcp-constants'
 import { getAgentShortName, getAgentToolName } from '../templates/prompts'
 import { formatValueForError } from '../util/format-value'
@@ -834,7 +834,11 @@ export async function executeCustomToolCall(
     toolCall.toolName &&
     !(agentTemplate.toolNames as string[]).includes(toolCall.toolName) &&
     !fromHandleSteps &&
-    !((mcpTarget(toolCall.toolName)?.server ?? '') in agentTemplate.mcpServers)
+    !isMcpToolAllowed(
+      mcpTarget(toolCall.toolName),
+      agentTemplate.mcpServers,
+      agentTemplate.toolNames,
+    )
   ) {
     // Emit an error event instead of tool call/result pair
     // The stream parser will convert this to a user message for proper API compliance
@@ -889,7 +893,14 @@ export async function executeCustomToolCall(
         userInputId,
         toolName: target ? target.tool : toolCall.toolName,
         input: toolCall.input,
-        mcpConfig: target ? agentTemplate.mcpServers[target.server] : undefined,
+        mcpConfig:
+          target &&
+          Object.prototype.hasOwnProperty.call(
+            agentTemplate.mcpServers,
+            target.server,
+          )
+            ? agentTemplate.mcpServers[target.server]
+            : undefined,
       })
       return clientToolResult.output satisfies ToolResultOutput[]
     })
