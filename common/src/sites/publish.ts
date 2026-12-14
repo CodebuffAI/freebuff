@@ -320,6 +320,10 @@ export function operationFailureCode(
   if (provider?.stage === 'worker_upload' && provider.codes?.includes(10021))
     return 'cloudflare_startup_failed'
   if (provider?.status === 429) return 'cloudflare_rate_limited'
+  // Cloudflare's own failure, not a verdict on the deployment: nothing about
+  // the site was judged, and the next publish usually lands.
+  if (typeof provider?.status === 'number' && provider.status >= 500)
+    return 'cloudflare_unavailable'
   // Cloudflare only when Cloudflare answered: a provider block, or one of its
   // own `cloudflare_*` errors. A failure Freebuff decided on its own — the
   // content check, a missing OpenNext manifest, usage data we could not read —
@@ -453,6 +457,11 @@ export function operationFailureMessage(operation: Operation): string {
     return 'Cloudflare rejected the built Worker: its entry module exports no `fetch` handler. Export `default { fetch(request, env, ctx) { ... } }` from the Worker entry, then publish again.'
   if (provider?.status === 429)
     return 'Cloudflare is rate limiting deployments. Try again in a minute.'
+  // A 5xx is Cloudflare failing, not Cloudflare refusing: nothing about the
+  // site was judged, so "rejected" sends the owner looking for a fault in a
+  // build that is fine (2026-12-14: 31 deployments from 28 people in 7 days).
+  if (typeof provider?.status === 'number' && provider.status >= 500)
+    return 'Cloudflare failed while taking the deployment, so nothing about this site was rejected. Publish again in a minute.'
   if (result?.error === 'sites_data_unavailable')
     return 'Cloudflare usage data was temporarily unavailable while preparing the deployment. Publish again in a minute.'
   if (result?.error === 'opennext_manifest_required')

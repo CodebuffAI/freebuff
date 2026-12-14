@@ -423,6 +423,51 @@ test('a failure Freebuff decided on its own is not reported as a Cloudflare reje
   ).toBe('cloudflare_startup_failed')
 })
 
+test('a Cloudflare 5xx is its own failure, not a verdict on the site', () => {
+  const failed = (
+    provider: NonNullable<
+      NonNullable<Parameters<typeof operationFailureCode>[0]['result']>['provider']
+    >,
+  ) => ({ id: 'a', state: 'failed' as const, result: { error: 'cloudflare_rejected', provider } })
+  // The stages a deploy actually fails at with a 5xx (2026-12-14, 7 days of
+  // `freebuff_site_operation`): R2 bucket reads, the assets session and upload,
+  // the cache upload, and the Worker upload itself.
+  for (const provider of [
+    { stage: 'resource', status: 500, codes: [10013] },
+    { stage: 'assets_session', status: 500, codes: [10013] },
+    { stage: 'assets_upload', status: 500, codes: [] },
+    { stage: 'cache_upload', status: 503, codes: [10043] },
+    { stage: 'worker_upload', status: 500, codes: [10013] },
+  ]) {
+    expect(operationFailureCode(failed(provider))).toBe('cloudflare_unavailable')
+    const message = operationFailureMessage(failed(provider))
+    expect(message).toContain('Publish again')
+    expect(message).not.toContain('rejected the deployment')
+  }
+  // A 4xx is still Cloudflare refusing, and the named causes keep their own
+  // message: a 5xx must not swallow them.
+  expect(operationFailureCode(failed({ stage: 'worker_upload', status: 400, codes: [10021] }))).toBe(
+    'cloudflare_startup_failed',
+  )
+  expect(operationFailureCode(failed({ stage: 'worker_upload', status: 429, codes: [] }))).toBe(
+    'cloudflare_rate_limited',
+  )
+  expect(operationFailureCode(failed({ stage: 'worker_upload', status: 400, codes: [100324] }))).toBe(
+    'cloudflare_rejected',
+  )
+  expect(operationFailureMessage(failed({ stage: 'worker_upload', status: 400, codes: [100324] }))).toContain(
+    '`_redirects`',
+  )
+  // An outcome Cloudflare never confirmed is still unconfirmed, not a 5xx.
+  expect(
+    operationFailureCode({
+      id: 'a',
+      state: 'failed',
+      result: { error: 'cloudflare_outcome_unknown', provider: { stage: 'worker_upload', status: 500 } },
+    }),
+  ).toBe('cloudflare_unconfirmed')
+})
+
 test('a content refusal says Freebuff refused it, naming no reason, not Cloudflare', () => {
   const message = operationFailureMessage({
     id: 'a',

@@ -22,6 +22,8 @@ export const SITE_PUBLISH_FAILURE_CODES = [
   'cloudflare_startup_failed',
   /** Cloudflare rate limited the deployment (429). */
   'cloudflare_rate_limited',
+  /** Cloudflare itself failed while taking the deployment (5xx); nothing was judged. */
+  'cloudflare_unavailable',
   /** Cloudflare's outcome was not confirmed, or the request was interrupted. */
   'cloudflare_unconfirmed',
   /** Another chat of the project deployed there: the user is asked to replace it. */
