@@ -409,6 +409,15 @@ export type HostedWorkspaceHost = {
     undo(undoRef: string): Promise<import('../doctor/types').DoctorRepairResult>
   }
   /**
+   * Settings > Storage (freebuff-desktop/src/server/services/storage). Builds without it omit the
+   * key, and the page hides Storage. Worktrees are named by their chat's id, never by a path.
+   */
+  storage?: {
+    /** `refresh` measures again; otherwise it answers with what it has and measures what is new. */
+    report(options?: { refresh?: boolean }): Promise<import('./storage').StorageReport>
+    removeWorktrees(chatIds: string[]): Promise<import('./storage').StorageRemoveResult>
+  }
+  /**
    * Integrations > Custom: MCP servers on this computer (local-mcp.ts). Builds without it omit the
    * key, and Integrations lists only the account's other computers' servers.
    */
