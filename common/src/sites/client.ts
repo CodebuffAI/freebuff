@@ -373,7 +373,10 @@ export class SitesClient {
           domain_limit: 'Remove the existing domain before connecting another.',
           domain_not_ready: 'Wait for DNS and HTTPS verification before making this domain primary.',
           domain_dns_unavailable: 'DNS could not be checked. Try again shortly.',
-          domain_dns_changed: 'Restore the active domain’s DNS or remove it to return to the Freebuff URL.',
+          domain_dns_changed: data.message ?? 'Restore the active domain’s DNS or remove it to return to the Freebuff URL.',
+          domain_dns_proxied:
+            data.message ??
+            'This domain is proxied by Cloudflare, which hides its CNAME. Set the record to DNS only (grey cloud), or use the TXT fallback. The site keeps serving on it.',
           domain_registration_not_ready:
             'The DNS is right; this domain’s HTTPS registration is still settling. The site keeps serving on it — check again in a few minutes.',
           domain_reconciliation_required: 'A provider registration needs reconciliation. Contact support before retrying.',
