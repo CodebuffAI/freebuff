@@ -31,9 +31,10 @@ export const FOLLOWUP_STYLE_GUIDANCE =
 export const SKILL_DISCOVERY_GUIDANCE =
   "- **Install skills:** Find community skills with `npx skills find <query>`. Install one with `npx skills add <owner/repo> --skill <name> --yes`, then load it with the `skill` tool. They are not checked, so ask the user before you install one."
 
-/** The implied-needs Gravity rule, appended to `gravityIndexRule()` only for the treatment arm of
- *  experiments/records/gravity_implied_needs_2026_12.md (hosted Cloud agent). Every other surface
- *  and arm runs without it until the experiment concludes. */
+/** The implied-needs Gravity rule, appended to `gravityIndexRule()` for hosted Cloud runs that
+ *  offer Gravity tools (`web/src/server/desktop-cloud/agent.ts`; shipped after
+ *  experiments/records/gravity_implied_needs_2026_12.md). CLI and local Desktop still run
+ *  `gravityIndexRule()` alone. */
 export const GRAVITY_IMPLIED_NEEDS_GUIDANCE =
   'Users often describe the feature they want rather than the service behind it. When a request implies a capability that a third-party service might handle better than hand-rolled code, search gravity_index early so you can suggest one, even in small projects and even when the user did not ask. Skip the lookup when the project already meets the need, the user already has a destination for it, or they want to handle it without a third-party service. If the user declines a suggested service, respect that choice and stop pushing it.'
 
