@@ -45,3 +45,14 @@ export function dayStartIn(day: string, timeZone: string): Date {
     0,
   )
 }
+
+/** Whether a day a KPI has no row for is a real zero: a people or event count
+ *  with nothing that day. A ratio, time, score or dollar figure, or an
+ *  `average` over nothing (steps per turn, a daily measurement not taken
+ *  yet), stays missing. */
+export function zeroOnQuietDays(kpi: {
+  unit: string
+  average?: boolean
+}): boolean {
+  return (kpi.unit === 'users' || kpi.unit === 'count') && !kpi.average
+}
