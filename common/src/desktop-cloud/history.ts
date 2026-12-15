@@ -452,6 +452,13 @@ export class CloudHistoryError extends Error {
 export const CLOUD_HISTORY_DEVICE_CHATS_HEADER = 'x-freebuff-device-chats'
 
 /**
+ * Sent on event reads by a client that shows a user message's image `sources` itself (the web
+ * workspace). Any other client (the shipped iOS and Android apps, a tab opened earlier) is also
+ * sent those images inline, as messages carried them before images moved to R2.
+ */
+export const CLOUD_HISTORY_ATTACHMENT_REFS_HEADER = 'x-freebuff-attachment-refs'
+
+/**
  * The largest history read the workspace gateway tags with an ETag and this
  * client keeps to revalidate. Bigger pages (long transcripts) are fetched whole.
  */
@@ -468,6 +475,8 @@ export function createCloudHistoryClient(
     baseUrl?: string
     getToken?: () => string | null | Promise<string | null>
     fetch?: (url: string, init?: RequestInit) => Promise<Response>
+    /** This client shows image `sources` itself, so event reads need no inline copies. */
+    attachmentRefs?: boolean
   } = {},
 ) {
   const base = (options.baseUrl ?? '/api/v1/cloud/history').replace(/\/$/, '')
@@ -493,6 +502,7 @@ export function createCloudHistoryClient(
     search?: string,
     method: 'GET' | 'PATCH' | 'POST' = update ? 'PATCH' : 'GET',
     archived?: boolean,
+    extraHeaders?: Record<string, string>,
   ): Promise<T> {
     const query = new URLSearchParams()
     if (search) query.set('search', search)
@@ -516,8 +526,8 @@ export function createCloudHistoryClient(
       headers: update
         ? { 'Content-Type': 'application/json', ...auth }
         : held
-          ? { ...auth, 'If-None-Match': held.etag }
-          : auth,
+          ? { ...auth, ...extraHeaders, 'If-None-Match': held.etag }
+          : extraHeaders ? { ...auth, ...extraHeaders } : auth,
     })
     if (res.status === 304 && held) {
       validators.delete(url)
@@ -651,7 +661,8 @@ export function createCloudHistoryClient(
     getRun: (runId: string, signal?: AbortSignal) =>
       get<CloudHistoryRun>(`runs/${id(runId)}`, { signal }),
     listEvents: (runId: string, page?: CloudHistoryOptions) =>
-      get<CloudHistoryEvents>(`runs/${id(runId)}/events`, page),
+      get<CloudHistoryEvents>(`runs/${id(runId)}/events`, page, undefined, undefined, undefined, 'GET', undefined,
+        options.attachmentRefs ? { [CLOUD_HISTORY_ATTACHMENT_REFS_HEADER]: '1' } : undefined),
     listTraces: (runId: string, page?: CloudHistoryOptions) =>
       get<CloudHistoryEvents>(`runs/${id(runId)}/traces`, page),
     /** Whether this account may use Freebuff Projects (admins and an allowlist). */

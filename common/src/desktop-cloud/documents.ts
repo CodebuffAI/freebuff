@@ -38,6 +38,39 @@ export type CloudDocumentFileUpload = z.infer<
   typeof cloudDocumentFileUploadSchema
 >
 
+const CLOUD_DOCUMENT_TEXT_ENCODED_CHARS =
+  Math.ceil(CLOUD_DOCUMENT_MAX_BYTES / 3) * 4
+
+/** Client-extracted UTF-8 text (e.g. PDF text extracted in the browser while the PDF itself uploads directly to R2). */
+export const cloudDocumentExtractedUploadSchema = z
+  .object({
+    encoding: z.literal('text-base64'),
+    name: z.string().min(1).max(200),
+    data: z.string().min(1).max(CLOUD_DOCUMENT_TEXT_ENCODED_CHARS),
+    truncated: z.boolean(),
+  })
+  .strict()
+export type CloudDocumentExtractedUpload = z.infer<
+  typeof cloudDocumentExtractedUploadSchema
+>
+
+export function encodeCloudDocumentTextUpload(input: {
+  name: string
+  text: string
+  truncated: boolean
+}): CloudDocumentExtractedUpload {
+  const bytes = new TextEncoder().encode(input.text)
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += 8192)
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192))
+  return {
+    encoding: 'text-base64',
+    name: input.name.slice(0, 200) || 'document',
+    data: btoa(binary),
+    truncated: input.truncated,
+  }
+}
+
 export async function encodeCloudDocumentUpload(
   file: File,
 ): Promise<CloudDocumentFileUpload> {
