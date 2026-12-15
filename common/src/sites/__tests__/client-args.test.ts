@@ -510,6 +510,47 @@ describe('a rejected argument says which one', () => {
     })
   })
 
+  test('a request id reused for a different change runs under a new one, once; a reused site id is refused', async () => {
+    const used = 'deploy-preview-001'
+    const keys: (string | null)[] = []
+    let conflictsLeft = 1
+    const client = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      fetcher: async (_url, init) => {
+        keys.push(new Headers(init.headers).get('Idempotency-Key'))
+        if (conflictsLeft-- > 0)
+          return Response.json({ error: 'idempotency_conflict' }, { status: 409 })
+        return Response.json({ operation: { id: 'op-2', state: 'succeeded' } })
+      },
+    })
+    const publish = () =>
+      client.runToolWithContext(
+        'sites_set_published',
+        { siteId: '11111111-1111-4111-8111-111111111111', environment: 'preview', published: true, requestId: used },
+        '/workspace',
+        'build',
+      )
+    expect(await publish()).toEqual({ operation: { id: 'op-2', state: 'succeeded' } })
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(used)
+    expect(keys[1]).toMatch(/^[0-9a-f-]{36}$/)
+
+    // Never a loop: a second conflict is reported.
+    keys.length = 0
+    conflictsLeft = 5
+    expect(await publish()).toMatchObject({ serverCode: 'idempotency_conflict' })
+    expect(keys).toHaveLength(2)
+
+    // Creating a site sends no key: its conflict is the site id, which a retry cannot change.
+    keys.length = 0
+    await expect(client.request('', 'POST', { id: 's', name: 'A' })).rejects.toMatchObject({
+      serverCode: 'idempotency_conflict',
+    })
+    expect(keys).toEqual([null])
+  })
+
   test('mutations retry explicit pre-mutation 503s (sites_usage_unavailable, sites_busy) while never retrying bare 503s or other errors', async () => {
     const idempotencyKey = 'request-pre-mutation-1'
     const seenKeys: (string | null)[] = []

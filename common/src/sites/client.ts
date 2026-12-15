@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod/v4'
 import {
   isSiteAssetConfig,
@@ -199,6 +200,7 @@ export class SitesClient {
     const canRetryGet = method === 'GET'
     const retryDelayMs =
       this.options.getRetryDelayMs ?? DEFAULT_GET_RETRY_DELAY_MS
+    let requestKey = idempotencyKey
     // All callers construct a relative path from validated ids; no redirects may receive the bearer.
     for (let attempt = 0; ; attempt++) {
       let response: Response
@@ -219,7 +221,7 @@ export class SitesClient {
                 originApp: this.options.originApp,
                 ...this.context.getStore(),
               }),
-              ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+              ...(requestKey ? { 'Idempotency-Key': requestKey } : {}),
             },
             body: body === undefined ? undefined : JSON.stringify(body),
           },
@@ -297,6 +299,18 @@ export class SitesClient {
           Number.isFinite(retryAfter) && retryAfter > 0
             ? retryAfter * 1000
             : undefined
+        // The key names an earlier, different request, so Sites refused this one
+        // before starting it. Agents choose their own request ids and reuse them
+        // for the next change; a new key runs the change that was asked for.
+        if (
+          data.error === 'idempotency_conflict' &&
+          idempotencyKey !== undefined &&
+          requestKey === idempotencyKey &&
+          !signal?.aborted
+        ) {
+          requestKey = randomUUID()
+          continue
+        }
         // Pre-mutation 503s rejected before any route or provider write starts.
         const preMutationDelays =
           !canRetryGet &&
