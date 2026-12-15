@@ -15,6 +15,7 @@ import { materializeBoard } from './design-resolve'
  *                does not change the threshold.
  *   - tap-target a control on a touch board (under 600 wide, or drawn in a device frame) smaller
  *                than 40 px: a small button, a small linked frame.
+ *   - overflow   even the minimum in-flow content exceeds a fixed frame height.
  *   - alt-text   an uploaded or remote image with no alt text.
  * Only what the model can know for sure is flagged: contrast is skipped (never guessed) when a
  * gradient (from/to or multi-stop, linear or radial), a background image, a translucent colour, a
@@ -38,7 +39,7 @@ import { materializeBoard } from './design-resolve'
  * and for every design:
  *   - external-image  an image hotlinked from another site (import it as an upload instead).
  */
-export type LintRule = 'contrast' | 'tap-target' | 'alt-text' | 'off-token' | 'off-scale' | 'off-type' | 'external-image'
+export type LintRule = 'overflow' | 'contrast' | 'tap-target' | 'alt-text' | 'off-token' | 'off-scale' | 'off-type' | 'external-image'
 
 export type LintIssue = {
   /** Stable per finding: `${rule}:${nodeId}`. */
@@ -119,6 +120,29 @@ function label(node: DesignNode): string {
   if (node.type === 'text') return `“${node.text.length > 32 ? `${node.text.slice(0, 31)}…` : node.text}”`
   if (node.type === 'button') return `button “${node.label}”`
   return node.type
+}
+
+/** Lower bound for in-flow content. Count one line per text node, never guess wrapping,
+ * and skip freeform, clipped and wrapping frames where overlap may be deliberate. */
+function minimumContentHeight(node: DesignNode): number {
+  if (node.hidden || node.absolute || isRotated(node)) return 0
+  if (node.type === 'text') return node.text ? (node.fontSize ?? TEXT_SIZE[node.style].size) * (node.lineHeight ?? 1) : 0
+  if (node.type === 'button') return BUTTON[node.size ?? 'md'].height
+  if (node.type !== 'frame') return 'h' in node && typeof node.h === 'number' ? node.h : 0
+  if (node.clip || node.instanceOf || node.wrap || !['stack-v', 'stack-h'].includes(node.layout)) return 0
+  const padding = node.padding ?? 0
+  const inset = typeof padding === 'number' ? padding * 2 : padding[0] + (padding[2] ?? padding[0])
+  let height = 0
+  let gap = 0
+  for (const child of node.children) {
+    // A freeform poster can intentionally bleed beyond its containing board.
+    if (child.hidden || child.absolute || isRotated(child) || (child.type === 'frame' && child.layout === 'absolute')) continue
+    const fixed = 'h' in child && typeof child.h === 'number' && !(child.type === 'frame' && child.grow) ? child.h : 0
+    const h = Math.max(fixed, minimumContentHeight(child))
+    height = node.layout === 'stack-h' ? Math.max(height, h) : height + gap + h
+    gap = node.gap ?? 0
+  }
+  return inset + height
 }
 
 /** Every finding on the design, boards in order, at most `LINT_LIMITS.maxIssues`. */
@@ -256,6 +280,17 @@ export function lintDesign(design: Design): LintIssue[] {
       // A layer opacity blends with whatever is under it: no reliable colour from here down.
       const translucent = node.opacity !== undefined && node.opacity < 1
       if (node.type === 'frame') {
+        const available = node === board.root ? board.h : typeof node.h === 'number' && !node.grow ? node.h : node.maxH
+        if (available !== undefined && (node.minH ?? 0) <= available && minimumContentHeight(node) > available + 1) {
+          push({
+            id: `overflow:${node.id}`,
+            rule: 'overflow',
+            boardId: board.id,
+            nodeId: node.id,
+            message: `${label(node)} has more content than fits in ${available} px at ${board.w} px wide. It may overlap the next layer.`,
+            fix: `Increase the height of ${label(node)} or reduce its content, gaps or padding at this width.`,
+          })
+        }
         // An opaque fill decides what is behind the children, whatever was under the frame.
         let here: Backdrop = behind
         if (translucent || node.fillImage || node.gradient) here = 'unknown'
