@@ -387,6 +387,8 @@ export class SitesClient {
             'This domain’s HTTPS registration is being replaced. Nothing is wrong with your DNS — check again in a few minutes.',
           domain_reconciliation_required: 'A provider registration needs reconciliation. Contact support before retrying.',
           domains_not_configured: 'Custom-domain hosting is not configured for this deployment.',
+          // Names the field that failed, so the deploy can be corrected.
+          invalid_request: data.message ?? 'Sites rejected this request as invalid.',
           // Our own limit refusals name the limit; they carry no request value.
           site_too_large: data.message ?? 'This site is over a hosting size limit.',
           sites_upload_rate_limited:
