@@ -1,4 +1,6 @@
 /** Shared history and attachment contract for the Postgres-backed Cloud service. */
+export const HISTORY_EVENTS_PAGE_MAX = 500
+
 export type CloudHistoryPage<T> = { items: T[]; nextCursor: string | null }
 /**
  * A page of a chat search. `items` is this page of history (newest first) narrowed to the chats
