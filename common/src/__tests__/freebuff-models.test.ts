@@ -1435,7 +1435,7 @@ describe('freebuff model availability', () => {
     expect(LIMITED_FREEBUFF_MODEL_MISMATCH_MESSAGE).toBe(
       // GLM 5.3 Flash is retired from the catalog, so the message leaves it
       // out.
-      'Limited free access is only available with DeepSeek V4.1 Flash 10/17 or MiMo v2.6 Flash Fast or Solar Mini 4.5 or Solar Pro 4.',
+      'Limited free access is only available with DeepSeek V4.1 Flash 12/14 or MiMo v2.6 Flash Fast or Solar Mini 4.5 or Solar Pro 4.',
     )
     // No row in the tier supersedes another, so no picker may offer a switch
     // that admission would coerce straight back.
@@ -1676,12 +1676,13 @@ describe('freebuff model availability', () => {
     // DeepSeek moved the id onto V4.1 Flash, and a version number is what the
     // date was always standing in for. The invariant is unchanged — the name
     // must still say which build this is — only its spelling moved. The 1017
-    // build (2026-10-17) kept the version, so both names carry the date again.
+    // build (2026-10-17) and the 1214 build (2026-12-15) kept the version, so
+    // both names carry the build date.
     const dated = [
-      [FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID, 'V4.1 Flash 10/17'],
+      [FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID, 'V4.1 Flash 12/14'],
       // Fast mode (2026-09-26) is the same V4.1 build on its own row; the
       // version and date travel with the name.
-      [FREEBUFF_DEEPSEEK_V4_FLASH_FAST_MODEL_ID, 'V4.1 Flash Fast 10/17'],
+      [FREEBUFF_DEEPSEEK_V4_FLASH_FAST_MODEL_ID, 'V4.1 Flash Fast 12/14'],
     ] as const
     // Widened to the interface: the const-asserted tuple's union type only
     // exposes optional fields set on EVERY member, so `isNew` is unreachable
