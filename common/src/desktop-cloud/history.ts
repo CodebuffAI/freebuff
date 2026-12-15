@@ -449,6 +449,12 @@ export class CloudHistoryError extends Error {
  */
 export const CLOUD_HISTORY_DEVICE_CHATS_HEADER = 'x-freebuff-device-chats'
 
+/**
+ * The largest history read the workspace gateway tags with an ETag and this
+ * client keeps to revalidate. Bigger pages (long transcripts) are fetched whole.
+ */
+export const CLOUD_HISTORY_REVALIDATE_MAX_BYTES = 128 * 1024
+
 const bearer = (token: string) => ({
   Authorization: `Bearer ${token}`,
   [CLOUD_HISTORY_DEVICE_CHATS_HEADER]: '1',
@@ -463,6 +469,10 @@ export function createCloudHistoryClient(
   } = {},
 ) {
   const base = (options.baseUrl ?? '/api/v1/cloud/history').replace(/\/$/, '')
+  // The last answer to each GET that came with an ETag (the workspace gateway
+  // sets one on history reads). The next poll of that URL asks with
+  // If-None-Match, and a 304 replays this text: an unchanged page costs headers.
+  const validators = new Map<string, { etag: string; text: string }>()
   async function get<T>(
     path: string,
     page: CloudHistoryOptions = {},
@@ -492,24 +502,38 @@ export function createCloudHistoryClient(
     // no cursor, so a turn past its first page of events never finished loading.
     const queryString = query.toString()
     const token = await options.getToken?.()
-    const res = await (options.fetch ?? fetch)(
-      `${base}/${path}${queryString ? `?${queryString}` : ''}`,
-      {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: page.signal,
-        method,
-        body: update ? JSON.stringify(update) : undefined,
-        headers: update
-          ? {
-              'Content-Type': 'application/json',
-              ...(token ? bearer(token) : {}),
-            }
-          : token
-            ? bearer(token)
-            : undefined,
-      },
-    )
+    const url = `${base}/${path}${queryString ? `?${queryString}` : ''}`
+    const held = method === 'GET' ? validators.get(url) : undefined
+    const auth = token ? bearer(token) : undefined
+    const res = await (options.fetch ?? fetch)(url, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: page.signal,
+      method,
+      body: update ? JSON.stringify(update) : undefined,
+      headers: update
+        ? { 'Content-Type': 'application/json', ...auth }
+        : held
+          ? { ...auth, 'If-None-Match': held.etag }
+          : auth,
+    })
+    if (res.status === 304 && held) {
+      validators.delete(url)
+      validators.set(url, held)
+      return JSON.parse(held.text) as T
+    }
+    if (res.ok && method === 'GET') {
+      validators.delete(url)
+      const etag = res.headers.get('etag')
+      if (etag) {
+        const text = await res.text()
+        if (text.length <= CLOUD_HISTORY_REVALIDATE_MAX_BYTES) {
+          validators.set(url, { etag, text })
+          if (validators.size > 64) validators.delete(validators.keys().next().value!)
+        }
+        return JSON.parse(text) as T
+      }
+    }
     if (!res.ok) {
       const body = await res.json().catch(() => null)
       throw new CloudHistoryError(

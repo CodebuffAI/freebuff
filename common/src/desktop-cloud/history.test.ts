@@ -117,3 +117,22 @@ test('history client updates shared metadata with explicit revision and bearer a
     metadataRevision: 4,
   })
 })
+
+test('history client revalidates a tagged read and replays its last answer on a 304', async () => {
+  const sent: (string | null)[] = []
+  let answer = () => Response.json({ items: [1], nextCursor: null }, { headers: { etag: 'W/"a"' } })
+  const client = createCloudHistoryClient({
+    fetch: async (_url, init) => {
+      sent.push(new Headers(init?.headers).get('if-none-match'))
+      return answer()
+    },
+  })
+  expect(await client.listRuns('c')).toEqual({ items: [1], nextCursor: null })
+  answer = () => new Response(null, { status: 304 })
+  expect(await client.listRuns('c')).toEqual({ items: [1], nextCursor: null })
+  answer = () => Response.json({ items: [2], nextCursor: null })
+  expect(await client.listRuns('c')).toEqual({ items: [2], nextCursor: null })
+  // An untagged answer drops what was held, so the next read asks plainly.
+  expect(await client.listRuns('c')).toEqual({ items: [2], nextCursor: null })
+  expect(sent).toEqual([null, 'W/"a"', 'W/"a"', null])
+})
