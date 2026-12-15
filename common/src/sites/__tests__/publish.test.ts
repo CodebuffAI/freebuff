@@ -15,6 +15,7 @@ import {
   publishSite,
   type SitePreparationResult,
 } from '../publish'
+import { SitesClient } from '../client'
 import {
   readSitePublishStream,
   sitePublishFailureReason,
@@ -214,7 +215,44 @@ test('a failure reason names the step in Publish’s own messages and nothing el
   expect(sitePublishFailureReason('Next.js preparation needs Node.js 20.19 or newer in the workspace PATH.')).toBe('next_no_node')
   expect(sitePublishFailureReason("Error invoking remote method 'hosted-workspace:sites-publish': Error: Workspace closed during the request")).toBe('workspace_closed')
   expect(sitePublishFailureReason('Publishing failed while doing something new. Inspect freebuff-sites-build/build.log for the build error.')).toBe('failed_other_step')
-  expect(sitePublishFailureReason('Your free hosting allowance includes 20 published sites.')).toBe('other')
+  expect(sitePublishFailureReason('Something nobody has written yet.')).toBe('other')
+})
+
+test('a Sites refusal read from its message alone names the code publishSite would send', async () => {
+  // An installed Desktop's Electron drops `reason`, so the sentence the client
+  // writes for each code is all the page has: drive the client, not the strings.
+  const refusedBy = async (error: string, status: number, message?: string) => {
+    const client = new SitesClient({
+      getToken: () => 'token',
+      originApp: 'desktop',
+      host: 'https://sites.example',
+      fetcher: async () => Response.json({ error, message }, { status }),
+      getRetryDelayMs: 0,
+    })
+    const failure = await client
+      .setPublished(SITE, 'production', true, 'request-12345')
+      .then(() => null, (e: Error) => e.message)
+    return sitePublishFailureReason(failure!)
+  }
+  for (const [code, status, message] of [
+    ['sites_usage_limit', 429, 'Sites paused: free requests limit reached. Upgrade'],
+    ['published_site_limit', 429, 'Free plan: up to 20 published sites. Upgrade'],
+    ['published_site_limit', 429, undefined],
+    ['project_limit', 429, 'Free plan: up to 25 sites. Upgrade'],
+    ['project_limit', 429, undefined],
+    ['site_taken_down', 403, undefined],
+    ['site_content_refused', 403, undefined],
+    ['environment_busy', 409, 'An earlier deployment ended without Cloudflare confirming it.'],
+    ['environment_busy', 409, undefined],
+    ['operation_limit', 429, undefined],
+    ['opennext_manifest_required', 409, undefined],
+    ['idempotency_conflict', 409, undefined],
+    ['invalid_request', 400, 'Invalid Sites request. modules.0.type: no'],
+    ['site_too_large', 400, undefined],
+  ] as const)
+    expect(await refusedBy(code, status, message)).toBe(
+      sitePublishReasonToken('sites', code.replace(/^sites_/, ''))!,
+    )
 })
 
 test('each deploy_rejected failure publishSite decides itself names its own cause', () => {

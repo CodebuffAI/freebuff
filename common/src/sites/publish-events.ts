@@ -157,13 +157,45 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Workspace closed during the request', 'workspace_closed'],
   ['The workspace sign-in could not be verified', 'workspace_sign_in'],
   ['The workspace account changed', 'workspace_account_changed'],
+  // A Sites refusal (client.ts, web/src/server/sites) names its own code, but
+  // an installed Desktop's Electron passes on only the sentence, so every local
+  // chat's refused deploy read as `other`. Same tokens as `publishSite` sends.
+  ['Sites rejected these arguments', 'sites_invalid_site_request'],
+  ['Could not prepare the Sites request', 'sites_invalid_site_request'],
+  ['Could not read the site files', 'sites_invalid_site_request'],
+  ['Invalid Sites request', 'sites_invalid_request'],
+  ['Couldn’t reach Sites', 'sites_connection_failed'],
+  ['Sign in to Freebuff to', 'sites_sign_in_required'],
+  ['Sites paused: ', 'sites_usage_limit'],
+  ['Your sites have reached a hosting allowance', 'sites_usage_limit'],
+  ['Hosting usage is being checked', 'sites_usage_unavailable'],
+  ['This site was not published because it appears to break', 'sites_site_content_refused'],
+  ['This site was taken down', 'sites_site_taken_down'],
+  ['This site is over a hosting size limit', 'sites_site_too_large'],
+  ['An operation is still running', 'sites_environment_busy'],
+  ['An earlier ', 'sites_environment_busy'],
+  ['This environment reached the daily Sites', 'sites_operation_limit'],
+  ['This environment uses Next.js caching', 'sites_opennext_manifest_required'],
+  ['This project id or request id was already used', 'sites_idempotency_conflict'],
+  ['Choose a different site id', 'sites_project_id_unavailable'],
+  ['Sites is busy', 'sites_busy'],
+  ['Sites is not enabled on this backend', 'sites_request_failed'],
+  ['Sites is temporarily unavailable', 'sites_request_failed'],
+  ['Sites is not configured or is temporarily busy', 'sites_request_failed'],
+  ['Sites timed out', 'sites_request_failed'],
+  ['The Sites request failed', 'sites_request_failed'],
+]
+// The plan caps share their openings and differ only in what they count.
+const PLAN_CAPS: [pattern: RegExp, reason: string][] = [
+  [/^(?:Free plan: up to|Your plan includes|Your free hosting allowance includes) \d+ published sites/, 'sites_published_site_limit'],
+  [/^(?:(?:Free plan: up to|Your plan includes) \d+ sites|Your saved Sites limit)/, 'sites_project_limit'],
 ]
 
 /**
  * Which step or check a failed publish names, for analytics only
  * (`failure_reason` on `publish:failed`), never the message itself: one of
- * Publish's own fixed messages above, else `other` (a Sites refusal's or
- * Cloudflare's text, or a message this list does not know yet). Unlike
+ * Publish's own or a Sites refusal's fixed messages above, else `other`
+ * (Cloudflare's text, or a message this list does not know yet). Unlike
  * `code`, it also reaches the page from Desktops whose Electron drops the code.
  */
 export function sitePublishFailureReason(message: string): string {
@@ -172,7 +204,11 @@ export function sitePublishFailureReason(message: string): string {
   const step = /^(Publishing|Next\.js preparation) failed while (.+?)\. Inspect /.exec(text)
   if (step)
     return `${step[1] === 'Publishing' ? '' : 'next_'}failed_${PREPARATION_STEPS[step[2]!] ?? 'other_step'}`
-  return FAILURE_MESSAGES.find(([start]) => text.startsWith(start))?.[1] ?? 'other'
+  return (
+    FAILURE_MESSAGES.find(([start]) => text.startsWith(start))?.[1] ??
+    PLAN_CAPS.find(([pattern]) => pattern.test(text))?.[1] ??
+    'other'
+  )
 }
 
 /** Failures the project's own code causes, which the agent can change. */
