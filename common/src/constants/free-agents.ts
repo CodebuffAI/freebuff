@@ -1315,6 +1315,17 @@ export function isFreebuffGeminiProAgent(fullAgentId: string): boolean {
  * 3. The agent is either internal or published by 'codebuff' (prevents spoofing)
  * 4. The model is in that agent's allowed model set
  */
+/** The agent's free-mode model set, or undefined. Own keys only: a plain
+ *  lookup turns `constructor` or `__proto__` into Object's own members, and
+ *  the allowlist then throws instead of refusing. */
+function freeModeAgentModels(
+  agentId: string,
+): ReadonlySet<string> | undefined {
+  return Object.hasOwn(FREE_MODE_AGENT_MODELS, agentId)
+    ? FREE_MODE_AGENT_MODELS[agentId]
+    : undefined
+}
+
 export function isFreeModeAllowedAgentModel(
   fullAgentId: string,
   model: string,
@@ -1328,7 +1339,7 @@ export function isFreeModeAllowedAgentModel(
   if (publisherId && publisherId !== 'codebuff') return false
 
   // Get the allowed models for this agent
-  const allowedModels = FREE_MODE_AGENT_MODELS[agentId]
+  const allowedModels = freeModeAgentModels(agentId)
   if (!allowedModels) return false
 
   // Empty set means programmatic agent (no LLM calls expected)
@@ -1404,7 +1415,7 @@ export function isLimitedTierSubstitutedModel(
 
   // Known free-mode agent, and not a programmatic one (empty set) — the same
   // two conditions isFreeModeAllowedAgentModel checks before the model itself.
-  const allowedModels = FREE_MODE_AGENT_MODELS[agentId]
+  const allowedModels = freeModeAgentModels(agentId)
   return !!allowedModels && allowedModels.size > 0
 }
 
