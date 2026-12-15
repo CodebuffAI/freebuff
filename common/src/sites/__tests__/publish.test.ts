@@ -550,6 +550,22 @@ test('a refused Worker startup says what to fix, from its label alone', () => {
     'imports the Node.js module "fs"',
   )
   expect(startup({ cause: 'missing_module', nodeBuiltin: 'fs/promises' })).toContain('"fs/promises"')
+  // Workers cannot run these whatever the flag says, so the fix stays "remove it".
+  for (const builtin of ['fs', 'fs/promises', 'child_process', 'worker_threads', 'vm'])
+    expect(startup({ cause: 'missing_module', nodeBuiltin: builtin })).toContain(
+      'which Workers cannot load',
+    )
+  // A builtin `nodejs_compat` provides is one flag away, not a rewrite: never
+  // tell the owner to delete an import Sites can simply turn on.
+  for (const builtin of ['stream', 'async_hooks', 'crypto', 'events', 'buffer', 'os', 'util/types'])
+    expect(startup({ cause: 'missing_module', nodeBuiltin: builtin })).toContain('`nodejs_compat`')
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'stream' })).toContain(
+    'imports the Node.js module "stream"',
+  )
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'stream' })).not.toContain(
+    'Workers cannot load',
+  )
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'stream' })).toContain('2024-09-23')
   expect(startup({ cause: 'missing_module' })).toContain('not in the bundle')
   // A missing non-builtin module gets the fix for its shape.
   expect(startup({ cause: 'missing_module', moduleKind: 'file' })).toContain('not uploaded with it')

@@ -409,6 +409,43 @@ const MISSING_MODULE_FIX: Record<string, string> = {
     'it imports a `cloudflare:` module that this Worker cannot load. Remove that import (or the package that pulls it in), then publish again.',
 }
 
+/**
+ * Node builtins Workers do provide, behind the `nodejs_compat` compatibility
+ * flag Sites already accepts (contracts.ts). Cloudflare only reports
+ * `No such module "node:x"` when the flag is off, so for these the fix is one
+ * flag, not deleting the import — telling an owner to rip out `node:stream`
+ * sends them to rewrite working code (32 of 35 such deploys, 27 of 30 people,
+ * in the 30 days to 2026-12-15). A builtin missing from this list keeps the
+ * old wording, which is right for `fs`, `child_process` and the rest Workers
+ * cannot run whatever the flag says.
+ */
+const NODEJS_COMPAT_BUILTINS = new Set([
+  'assert',
+  'async_hooks',
+  'buffer',
+  'console',
+  'constants',
+  'crypto',
+  'diagnostics_channel',
+  'dns',
+  'events',
+  'module',
+  'net',
+  'os',
+  'path',
+  'process',
+  'punycode',
+  'querystring',
+  'readline',
+  'stream',
+  'string_decoder',
+  'timers',
+  'tls',
+  'url',
+  'util',
+  'zlib',
+])
+
 /** A refused Worker startup (10021), from its fixed label alone. */
 function workerStartupMessage(startup?: {
   cause?: string
@@ -423,7 +460,9 @@ function workerStartupMessage(startup?: {
     builtin &&
     /^[a-z_]+(\/[a-z_]+)?$/.test(builtin)
   )
-    return `${prefix}it imports the Node.js module "${builtin}", which Workers cannot load. Remove that import (or the package that pulls it in) from the server code, then publish again.`
+    return NODEJS_COMPAT_BUILTINS.has(builtin.split('/')[0]!)
+      ? `${prefix}it imports the Node.js module "${builtin}", which Workers load only with Node compatibility turned on. Add \`nodejs_compat\` to the site's compatibility flags with a compatibility date of 2024-09-23 or later (in \`wrangler.jsonc\`), then publish again — or remove the import.`
+      : `${prefix}it imports the Node.js module "${builtin}", which Workers cannot load. Remove that import (or the package that pulls it in) from the server code, then publish again.`
   const moduleFix =
     startup?.cause === 'missing_module' && startup.moduleKind
       ? MISSING_MODULE_FIX[startup.moduleKind]
