@@ -503,8 +503,16 @@ export function operationFailureMessage(operation: Operation): string {
     return 'Cloudflare failed while taking the deployment, so nothing about this site was rejected. Publish again in a minute.'
   if (result?.error === 'sites_data_unavailable')
     return 'Cloudflare usage data was temporarily unavailable while preparing the deployment. Publish again in a minute.'
+  // The live refusal for this names the tool that fixes it
+  // (`client.ts`, `opennext_manifest_required`); the receipt said only "publish
+  // the Next.js project to it", which is where the owner reads it afterwards in
+  // Manage site. Say the same thing in both places, and say why the deploy
+  // cannot land: the environment keeps the Next.js cache bucket, so a build
+  // that is not Next.js is refused however many times it is retried (83 refused
+  // deploys from 61 people in the 7 days to 2026-12-15; 33 of them never landed
+  // another deploy on that environment, and 29 of those 33 made a new site).
   if (result?.error === 'opennext_manifest_required')
-    return 'This environment hosts a Next.js app. Publish the Next.js project to it.'
+    return 'This environment is set up for a Next.js app, so only a Next.js build deploys to it: `sites_prepare_next` writes the manifest that deploy needs. Retrying a build that is not Next.js is refused the same way.'
   // Freebuff's own check refused the content, and it names no reason: the same
   // sentence the Sites client already shows for `site_content_refused`.
   if (result?.error === 'site_content_refused')

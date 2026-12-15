@@ -536,6 +536,22 @@ test('failure messages come from receipt codes, never vendor prose', () => {
   ).toContain('`fetch` handler')
 })
 
+test('a Next.js environment refusing an ordinary build names the tool that fixes it', () => {
+  // The live refusal (client.ts) names `sites_prepare_next`; the receipt, which
+  // is what the owner reads in Manage site afterwards, said only "publish the
+  // Next.js project to it" and left a retry looking worth trying.
+  const message = operationFailureMessage({
+    id: 'a',
+    state: 'failed',
+    result: { error: 'opennext_manifest_required' },
+  })
+  expect(message).toContain('sites_prepare_next')
+  expect(message).toContain('only a Next.js build')
+  // It is not a transient: saying "publish again" would send 61 people a week
+  // back to the same refusal.
+  expect(message).not.toContain('Publish again')
+})
+
 test('a refused Worker startup says what to fix, from its label alone', () => {
   const startup = (label?: { cause?: string; nodeBuiltin?: string; moduleKind?: string }) =>
     operationFailureMessage({
