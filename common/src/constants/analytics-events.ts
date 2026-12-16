@@ -636,6 +636,11 @@ export enum AnalyticsEvent {
   DESKTOP_DELIVERY_CONFLICT_CHANGED = 'desktop.delivery_conflict_changed',
   // Desktop sibling of CLI_HELPER_PROCESS_FLOOD (same payload, same census).
   DESKTOP_HELPER_PROCESS_FLOOD = 'desktop.helper_process_flood',
+  // Every local-folder branch switch the new-chat composer asks for, by `outcome` (a reason code:
+  // switched, stashed first, refused and why, failed and whether a stash went back) and git's coarse
+  // `reason` for a failure. No path, repository or branch name. A dirty folder refused every switch
+  // with "Commit or stash your changes before switching branches." until 2026-12-15, unseen.
+  DESKTOP_BRANCH_SWITCH = 'desktop.branch_switch',
 
   // Common
   FLUSH_FAILED = 'common.flush_failed',

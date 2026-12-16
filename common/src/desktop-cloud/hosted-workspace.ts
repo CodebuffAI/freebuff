@@ -381,6 +381,8 @@ export type HostedWorkspaceHost = {
     branches: string[]
     /** What a worktree with no starting branch fetches (`origin/main`); older builds omit it. */
     defaultBranch?: string
+    /** A switch put the folder's uncommitted changes in the stash list first. */
+    stashed?: boolean
   } | null>
   setupAntigravity?(operation: 'install' | 'update'): Promise<{ agents: HostedNativeAgent[] }>
   antigravityLogin?: {
