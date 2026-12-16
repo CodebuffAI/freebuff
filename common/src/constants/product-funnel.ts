@@ -275,8 +275,9 @@ export function referralInviteUrl(
 }
 
 /** What every `welcome` event reports as `welcome_variant`: `flow_full_v2`
- *  since the welcome A/B ended (2026-12-14, welcome-flow/steps.ts); the other
- *  values are the H1 and A/B tests' arms, kept so their events still parse. */
+ *  since the welcome A/B ended (2026-12-14, welcome-flow/steps.ts), or the
+ *  onboarding test's arm; the other values are the H1 and A/B tests' arms,
+ *  kept so their events still parse. */
 export const welcomeVariantSchema = z.enum([
   'unlocked',
   'give',
@@ -291,6 +292,10 @@ export const welcomeVariantSchema = z.enum([
   // (2026-11-12): new names, so their rows never mix with the dialog's.
   'flow_full_v2',
   'flow_no_integrations_v2',
+  // onboarding_welcome_2026_12's test arms: three screens, and three more for
+  // the picked role (`role_screens`). Its control keeps `flow_full_v2`.
+  'short',
+  'role_screens',
 ])
 /** The Get started checklist A/B's arms; since it ended (2026-11-13) every event says `checklist`. */
 export const checklistVariantSchema = z.enum(['control', 'checklist'])
@@ -309,6 +314,10 @@ export const welcomeStepSchema = z.enum([
   // welcome instead of in a card over the chat after the first send.
   'question_referral_source',
   'question_role',
+  // onboarding_welcome_2026_12's `role_screens` arm: the picked role's three screens.
+  'role_screen_1',
+  'role_screen_2',
+  'role_screen_3',
 ])
 export const productEntryRouteSchema = z.enum([
   '/',
