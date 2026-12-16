@@ -7,6 +7,7 @@ import {
 } from './next-prepare'
 import { SITE_DEPLOY_MANIFEST_FILES } from './project-context'
 import {
+  sitePublishFailureReason,
   sitePublishName,
   sitePublishReasonToken,
   type SitePublishEvent,
@@ -696,15 +697,23 @@ export async function publishSite(options: {
         error.code === 'site_prepare_failed' ||
         error.code === 'next_prepare_failed'
       // A refusal's (or a lost connection's) own code: the message alone reads as `other`.
+      // Reading the build's files (no server code) says which check refused them,
+      // which the code alone cannot: every one of them is `invalid_site_request`.
+      const fileCheck =
+        !error.serverCode && error.code === 'invalid_site_request'
+          ? sitePublishFailureReason(error.message)
+          : 'other'
       return fail(
         error.message,
         prepare ? preparationFailureCode(error.message) : 'deploy_rejected',
         prepare
           ? undefined
-          : sitePublishReasonToken(
-              'sites',
-              (error.serverCode ?? error.code).replace(/^sites_/, ''),
-            ),
+          : fileCheck !== 'other'
+            ? fileCheck
+            : sitePublishReasonToken(
+                'sites',
+                (error.serverCode ?? error.code).replace(/^sites_/, ''),
+              ),
       )
     }
     const own = options.errorMessage?.(error)

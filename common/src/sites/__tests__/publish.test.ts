@@ -248,11 +248,103 @@ test('a Sites refusal read from its message alone names the code publishSite wou
     ['opennext_manifest_required', 409, undefined],
     ['idempotency_conflict', 409, undefined],
     ['invalid_request', 400, 'Invalid Sites request. modules.0.type: no'],
+    ['invalid_request', 400, 'Invalid JSON body.'],
+    ['invalid_request', 400, undefined],
     ['site_too_large', 400, undefined],
+    ['site_too_large', 400, 'Worker code may be at most 10 MiB compressed.'],
+    ['site_too_large', 400, 'Each site file may be at most 25 MiB.'],
+    ['binding_limit', 429, undefined],
+    ['variable_limit', 429, undefined],
+    ['deploy_required', 409, undefined],
+    ['binding_exists', 409, undefined],
+    ['site_deleting', 409, undefined],
+    ['sites_upload_rate_limited', 429, undefined],
+    ['site_files_not_inline', 400, undefined],
+    ['opennext_binding_conflict', 409, undefined],
+    ['opennext_cache_missing', 409, undefined],
+    ['opennext_serving_not_configured', 503, undefined],
+    ['realtime_binding_conflict', 409, undefined],
+    ['realtime_serving_not_configured', 503, undefined],
+    ['realtime_dispatcher_not_ready', 503, undefined],
+    ['auth_binding_conflict', 409, undefined],
+    ['auth_client_disabled', 409, undefined],
+    ['auth_issuer_changed', 409, undefined],
+    ['auth_registration_changed', 409, undefined],
+    ['sites_auth_not_configured', 503, undefined],
+    ['asset_config_not_inline', 400, undefined],
+    ['asset_config_too_large', 400, undefined],
+    ['invalid_asset_config', 400, undefined],
+    ['body_too_large', 413, undefined],
+    ['account_suspended', 403, undefined],
+    ['account_deleting', 403, undefined],
   ] as const)
     expect(await refusedBy(code, status, message)).toBe(
       sitePublishReasonToken('sites', code.replace(/^sites_/, ''))!,
     )
+})
+
+test('a failed deployment’s receipt names its cause from the sentence alone', () => {
+  // What an installed Desktop's Electron passes on: the sentence, no code or reason.
+  const receipt = (op: Parameters<typeof operationFailureMessage>[0]) =>
+    sitePublishFailureReason(operationFailureMessage(op))
+  const failed = (result: NonNullable<Parameters<typeof operationFailureMessage>[0]['result']>) =>
+    receipt({ id: 'a', state: 'failed', result })
+  expect(receipt({ id: 'a', state: 'unknown' })).toBe('op_unknown')
+  for (const error of ['cloudflare_outcome_unknown', 'request_interrupted', 'operation_deadline', 'sites_data_unavailable'])
+    expect(failed({ error })).toBe(`op_${error}`)
+  for (const code of [10021, 100324, 10068])
+    expect(failed({ error: 'cloudflare_rejected', provider: { stage: 'worker_upload', codes: [code], status: 400 } })).toBe(`cf_worker_upload_${code}`)
+  expect(failed({ error: 'cloudflare_rejected', provider: { status: 429 } })).toBe('cf_status_429')
+  expect(failed({ error: 'cloudflare_rejected', provider: { stage: 'assets_upload', status: 500 } })).toBe('cf_unavailable')
+  expect(failed({ error: 'opennext_manifest_required' })).toBe('sites_opennext_manifest_required')
+  expect(failed({ error: 'site_content_refused' })).toBe('sites_site_content_refused')
+  expect(failed({ error: 'cloudflare_rejected' })).toBe('cf_rejected')
+})
+
+test('a refused read of the build’s own files names the check that refused it', async () => {
+  const worker = 'export default {fetch:()=>new Response("ok")}'
+  const manifest = JSON.stringify({
+    entrypoint: 'index.js',
+    compatibilityDate: '2026-10-01',
+    modules: [{ name: 'index.js', type: 'esm', path: 'worker.js' }],
+    assetsDirectory: 'public',
+  })
+  const read = async (files: Record<string, string>, path = 'manifest.json') =>
+    bundleSite(await project(files), path).then(
+      () => 'bundled',
+      (error: Error) => sitePublishFailureReason(error.message),
+    )
+  expect(await read({ 'worker.js': worker, 'manifest.json': manifest, 'public/index.html': 'hi' })).toBe('bundled')
+  expect(await read({ 'worker.js': worker, 'manifest.json': manifest, 'public/app.js.map': '{}' })).toBe('files_private')
+  expect(await read({ 'manifest.json': manifest, 'public/index.html': 'hi' })).toBe('files_not_found')
+  expect(await read({ 'manifest.json': '{' })).toBe('manifest_invalid')
+  expect(await read({ 'manifest.json': '{}' })).toBe('manifest_invalid')
+  expect(await read({ 'manifest.json': manifest }, '../manifest.json')).toBe('files_outside_workspace')
+
+  // Cloud sends `reason` itself: the same check, where the code alone says only invalid_site_request.
+  const cloud = await publishSite({
+    environment: 'preview',
+    siteId: SITE,
+    tool: async (name) =>
+      name === 'sites_deploy'
+        ? { error: 'invalid_site_request', message: 'Assets must contain only public build output: no hidden files, source maps, private keys, dependencies, or symlinks: dist/app.js.map' }
+        : { environment: { url: 'https://env.freebuff.page', bindings: [] } },
+    prepare: async () => prepared(),
+    onEvent: () => {},
+  })
+  expect(cloud).toMatchObject({ code: 'deploy_rejected', reason: 'files_private' })
+  // A Sites refusal keeps its server's code even when its sentence is one of these.
+  const server = await publishSite({
+    environment: 'preview',
+    siteId: SITE,
+    tool: async (name) =>
+      name === 'sites_deploy'
+        ? { error: 'sites_request_failed', serverCode: 'site_too_large', message: 'Each site file may be at most 25 MiB.' }
+        : { environment: { url: 'https://env.freebuff.page', bindings: [] } },
+    prepare: async () => prepared(),
+    onEvent: () => {},
+  })
+  expect(server).toMatchObject({ code: 'deploy_rejected', reason: 'sites_site_too_large' })
 })
 
 test('each deploy_rejected failure publishSite decides itself names its own cause', () => {
