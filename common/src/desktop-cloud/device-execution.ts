@@ -82,6 +82,8 @@ export const deviceExecutionContext = z
     deviceMove: z.literal(true).optional(),
     /** Answers `connect_chat`: Cloud may ask this project folder to connect one of its chats' own folders. */
     connectChat: z.literal(true).optional(),
+    cloudUpload: z.literal(true).optional(),
+    blankProject: z.literal(true).optional(),
     /** Answers `agentic_offer_facts`: Cloud may ask the agentic offer route after this folder's turns. */
     agenticOffers: z.literal(true).optional(),
     /** Answers `sponsored_exec`: Cloud's sponsored agent may run its commands here, contained. */
@@ -663,6 +665,10 @@ export const deviceRequest = z.union([
   deviceReceiptRequest,
   deviceMoveExportRequest,
   deviceConnectChatRequest,
+  // The connected project folder supplies the files. A caller never supplies a path.
+  z.object({ method: z.literal('cloud_upload'), workspaceId: z.uuid() }).strict(),
+  // Only Desktop can choose the directory. The draft id makes creation repeatable.
+  z.object({ method: z.literal('blank_project'), draftId: z.uuid(), name: z.string().trim().min(1).max(100) }).strict(),
   deviceAgenticOfferFactsRequest,
   deviceSponsoredExecRequest,
   deviceGitHubRequest,
@@ -761,6 +767,8 @@ export const deviceCapabilities = z
     concurrentHarnesses: z.literal(true).optional(),
     deviceMove: z.literal(true).optional(),
     connectChat: z.literal(true).optional(),
+    cloudUpload: z.literal(true).optional(),
+    blankProject: z.literal(true).optional(),
     agenticOffers: z.literal(true).optional(),
     sponsoredExec: z.literal(true).optional(),
     /** Accepts `sponsoredSecretOutput` in a registration's context. */
