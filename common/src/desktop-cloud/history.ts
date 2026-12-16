@@ -16,6 +16,8 @@ export type CloudHistoryChatSearchPage = CloudHistoryPage<CloudHistoryChat> & {
    * across devices without N+1 `getChat` requests. Absent from older servers.
    */
   pinnedItems?: CloudHistoryChat[]
+  /** Owned, unarchived settled chats across all pages. Only on the main feed's first page. */
+  settledCount?: number
 }
 export type CloudHistoryProject = {
   /** Multiplayer: set when another account shared this project, or a chat in it, with the caller. */
