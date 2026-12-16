@@ -29,6 +29,7 @@ ${runtime === 'desktop' ? `\n${DEV_SERVER_STARTUP_GUIDANCE}\n` : ''}
 - Prebuilt Worker fetch handlers (ES modules, optional WASM) and static assets. Static sites and Vite/React/Vue/Svelte work with a Worker that serves env.ASSETS.fetch(request). Hono works.
 - Not supported: building on the server, npm, Node or Bun servers, containers, Python, native addons, a persistent filesystem, daemons.
 - Next.js: call sites_prepare_next, then pass its manifestPath to sites_deploy. Do not upload a plain .next build or run OpenNext deploy. Do not bypass its version checks.
+- A new Next.js app starts on Next.js 16.4.1 or newer with React 19 (npm create next-app@latest). sites_prepare_next and the Publish button refuse older versions, and upgrading an app later rarely builds.
 
 ## Storage
 sites_add_storage adds D1 (SQL, env.DB) or R2 (files, env.FILES), separate for preview and production. Use them only on the server, with bound SQL parameters. Create the schema in server code and test it with local Wrangler first. Deploy after you add storage. Data in memory is lost.
