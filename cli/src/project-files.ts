@@ -1,7 +1,7 @@
 import { mkdirSync, readdirSync, statSync } from 'fs'
 import path from 'path'
 
-import { getConfigDir } from './utils/auth'
+import { getConfigDir } from './utils/config-dir'
 import { ensureSponsoredProjectIdentity } from './utils/sponsored-project-identity'
 
 let projectRoot: string | undefined
