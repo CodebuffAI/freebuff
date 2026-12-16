@@ -34,7 +34,7 @@ export const productFunnelStageSchema = z.enum([
   'composer',
   'draft',
   'project',
-  /** hosted Desktop's first-project screen ("Open a project to get started"): shown, selected (`project_choice`); skipped (desktop_project_setup_skip_2026_11's skip arm, with `recent_*`) */
+  /** hosted Desktop's first run: skipped (a fresh install opened its recent folders as projects, with `recent_*`); shown, selected (`project_choice`) were its retired first-project screen */
   'project_setup',
   'template',
   /** a finished turn's review: shown, selected (one of its buttons), opened (its verdict, in the Overview) */
@@ -525,7 +525,7 @@ export const productFunnelPropertiesSchema = z
       .optional(),
     has_attachments: z.boolean().optional(),
     attachment_count: z.number().int().min(0).max(1000).optional(),
-    /** `project_setup:skipped`: the recent folders Desktop found, the ones the skip arm offered (worked
+    /** `project_setup:skipped`: the recent folders Desktop found, the ones a fresh install offered (worked
      *  in within six months, at most three), opened as projects, and failed to open. */
     recent_found: z.number().int().min(0).max(100).optional(),
     recent_offered: z.number().int().min(0).max(8).optional(),
