@@ -401,6 +401,13 @@ export type CloudHistoryProjectUpdate = {
   /** @deprecated Older clients' name for `archived`. */
   removed?: boolean
 }
+// Narrow older history before paging. The client still applies local overrides and visibility.
+export const SIDEBAR_CHAT_FILTERS = ['settled', 'active', 'standalone', 'code', 'chat', 'project'] as const
+export type SidebarChatFilter = (typeof SIDEBAR_CHAT_FILTERS)[number]
+export function isSidebarChatFilter(value: string): value is SidebarChatFilter {
+  return SIDEBAR_CHAT_FILTERS.some((filter) => filter === value)
+}
+
 /** Archived listings: Settings > Archived. */
 export type CloudHistoryArchivedFilter = { archived?: boolean }
 /**
@@ -486,7 +493,7 @@ export function createCloudHistoryClient(
   const validators = new Map<string, { etag: string; text: string }>()
   async function get<T>(
     path: string,
-    page: CloudHistoryOptions = {},
+    page: CloudHistoryOptions & { sidebar?: SidebarChatFilter } = {},
     projectId?: string,
     update?:
       | CloudHistoryChatUpdate
@@ -505,6 +512,7 @@ export function createCloudHistoryClient(
     extraHeaders?: Record<string, string>,
   ): Promise<T> {
     const query = new URLSearchParams()
+    if (page.sidebar) query.set('sidebar', page.sidebar)
     if (search) query.set('search', search)
     if (archived) query.set('archived', 'true')
     if (page.cursor != null) query.set('cursor', page.cursor)
@@ -576,7 +584,7 @@ export function createCloudHistoryClient(
         update,
       ),
     /** `archived`: the chats Settings > Archived lists, archived alone or with their project. */
-    listChats: (page: CloudHistoryOptions & CloudHistoryArchivedFilter & { projectId?: string; search?: string } = {}) =>
+    listChats: (page: CloudHistoryOptions & CloudHistoryArchivedFilter & { projectId?: string; search?: string; sidebar?: SidebarChatFilter } = {}) =>
       get<CloudHistoryChatSearchPage>('chats', page, page.projectId, undefined, page.search, 'GET', page.archived),
     getChat: (chatId: string, signal?: AbortSignal) =>
       get<CloudHistoryChat>(`chats/${id(chatId)}`, { signal }),
