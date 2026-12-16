@@ -213,6 +213,11 @@ export const freebuffCatalogRowSchema = z.object({
    * catalog naming the id: `freebuffLegacyModelDigest(savedId)`.
    */
   legacyDigests: z.array(z.string()).optional(),
+  /**
+   * Keys of retired rows this row replaces: a client still holding one (a
+   * saved draft, a chat's model) sends this row instead of refusing.
+   */
+  replacesKeys: z.array(z.string()).optional(),
 })
 export type FreebuffCatalogRow = z.infer<typeof freebuffCatalogRowSchema>
 
