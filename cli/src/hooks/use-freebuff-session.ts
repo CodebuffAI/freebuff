@@ -854,12 +854,17 @@ export function useFreebuffSession({
           return
         }
         if (next.status === 'model_unavailable') {
+          const fallbackModelId = getFreebuffModelDirectory().fallbackModelId
           // A spent daily limit is a stop, never a fallback: the user was
-          // quoted THIS model's price (see dailyLimitReached).
+          // quoted THIS model's price (see dailyLimitReached). So is a refusal
+          // of the fallback itself: falling back would re-POST the model just
+          // refused, forever (a cost-ladder account, 2026-12-13).
           if (
             next.updateRequired ||
             next.purchasesPaused ||
-            next.dailyLimitReached
+            next.dailyLimitReached ||
+            model === fallbackModelId ||
+            next.requestedModel === fallbackModelId
           ) {
             apply(toLandingSession(currentSession))
             setFailure({
@@ -913,9 +918,7 @@ export function useFreebuffSession({
                 ),
               ])
           }
-          useFreebuffModelStore
-            .getState()
-            .setSelectedModel(getFreebuffModelDirectory().fallbackModelId)
+          useFreebuffModelStore.getState().setSelectedModel(fallbackModelId)
           // The unavailable response came from a POST attempt. Re-POST with
           // the fallback model; a GET would only redisplay the old ended row
           // and leave the restart banner stuck in its pending state.

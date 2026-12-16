@@ -79,6 +79,7 @@ if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
   let tier: 'full' | 'limited' = 'full'
   let meter: ReturnType<typeof freebucksFixture> | undefined
   let rejectAdmission = false
+  const refusedModels = new Set<string>()
 
   async function until(condition: () => boolean) {
     const deadline = performance.now() + 3_000
@@ -96,6 +97,7 @@ if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
     })
     meter = undefined
     rejectAdmission = false
+    refusedModels.clear()
     rows.clear()
     requests.length = 0
     purchases = 0
@@ -151,6 +153,16 @@ if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
       if (rejectAdmission)
         return Response.json({ error: 'test refusal' }, { status: 403 })
       const model = headers.get('x-freebuff-model')!
+      if (refusedModels.has(model))
+        return Response.json(
+          {
+            status: 'model_unavailable',
+            accessTier: tier,
+            requestedModel: model,
+            availableHours: 'Max needs a paid plan.',
+          },
+          { status: 409 },
+        )
       const holder = [...rows.keys()].find((key) => key !== id)
       if (!rows.has(id) && rows.size >= capacity && holder) {
         if (headers.get('x-freebuff-takeover-instance-id') !== holder)
@@ -358,6 +370,26 @@ if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
     requestFreebuffChatAdmission()
     await until(() => useFreebuffChatStore.getState().admission === null)
     expect(purchases).toBe(1)
+  })
+
+  // A cost-ladder account (2026-12-13) was refused both its pick and the
+  // fallback: the CLI fell back to the fallback again and again, ~2.5
+  // POSTs a second, and never told the user why.
+  test('a refused fallback stops with the reason instead of re-POSTing it', async () => {
+    refusedModels.add(FREEBUFF_MIMO_V25_MODEL_ID)
+    refusedModels.add(FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID)
+    await mount()
+    requestFreebuffChatAdmission()
+    await until(
+      () =>
+        useFreebuffSessionStore.getState().failure?.message ===
+        'Max needs a paid plan.',
+    )
+    await Bun.sleep(50)
+    expect(
+      requests.filter((r) => r.method === 'POST').map((r) => r.headers.get('x-freebuff-model')),
+    ).toEqual([FREEBUFF_MIMO_V25_MODEL_ID, FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID])
+    expect(purchases).toBe(0)
   })
 
   test('an update relaunch resumes only its own launcher-scoped purchase', async () => {
