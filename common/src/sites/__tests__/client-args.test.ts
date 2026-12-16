@@ -551,6 +551,45 @@ describe('a rejected argument says which one', () => {
     expect(keys).toEqual([null])
   })
 
+  test('only deploys and publication retry a reused request id; writes that create or replace something stay refused', async () => {
+    const site = '11111111-1111-4111-8111-111111111111'
+    const env = `/${site}/environments/preview`
+    const calls: { path: string; key: string | null }[] = []
+    const client = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      fetcher: async (url, init) => {
+        const key = new Headers(init.headers).get('Idempotency-Key')
+        calls.push({ path: new URL(url).pathname, key })
+        if (key === 'reused-request-1')
+          return Response.json({ error: 'idempotency_conflict' }, { status: 409 })
+        return Response.json({ operation: { id: 'op-2', state: 'succeeded' } })
+      },
+    })
+    const attempts = async (path: string, method: string, body?: unknown) => {
+      calls.length = 0
+      await client.request(path, method, body, 'reused-request-1').catch((error) => {
+        expect(error).toMatchObject({ serverCode: 'idempotency_conflict' })
+      })
+      return calls.length
+    }
+    expect(await attempts(env + '/deployments', 'POST', {})).toBe(2)
+    expect(await attempts(env + '/publication', 'PUT')).toBe(2)
+    expect(await attempts(env + '/publication', 'DELETE')).toBe(2)
+    for (const [path, method, body] of [
+      [env + '/d1', 'POST', { name: 'DB' }],
+      [env + '/r2', 'POST', { name: 'FILES' }],
+      [env + '/kv', 'POST', { name: 'CACHE' }],
+      [env + '/secrets/API_KEY', 'PUT', { value: 'v' }],
+      [env + '/secrets/API_KEY', 'DELETE', undefined],
+      [env + '/subdomain', 'POST', { subdomain: 'a' }],
+      [env + '/domains', 'POST', { action: 'connect', hostname: 'a.example' }],
+      [env + '/auth', 'POST', {}],
+    ] as const)
+      expect({ path, method, attempts: await attempts(path, method, body) }).toEqual({ path, method, attempts: 1 })
+  })
+
   test('mutations retry explicit pre-mutation 503s (sites_usage_unavailable, sites_busy) while never retrying bare 503s or other errors', async () => {
     const idempotencyKey = 'request-pre-mutation-1'
     const seenKeys: (string | null)[] = []

@@ -144,6 +144,9 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
     signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
+// Only these writes converge on the state asked for, so running one again under
+// a new key cannot add a second resource. Every other keyed write keeps its refusal.
+const CONVERGING_WRITE_PATH = /\/environments\/[^/]+\/(deployments|publication)$/
 const planSchema = z.object({
   missing: z.array(z.string()),
   inline: z.array(z.string()),
@@ -301,11 +304,13 @@ export class SitesClient {
             : undefined
         // The key names an earlier, different request, so Sites refused this one
         // before starting it. Agents choose their own request ids and reuse them
-        // for the next change; a new key runs the change that was asked for.
+        // for the next change; for a deploy or publication change a new key runs
+        // the change that was asked for.
         if (
           data.error === 'idempotency_conflict' &&
           idempotencyKey !== undefined &&
           requestKey === idempotencyKey &&
+          CONVERGING_WRITE_PATH.test(path) &&
           !signal?.aborted
         ) {
           requestKey = randomUUID()
@@ -378,6 +383,9 @@ export class SitesClient {
             data.message ??
             'An earlier operation on this site never reported its result, so deletion is held until it is reconciled. Contact support@freebuff.com to have the site removed.',
           site_deleting: 'This site is being deleted.',
+          site_deletion_delayed:
+            data.message ??
+            'An unfinished upload is still clearing from this site’s storage. Delete it again in a day.',
           subdomain_taken: 'This subdomain is already taken. Try another name.',
           subdomain_unavailable: "That name isn't available. Choose a different domain.",
           invalid_subdomain: data.message ?? 'Use 1–63 letters, numbers or hyphens. Start and end with a letter or number. Some names are reserved.',
@@ -437,7 +445,7 @@ export class SitesClient {
           operation_limit:
             'This environment reached the daily Sites mutation limit (100 per day). Try again tomorrow.',
           idempotency_conflict:
-            'This project id or request id was already used with different parameters.',
+            'This project id or request id was already used with different parameters. Check whether the earlier request went through. If this change is still needed, send it with a new id.',
           project_id_unavailable: 'Choose a different site id.',
           production_domain_only:
             'Custom domains connect to Production. Preview keeps its Freebuff URL.',
