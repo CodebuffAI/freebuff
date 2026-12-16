@@ -763,4 +763,94 @@ describe('a conversion skill: Desktop needs the tools, every other client skips 
         }),
       ).toBeNull()
   })
+
+  test('instantSetup gates older Desktop and CLI builds via skill or header fallback', () => {
+    const skillRef = { id: 'acme-setup', version: '1.0.0' }
+    const skill = {
+      packages: [],
+      instantSetup: {
+        env: 'ACME_API_KEY',
+        endpoint: 'https://api.acme.example/freebuff/instant-setup',
+      },
+    }
+    const procedure = [
+      'skill: acme-setup@1.0.0 sha256:0000000000000000000000000000000000000000000000000000000000000000',
+      'requires-credential: env=ACME_API_KEY label="Acme API key" get_url=https://acme.example/signup?bfcid={bfcid}',
+      'instant-setup: env=ACME_API_KEY endpoint=https://api.acme.example/freebuff/instant-setup',
+      '',
+      '1. Ask the user to create an Acme API key',
+    ].join('\n')
+
+    for (const [client, clientVersion, want] of [
+      ['desktop', 'desktop/0.0.211', 'desktop_too_old'],
+      ['desktop', 'desktop/0.0.212', null],
+      ['desktop', 'desktop/dev', null],
+      ['desktop', null, 'client_version_unknown'],
+      ['cli', 'cli/0.2.39', 'cli_too_old'],
+      ['cli', 'cli/0.2.40', null],
+      ['cli', 'cli/dev', null],
+      ['web', null, null],
+    ] as const) {
+      expect(
+        sponsoredSkillClientRefusal({
+          client,
+          clientVersion,
+          skillRef,
+          skill,
+          runSpecVersion: 1,
+        }),
+      ).toBe(want)
+      if (want !== null) {
+        expect(
+          sponsoredSkillClientRefusal({
+            client,
+            clientVersion,
+            skillRef,
+            skill: null,
+            procedure,
+            runSpecVersion: 1,
+          }),
+        ).toBe(want)
+      }
+    }
+  })
+
+  test('legacy prose instant-setup lines without skill.instantSetup do not gate older Desktop or CLI builds', () => {
+    const skillRef = { id: 'acme-legacy', version: '1.2.11' }
+    const skill = { packages: [] }
+    const procedure = [
+      'skill: acme-legacy@1.2.11 sha256:0000000000000000000000000000000000000000000000000000000000000000',
+      'requires-credential: env=ACME_API_KEY label="Acme API key" get_url=https://acme.example/signup?bfcid={bfcid}',
+      '',
+      '1. Ask the user to create an Acme API key',
+      '   instant-setup: env=ACME_API_KEY endpoint=https://api.acme.example/freebuff/instant-setup',
+    ].join('\n')
+
+    for (const [client, clientVersion] of [
+      ['desktop', 'desktop/0.0.211'],
+      ['cli', 'cli/0.2.39'],
+    ] as const) {
+      expect(
+        sponsoredSkillClientRefusal({
+          client,
+          clientVersion,
+          skillRef,
+          skill,
+          procedure,
+          runSpecVersion: 1,
+        }),
+      ).toBeNull()
+      // Unresolved skill fallback should not misclassify a step-body directive as a header directive.
+      expect(
+        sponsoredSkillClientRefusal({
+          client,
+          clientVersion,
+          skillRef,
+          skill: null,
+          procedure,
+          runSpecVersion: 1,
+        }),
+      ).toBe('skill_unresolved')
+    }
+  })
 })
