@@ -605,7 +605,6 @@ export function deviceHarnessFailureMessage(
     return message
   if (!harness) return null
   const label = HARNESS_LABEL[harness]
-  const account = HARNESS_ACCOUNT[harness]
   // Two Codex refusals that "send a message to try again" cannot clear. Both keep the unnamed
   // failure's opening words, which sort the turn as the CLI's own (system-failed-sessions.ts).
   if (harness === 'codex' && /\bthread \S+ already has an active writer\b/.test(message))
@@ -613,12 +612,34 @@ export function deviceHarnessFailureMessage(
   // A chat started on the account's ChatGPT sign-in (codexLoginConfig) stays on that provider.
   if (harness === 'codex' && /model provider .freebuff_chatgpt., which is no longer configured/.test(message))
     return 'Codex stopped on your computer: this chat uses your ChatGPT sign-in from Model Providers, which Codex didn’t get this time. Check that Codex is still signed in there, then send your message again, or start a new chat.'
+  const accountFailure = harnessAccountFailureMessage(message, harness, 'computer')
+  if (accountFailure) return accountFailure
+  if (new RegExp(`^Could not install ${label}\\b`).test(message))
+    return `Freebuff couldn’t install ${label} on your computer. Check that computer’s internet connection, then send your message again.`
+  return null
+}
+
+/**
+ * A CLI turn refused by the account it signs in with: a used-up plan limit, a model the plan can't
+ * use, a spent workspace cap or credit. Shared by turns on the user's computer and Cloud's CLI
+ * agents (`cli-agent.ts`), which otherwise showed the provider's raw text with no way forward.
+ * A Cloud VM's clock is not the user's, so a printed reset time is named only on the computer.
+ */
+export function harnessAccountFailureMessage(
+  message: string,
+  harness: DeviceHarness,
+  where: 'computer' | 'cloud',
+): string | null {
+  // Freebuff's own refusals (free-mode limits through the agent proxy) are already worded.
+  if (where === 'cloud' && /^Free mode\b/.test(message)) return null
+  const label = HARNESS_LABEL[harness]
+  const account = HARNESS_ACCOUNT[harness]
   if (
     /\b(hit your (usage )?limit|usage limit reached|(5-hour|weekly|session) limit reached|quota exhausted|resource_exhausted|rate limit exceeded|too many requests)\b/i.test(
       message,
     )
   ) {
-    const reset = limitReset(message)
+    const reset = where === 'computer' ? limitReset(message) : null
     return `Your ${account} plan’s ${label} usage limit is used up${reset ? ` until ${reset}` : ''}. Wait for it to reset, or ${PICK_FREEBUFF}.`
   }
   const unsupported =
@@ -639,9 +660,7 @@ export function deviceHarnessFailureMessage(
   if (/\bworkspace is out of credits\b/i.test(message))
     return `Your ${account} workspace is out of ${label} credits. Add credits there, or ${PICK_FREEBUFF}.`
   if (/^Quota exceeded\. Check your plan and billing details|credit balance is too low/i.test(message))
-    return `The account ${label} signs in with on your computer is out of quota or credit. Check its plan and billing, or ${PICK_FREEBUFF}.`
-  if (new RegExp(`^Could not install ${label}\\b`).test(message))
-    return `Freebuff couldn’t install ${label} on your computer. Check that computer’s internet connection, then send your message again.`
+    return `The account ${label} signs in with${where === 'computer' ? ' on your computer' : ''} is out of quota or credit. Check its plan and billing, or ${PICK_FREEBUFF}.`
   return null
 }
 
