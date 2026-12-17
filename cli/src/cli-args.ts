@@ -33,13 +33,11 @@ export function loadPackageVersion(): string {
   return 'dev'
 }
 
-export function parseArgs({
-  argv = process.argv,
+export function createCliProgram({
   version = loadPackageVersion(),
 }: {
-  argv?: string[]
   version?: string
-} = {}): ParsedArgs {
+} = {}): Command {
   const program = new Command()
 
   program
@@ -58,10 +56,30 @@ export function parseArgs({
       '--trust-agents',
       "Load this repository's .agents files and mcp.json without asking (for CI)",
     )
+    .option(
+      '--mcp',
+      'Start a headless stdio MCP worker server exposing run_worker_task',
+    )
     .addArgument(
       new Argument('[command]', 'Command to run: login, doctor, or /import to review your local setup').choices(['login', 'doctor', '/import']),
     )
+    .addHelpText(
+      'after',
+      '\nMCP Worker:\n  freebuff --mcp                 Start stdio MCP worker (exposes run_worker_task)',
+    )
     .helpOption('-h, --help', 'Show this help message')
+
+  return program
+}
+
+export function parseArgs({
+  argv = process.argv,
+  version = loadPackageVersion(),
+}: {
+  argv?: string[]
+  version?: string
+} = {}): ParsedArgs {
+  const program = createCliProgram({ version })
 
   program.parse(argv)
 
