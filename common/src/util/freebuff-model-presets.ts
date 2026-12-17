@@ -182,7 +182,8 @@ function tierPresets({
   if (!limited)
     return [
       preset('efficient', 'Instant', FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID, 'low'),
-      preset('balanced', 'Balanced', FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID, 'high'),
+      // Low since 2026-12-17, as Flash's default (DEEPSEEK_V4_FLASH_MODEL).
+      preset('balanced', 'Balanced', FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID, 'low'),
       preset('powerful', 'Powerful', FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID, 'max'),
     ]
 

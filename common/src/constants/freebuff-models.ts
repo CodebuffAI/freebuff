@@ -1862,7 +1862,10 @@ const DEEPSEEK_V4_FLASH_MODEL = {
   // It only holds on the DIRECT lane, which is why the router flattens image
   // parts for every other lane rather than trusting this flag alone.
   multimodal: true,
-  reasoningEffort: 'high',
+  // Low (shown as Balanced) since 2026-12-17, was high: with the step
+  // reminder's "Keep your thinking short." it cost 22% less per MaxxBench task
+  // and solved as many. An explicit pick of High still wins.
+  reasoningEffort: 'low',
   // The 07/31 build has native low/high/max prompt templates. Medium is not a
   // distinct level and is intentionally absent.
   //
@@ -1873,7 +1876,7 @@ const DEEPSEEK_V4_FLASH_MODEL = {
   // an opportunity to stop collapsing, not a break. Measured n=3/level: minimal
   // ~6.9k reasoning tokens, max ~30.7k, so the parameter is finally real.
   efforts: DEEPSEEK_V4_REASONING_EFFORTS,
-  defaultEffort: 'high',
+  defaultEffort: 'low',
   isNew: true,
 } as const satisfies FreebuffModelOption
 

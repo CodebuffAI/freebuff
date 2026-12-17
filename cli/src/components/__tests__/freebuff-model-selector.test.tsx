@@ -786,7 +786,7 @@ describe('FreebuffModelSelector tier layout', () => {
       frame.split('\n').find((line) => line.includes(tagline)) ?? ''
     const frame = (await renderSelector()).captureCharFrame()
 
-    expect(rowOf(frame, 'Smart & Fast')).toContain('• High')
+    expect(rowOf(frame, 'Smart & Fast')).toContain('• Balanced')
     const lunaRow = rowOf(frame, 'GPT-6 Luna')
     expect(lunaRow).toContain('Strong all-around')
     expect(lunaRow).toContain('• High')

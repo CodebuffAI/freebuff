@@ -19,7 +19,7 @@ const ids = (input: Parameters<typeof getFreebuffModelPresets>[0] = {}) =>
   choices(input).map((preset) => preset.modelId)
 
 describe('model picker presets', () => {
-  test('full access gets Flash low, high and max, labelled Fast, Balanced and Powerful', () => {
+  test('full access gets Flash low, low and max, labelled Instant, Balanced and Powerful', () => {
     // Signed-out preview and a full-access account of any country, plan or
     // balance all read the same three stops.
     for (const input of [
@@ -31,7 +31,7 @@ describe('model picker presets', () => {
       expect(ids(input)).toEqual([flash, flash, flash])
     expect(choices().map((preset) => preset.reasoningEffort)).toEqual([
       'low',
-      'high',
+      'low',
       'max',
     ])
     expect(choices().map((preset) => preset.label)).toEqual([
@@ -285,8 +285,8 @@ describe('model picker presets', () => {
     // Locked or not listed: the tier's own Balanced.
     expect(
       stops({ models: [flashRow, { ...slow, available: false }] })[1],
-    ).toEqual(['Balanced', 'm-flash', 'high'])
-    expect(stops({ models: [flashRow] })[1]).toEqual(['Balanced', 'm-flash', 'high'])
+    ).toEqual(['Balanced', 'm-flash', 'low'])
+    expect(stops({ models: [flashRow] })[1]).toEqual(['Balanced', 'm-flash', 'low'])
     // A new chat lands on Balanced; a chat already on another stop keeps it,
     // and the old default (Flash Fast at high) is no stop at full access.
     const full = choices({ models: [flashRow, slow], chatMode: true })
@@ -294,19 +294,18 @@ describe('model picker presets', () => {
     expect(matchingFreebuffModelPreset(full, 'm-flash', 'low')?.id).toBe('efficient')
     expect(matchingFreebuffModelPreset(full, 'm-flash', 'max')?.id).toBe('powerful')
     expect(matchingFreebuffModelPreset(full, 'm-flash', 'high')).toBeUndefined()
-    // Code mode's presets are unchanged.
+    // Code mode's Balanced stays Flash, at low.
     expect(ids({ models: [flashRow, slow] })).toEqual(['m-flash', 'm-flash', 'm-flash'])
-    expect(choices({ models: [flashRow, slow] })[1]?.reasoningEffort).toBe('high')
+    expect(choices({ models: [flashRow, slow] })[1]?.reasoningEffort).toBe('low')
   })
 
   test('custom models and effort overrides keep their detailed trigger labels', () => {
     const presets = choices()
+    // Low fills Instant and Balanced; Balanced, the default, wins.
     expect(matchingFreebuffModelPreset(presets, flash, 'low')?.id).toBe(
-      'efficient',
-    )
-    expect(matchingFreebuffModelPreset(presets, flash, 'high')?.id).toBe(
       'balanced',
     )
+    expect(matchingFreebuffModelPreset(presets, flash, 'high')).toBeUndefined()
     expect(matchingFreebuffModelPreset(presets, flash, 'max')?.id).toBe(
       'powerful',
     )
