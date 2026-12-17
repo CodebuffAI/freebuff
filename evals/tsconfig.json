@@ -4,6 +4,7 @@
     "types": ["bun", "node"],
     "skipLibCheck": true,
     "paths": {
+      "@/*": ["../web/src/*"],
       "@codebuff/sdk": ["../sdk/src/index.ts"],
       "@codebuff/sdk/*": ["../sdk/src/*"]
     }

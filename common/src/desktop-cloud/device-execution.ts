@@ -4,6 +4,7 @@ import {
   SPONSORED_WINDOWS_EXECUTION_SURFACE,
 } from '../ads/sponsored-windows'
 import { CLAUDE_TRANSCRIPT_ID } from './claude-turn-marks'
+import { COMPUTER_LIST_TOOL_NAME } from './computer-use'
 
 /** A Codex turn id (`turn/started`), as a side chat forks its parent's thread before it. */
 export const CODEX_TURN_ID = /^[a-zA-Z0-9_.:-]{1,128}$/
@@ -703,6 +704,8 @@ export function unreadableOperationRefusal(raw: unknown, sessionId: string, bind
 export function deviceOperationMs(request: DeviceRequest): number {
   if (request.method !== 'tool') return DEVICE_EXEC_MS
   if (request.name === 'request_elevation' || request.name === 'propose_hook') return DEVICE_ELEVATION_MS
+  // The first load waits for the user to turn on the macOS permissions, as an approval does.
+  if (request.name === COMPUTER_LIST_TOOL_NAME) return DEVICE_ELEVATION_MS
   if (request.name === 'sites_prepare_next') return DEVICE_NEXT_PREPARE_MS
   return DEVICE_EXEC_MS
 }
