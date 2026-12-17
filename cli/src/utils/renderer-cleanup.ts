@@ -1,3 +1,4 @@
+import { getProgramStatusReporter } from './program-status'
 import { resetTerminalTitle } from './terminal-title'
 import { stopActiveRun } from './active-run'
 import { getCliEnv } from './env'
@@ -89,6 +90,7 @@ function resetTerminalState(): boolean {
   try {
     // Reset terminal title to default
     resetTerminalTitle()
+    getProgramStatusReporter().clear()
     if (!process.stdout.isTTY) return true
 
     const resetCompletedSynchronously = writeTerminalControlSync(

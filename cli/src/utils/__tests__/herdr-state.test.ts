@@ -27,6 +27,7 @@ describe('deriveHerdrState', () => {
     expect(deriveHerdrState({ surface: 'login' })).toEqual({
       state: 'blocked',
       message: 'Waiting for login',
+      kind: 'auth',
     })
   })
 
@@ -34,6 +35,7 @@ describe('deriveHerdrState', () => {
     expect(deriveHerdrState({ surface: 'login', loginError: 'boom' })).toEqual({
       state: 'blocked',
       message: 'Login failed',
+      kind: 'auth',
     })
   })
 
@@ -41,6 +43,7 @@ describe('deriveHerdrState', () => {
     expect(deriveHerdrState({ surface: 'project-picker' })).toEqual({
       state: 'blocked',
       message: 'Waiting for project selection',
+      kind: 'question',
     })
   })
 
@@ -52,7 +55,7 @@ describe('deriveHerdrState', () => {
         chainInProgress: true,
         streamingCount: 1,
       }),
-    ).toEqual({ state: 'blocked', message: 'Waiting for your answer' })
+    ).toEqual({ state: 'blocked', message: 'Waiting for your answer', kind: 'question' })
   })
 
   test('every in-flight signal counts as working (no early idle)', () => {

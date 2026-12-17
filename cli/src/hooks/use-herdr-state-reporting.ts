@@ -8,6 +8,7 @@ import {
 import { useChatStore } from '../state/chat-store'
 import { useLoginStore } from '../state/login-store'
 import { getHerdrClient } from '../utils/herdr'
+import { getProgramStatusReporter } from '../utils/program-status'
 import {
   createHerdrSessionTracker,
   startHerdrStateReporting,
@@ -55,6 +56,8 @@ export const useHerdrStateReporting = (
         loginStore: useLoginStore,
         session: sessionTracker,
         getCwd: () => tryGetProjectRoot(),
+        onState: ({ state, kind }) =>
+          getProgramStatusReporter().report(state, kind),
       }),
     [surface, client, sessionTracker],
   )

@@ -61,6 +61,7 @@ import {
 } from './utils/preload-guard'
 import { getCliEnv } from './utils/env'
 import { getHerdrClient } from './utils/herdr'
+import { getProgramStatusReporter } from './utils/program-status'
 import { herdrSessionReportOptions } from './utils/herdr-state'
 import { getConfigDir, tightenConfigDirMode } from './utils/config-dir'
 import { isDoctorInvocation, runDoctorCommand } from './doctor'
@@ -419,6 +420,7 @@ async function main(): Promise<void> {
       tryGetProjectRoot() ?? cwd ?? process.cwd(),
     )
   if (!isLoginCommand) {
+    getProgramStatusReporter().report('working')
     getHerdrClient().reportState('working', {
       message: 'Starting',
       ...herdrSessionOptions(),
@@ -442,6 +444,7 @@ async function main(): Promise<void> {
       })
     }
     process.on('exit', () => {
+      getProgramStatusReporter().clear()
       void getHerdrClient().releaseNow()
     })
   }
@@ -534,6 +537,7 @@ async function main(): Promise<void> {
     // The trust prompt is a plain readline question before the TUI exists;
     // report blocked while it waits for an answer, then back to starting.
     prompt: async (inventory) => {
+      getProgramStatusReporter().report('blocked', 'permission')
       getHerdrClient().reportState('blocked', {
         message: 'Waiting for repository trust confirmation',
         ...herdrSessionOptions(),
@@ -541,6 +545,7 @@ async function main(): Promise<void> {
       try {
         return await promptForAgentDirTrust(inventory)
       } finally {
+        getProgramStatusReporter().report('working')
         getHerdrClient().reportState('working', {
           message: 'Starting',
           ...herdrSessionOptions(),

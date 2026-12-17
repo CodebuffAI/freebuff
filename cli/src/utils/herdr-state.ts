@@ -11,6 +11,7 @@
 import { isValidResumeArgv } from './herdr'
 
 import type { HerdrClient, HerdrReportOptions, HerdrState } from './herdr'
+import type { BlockedKind } from './program-status'
 
 /** Which top-level surface the app is showing. */
 export type HerdrSurface = 'starting' | 'project-picker' | 'login' | 'chat'
@@ -32,20 +33,22 @@ export type HerdrStateInput = {
 export type DerivedHerdrState = {
   state: HerdrState
   message?: string
+  /** OSC 7501 blocked kind, when blocked. */
+  kind?: BlockedKind
 }
 
 export const deriveHerdrState = (input: HerdrStateInput): DerivedHerdrState => {
   // Blocked: the agent cannot proceed without the user.
   if (input.askUser) {
-    return { state: 'blocked', message: 'Waiting for your answer' }
+    return { state: 'blocked', message: 'Waiting for your answer', kind: 'question' }
   }
   if (input.surface === 'project-picker') {
-    return { state: 'blocked', message: 'Waiting for project selection' }
+    return { state: 'blocked', message: 'Waiting for project selection', kind: 'question' }
   }
   if (input.surface === 'login') {
     return input.loginError
-      ? { state: 'blocked', message: 'Login failed' }
-      : { state: 'blocked', message: 'Waiting for login' }
+      ? { state: 'blocked', message: 'Login failed', kind: 'auth' }
+      : { state: 'blocked', message: 'Waiting for login', kind: 'auth' }
   }
   if (input.surface === 'starting') {
     // Auth/startup still resolving: not ready for input yet, so not idle.
@@ -194,11 +197,15 @@ export const startHerdrStateReporting = (deps: {
    * non-idle reports are never delayed.
    */
   idleDelayMs?: number
+  /** Also receive every derived state (OSC 7501 emission); runs even
+   * when the herdr client is disabled. */
+  onState?: (derived: DerivedHerdrState) => void
   schedule?: (fn: () => void, ms: number) => unknown
   cancelScheduled?: (handle: unknown) => void
 }): (() => void) => {
-  const { surface, client, chatStore, loginStore, session, getCwd } = deps
-  if (!client.enabled) return () => {}
+  const { surface, client, chatStore, loginStore, session, getCwd, onState } =
+    deps
+  if (!client.enabled && !onState) return () => {}
   const idleDelayMs = deps.idleDelayMs ?? 1500
   const schedule = deps.schedule ?? ((fn, ms) => setTimeout(fn, ms) as unknown)
   const cancelScheduled =
@@ -209,7 +216,7 @@ export const startHerdrStateReporting = (deps: {
 
   const report = (allowIdle = false) => {
     const chat = chatStore.getState()
-    const { state, message } = deriveHerdrState({
+    const derived = deriveHerdrState({
       surface,
       loginError: loginStore.getState().error,
       askUser: chat.askUserState !== null,
@@ -221,7 +228,7 @@ export const startHerdrStateReporting = (deps: {
       pendingBashCount: chat.pendingBashMessages.length,
     })
     if (
-      state === 'idle' &&
+      derived.state === 'idle' &&
       !allowIdle &&
       idleDelayMs > 0 &&
       lastReported !== null &&
@@ -239,9 +246,11 @@ export const startHerdrStateReporting = (deps: {
       cancelScheduled(pendingIdle)
       pendingIdle = null
     }
-    lastReported = state
-    client.reportState(state, {
-      message,
+    lastReported = derived.state
+    onState?.(derived)
+    if (!client.enabled) return
+    client.reportState(derived.state, {
+      message: derived.message,
       ...herdrSessionReportOptions(session?.getChatId(), getCwd?.()),
     })
   }
