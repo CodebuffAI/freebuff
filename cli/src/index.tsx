@@ -333,8 +333,16 @@ async function main(): Promise<void> {
   // sequence to the tty ('CON' on win32) and toggles stdin raw mode for a
   // reply that cannot come. That branch resolves the same env/fallback
   // evidence the query path fell back to, without touching stdin.
+  // --version/--help exit inside parseArgs below, before the probe can
+  // settle: querying anyway leaves the terminal's OSC 11 reply to land
+  // on the shell prompt as stray typed characters after exit.
+  const exitsBeforeRender = process.argv
+    .slice(2)
+    .some((arg) => ['-v', '--version', '-h', '--help'].includes(arg))
   const oscQuerySupported =
-    process.stdin.isTTY === true && process.platform !== 'win32'
+    !exitsBeforeRender &&
+    process.stdin.isTTY === true &&
+    process.platform !== 'win32'
   const oscThemePromise: Promise<'dark' | 'light' | null> = oscQuerySupported
     ? detectTerminalTheme()
     : Promise.resolve(detectOscEvidenceTheme())
