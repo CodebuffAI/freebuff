@@ -41,6 +41,11 @@ Then describe what you want. Freebuff finds the relevant files, makes changes, a
 | **Parallel agents & isolation** | Native git worktrees, cloud VMs, and cloud browsers | Varies by tool | Manual setup | Cloud workspace |
 | **Existing tools & accounts** | Run locally installed Claude Code & Codex tabs, connect ChatGPT subscription, or use MCP servers | Provider-locked | Multi-provider via your API keys | Platform-locked |
 
+**CLI history upgrade:** Chats saved by older versions remain on disk, but need
+manual recovery before they appear in `/history` or can be continued. See
+[CLI chat history](./docs/cli-chat-history.md#recovering-history-saved-by-older-versions)
+for recovery instructions and the reason automatic migration is unsafe.
+
 ## Models
 
 Freebuff includes a curated catalog of leading coding models for free unlimited use in the regular picker:
