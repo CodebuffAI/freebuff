@@ -32,7 +32,12 @@ import { App } from './app'
 import { loadPackageVersion, parseArgs } from './cli-args'
 import { runPlainLogin } from './login/plain-login'
 import { initializeApp } from './init/init-app'
-import { getProjectRoot, setProjectRoot } from './project-files'
+import {
+  getCurrentChatId,
+  getProjectRoot,
+  setProjectRoot,
+  tryGetProjectRoot,
+} from './project-files'
 import { trackEvent } from './utils/analytics'
 import { captureCliFunnel } from './utils/cli-product-funnel'
 import { installAiSdkWarningLogger } from './utils/ai-sdk-warnings'
@@ -56,6 +61,7 @@ import {
 } from './utils/preload-guard'
 import { getCliEnv } from './utils/env'
 import { getHerdrClient } from './utils/herdr'
+import { herdrSessionReportOptions } from './utils/herdr-state'
 import { getConfigDir, tightenConfigDirMode } from './utils/config-dir'
 import { isDoctorInvocation, runDoctorCommand } from './doctor'
 import {
@@ -395,9 +401,26 @@ async function main(): Promise<void> {
   // pre-renderer trust prompt below are visible as working/blocked instead
   // of a plain terminal. Only the interactive TUI reports: login exits
   // below, and doctor//import/smoke/broker invocations exit before this.
-  // The app's surface subscription takes over once it mounts.
+  // The app's surface subscription takes over once it mounts. The session
+  // identity rides along from the start — the --continue id when given, a
+  // fresh chat id otherwise, none for a bare --continue until its load
+  // names the chat — so a herdr restart during startup/login still
+  // returns to the same chat.
+  const herdrInitialChatId = continueChat
+    ? continueId
+    : isLoginCommand
+      ? null
+      : getCurrentChatId()
+  const herdrSessionOptions = () =>
+    herdrSessionReportOptions(
+      herdrInitialChatId,
+      tryGetProjectRoot() ?? cwd ?? process.cwd(),
+    )
   if (!isLoginCommand) {
-    getHerdrClient().reportState('working', { message: 'Starting' })
+    getHerdrClient().reportState('working', {
+      message: 'Starting',
+      ...herdrSessionOptions(),
+    })
   }
 
   await initializeApp({ cwd })
@@ -490,11 +513,15 @@ async function main(): Promise<void> {
     prompt: async (inventory) => {
       getHerdrClient().reportState('blocked', {
         message: 'Waiting for repository trust confirmation',
+        ...herdrSessionOptions(),
       })
       try {
         return await promptForAgentDirTrust(inventory)
       } finally {
-        getHerdrClient().reportState('working', { message: 'Starting' })
+        getHerdrClient().reportState('working', {
+          message: 'Starting',
+          ...herdrSessionOptions(),
+        })
       }
     },
     notify: (message) => {

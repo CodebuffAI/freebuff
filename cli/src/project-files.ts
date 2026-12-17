@@ -40,13 +40,40 @@ export function getCurrentChatId() {
   return currentChatId
 }
 
+/** The current chat id without minting one (undefined before first use). */
+export function peekCurrentChatId(): string | undefined {
+  return currentChatId
+}
+
+const chatIdListeners = new Set<(chatId: string) => void>()
+
+/**
+ * Observe chat switches (continue-load, history resume, /new). The herdr
+ * session reporter uses this to re-report `--agent-session-id` and the
+ * resume command when only the session changes.
+ */
+export function subscribeCurrentChatId(
+  listener: (chatId: string) => void,
+): () => void {
+  chatIdListeners.add(listener)
+  return () => chatIdListeners.delete(listener)
+}
+
+function notifyChatIdChanged() {
+  if (!currentChatId) return
+  for (const listener of chatIdListeners) listener(currentChatId)
+}
+
 export function setCurrentChatId(chatId: string) {
+  const changed = currentChatId !== chatId
   currentChatId = chatId
+  if (changed) notifyChatIdChanged()
   return currentChatId
 }
 
 export function startNewChat() {
   currentChatId = new Date().toISOString().replace(/:/g, '-')
+  notifyChatIdChanged()
   return currentChatId
 }
 

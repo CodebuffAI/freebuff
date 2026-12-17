@@ -8,7 +8,9 @@
  * waiting on capacity, so every in-flight signal counts as working.
  */
 
-import type { HerdrClient, HerdrState } from './herdr'
+import { isValidResumeArgv } from './herdr'
+
+import type { HerdrClient, HerdrReportOptions, HerdrState } from './herdr'
 
 /** Which top-level surface the app is showing. */
 export type HerdrSurface = 'starting' | 'project-picker' | 'login' | 'chat'
@@ -73,6 +75,76 @@ export const deriveHerdrState = (input: HerdrStateInput): DerivedHerdrState => {
   return { state: 'idle' }
 }
 
+/**
+ * Resume command herdr runs after a server restart. The session id is the
+ * chatId (the `--continue` id), not the chat store's runtime UUID. No
+ * model/permission options exist on the CLI — the model pick persists via
+ * settings — so the argv is just `--continue <chatId>`, plus `--cwd` for
+ * the project root when it is argv-safe: herdr reopens the pane in its
+ * recorded cwd, but that can diverge from the project root (project
+ * picker, git-root switch, `--cwd` launch), and chat lookup is per
+ * project. An unsafe cwd (apostrophe/control chars) is dropped rather
+ * than losing the whole resume command to herdr's argv validation.
+ */
+export const buildHerdrResumeArgv = (
+  chatId: string,
+  cwd?: string,
+): string[] => {
+  const argv = ['freebuff', '--continue', chatId]
+  if (cwd && isValidResumeArgv([...argv, '--cwd', cwd])) {
+    argv.push('--cwd', cwd)
+  }
+  return argv
+}
+
+/** Session fields for a state report, or {} while no chat is known yet. */
+export const herdrSessionReportOptions = (
+  chatId: string | null | undefined,
+  cwd?: string,
+): Pick<HerdrReportOptions, 'agentSessionId' | 'resumeArgv'> =>
+  chatId
+    ? {
+        agentSessionId: chatId,
+        resumeArgv: buildHerdrResumeArgv(chatId, cwd),
+      }
+    : {}
+
+/**
+ * Tracks the authoritative chatId for session reporting. The initial id
+ * is decided by the caller: the `--continue <id>` argument when given
+ * (reported from the login gate on, before the chat loads), a freshly
+ * minted id for a new chat, or null for a bare `--continue` whose chat
+ * is only named once the continue-load runs. Later switches arrive via
+ * the injected subscription (project-files' subscribeCurrentChatId:
+ * continue-load, history resume, /new). Note getCurrentChatId() alone
+ * is not authoritative during startup — the logger mints an id for its
+ * chat directory before a continue-load overwrites it.
+ */
+export type HerdrSessionTracker = {
+  getChatId: () => string | null
+  subscribe: (listener: (chatId: string) => void) => () => void
+}
+
+export const createHerdrSessionTracker = (deps: {
+  initialChatId: string | null
+  subscribeChatId: (listener: (chatId: string) => void) => () => void
+}): HerdrSessionTracker => {
+  let current = deps.initialChatId
+  const listeners = new Set<(chatId: string) => void>()
+  deps.subscribeChatId((chatId) => {
+    if (chatId === current) return
+    current = chatId
+    for (const listener of listeners) listener(chatId)
+  })
+  return {
+    getChatId: () => current,
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  }
+}
+
 /** The chat-store fields the derivation reads. */
 export type HerdrChatSnapshot = {
   askUserState: unknown
@@ -105,8 +177,17 @@ export const startHerdrStateReporting = (deps: {
   client: HerdrClient
   chatStore: StoreLike<HerdrChatSnapshot>
   loginStore: StoreLike<HerdrLoginSnapshot>
+  /**
+   * Session identity: state reports carry `--agent-session-id` + resume
+   * argv once a chat is known (including at the login gate, so a herdr
+   * restart returns to the same chat), and a chat switch with no state
+   * change re-reports via report-agent-session.
+   */
+  session?: HerdrSessionTracker
+  /** Project root for the resume argv's `--cwd` (read per report). */
+  getCwd?: () => string | undefined
 }): (() => void) => {
-  const { surface, client, chatStore, loginStore } = deps
+  const { surface, client, chatStore, loginStore, session, getCwd } = deps
   if (!client.enabled) return () => {}
 
   const report = () => {
@@ -122,14 +203,24 @@ export const startHerdrStateReporting = (deps: {
       capacityWait: chat.isCapacityWait,
       pendingBashCount: chat.pendingBashMessages.length,
     })
-    client.reportState(state, { message })
+    client.reportState(state, {
+      message,
+      ...herdrSessionReportOptions(session?.getChatId(), getCwd?.()),
+    })
   }
 
   report()
   const unsubscribeChat = chatStore.subscribe(report)
   const unsubscribeLogin = loginStore.subscribe(report)
+  const unsubscribeSession = session?.subscribe((chatId) => {
+    // Only the session changed: report-agent-session updates the stored
+    // identity/resume without touching lifecycle state. The next state
+    // report carries the new id too.
+    client.reportSession(chatId, buildHerdrResumeArgv(chatId, getCwd?.()))
+  })
   return () => {
     unsubscribeChat()
     unsubscribeLogin()
+    unsubscribeSession?.()
   }
 }

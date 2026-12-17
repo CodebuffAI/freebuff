@@ -225,6 +225,7 @@ export const App = ({
             (!hasSelectedByokConnection && authQuery.isPending)
           ? 'starting'
           : 'chat',
+    { continueChat, continueChatId },
   )
 
   // Render project picker FIRST when at home directory or outside a project.

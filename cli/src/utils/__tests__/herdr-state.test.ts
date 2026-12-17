@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 
-import { deriveHerdrState, startHerdrStateReporting } from '../herdr-state'
+import {
+  buildHerdrResumeArgv,
+  createHerdrSessionTracker,
+  deriveHerdrState,
+  herdrSessionReportOptions,
+  startHerdrStateReporting,
+} from '../herdr-state'
 
-import type { HerdrClient, HerdrState } from '../herdr'
+import type { HerdrClient, HerdrReportOptions, HerdrState } from '../herdr'
 import type { HerdrChatSnapshot, HerdrLoginSnapshot } from '../herdr-state'
 
 describe('deriveHerdrState', () => {
@@ -118,15 +124,21 @@ const idleChat: HerdrChatSnapshot = {
 }
 
 const recordingClient = (enabled = true) => {
-  const reports: Array<{ state: HerdrState; message?: string }> = []
+  const reports: Array<{
+    state: HerdrState
+    message?: string
+    opts?: HerdrReportOptions
+  }> = []
+  const sessionReports: Array<{ chatId: string; resumeArgv?: string[] }> = []
   const client: HerdrClient = {
     enabled,
     reportState: (state, opts) =>
-      reports.push({ state, message: opts?.message }),
-    reportSession: () => {},
+      reports.push({ state, message: opts?.message, opts }),
+    reportSession: (chatId, resumeArgv) =>
+      sessionReports.push({ chatId, resumeArgv }),
     release: async () => {},
   }
-  return { client, reports }
+  return { client, reports, sessionReports }
 }
 
 describe('startHerdrStateReporting', () => {
@@ -141,7 +153,7 @@ describe('startHerdrStateReporting', () => {
       chatStore,
       loginStore,
     })
-    expect(reports).toEqual([{ state: 'idle', message: undefined }])
+    expect(reports.map((r) => r.state)).toEqual(['idle'])
 
     chatStore.set({ ...idleChat, isChainInProgress: true })
     chatStore.set({
@@ -175,9 +187,9 @@ describe('startHerdrStateReporting', () => {
       loginStore,
     })
     loginStore.set({ error: 'invalid' })
-    expect(reports).toEqual([
-      { state: 'blocked', message: 'Waiting for login' },
-      { state: 'blocked', message: 'Login failed' },
+    expect(reports.map((r) => [r.state, r.message])).toEqual([
+      ['blocked', 'Waiting for login'],
+      ['blocked', 'Login failed'],
     ])
     stop()
   })
@@ -193,6 +205,164 @@ describe('startHerdrStateReporting', () => {
     })
     expect(reports).toEqual([])
     expect(chatStore.listenerCount()).toBe(0)
+    stop()
+  })
+})
+
+describe('buildHerdrResumeArgv', () => {
+  test('continue the chat, with project cwd when argv-safe', () => {
+    expect(buildHerdrResumeArgv('2026-12-17T10-00-00.000Z')).toEqual([
+      'freebuff',
+      '--continue',
+      '2026-12-17T10-00-00.000Z',
+    ])
+    expect(buildHerdrResumeArgv('chat-1', '/home/user/project')).toEqual([
+      'freebuff',
+      '--continue',
+      'chat-1',
+      '--cwd',
+      '/home/user/project',
+    ])
+  })
+
+  test('unsafe cwd is dropped, resume command survives', () => {
+    expect(buildHerdrResumeArgv('chat-1', "/home/o'brien/project")).toEqual([
+      'freebuff',
+      '--continue',
+      'chat-1',
+    ])
+  })
+
+  test('session options are empty until a chat is known', () => {
+    expect(herdrSessionReportOptions(null)).toEqual({})
+    expect(herdrSessionReportOptions(undefined)).toEqual({})
+    expect(herdrSessionReportOptions('chat-1', '/proj')).toEqual({
+      agentSessionId: 'chat-1',
+      resumeArgv: ['freebuff', '--continue', 'chat-1', '--cwd', '/proj'],
+    })
+  })
+})
+
+describe('createHerdrSessionTracker', () => {
+  test('initial id, then switches notify once per change', () => {
+    let notify: (chatId: string) => void = () => {}
+    const tracker = createHerdrSessionTracker({
+      initialChatId: 'chat-1',
+      subscribeChatId: (listener) => {
+        notify = listener
+        return () => {}
+      },
+    })
+    const seen: string[] = []
+    tracker.subscribe((chatId) => seen.push(chatId))
+    expect(tracker.getChatId()).toBe('chat-1')
+    notify('chat-1')
+    notify('chat-2')
+    notify('chat-2')
+    expect(tracker.getChatId()).toBe('chat-2')
+    expect(seen).toEqual(['chat-2'])
+  })
+
+  test('bare --continue: unknown until the load names the chat', () => {
+    let notify: (chatId: string) => void = () => {}
+    const tracker = createHerdrSessionTracker({
+      initialChatId: null,
+      subscribeChatId: (listener) => {
+        notify = listener
+        return () => {}
+      },
+    })
+    expect(tracker.getChatId()).toBeNull()
+    notify('loaded-chat')
+    expect(tracker.getChatId()).toBe('loaded-chat')
+  })
+})
+
+describe('session reporting in startHerdrStateReporting', () => {
+  const fakeSession = (initialChatId: string | null) => {
+    let notify: (chatId: string) => void = () => {}
+    const tracker = createHerdrSessionTracker({
+      initialChatId,
+      subscribeChatId: (listener) => {
+        notify = listener
+        return () => {}
+      },
+    })
+    return { tracker, switchTo: (chatId: string) => notify(chatId) }
+  }
+
+  test('state reports carry session id and resume argv from the start', () => {
+    const { client, reports, sessionReports } = recordingClient()
+    const { tracker } = fakeSession('chat-1')
+    const stop = startHerdrStateReporting({
+      surface: 'login',
+      client,
+      chatStore: fakeStore(idleChat),
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      session: tracker,
+      getCwd: () => '/proj',
+    })
+    // Login gate included: restart during login returns to the same chat.
+    expect(reports).toHaveLength(1)
+    expect(reports[0].state).toBe('blocked')
+    expect(reports[0].opts?.agentSessionId).toBe('chat-1')
+    expect(reports[0].opts?.resumeArgv).toEqual([
+      'freebuff',
+      '--continue',
+      'chat-1',
+      '--cwd',
+      '/proj',
+    ])
+    expect(sessionReports).toEqual([])
+    stop()
+  })
+
+  test('chat switch re-reports session only, then state carries new id', () => {
+    const { client, reports, sessionReports } = recordingClient()
+    const { tracker, switchTo } = fakeSession('chat-1')
+    const chatStore = fakeStore(idleChat)
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      session: tracker,
+      getCwd: () => '/proj',
+    })
+    switchTo('chat-2')
+    expect(sessionReports).toEqual([
+      {
+        chatId: 'chat-2',
+        resumeArgv: ['freebuff', '--continue', 'chat-2', '--cwd', '/proj'],
+      },
+    ])
+    chatStore.set({ ...idleChat, isChainInProgress: true })
+    expect(reports.at(-1)?.opts?.agentSessionId).toBe('chat-2')
+    stop()
+    switchTo('chat-3')
+    expect(sessionReports).toHaveLength(1)
+  })
+
+  test('no session fields until a bare --continue load names the chat', () => {
+    const { client, reports, sessionReports } = recordingClient()
+    const { tracker, switchTo } = fakeSession(null)
+    const stop = startHerdrStateReporting({
+      surface: 'starting',
+      client,
+      chatStore: fakeStore(idleChat),
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      session: tracker,
+      getCwd: () => '/proj',
+    })
+    expect(reports[0].opts?.agentSessionId).toBeUndefined()
+    expect(reports[0].opts?.resumeArgv).toBeUndefined()
+    switchTo('loaded-chat')
+    expect(sessionReports).toEqual([
+      {
+        chatId: 'loaded-chat',
+        resumeArgv: ['freebuff', '--continue', 'loaded-chat', '--cwd', '/proj'],
+      },
+    ])
     stop()
   })
 })
