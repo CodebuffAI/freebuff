@@ -2126,7 +2126,7 @@ function createLauncher(productConfig) {
       const spawnCommand = buildSpawnCommand({
         platform: process.platform,
         binaryPath: CONFIG.binaryPath,
-        cacheDir: CONFIG.cacheDir,
+        cacheDir: path.dirname(CONFIG.binaryPath),
         args: process.argv.slice(2),
       })
       child = spawn(spawnCommand.command, spawnCommand.args, {

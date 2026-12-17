@@ -26,7 +26,7 @@ import {
 import { createRequire } from 'node:module'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 
@@ -963,7 +963,7 @@ describe('android-arm64 (Termux) target', () => {
       )
       expect(readFileSync(CONFIG.binaryPath, 'utf8')).toBe('musl binary')
       for (const name of ANDROID_BUNDLE_FILES) {
-        const installed = join(CONFIG.cacheDir, name)
+        const installed = join(dirname(CONFIG.binaryPath), name)
         expect(readFileSync(installed, 'utf8')).toBe(`contents of ${name}`)
         if (process.platform !== 'win32') {
           expect(statSync(installed).mode & 0o777).toBe(0o755)
@@ -1004,7 +1004,7 @@ describe('android-arm64 (Termux) target', () => {
         { quiet: true },
       )
       for (const name of ANDROID_BUNDLE_FILES) {
-        expect(existsSync(join(CONFIG.cacheDir, name))).toBe(false)
+        expect(existsSync(join(dirname(CONFIG.binaryPath), name))).toBe(false)
       }
     } finally {
       rmSync(root, { recursive: true, force: true })

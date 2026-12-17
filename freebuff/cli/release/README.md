@@ -31,6 +31,13 @@ For manual installation, download `freebuff-darwin-x64-baseline.tar.gz` from the
 [Freebuff CLI releases](https://github.com/CodebuffAI/codebuff-community/releases?q=freebuff-v)
 and keep the extracted `freebuff` binary and `tree-sitter.wasm` together.
 
+### Termux (Android, arm64)
+
+`npm install -g freebuff` works in [Termux](https://termux.dev) on arm64
+phones: the launcher downloads the `android-arm64` build, a musl binary
+bundled with its loader and libraries (Termux's bionic libc cannot run the
+glibc Linux build).
+
 ## Why Freebuff?
 
 **Free unlimited usage of frontier-level models** — Freebuff's default free model, DeepSeek V4.1 Flash, performs at Claude Opus 5 level on benchmarks (74.2 vs 74.0 on DeepSWE v1.1). The regular CLI picker includes DeepSeek V4.1 Flash Fast, DeepSeek V4.1 Flash, DeepSeek V4.1 Flash Efficient, Solar Pro 4, Solar Mini 4.5, Beam 1.0, Nemotron 3.5 Lightning, and Glyph Cluster for free unlimited use.
