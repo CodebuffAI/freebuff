@@ -41,7 +41,10 @@ export const handleProposeStrReplace = (async (
   const getProposedOrDiskContent = async (): Promise<string | null> => {
     const proposedContent = getProposedContent(runId, path)
     if (proposedContent !== undefined) {
-      return proposedContent
+      const content = await proposedContent
+      if (content !== null) {
+        return content
+      }
     }
     return requestOptionalFile({ ...params, filePath: path })
   }
@@ -63,11 +66,16 @@ export const handleProposeStrReplace = (async (
   })
 
   // Store the proposed content for future propose calls on the same file (by runId)
+  // Keep any earlier proposal when this replacement fails; a failed call must
+  // not make later proposals believe the file does not exist.
+  const previousProposedContent = getProposedContent(runId, path)
   setProposedContent(
     runId,
     path,
     strReplaceResultPromise.then((result) =>
-      'content' in result ? result.content : null,
+      'content' in result
+        ? result.content
+        : (previousProposedContent ?? Promise.resolve(null)),
     ),
   )
 
