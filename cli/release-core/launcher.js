@@ -31,7 +31,52 @@ const PLATFORM_TARGET_KEYS = [
   'darwin-arm64',
   'win32-x64',
   'win32-x64-baseline',
+  // Termux on Android: a musl build plus its loader/libraries (see
+  // ANDROID_BUNDLE_FILES). Node reports platform 'android', arch 'arm64',
+  // so the platform key lands here with no special-casing.
+  'android-arm64',
 ]
+
+/**
+ * Sibling files the android-arm64 archive carries next to the binary.
+ * Android/Termux has no glibc loader, so the binary is a
+ * bun-linux-arm64-musl build and ships with the musl loader and the
+ * libraries it needs: libstdc++/libgcc for Bun itself, libucontext
+ * preloaded because OpenTUI's native library calls getcontext, which
+ * musl does not provide. Plain files at the archive root only — in
+ * particular libstdc++.so.6 is packed as a real file copy, never a
+ * symlink, so the archive allowlist can keep refusing symlink entries.
+ */
+const ANDROID_BUNDLE_FILES = [
+  'ld-musl-aarch64.so.1',
+  'libstdc++.so.6',
+  'libstdc++.so.6.0.33',
+  'libgcc_s.so.1',
+  'libucontext.so.1',
+]
+
+const ANDROID_TARGET_KEY = 'android-arm64'
+
+/**
+ * The command that actually runs the installed binary. Everywhere except
+ * Android that is the binary itself, untouched. On Android the musl
+ * binary cannot exec directly (its ELF interpreter /lib/ld-musl-aarch64.so.1
+ * does not exist in Termux), so the bundled loader runs it with the cache
+ * dir as its library path, and libucontext is preloaded for OpenTUI's
+ * getcontext. LD_PRELOAD is replaced, not appended to: Termux's own
+ * libtermux-exec preload is built against bionic and fails to relocate
+ * under musl. Pure, so the construction is testable off-device.
+ */
+function buildSpawnCommand({ platform, binaryPath, cacheDir, args }) {
+  if (platform !== 'android') {
+    return { command: binaryPath, args, env: {} }
+  }
+  return {
+    command: path.join(cacheDir, 'ld-musl-aarch64.so.1'),
+    args: ['--library-path', cacheDir, binaryPath, ...args],
+    env: { LD_PRELOAD: path.join(cacheDir, 'libucontext.so.1') },
+  }
+}
 
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]'])
 
@@ -1069,16 +1114,23 @@ function createLauncher(productConfig) {
   /**
    * Admit only the files a release archive is known to contain, as plain
    * files at the archive root. The workflow packs exactly the binary and
-   * tree-sitter.wasm; anything else in an archive — a path with `..`, a
-   * symlink, a stray directory — is a sign of tampering, not a newer layout,
-   * and is dropped. preservePaths:false is tar's own guard against absolute
-   * and parent-traversing entries; this filter is the allowlist on top.
+   * tree-sitter.wasm — plus, for android-arm64 only, the musl bundle
+   * siblings; anything else in an archive — a path with `..`, a symlink, a
+   * stray directory — is a sign of tampering, not a newer layout, and is
+   * dropped. preservePaths:false is tar's own guard against absolute and
+   * parent-traversing entries; this filter is the allowlist on top.
    */
-  function isAllowedArchiveEntry(entryPath, entry) {
+  function isAllowedArchiveEntry(entryPath, entry, targetKey = null) {
     if (entry && entry.type !== 'File') return false
     const normalized = String(entryPath).replace(/^(\.\/)+/, '')
     if (normalized === CONFIG.binaryName) return true
-    return includeTreeSitterWasm && normalized === 'tree-sitter.wasm'
+    if (includeTreeSitterWasm && normalized === 'tree-sitter.wasm') {
+      return true
+    }
+    return (
+      targetKey === ANDROID_TARGET_KEY &&
+      ANDROID_BUNDLE_FILES.includes(normalized)
+    )
   }
 
   async function downloadAndExtract(
@@ -1149,7 +1201,8 @@ function createLauncher(productConfig) {
               tar.x({
                 cwd: CONFIG.tempDownloadDir,
                 preservePaths: false,
-                filter: isAllowedArchiveEntry,
+                filter: (entryPath, entry) =>
+                  isAllowedArchiveEntry(entryPath, entry, targetKey),
               }),
             )
           } catch (error) {
@@ -1370,6 +1423,24 @@ function createLauncher(productConfig) {
             'tree-sitter.wasm',
           )
           replaceFileWithRollback(tempWasmPath, targetWasmPath, replacements)
+        }
+      }
+
+      // Android: the musl loader and libraries move next to the binary the
+      // same way, executable so the loader can run and dlopen them. Only
+      // for the android target — the allowlist already kept them out of
+      // every other archive, and a staged dir adopted from elsewhere must
+      // not plant them beside a non-android binary.
+      if (targetKey === ANDROID_TARGET_KEY) {
+        for (const fileName of ANDROID_BUNDLE_FILES) {
+          const tempPath = path.join(stagingDir, fileName)
+          if (!fs.existsSync(tempPath)) continue
+          fs.chmodSync(tempPath, 0o755)
+          replaceFileWithRollback(
+            tempPath,
+            path.join(path.dirname(CONFIG.binaryPath), fileName),
+            replacements,
+          )
         }
       }
 
@@ -1677,6 +1748,14 @@ function createLauncher(productConfig) {
       if (includeTreeSitterWasm && fs.existsSync(wasmPath)) {
         files['tree-sitter.wasm'] = await computeFileSha256(wasmPath)
       }
+      if (targetKey === ANDROID_TARGET_KEY) {
+        for (const fileName of ANDROID_BUNDLE_FILES) {
+          const bundlePath = path.join(stagingDir, fileName)
+          if (fs.existsSync(bundlePath)) {
+            files[fileName] = await computeFileSha256(bundlePath)
+          }
+        }
+      }
       fs.writeFileSync(
         tempManifestPath,
         JSON.stringify({ version, target: targetKey, files }),
@@ -1705,7 +1784,8 @@ function createLauncher(productConfig) {
         !isSha256Hex(files[CONFIG.binaryName]) ||
         Object.entries(files).some(
           ([name, digest]) =>
-            !isAllowedArchiveEntry(name, null) || !isSha256Hex(digest),
+            !isAllowedArchiveEntry(name, null, manifest.target) ||
+            !isSha256Hex(digest),
         )
       ) {
         return null
@@ -2041,7 +2121,15 @@ function createLauncher(productConfig) {
     let child
     try {
       const { env: optionEnv, ...spawnOptions } = options
-      child = spawn(CONFIG.binaryPath, process.argv.slice(2), {
+      // Android runs the binary through the bundled musl loader; every
+      // other platform spawns the binary itself (buildSpawnCommand).
+      const spawnCommand = buildSpawnCommand({
+        platform: process.platform,
+        binaryPath: CONFIG.binaryPath,
+        cacheDir: CONFIG.cacheDir,
+        args: process.argv.slice(2),
+      })
+      child = spawn(spawnCommand.command, spawnCommand.args, {
         // stdin/stdout stay inherited — the TUI owns the terminal and must see
         // a real tty. stderr is teed on Windows only; see watchLaunch.
         stdio:
@@ -2052,6 +2140,9 @@ function createLauncher(productConfig) {
         env: {
           ...process.env,
           ...optionEnv,
+          // After optionEnv: on Android LD_PRELOAD must name the bundled
+          // libucontext, not Termux's bionic preload (see buildSpawnCommand).
+          ...spawnCommand.env,
           CODEBUFF_LAUNCHER_PID: String(process.pid),
           // Which npm wrapper started this binary. The wrapper never updates
           // itself, so this is how launch telemetry tells an install that
@@ -2329,6 +2420,7 @@ function createLauncher(productConfig) {
       resolveBinaryChecksums,
       getExpectedChecksum,
       stageBinary,
+      installStagedBinary,
       isAllowedArchiveEntry,
       PLATFORM_TARGETS,
       CONFIG,
@@ -2340,6 +2432,8 @@ module.exports = {
   createLauncher,
   DEFAULT_DOWNLOAD_ORIGIN,
   PLATFORM_TARGET_KEYS,
+  ANDROID_BUNDLE_FILES,
+  buildSpawnCommand,
   resolveDownloadOrigin,
   computeFileSha256,
   verifyFileSha256,

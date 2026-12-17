@@ -20,6 +20,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -858,5 +859,155 @@ describe('the launcher end to end', () => {
             .match(/NEXT_PUBLIC_CODEBUFF_APP_URL/g) ?? []
         ).length,
     )
+  })
+})
+
+describe('android-arm64 (Termux) target', () => {
+  const { ANDROID_BUNDLE_FILES, buildSpawnCommand } = launcherModule
+
+  test('is a downloadable target with its own archive name', () => {
+    expect(launcherModule.PLATFORM_TARGET_KEYS).toContain('android-arm64')
+    const launcher = launcherModule.createLauncher({
+      packageName: 'freebuff',
+      displayName: 'Freebuff',
+    })
+    expect(launcher.__testing.PLATFORM_TARGETS['android-arm64']).toBe(
+      'freebuff-android-arm64.tar.gz',
+    )
+  })
+
+  test('spawn command runs the binary through the bundled musl loader', () => {
+    const cacheDir = join(tmpdir(), 'freebuff-cache')
+    const binaryPath = join(cacheDir, 'freebuff')
+    expect(
+      buildSpawnCommand({
+        platform: 'android',
+        binaryPath,
+        cacheDir,
+        args: ['--continue', 'chat-1'],
+      }),
+    ).toEqual({
+      command: join(cacheDir, 'ld-musl-aarch64.so.1'),
+      args: ['--library-path', cacheDir, binaryPath, '--continue', 'chat-1'],
+      // Replaced, not appended: Termux's bionic preload breaks under musl.
+      env: { LD_PRELOAD: join(cacheDir, 'libucontext.so.1') },
+    })
+  })
+
+  test('spawn command is the binary itself on every other platform', () => {
+    for (const platform of ['linux', 'darwin', 'win32']) {
+      expect(
+        buildSpawnCommand({
+          platform,
+          binaryPath: '/cache/freebuff',
+          cacheDir: '/cache',
+          args: ['--version'],
+        }),
+      ).toEqual({ command: '/cache/freebuff', args: ['--version'], env: {} })
+    }
+  })
+
+  test('archive allowlist admits the musl bundle only for android-arm64', () => {
+    const launcher = launcherModule.createLauncher({
+      packageName: 'freebuff',
+      displayName: 'Freebuff',
+    })
+    const { isAllowedArchiveEntry } = launcher.__testing
+    const file = { type: 'File' }
+    for (const name of ANDROID_BUNDLE_FILES) {
+      expect(isAllowedArchiveEntry(name, file, 'android-arm64')).toBe(true)
+      expect(isAllowedArchiveEntry(`./${name}`, file, 'android-arm64')).toBe(
+        true,
+      )
+      // Not for other targets, and never as a symlink or nested path.
+      expect(isAllowedArchiveEntry(name, file, 'linux-arm64')).toBe(false)
+      expect(isAllowedArchiveEntry(name, file)).toBe(false)
+      expect(
+        isAllowedArchiveEntry(name, { type: 'SymbolicLink' }, 'android-arm64'),
+      ).toBe(false)
+      expect(isAllowedArchiveEntry(`lib/${name}`, file, 'android-arm64')).toBe(
+        false,
+      )
+      expect(isAllowedArchiveEntry(`../${name}`, file, 'android-arm64')).toBe(
+        false,
+      )
+    }
+    expect(isAllowedArchiveEntry('evil.sh', file, 'android-arm64')).toBe(false)
+  })
+
+  test('install moves the bundle siblings next to the binary, executable', () => {
+    const root = mkdtempSync(join(tmpdir(), 'launcher-android-'))
+    try {
+      const configDir = join(root, 'config')
+      const stagingDir = join(root, 'staging')
+      mkdirSync(configDir)
+      mkdirSync(stagingDir)
+      const launcher = launcherModule.createLauncher({
+        packageName: 'freebuff',
+        displayName: 'Freebuff',
+        wrapperVersion: '2.0.0',
+        configDir,
+      })
+      const { CONFIG } = launcher.__testing
+      writeFileSync(join(stagingDir, CONFIG.binaryName), 'musl binary')
+      for (const name of ANDROID_BUNDLE_FILES) {
+        writeFileSync(join(stagingDir, name), `contents of ${name}`)
+      }
+      launcher.__testing.installStagedBinary(
+        {
+          tempBinaryPath: join(stagingDir, CONFIG.binaryName),
+          version: '2.0.0',
+          targetKey: 'android-arm64',
+        },
+        { quiet: true },
+      )
+      expect(readFileSync(CONFIG.binaryPath, 'utf8')).toBe('musl binary')
+      for (const name of ANDROID_BUNDLE_FILES) {
+        const installed = join(CONFIG.cacheDir, name)
+        expect(readFileSync(installed, 'utf8')).toBe(`contents of ${name}`)
+        if (process.platform !== 'win32') {
+          expect(statSync(installed).mode & 0o777).toBe(0o755)
+        }
+      }
+      expect(
+        JSON.parse(readFileSync(CONFIG.metadataPath, 'utf8')),
+      ).toMatchObject({ version: '2.0.0', target: 'android-arm64' })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('install does not plant bundle siblings for a non-android target', () => {
+    const root = mkdtempSync(join(tmpdir(), 'launcher-android-'))
+    try {
+      const configDir = join(root, 'config')
+      const stagingDir = join(root, 'staging')
+      mkdirSync(configDir)
+      mkdirSync(stagingDir)
+      const launcher = launcherModule.createLauncher({
+        packageName: 'freebuff',
+        displayName: 'Freebuff',
+        wrapperVersion: '2.0.0',
+        configDir,
+      })
+      const { CONFIG } = launcher.__testing
+      writeFileSync(join(stagingDir, CONFIG.binaryName), 'glibc binary')
+      for (const name of ANDROID_BUNDLE_FILES) {
+        writeFileSync(join(stagingDir, name), 'planted')
+      }
+      launcher.__testing.installStagedBinary(
+        {
+          tempBinaryPath: join(stagingDir, CONFIG.binaryName),
+          version: '2.0.0',
+          targetKey: 'linux-arm64',
+        },
+        { quiet: true },
+      )
+      for (const name of ANDROID_BUNDLE_FILES) {
+        expect(existsSync(join(CONFIG.cacheDir, name))).toBe(false)
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
