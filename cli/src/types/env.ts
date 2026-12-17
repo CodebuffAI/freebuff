@@ -20,6 +20,12 @@ export type CliEnv = BaseEnv & {
   TERM?: string
   TMUX?: string
   STY?: string
+
+  // herdr pane detection (utils/herdr.ts native state reporting)
+  HERDR_ENV?: string
+  HERDR_PANE_ID?: string
+  HERDR_BIN_PATH?: string
+  HERDR_SOCKET_PATH?: string
   // Per-terminal theme evidence used by terminal-color-detection.ts (BaseEnv
   // already carries TERM_PROGRAM / TERM_BACKGROUND / COLORFGBG).
   TERM_PROGRAM_VERSION?: string
