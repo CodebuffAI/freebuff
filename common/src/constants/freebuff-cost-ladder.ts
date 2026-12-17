@@ -1,7 +1,8 @@
 /**
  * THE COST LADDER (product, 2026-12-04, Victor): one slider instead of a
- * model picker and Daily hours, for free accounts at limited access or at full
- * access in country tier 3 (`cost_ladder_2026_12`'s `cost_ladder` arm;
+ * model picker and Daily hours, for new free accounts in two A/Bs
+ * (`cost_ladder_2026_12`'s ladder arm at limited access and full access in
+ * country tier 3; both arms of `ladder_limits_2026_12` in tiers 1 and 2;
  * web/src/server/free-session/cost-ladder.ts). The slider's label is the
  * model. There are no hours: the account's raw provider cost today decides
  * which stops are open.
@@ -9,8 +10,9 @@
  *   Low        the free models (Beam first), endless
  *   Efficient  DeepSeek V4.1 Flash Slow, low reasoning
  *   High       DeepSeek V4.1 Flash Slow, more reasoning
- *   Max        a paid plan's
- *   Ultra      a paid plan's
+ *   Max        DeepSeek V4.1 Flash, max reasoning: a plan's, except in
+ *              country tiers 1 and 2 until their first threshold
+ *   Ultra      the same, with subagents: as Max
  *
  * A chat starts on Efficient while it is open (product, 2026-12-06, Victor:
  * not High), and High is the person's to choose. High closes at the group's
@@ -21,6 +23,11 @@
  * what the catalog's `costLadder` block says).
  */
 
+import {
+  FREEBUFF_DEEPSEEK_V4_FLASH_FAST_MODEL_ID,
+  FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID,
+} from './freebuff-model-ids'
+
 export const COST_LADDER_STOPS = [
   'low',
   'efficient',
@@ -30,7 +37,9 @@ export const COST_LADDER_STOPS = [
 ] as const
 export type CostLadderStop = (typeof COST_LADDER_STOPS)[number]
 
-/** Stops a free account can open: the rest need a paid plan. */
+/** Stops every free account can open. Max and Ultra are a plan's, except
+ *  that free accounts in country tiers 1 and 2 have them until their first
+ *  threshold (web's `COST_LADDER_THRESHOLDS`' `premiumUsd`). */
 export const COST_LADDER_FREE_STOPS = ['low', 'efficient', 'high'] as const
 export type CostLadderFreeStop = (typeof COST_LADDER_FREE_STOPS)[number]
 
@@ -57,7 +66,23 @@ export const COST_LADDER_PRICED_FREE: ReadonlySet<string> = new Set([
   'fbc/glyph-cluster',
 ])
 
-export type CostLadderGroup = 'limited' | 'tier3'
+/** Max and Ultra's model, DeepSeek V4.1 Flash, by the ids a request names it
+ *  with. It costs a ladder account no Freebucks either: the server runs it
+ *  only inside the account's group's window for it (country tiers 1 and 2)
+ *  and refuses it, or moves it to Efficient, everywhere else. */
+export const COST_LADDER_PREMIUM_PRICED_FREE: ReadonlySet<string> = new Set([
+  FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID,
+  FREEBUFF_DEEPSEEK_V4_FLASH_FAST_MODEL_ID,
+  'fbc/deepseek-flash',
+])
+
+/** Whose thresholds apply: limited access, or full access by country tier. */
+export const COST_LADDER_GROUPS = ['limited', 'tier1', 'tier2', 'tier3'] as const
+export type CostLadderGroup = (typeof COST_LADDER_GROUPS)[number]
+
+export function isCostLadderGroup(value: unknown): value is CostLadderGroup {
+  return (COST_LADDER_GROUPS as readonly unknown[]).includes(value)
+}
 
 export function costLadderRank(stop: CostLadderStop): number {
   return COST_LADDER_STOPS.indexOf(stop)
@@ -65,7 +90,7 @@ export function costLadderRank(stop: CostLadderStop): number {
 
 /** Where a chat starts: Efficient while it is open, else Low. */
 export function costLadderNewTabStop(
-  top: CostLadderFreeStop,
+  top: CostLadderStop,
 ): CostLadderFreeStop {
   return top === 'low' ? 'low' : 'efficient'
 }
@@ -73,15 +98,18 @@ export function costLadderNewTabStop(
 /** The stop a send asking for `requested` runs on: never above `top`. */
 export function costLadderClamp(
   requested: CostLadderStop,
-  top: CostLadderFreeStop,
-): CostLadderFreeStop {
+  top: CostLadderStop,
+): CostLadderStop {
   const rank = Math.min(costLadderRank(requested), costLadderRank(top))
-  return COST_LADDER_FREE_STOPS[Math.max(0, rank)] ?? 'low'
+  return COST_LADDER_STOPS[Math.max(0, rank)] ?? 'low'
 }
 
 /** The popover over the slider when a stop closes, or on a press on a
  *  closed or paid stop, beside its Upgrade button (product copy, 2026-12-06,
- *  Victor). */
+ *  Victor; shortened 2026-12-16: "the limit being hit for today / come back
+ *  tomorrow or upgrade", keeping "to prevent model abuse"). "limit hit for
+ *  today" is what the reliability classifier reads (freebuff/web's
+ *  `reliability/queries.ts`). */
 export function costLadderPopoverText(
   stop: CostLadderStop,
   reason: 'closed' | 'paid',
@@ -89,7 +117,7 @@ export function costLadderPopoverText(
   const label = COST_LADDER_STOP_COPY[stop].label
   return reason === 'paid'
     ? `${label} needs a paid plan.`
-    : `${label} limit hit for today to prevent excessive spend & model abuse. Upgrade to unlock more reasoning, speed, & more.`
+    : `${label} limit hit for today to prevent model abuse. Come back tomorrow or upgrade.`
 }
 
 /**
