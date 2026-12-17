@@ -39,7 +39,8 @@
     "baseline-browser-mapping": "^2.9.14",
     "caniuse-lite": "^1.0.30001792",
     "zod": "^4.6.6",
-    "signal-exit": "3.0.7"
+    "signal-exit": "3.0.7",
+    "typescript": "6.0.3"
   },
   "devDependencies": {
     "@tanstack/react-query": "^5.90.12",
@@ -59,7 +60,7 @@
     "ts-node": "^10.9.2",
     "ts-pattern": "^5.9.2",
     "tsconfig-paths": "4.2.0",
-    "typescript": "5.5.4",
+    "typescript": "6.0.3",
     "typescript-eslint": "^7.17.0"
   },
   "engines": {
