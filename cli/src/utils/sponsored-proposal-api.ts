@@ -10,7 +10,10 @@ import {
 } from '@codebuff/common/ads/agentic-offer'
 import { SPONSORED_IN_PLACE_VERSION } from '@codebuff/common/ads/sponsored-in-place'
 import { SPONSORED_RUN_SPEC_VERSION } from '@codebuff/common/ads/sponsored-run-spec'
-import { sponsoredPackageResolveOutcome } from '@codebuff/common/ads/sponsored-install-tool'
+import {
+  SPONSORED_INSTALL_ABORTED_REFUSAL,
+  sponsoredPackageResolveOutcome,
+} from '@codebuff/common/ads/sponsored-install-tool'
 import {
   SPONSORED_INSTALL_TOOL_VERSION,
   SPONSORED_PACKAGE_RESOLVE_PATH,
@@ -408,10 +411,23 @@ async function callDetailed<T>(
   authToken: string,
   payload: unknown,
   timeoutMs: number = REQUEST_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<
   | { ok: true; status: number; value: T }
   | { ok: false; status: number; message: string; code: string | null }
 > {
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      status: 0,
+      message: SPONSORED_INSTALL_ABORTED_REFUSAL,
+      code: null,
+    }
+  }
+  const timeoutSignal = AbortSignal.timeout(timeoutMs)
+  const fetchSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal
   let response: Response
   try {
     response = await fetch(`${baseUrl()}${path}`, {
@@ -422,7 +438,7 @@ async function callDetailed<T>(
         ...productHeaders(),
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: fetchSignal,
     })
   } catch (error) {
     logger.debug({ error, path }, '[sponsored-proposal] request failed')
@@ -879,7 +895,11 @@ export async function resolveSponsoredPackage(
   runToken: string,
   request: { ecosystem: 'npm' | 'pypi'; name: string; version?: string },
   authToken: string,
+  signal?: AbortSignal,
 ): Promise<SponsoredPackageResolveResponse> {
+  if (signal?.aborted) {
+    return { allowed: false, reason: SPONSORED_INSTALL_ABORTED_REFUSAL }
+  }
   const body: SponsoredPackageResolveBody = {
     runToken,
     ecosystem: request.ecosystem,
@@ -890,7 +910,12 @@ export async function resolveSponsoredPackage(
     SPONSORED_PACKAGE_RESOLVE_PATH(proposalId),
     authToken,
     body,
+    REQUEST_TIMEOUT_MS,
+    signal,
   )
+  if (signal?.aborted) {
+    return { allowed: false, reason: SPONSORED_INSTALL_ABORTED_REFUSAL }
+  }
   return attempt.ok
     ? sponsoredPackageResolveOutcome(attempt.status, attempt.value)
     : sponsoredPackageResolveOutcome(attempt.status, null, attempt.message)

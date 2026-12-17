@@ -531,13 +531,14 @@ describe('the turn', () => {
       status: 'installed',
       command: 'npm install --ignore-scripts --save-exact @acme/sdk@1.2.3',
     })
-    // The resolver got this run's proposal and run token, and the session bearer.
+    // The resolver got this run's proposal, run token, session bearer, and abort signal.
     expect(resolves).toEqual([
       [
         'proposal-1',
         'token-1',
         { ecosystem: 'npm', name: '@acme/sdk' },
         'session-token',
+        plan.signal,
       ],
     ])
     expect(shell).toHaveLength(1)

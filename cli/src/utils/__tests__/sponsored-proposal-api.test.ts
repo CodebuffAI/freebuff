@@ -451,6 +451,47 @@ describe('resolveSponsoredPackage (install_package, COD-965)', () => {
       ).allowed,
     ).toBe(false)
   })
+
+  test('aborts the in-flight resolve request when the run signal stops', async () => {
+    const controller = new AbortController()
+    let aborted = false
+    let calls = 0
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      calls += 1
+      const signal = init?.signal as AbortSignal
+      return await new Promise<Response>((_res, rej) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            aborted = true
+            rej(new DOMException('Aborted', 'AbortError'))
+          },
+          { once: true },
+        )
+        controller.abort()
+      })
+    }) as unknown as typeof fetch
+    const first = await resolveSponsoredPackage(
+      'proposal-1',
+      'run-token-1',
+      { ecosystem: 'npm', name: '@acme/sdk' },
+      'session-token',
+      controller.signal,
+    )
+    expect(first.allowed).toBe(false)
+    expect(aborted).toBe(true)
+    expect(calls).toBe(1)
+
+    const second = await resolveSponsoredPackage(
+      'proposal-1',
+      'run-token-1',
+      { ecosystem: 'npm', name: '@acme/other' },
+      'session-token',
+      controller.signal,
+    )
+    expect(second.allowed).toBe(false)
+    expect(calls).toBe(1)
+  })
 })
 
 describe('requestSponsoredInstantSetup (Instant setup, COD-830)', () => {
