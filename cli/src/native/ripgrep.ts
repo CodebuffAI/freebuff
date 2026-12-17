@@ -6,6 +6,7 @@ import { extractRipgrep } from './ripgrep-extraction'
 import { getConfigDir } from '../utils/config-dir'
 import { getCliEnv } from '../utils/env'
 import { logger } from '../utils/logger'
+import { resolveBinaryDir } from '../utils/self-path'
 
 const getRipgrepPath = async (): Promise<string> => {
   const env = getCliEnv()
@@ -15,7 +16,7 @@ const getRipgrepPath = async (): Promise<string> => {
   }
 
   // Compiled mode - self-extract the embedded binary to the same directory as the current binary
-  const binaryDir = path.dirname(process.execPath)
+  const binaryDir = resolveBinaryDir()
   const rgFileName = process.platform === 'win32' ? 'rg.exe' : 'rg'
   const outPath = path.join(binaryDir, rgFileName)
 

@@ -69,12 +69,25 @@ const ANDROID_TARGET_KEY = 'android-arm64'
  */
 function buildSpawnCommand({ platform, binaryPath, cacheDir, args }) {
   if (platform !== 'android') {
-    return { command: binaryPath, args, env: {} }
+    return {
+      command: binaryPath,
+      args,
+      env: { FREEBUFF_BINARY_PATH: binaryPath },
+    }
   }
+  const loaderPath = path.join(cacheDir, 'ld-musl-aarch64.so.1')
   return {
-    command: path.join(cacheDir, 'ld-musl-aarch64.so.1'),
+    command: loaderPath,
     args: ['--library-path', cacheDir, binaryPath, ...args],
-    env: { LD_PRELOAD: path.join(cacheDir, 'libucontext.so.1') },
+    env: {
+      // Replaced, not appended: Termux's bionic preload breaks under musl.
+      LD_PRELOAD: path.join(cacheDir, 'libucontext.so.1'),
+      // execPath inside the binary is the loader; tell it where it
+      // really lives so broker/ripgrep/wasm lookups work (issue 1688).
+      FREEBUFF_BINARY_PATH: binaryPath,
+      FREEBUFF_LOADER_PATH: loaderPath,
+      FREEBUFF_LIBRARY_PATH: cacheDir,
+    },
   }
 }
 

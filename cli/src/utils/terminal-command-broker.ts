@@ -19,6 +19,7 @@ import type {
 import type { ChildProcess } from 'child_process'
 
 import { getCliEnv, getSystemProcessEnv } from './env'
+import { selfInvocation } from './self-path'
 import { trackHelperProcess } from './helper-process-telemetry'
 import { reportWindowsTerminalFailure } from './windows-terminal-health'
 
@@ -691,16 +692,18 @@ function defaultBrokerInvocation(): {
   executable: string
   args: string[]
 } {
-  return {
-    executable: process.execPath,
-    args:
-      getCliEnv().CODEBUFF_IS_BINARY === 'true'
-        ? [TERMINAL_COMMAND_BROKER_FLAG]
-        : [
-            path.join(import.meta.dir, '..', 'entry.ts'),
-            TERMINAL_COMMAND_BROKER_FLAG,
-          ],
+  if (getCliEnv().CODEBUFF_IS_BINARY !== 'true') {
+    return {
+      executable: process.execPath,
+      args: [
+        path.join(import.meta.dir, '..', 'entry.ts'),
+        TERMINAL_COMMAND_BROKER_FLAG,
+      ],
+    }
   }
+  // Loader launches (Termux musl): execPath is the loader, respawn
+  // through it with the real binary (utils/self-path.ts).
+  return selfInvocation([TERMINAL_COMMAND_BROKER_FLAG])
 }
 
 let terminalStopsOnSignal = () => false

@@ -889,8 +889,12 @@ describe('android-arm64 (Termux) target', () => {
     ).toEqual({
       command: join(cacheDir, 'ld-musl-aarch64.so.1'),
       args: ['--library-path', cacheDir, binaryPath, '--continue', 'chat-1'],
-      // Replaced, not appended: Termux's bionic preload breaks under musl.
-      env: { LD_PRELOAD: join(cacheDir, 'libucontext.so.1') },
+      env: {
+        LD_PRELOAD: join(cacheDir, 'libucontext.so.1'),
+        FREEBUFF_BINARY_PATH: binaryPath,
+        FREEBUFF_LOADER_PATH: join(cacheDir, 'ld-musl-aarch64.so.1'),
+        FREEBUFF_LIBRARY_PATH: cacheDir,
+      },
     })
   })
 
@@ -903,7 +907,11 @@ describe('android-arm64 (Termux) target', () => {
           cacheDir: '/cache',
           args: ['--version'],
         }),
-      ).toEqual({ command: '/cache/freebuff', args: ['--version'], env: {} })
+      ).toEqual({
+        command: '/cache/freebuff',
+        args: ['--version'],
+        env: { FREEBUFF_BINARY_PATH: '/cache/freebuff' },
+      })
     }
   })
 
