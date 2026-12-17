@@ -42,29 +42,43 @@ function loadSkillFromFile(
 }
 
 /**
+ * Maximum directory depth searched below a skills directory (the skills
+ * directory itself is depth 0). A flat `<skillsDir>/<name>/SKILL.md` layout is
+ * depth 1, and grouping folders such as `<skillsDir>/Language Tools/<name>/`
+ * add a level per folder. Bounded so unrelated deep trees (node_modules, a
+ * vendored repo) are never walked in full.
+ */
+const MAX_SKILL_SEARCH_DEPTH = 3
+
+/**
  * Discovers skills from a skills directory, including under grouping folders.
  * A directory containing SKILL.md is a skill leaf; other directories are
- * searched for nested skills.
+ * searched for nested skills, up to MAX_SKILL_SEARCH_DEPTH.
+ *
+ * Only skill leaf directory names must be valid skill names. Grouping folder
+ * names are deliberately unconstrained (e.g. "Language Tools").
  */
 function discoverSkillsFromDirectory(
   skillsDir: string,
   verbose: boolean,
 ): SkillsMap {
   const skills: SkillsMap = {}
-  const directories = [skillsDir]
+  const directories: Array<{ dir: string; depth: number }> = [
+    { dir: skillsDir, depth: 0 },
+  ]
   const visitedDirectories = new Set<string>()
 
   // Breadth-first traversal preserves shallow-skill precedence when the same
   // skill is also present under a grouping directory.
   for (let index = 0; index < directories.length; index++) {
-    const currentDir = directories[index]
+    const { dir: currentDir, depth } = directories[index]
     let realPath: string
     let entries: string[]
     try {
       realPath = fs.realpathSync(currentDir)
       if (visitedDirectories.has(realPath)) continue
       visitedDirectories.add(realPath)
-      entries = fs.readdirSync(currentDir).sort()
+      entries = fs.readdirSync(currentDir)
     } catch {
       continue
     }
@@ -87,7 +101,9 @@ function discoverSkillsFromDirectory(
       }
 
       if (!hasSkillFile) {
-        directories.push(skillDir)
+        if (depth + 1 < MAX_SKILL_SEARCH_DEPTH) {
+          directories.push({ dir: skillDir, depth: depth + 1 })
+        }
         continue
       }
 

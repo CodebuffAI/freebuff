@@ -119,6 +119,22 @@ describe('loadSkills', () => {
     )
   })
 
+  test('bounds nested discovery at the maximum search depth', async () => {
+    const skillsRoot = path.join(projectDir, '.agents', 'skills')
+    // Depth 3 relative to skillsDir (group/subgroup/at-cap) is still searched.
+    const groupedRoot = path.join(skillsRoot, 'group', 'subgroup')
+    writeSkill({ skillsRoot: groupedRoot, skillDirName: 'at-cap' })
+    // Depth 4 (group/subgroup/too-deep/beyond-cap) is not entered.
+    writeSkill({
+      skillsRoot: path.join(groupedRoot, 'too-deep'),
+      skillDirName: 'beyond-cap',
+    })
+
+    const skills = await loadSkills({ cwd: projectDir })
+
+    expect(Object.keys(skills)).toEqual(['at-cap'])
+  })
+
   test('discovers skills from all four roots when home skills are opted in', async () => {
     writeSkillInEveryRoot()
 
