@@ -147,18 +147,27 @@ export const CLOUD_BROWSER_MAX_HEIGHT = 1600
  * 900→896, 436→432). Asking for that width keeps the stream pixel-exact. */
 export const CLOUD_BROWSER_WIDTH_STEP = 8
 
-/** The display size to ask for given the panel's content box. */
+/** The display size to ask for given the panel's content box. A box under the
+ * minimum is scaled up whole, keeping its shape: raising only the short side
+ * gave a display of another shape, which the panel shrinks to fit and leaves
+ * empty below (a panel under 320 CSS pixels wide, common at a large interface
+ * size, showed the page in its top two thirds). */
 export function cloudBrowserViewport(
   width: number,
   height: number,
 ): CloudBrowserViewport | null {
   if (!(width > 0 && height > 0)) return null
+  const scale = Math.max(
+    1,
+    CLOUD_BROWSER_MIN_WIDTH / width,
+    CLOUD_BROWSER_MIN_HEIGHT / height,
+  )
   const w = Math.floor(
-    Math.min(CLOUD_BROWSER_MAX_WIDTH, Math.max(CLOUD_BROWSER_MIN_WIDTH, width)) /
+    Math.min(CLOUD_BROWSER_MAX_WIDTH, Math.max(CLOUD_BROWSER_MIN_WIDTH, width * scale)) /
       CLOUD_BROWSER_WIDTH_STEP,
   ) * CLOUD_BROWSER_WIDTH_STEP
   const h = Math.floor(
-    Math.min(CLOUD_BROWSER_MAX_HEIGHT, Math.max(CLOUD_BROWSER_MIN_HEIGHT, height)),
+    Math.min(CLOUD_BROWSER_MAX_HEIGHT, Math.max(CLOUD_BROWSER_MIN_HEIGHT, height * scale)),
   )
   return { width: w, height: h }
 }
