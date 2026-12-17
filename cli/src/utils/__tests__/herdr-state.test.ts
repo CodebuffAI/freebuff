@@ -137,6 +137,7 @@ const recordingClient = (enabled = true) => {
     reportSession: (chatId, resumeArgv) =>
       sessionReports.push({ chatId, resumeArgv }),
     release: async () => {},
+    releaseNow: async () => {},
   }
   return { client, reports, sessionReports }
 }

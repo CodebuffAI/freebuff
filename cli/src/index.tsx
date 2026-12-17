@@ -84,6 +84,7 @@ import {
   exitAfterTerminalGone,
   exitCliWithFatalError,
   installProcessCleanupHandlers,
+  processCleanupHandlersInstalled,
 } from './utils/renderer-cleanup'
 import { isTerminalGoneError } from './utils/terminal-gone'
 import { startWindowsMachineProcessCensus } from './utils/helper-process-telemetry'
@@ -302,7 +303,8 @@ async function main(): Promise<void> {
         version: loadPackageVersion(),
         configDir: getConfigDir(),
         apiUrl: getWebsiteUrl(),
-        launcherVersion: getCliEnv().CODEBUFF_LAUNCHER_VERSION?.slice(0, 32) ?? null,
+        launcherVersion:
+          getCliEnv().CODEBUFF_LAUNCHER_VERSION?.slice(0, 32) ?? null,
       }),
     )
   }
@@ -420,6 +422,27 @@ async function main(): Promise<void> {
     getHerdrClient().reportState('working', {
       message: 'Starting',
       ...herdrSessionOptions(),
+    })
+    // Pre-renderer exits (Ctrl-C at the trust prompt, SIGTERM during
+    // startup) bypass exitCliCleanly: release the pane, then exit with
+    // the conventional 128+signal code. Once the renderer's own handlers
+    // are installed they own signals and this steps aside (release is
+    // idempotent either way). The 'exit' hook is the last chance for
+    // process.exit() paths that skip the funnel; releaseNow spawns
+    // synchronously, so the child still runs after we are gone.
+    for (const [signal, code] of [
+      ['SIGINT', 130],
+      ['SIGTERM', 143],
+      ['SIGHUP', 129],
+    ] as const) {
+      process.on(signal, () => {
+        if (processCleanupHandlersInstalled()) return
+        void getHerdrClient().releaseNow()
+        process.exit(code)
+      })
+    }
+    process.on('exit', () => {
+      void getHerdrClient().releaseNow()
     })
   }
 

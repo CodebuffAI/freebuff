@@ -3,6 +3,7 @@ import { flushAdEngagementOnExit } from '../ads/use-ad-engagement'
 import { flushAnalytics } from './analytics'
 import { stopEngagementTracking } from './engagement'
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
+import { getHerdrClient } from './herdr'
 import { drainClientLogs } from './log-shipper'
 import { settleInterruptedSponsoredRun } from './sponsored-run-exit'
 import { flushSurveyEventsOnExit } from './survey-events'
@@ -22,6 +23,12 @@ type ExitCliDependencies = {
   flushAdEngagement: () => Promise<void>
   /** Survey funnel pings (COD-837): an open survey reports `abandoned`. */
   flushSurveyEvents?: () => Promise<void>
+  /**
+   * Clear this agent from its herdr pane (no-op outside herdr). Started
+   * before teardown like the ad flush, awaited inside the same bounded
+   * remote-cleanup budget so a slow herdr CLI cannot hang exit.
+   */
+  releaseHerdrAgent?: () => Promise<void>
   endFreebuffSession: () => Promise<void>
   /**
    * Bring a sponsored run to a TERMINAL state, and say what it left behind.
@@ -73,11 +80,21 @@ export function createExitCliCleanly(deps: ExitCliDependencies) {
       // exit that `closeAll` then keeps, so a quit would never read as
       // `window_close`. Called synchronously so `closeAll` runs now; only the
       // transport is awaited below.
-      let adEngagement: Promise<void>
+      // Also STARTED BEFORE THE TEARDOWN: spawning the release now means
+      // the (unref'd) herdr CLI child exists even if the bounded wait
+      // below times out and process.exit() fires first; it still clears
+      // the pane, just after we are gone.
+      let herdrRelease: Promise<void>
       try {
-        adEngagement = Promise.resolve(deps.flushAdEngagement()).catch(
+        herdrRelease = Promise.resolve(deps.releaseHerdrAgent?.()).catch(
           () => {},
         )
+      } catch {
+        herdrRelease = Promise.resolve()
+      }
+      let adEngagement: Promise<void>
+      try {
+        adEngagement = Promise.resolve(deps.flushAdEngagement()).catch(() => {})
       } catch {
         adEngagement = Promise.resolve()
       }
@@ -101,6 +118,7 @@ export function createExitCliCleanly(deps: ExitCliDependencies) {
           if (notice) deps.writeNotice(notice)
         }),
         Promise.resolve().then(deps.endFreebuffSession),
+        herdrRelease,
       ]
 
       try {
@@ -121,6 +139,7 @@ export const exitCliCleanly = createExitCliCleanly({
   drainClientLogs,
   flushAdEngagement: () => flushAdEngagementOnExit(),
   flushSurveyEvents: flushSurveyEventsOnExit,
+  releaseHerdrAgent: () => getHerdrClient().releaseNow(),
   endFreebuffSession: () => useFreebuffSessionStore.getState().releaseSlot(),
   settleSponsoredRun: settleInterruptedSponsoredRun,
   // `process.stdout.write`, not the logger and not the renderer: the renderer is

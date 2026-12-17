@@ -54,6 +54,15 @@ export type HerdrClient = {
    * it briefly. Safe to call when disabled.
    */
   release: () => Promise<void>
+  /**
+   * Like release(), but spawns the release immediately, bypassing the
+   * report queue: an in-flight report must not delay clearing the pane
+   * on the way out, and a fatal-error path that calls process.exit()
+   * synchronously still gets the child spawned (it is unref'd and
+   * outlives us). Idempotent until the next report re-claims the pane.
+   * Never rejects.
+   */
+  releaseNow: () => Promise<void>
 }
 
 export type HerdrClientDeps = {
@@ -134,6 +143,10 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
   const queue: Job[] = []
   let inFlight = false
   let lastStateSignature: string | null = null
+  // True until a report claims the pane, and again once a release has
+  // been sent: guards exit paths that can fire twice (signal + fatal
+  // handler) and releases from invocations that never reported.
+  let released = true
 
   // --seq is an option, so it must land before the `--` that starts the
   // resume argv.
@@ -195,11 +208,22 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
   const resumeArgs = (resumeArgv?: string[]): string[] =>
     resumeArgv && isValidResumeArgv(resumeArgv) ? ['--', ...resumeArgv] : []
 
+  const releaseArgs = (): string[] => [
+    'pane',
+    'release-agent',
+    paneId as string,
+    '--source',
+    SOURCE,
+    '--agent',
+    AGENT,
+  ]
+
   return {
     enabled,
 
     reportState(state, opts = {}) {
       if (!enabled) return
+      released = false
       const args = [
         'pane',
         'report-agent',
@@ -224,6 +248,7 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
 
     reportSession(agentSessionId, resumeArgv) {
       if (!enabled) return
+      released = false
       const args = [
         'pane',
         'report-agent-session',
@@ -240,21 +265,39 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
     },
 
     release() {
-      if (!enabled) return Promise.resolve()
+      if (!enabled || released) return Promise.resolve()
+      released = true
       return new Promise<void>((resolve) => {
-        enqueue({
-          kind: 'release',
-          args: [
-            'pane',
-            'release-agent',
-            paneId as string,
-            '--source',
-            SOURCE,
-            '--agent',
-            AGENT,
-          ],
-          done: resolve,
-        })
+        enqueue({ kind: 'release', args: releaseArgs(), done: resolve })
+      })
+    },
+
+    releaseNow() {
+      if (!enabled || released) return Promise.resolve()
+      released = true
+      // Queued reports are moot once we are leaving; settle any queued
+      // release waiters so nobody hangs on a job that will never dispatch.
+      for (const job of queue.splice(0)) {
+        if (job.kind === 'release') job.done()
+      }
+      lastStateSignature = null
+      return new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, timeoutMs)
+        timer.unref?.()
+        const finish = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+        try {
+          // Spawned synchronously: the default runner calls execFile
+          // inside its promise executor, so the child exists before a
+          // caller's process.exit() can preempt it.
+          Promise.resolve(run(binPath as string, withSeq(releaseArgs())))
+            .catch(() => undefined)
+            .then(finish)
+        } catch {
+          finish()
+        }
       })
     },
   }

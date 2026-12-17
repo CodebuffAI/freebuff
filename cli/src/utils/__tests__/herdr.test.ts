@@ -247,6 +247,71 @@ describe('herdr client queueing', () => {
   })
 })
 
+describe('herdr releaseNow (exit paths)', () => {
+  test('spawns synchronously, bypassing an in-flight report', async () => {
+    const { calls, run, releaseNext } = gatedRunner()
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('working') // dispatched, gated in flight
+    await flush()
+    client.reportState('idle') // queued behind it
+    const released = client.releaseNow()
+    // The release invocation exists before the in-flight report settles:
+    // a fatal path calling process.exit() right after still spawns it.
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'release-agent',
+    ])
+    expect(seqOf(calls[1])).toBeGreaterThan(seqOf(calls[0]))
+    await releaseNext() // working settles; queued idle was dropped
+    await releaseNext() // release settles
+    await released
+    expect(calls).toHaveLength(2)
+  })
+
+  test('idempotent until a report re-claims the pane', async () => {
+    const { calls, run } = recordingRunner()
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    await client.releaseNow() // never reported: no-op
+    client.reportState('idle')
+    await flush()
+    await client.releaseNow()
+    await client.releaseNow() // double exit path: still one release
+    await client.release()
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'release-agent',
+    ])
+    client.reportState('idle') // re-claims, dedupe was reset
+    await flush()
+    await client.releaseNow()
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'release-agent',
+      'report-agent',
+      'release-agent',
+    ])
+  })
+
+  test('never rejects when the runner throws or hangs', async () => {
+    const throwing = createHerdrClient({
+      env: ENABLED_ENV,
+      run: () => {
+        throw new Error('spawn failed')
+      },
+    })
+    throwing.reportState('idle')
+    await throwing.releaseNow()
+
+    const hanging = createHerdrClient({
+      env: ENABLED_ENV,
+      timeoutMs: 20,
+      run: () => new Promise<void>(() => {}),
+    })
+    hanging.reportState('idle')
+    await hanging.releaseNow() // bounded by timeoutMs
+  })
+})
+
 describe('isValidResumeArgv', () => {
   test('accepts a plain command with args', () => {
     expect(isValidResumeArgv(['freebuff', '--continue', 'chat-1'])).toBe(true)
