@@ -894,6 +894,7 @@ describe('android-arm64 (Termux) target', () => {
         FREEBUFF_BINARY_PATH: binaryPath,
         FREEBUFF_LOADER_PATH: join(cacheDir, 'ld-musl-aarch64.so.1'),
         FREEBUFF_LIBRARY_PATH: cacheDir,
+        CODEBUFF_RG_PATH: join(cacheDir, 'rg'),
       },
     })
   })

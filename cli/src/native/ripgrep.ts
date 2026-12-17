@@ -10,6 +10,11 @@ import { resolveBinaryDir } from '../utils/self-path'
 
 const getRipgrepPath = async (): Promise<string> => {
   const env = getCliEnv()
+  // Launcher-provided rg (android musl bundle) wins: the embedded
+  // glibc rg cannot exec on Termux.
+  if (env.CODEBUFF_RG_PATH) {
+    return env.CODEBUFF_RG_PATH
+  }
   // In dev mode, use the SDK's bundled ripgrep binary
   if (!env.CODEBUFF_IS_BINARY) {
     return getBundledRgPath()

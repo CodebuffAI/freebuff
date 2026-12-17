@@ -58,10 +58,20 @@ cp "$WORK/apks/usr/lib/libstdc++.so.6.0.33" "$WORK/bundle/"
 cp "$WORK/apks/usr/lib/libstdc++.so.6.0.33" "$WORK/bundle/libstdc++.so.6"
 cp "$WORK/apks/usr/lib/libgcc_s.so.1" "$WORK/bundle/"
 cp "$WORK/apks/usr/lib/libucontext.so.1" "$WORK/bundle/"
+# Static musl ripgrep (MIT/Unlicense): embedded glibc rg cannot exec
+# on Termux. Pinned + sha256-verified like the Alpine libraries.
+RG_TARBALL=ripgrep-16.0.0-aarch64-unknown-linux-musl.tar.gz
+curl -fsSL -o "$WORK/$RG_TARBALL" \
+  "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/$RG_TARBALL"
+echo "374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110  $WORK/$RG_TARBALL" \
+  | sha256sum -c - >/dev/null
+tar xzf "$WORK/$RG_TARBALL" -C "$WORK"
+cp "$WORK/ripgrep-16.0.0-aarch64-unknown-linux-musl/rg" "$WORK/bundle/rg"
+
 chmod 755 "$WORK/bundle"/*
 
 tar czf "$OUTPUT" -C "$WORK/bundle" \
   freebuff tree-sitter.wasm ld-musl-aarch64.so.1 \
-  libstdc++.so.6 libstdc++.so.6.0.33 libgcc_s.so.1 libucontext.so.1
+  libstdc++.so.6 libstdc++.so.6.0.33 libgcc_s.so.1 libucontext.so.1 rg
 echo "Wrote $OUTPUT"
 tar tzf "$OUTPUT"

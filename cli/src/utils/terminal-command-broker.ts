@@ -547,9 +547,17 @@ export async function serveTerminalCommandBroker(): Promise<void> {
     try {
       const request = await readRequest()
       if (stop.signal) return { ok: true, exitCode: null }
+      // Under an ELF-loader launch (Termux musl) LD_PRELOAD points at
+      // the bundled libucontext, which needs musl libc: leaking it to
+      // bionic shell children makes every command fail to link
+      // (CANNOT LINK EXECUTABLE ... libc.musl-aarch64.so.1 not found).
+      const childEnv = { ...request.env }
+      if (getSystemProcessEnv().FREEBUFF_LOADER_PATH) {
+        delete childEnv.LD_PRELOAD
+      }
       const child = spawn(request.executable, request.args, {
         cwd: request.cwd,
-        env: request.env,
+        env: childEnv,
         // Commands are non-interactive. Their output is relayed through the
         // broker, while stdin is EOF and no console handle exists to inherit.
         stdio: ['ignore', 'inherit', 'inherit'],

@@ -53,6 +53,8 @@ const ANDROID_BUNDLE_FILES = [
   'libstdc++.so.6.0.33',
   'libgcc_s.so.1',
   'libucontext.so.1',
+  // Static musl ripgrep: the embedded glibc rg cannot exec on Termux.
+  'rg',
 ]
 
 const ANDROID_TARGET_KEY = 'android-arm64'
@@ -87,6 +89,7 @@ function buildSpawnCommand({ platform, binaryPath, cacheDir, args }) {
       FREEBUFF_BINARY_PATH: binaryPath,
       FREEBUFF_LOADER_PATH: loaderPath,
       FREEBUFF_LIBRARY_PATH: cacheDir,
+      CODEBUFF_RG_PATH: path.join(cacheDir, 'rg'),
     },
   }
 }
