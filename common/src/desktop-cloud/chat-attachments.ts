@@ -1,6 +1,13 @@
 import { z } from 'zod/v4'
 import { PROJECT_FILE_MAX_BYTES, validProjectFileName } from './project-files'
 
+/** Only unscoped ZIP originals get the larger budget. Chat project files keep their own limit. */
+export const ARCHIVE_MAX_BYTES = 96 * 1024 * 1024
+export const isZipName = (name: string) => /\.zip$/i.test(name)
+function withinUploadLimit(file: { name: string; bytes: number; scope?: unknown }) {
+  return file.bytes <= PROJECT_FILE_MAX_BYTES || (!file.scope && isZipName(file.name))
+}
+
 /** Optional bounded vision/thumbnail derivative stored alongside a large or non-vision image. */
 export const chatAttachmentVisionSchema = z
   .object({
@@ -31,9 +38,11 @@ export const chatAttachmentUploadSchema = z
   .object({
     ...fields,
     kind: z.literal('upload'),
+    bytes: z.number().int().min(0).max(ARCHIVE_MAX_BYTES),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict()
+  .refine(withinUploadLimit)
 
 /** Originals awaiting a new chat, or files already added to its shared sources. */
 export const chatAttachmentSchema = z.discriminatedUnion('kind', [
@@ -104,11 +113,12 @@ export const chatAttachmentPresignUploadRequestSchema = z
   .object({
     name: z.string().refine(validProjectFileName),
     mediaType: z.string().regex(/^[\w.+-]+\/[\w.+-]+$/).max(120),
-    bytes: z.number().int().min(1).max(PROJECT_FILE_MAX_BYTES),
+    bytes: z.number().int().min(1).max(ARCHIVE_MAX_BYTES),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
     scope: chatAttachmentScopeSchema.optional(),
   })
   .strict()
+  .refine(withinUploadLimit)
 export type ChatAttachmentPresignUploadRequest = z.infer<
   typeof chatAttachmentPresignUploadRequestSchema
 >
