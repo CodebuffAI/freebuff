@@ -153,6 +153,7 @@ describe('startHerdrStateReporting', () => {
       client,
       chatStore,
       loginStore,
+      idleDelayMs: 0,
     })
     expect(reports.map((r) => r.state)).toEqual(['idle'])
 
@@ -176,6 +177,45 @@ describe('startHerdrStateReporting', () => {
     expect(reports).toHaveLength(4)
     expect(chatStore.listenerCount()).toBe(0)
     expect(loginStore.listenerCount()).toBe(0)
+  })
+
+  test('idle after working is debounced; turn-start flicker absorbed', () => {
+    const { client, reports } = recordingClient()
+    const chatStore = fakeStore(idleChat)
+    let scheduled: (() => void) | null = null
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      schedule: (fn) => {
+        scheduled = fn
+        return fn
+      },
+      cancelScheduled: () => {
+        scheduled = null
+      },
+    })
+    // Initial idle is immediate; working is immediate.
+    expect(reports.map((r) => r.state)).toEqual(['idle'])
+    chatStore.set({ ...idleChat, isChainInProgress: true })
+    // Brief idle gap at turn start: held, then working resumes.
+    chatStore.set(idleChat)
+    expect(reports.map((r) => r.state)).toEqual(['idle', 'working'])
+    chatStore.set({ ...idleChat, isChainInProgress: true })
+    expect(scheduled).toBeNull()
+    // Genuine idle: reported once the delay elapses.
+    chatStore.set(idleChat)
+    // (duplicate working: the real client dedupes identical reports)
+    expect(reports.map((r) => r.state)).toEqual(['idle', 'working', 'working'])
+    scheduled?.()
+    expect(reports.map((r) => r.state)).toEqual([
+      'idle',
+      'working',
+      'working',
+      'idle',
+    ])
+    stop()
   })
 
   test('login surface follows login-store error', () => {

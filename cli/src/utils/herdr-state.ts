@@ -186,11 +186,28 @@ export const startHerdrStateReporting = (deps: {
   session?: HerdrSessionTracker
   /** Project root for the resume argv's `--cwd` (read per report). */
   getCwd?: () => string | undefined
+  /**
+   * Debounce for working/blocked -> idle (default 1500ms). At turn start
+   * the store briefly reads idle between submit and chain start (live
+   * observed ~1.3s, milestone 6), which would flicker the pane idle
+   * mid-turn; a short delay absorbs that gap. Initial idle and
+   * non-idle reports are never delayed.
+   */
+  idleDelayMs?: number
+  schedule?: (fn: () => void, ms: number) => unknown
+  cancelScheduled?: (handle: unknown) => void
 }): (() => void) => {
   const { surface, client, chatStore, loginStore, session, getCwd } = deps
   if (!client.enabled) return () => {}
+  const idleDelayMs = deps.idleDelayMs ?? 1500
+  const schedule = deps.schedule ?? ((fn, ms) => setTimeout(fn, ms) as unknown)
+  const cancelScheduled =
+    deps.cancelScheduled ??
+    ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>))
+  let lastReported: HerdrState | null = null
+  let pendingIdle: unknown = null
 
-  const report = () => {
+  const report = (allowIdle = false) => {
     const chat = chatStore.getState()
     const { state, message } = deriveHerdrState({
       surface,
@@ -203,6 +220,26 @@ export const startHerdrStateReporting = (deps: {
       capacityWait: chat.isCapacityWait,
       pendingBashCount: chat.pendingBashMessages.length,
     })
+    if (
+      state === 'idle' &&
+      !allowIdle &&
+      idleDelayMs > 0 &&
+      lastReported !== null &&
+      lastReported !== 'idle'
+    ) {
+      if (pendingIdle === null) {
+        pendingIdle = schedule(() => {
+          pendingIdle = null
+          report(true)
+        }, idleDelayMs)
+      }
+      return
+    }
+    if (pendingIdle !== null) {
+      cancelScheduled(pendingIdle)
+      pendingIdle = null
+    }
+    lastReported = state
     client.reportState(state, {
       message,
       ...herdrSessionReportOptions(session?.getChatId(), getCwd?.()),
@@ -219,6 +256,10 @@ export const startHerdrStateReporting = (deps: {
     client.reportSession(chatId, buildHerdrResumeArgv(chatId, getCwd?.()))
   })
   return () => {
+    if (pendingIdle !== null) {
+      cancelScheduled(pendingIdle)
+      pendingIdle = null
+    }
     unsubscribeChat()
     unsubscribeLogin()
     unsubscribeSession?.()
