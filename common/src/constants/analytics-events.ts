@@ -444,6 +444,7 @@ export enum AnalyticsEvent {
   // `platform`/`appVersion` stamped by the server. The names and their props
   // are the allowlist in common/src/analytics/client-events.ts.
   MOBILE_APP_OPENED = 'mobile.app_opened',
+  MOBILE_AD_ACQUISITION = 'freebuff.mobile_ad_acquisition',
   MOBILE_REVIEW_PROMPT = 'mobile.review_prompt',
   MOBILE_PUSH_TAPPED = 'mobile.push_tapped',
   MOBILE_FEATURE_USED = 'mobile.feature_used',
