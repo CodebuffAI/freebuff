@@ -126,11 +126,13 @@ export function costLadderPopoverText(
  * account by it wherever the ladder is resolved, so it is the real thing,
  * enforcement included, not a picture.
  *
- *  - `arm`: `experiment` follows the account's own arm; `ladder` and
- *    `control` force one (and record no exposure).
+ *  - `arm`: `experiment` follows the account's own arm; `ladder`, `triple`
+ *    and `control` force one (and record no exposure). `ladder` is the
+ *    group's own limits (`ladder_limits_2026_12`'s paywall `control` in tiers
+ *    1 and 2); `triple` is that A/B's `triple` arm, its limits stretched.
  *  - `group`: the ladder's thresholds, whatever the account's access tier,
- *    country or plan; null keeps its own, and under `ladder` an account
- *    with none gets limited's.
+ *    country or plan; null keeps its own, and an account with none gets
+ *    limited's under `ladder` and tier 1's under `triple`.
  *  - `startUsd`: null is the live counter. A number is where today's cost
  *    starts, and the account's real use from then adds to it, so a stop can
  *    be left one turn from closing and closed for real.
@@ -140,9 +142,17 @@ export function costLadderPopoverText(
 export const COST_LADDER_ADMIN_ARMS = [
   'experiment',
   'ladder',
+  'triple',
   'control',
 ] as const
 export type CostLadderAdminArm = (typeof COST_LADDER_ADMIN_ARMS)[number]
+
+/** Whether an admin's view puts its account on the ladder. */
+export function costLadderAdminArmOnLadder(
+  arm: CostLadderAdminArm | null | undefined,
+): boolean {
+  return arm === 'ladder' || arm === 'triple'
+}
 
 export interface CostLadderAdminView {
   arm: CostLadderAdminArm
