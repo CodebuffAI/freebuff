@@ -171,9 +171,10 @@ const REALTIME_PREPARATION_PROGRAM = String.raw`
 import { realpath, mkdir, lstat, writeFile } from 'node:fs/promises';
 import { resolve, relative, isAbsolute, join, sep } from 'node:path';
 const safeError = (message) => Object.assign(new Error(message), { safe: true });
+const normalizeWindowsDriveRoot = (value) => process.platform === 'win32' && /^[a-zA-Z]:$/.test(value) ? value + sep : value;
 try {
-  const root = await realpath(process.cwd());
-  const project = await realpath(resolve(root, input.projectDirectory));
+  const root = normalizeWindowsDriveRoot(await realpath(process.cwd()));
+  const project = normalizeWindowsDriveRoot(await realpath(resolve(root, input.projectDirectory)));
   const rel = relative(root, project);
   if (rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) throw safeError('Choose a project directory inside this workspace.');
   const directory = join(project, 'freebuff-realtime');

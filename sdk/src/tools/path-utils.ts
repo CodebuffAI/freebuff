@@ -1,8 +1,13 @@
 import path from 'path'
 
+import { normalizeWindowsDriveRoot } from '@codebuff/common/desktop-cloud/windows-drive-root'
+
 import { translateGitBashPath } from './windows-bash'
 
 import type { WindowsShellPathDependencies } from './windows-bash'
+
+type PathOps = Pick<typeof path, 'resolve' | 'relative' | 'isAbsolute' | 'sep'>
+type PathDependencies = WindowsShellPathDependencies & { pathOps?: PathOps }
 
 export type ResolvedProjectPath = {
   fullPath: string
@@ -14,27 +19,30 @@ export type ResolvedFilePath = ResolvedProjectPath & {
   isWithinProject: boolean
 }
 
-function escapesProject(relativePath: string): boolean {
+function escapesProject(relativePath: string, paths: PathOps = path): boolean {
   return (
     relativePath === '..' ||
-    relativePath.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relativePath)
+    relativePath.startsWith(`..${paths.sep}`) ||
+    paths.isAbsolute(relativePath)
   )
 }
 
 export function resolveFilePathWithinProject(
   projectRoot: string,
   filePath: string,
-  dependencies: WindowsShellPathDependencies = {},
+  dependencies: PathDependencies = {},
 ): ResolvedProjectPath | null {
-  const resolvedRoot = path.resolve(projectRoot)
+  const paths = dependencies.pathOps ?? path
+  const resolvedRoot = paths.resolve(
+    normalizeWindowsDriveRoot(projectRoot, dependencies.platform),
+  )
   const nativeFilePath = translateGitBashPath(filePath, dependencies)
-  const fullPath = path.isAbsolute(nativeFilePath)
-    ? path.resolve(nativeFilePath)
-    : path.resolve(resolvedRoot, nativeFilePath)
-  const relativePath = path.relative(resolvedRoot, fullPath)
+  const fullPath = paths.isAbsolute(nativeFilePath)
+    ? paths.resolve(nativeFilePath)
+    : paths.resolve(resolvedRoot, nativeFilePath)
+  const relativePath = paths.relative(resolvedRoot, fullPath)
 
-  if (relativePath === '' || escapesProject(relativePath)) {
+  if (relativePath === '' || escapesProject(relativePath, paths)) {
     return null
   }
 
@@ -56,15 +64,19 @@ export function resolveFilePathWithinProject(
 export function resolveFilePath(
   projectRoot: string,
   filePath: string,
-  dependencies: WindowsShellPathDependencies = {},
+  dependencies: PathDependencies = {},
 ): ResolvedFilePath {
-  const resolvedRoot = path.resolve(projectRoot)
+  const paths = dependencies.pathOps ?? path
+  const resolvedRoot = paths.resolve(
+    normalizeWindowsDriveRoot(projectRoot, dependencies.platform),
+  )
   const nativeFilePath = translateGitBashPath(filePath, dependencies)
-  const fullPath = path.isAbsolute(nativeFilePath)
-    ? path.resolve(nativeFilePath)
-    : path.resolve(resolvedRoot, nativeFilePath)
-  const relativePath = path.relative(resolvedRoot, fullPath)
-  const isWithinProject = relativePath !== '' && !escapesProject(relativePath)
+  const fullPath = paths.isAbsolute(nativeFilePath)
+    ? paths.resolve(nativeFilePath)
+    : paths.resolve(resolvedRoot, nativeFilePath)
+  const relativePath = paths.relative(resolvedRoot, fullPath)
+  const isWithinProject =
+    relativePath !== '' && !escapesProject(relativePath, paths)
   const displayPath = isWithinProject ? relativePath : fullPath
 
   return { fullPath, relativePath: displayPath, isWithinProject }
