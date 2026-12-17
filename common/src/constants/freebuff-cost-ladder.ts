@@ -107,9 +107,9 @@ export function costLadderClamp(
 /** The popover over the slider when a stop closes, or on a press on a
  *  closed or paid stop, beside its Upgrade button (product copy, 2026-12-06,
  *  Victor; shortened 2026-12-16: "the limit being hit for today / come back
- *  tomorrow or upgrade", keeping "to prevent model abuse"). "limit hit for
- *  today" is what the reliability classifier reads (freebuff/web's
- *  `reliability/queries.ts`). */
+ *  tomorrow or upgrade"; 2026-12-17, Victor: "to prevent model abuse"
+ *  dropped, and "rate limit" for "limit"). "limit hit for today" is what the
+ *  reliability classifier reads (freebuff/web's `reliability/queries.ts`). */
 export function costLadderPopoverText(
   stop: CostLadderStop,
   reason: 'closed' | 'paid',
@@ -117,7 +117,7 @@ export function costLadderPopoverText(
   const label = COST_LADDER_STOP_COPY[stop].label
   return reason === 'paid'
     ? `${label} needs a paid plan.`
-    : `${label} limit hit for today to prevent model abuse. Come back tomorrow or upgrade.`
+    : `${label} rate limit hit for today. Come back tomorrow or upgrade.`
 }
 
 /**
