@@ -55,6 +55,7 @@ import {
   REFUSE_FOREIGN_PRELOAD,
 } from './utils/preload-guard'
 import { getCliEnv } from './utils/env'
+import { getHerdrClient } from './utils/herdr'
 import { getConfigDir, tightenConfigDirMode } from './utils/config-dir'
 import { isDoctorInvocation, runDoctorCommand } from './doctor'
 import {
@@ -390,6 +391,15 @@ async function main(): Promise<void> {
 
   const isLoginCommand = command === 'login'
 
+  // Claim the herdr pane early (no-op outside herdr) so startup and the
+  // pre-renderer trust prompt below are visible as working/blocked instead
+  // of a plain terminal. Only the interactive TUI reports: login exits
+  // below, and doctor//import/smoke/broker invocations exit before this.
+  // The app's surface subscription takes over once it mounts.
+  if (!isLoginCommand) {
+    getHerdrClient().reportState('working', { message: 'Starting' })
+  }
+
   await initializeApp({ cwd })
 
   // Set the auth token for the API client
@@ -475,7 +485,18 @@ async function main(): Promise<void> {
     trustAll:
       trustAgents || isTruthyOptIn(getCliEnv().CODEBUFF_TRUST_AGENT_DIRS),
     storePath: getTrustStorePath(),
-    prompt: promptForAgentDirTrust,
+    // The trust prompt is a plain readline question before the TUI exists;
+    // report blocked while it waits for an answer, then back to starting.
+    prompt: async (inventory) => {
+      getHerdrClient().reportState('blocked', {
+        message: 'Waiting for repository trust confirmation',
+      })
+      try {
+        return await promptForAgentDirTrust(inventory)
+      } finally {
+        getHerdrClient().reportState('working', { message: 'Starting' })
+      }
+    },
     notify: (message) => {
       console.log(yellow(message))
     },

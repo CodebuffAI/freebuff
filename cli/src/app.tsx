@@ -11,6 +11,7 @@ import { useAuthQuery } from './hooks/use-auth-query'
 import { useAuthState } from './hooks/use-auth-state'
 import { useFreebuffModelCatalog } from './hooks/use-freebuff-model-catalog'
 import { useFreebuffSession } from './hooks/use-freebuff-session'
+import { useHerdrStateReporting } from './hooks/use-herdr-state-reporting'
 import { useTerminalFocus } from './hooks/use-terminal-focus'
 import { getProjectRoot, startNewChat } from './project-files'
 import { useChatHistoryStore } from './state/chat-history-store'
@@ -202,6 +203,30 @@ export const App = ({
     // 4xx client errors (401, 403, etc.) keep 'ok' - network is fine, just auth failed
   }
 
+  const showLoginModal =
+    requireAuth !== null &&
+    isAuthenticated === false &&
+    !hasSelectedByokConnection &&
+    authStatus === 'ok'
+
+  // Report idle/working/blocked to herdr when running in a herdr pane.
+  // 'starting' until auth resolves, so the pane never reads idle before
+  // the first real screen (login gate or chat prompt) is known.
+  useHerdrStateReporting(
+    showProjectPicker
+      ? 'project-picker'
+      : showLoginModal
+        ? 'login'
+        : requireAuth === null ||
+            (isAuthenticated === null && !hasSelectedByokConnection) ||
+            // A stored token reads as authenticated before the auth query
+            // verifies it; stay 'starting' until it settles so an invalid
+            // token goes working -> blocked, never flashing idle.
+            (!hasSelectedByokConnection && authQuery.isPending)
+          ? 'starting'
+          : 'chat',
+  )
+
   // Render project picker FIRST when at home directory or outside a project.
   // This deliberately precedes the login/auth and free-session gates so the
   // user always gets to pick a working directory before anything else — auth
@@ -218,12 +243,7 @@ export const App = ({
 
   // Render login modal when not authenticated AND auth service is reachable
   // Don't show login modal during network outages OR while retrying
-  if (
-    requireAuth !== null &&
-    isAuthenticated === false &&
-    !hasSelectedByokConnection &&
-    authStatus === 'ok'
-  ) {
+  if (showLoginModal) {
     return (
       <LoginModal
         onLoginSuccess={handleLoginSuccess}
