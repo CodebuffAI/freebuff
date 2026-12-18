@@ -201,9 +201,12 @@ export interface FreebuffFreebucksWindow {
 /** One paid hour still running, as `FreebuffFreebucksWindow.openHours`. */
 export interface FreebuffFreebucksOpenHour {
   /** Freebucks this hour's debit took from the daily pool (the wallet's part
-   *  is not usage). A refunded hour is not listed at all. */
+   *  is not usage). A refunded hour is not listed at all. A paused hour sends
+   *  only the part its kept time is worth. */
   amount: number
-  /** ISO instants of the hour the debit bought. */
+  /** ISO instants of the hour the debit bought, or of the time it runs once
+   *  a pause moved it. A paused hour starts after now (its kept time placed
+   *  at the end of its hold), so its share stays whole until it resumes. */
   startsAt: string
   endsAt: string
 }
