@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   buildHerdrResumeArgv,
+  createHerdrReportGate,
   createHerdrSessionTracker,
   deriveHerdrState,
   herdrSessionReportOptions,
@@ -219,6 +220,64 @@ describe('startHerdrStateReporting', () => {
       'idle',
     ])
     stop()
+  })
+
+  test('shared gate: surface-change restart mid-turn does not report idle', () => {
+    const { client, reports } = recordingClient()
+    const chatStore = fakeStore(idleChat)
+    const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
+    const gate = createHerdrReportGate()
+    let scheduled: (() => void) | null = null
+    const schedule = (fn: () => void) => {
+      scheduled = fn
+      return fn
+    }
+    const cancelScheduled = () => {
+      scheduled = null
+    }
+    // Turn starts on the chat surface: idle -> working.
+    const stopFirst = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore,
+      gate,
+      schedule,
+      cancelScheduled,
+    })
+    chatStore.set({ ...idleChat, isChainInProgress: true })
+    expect(reports.map((r) => r.state)).toEqual(['idle', 'working'])
+    // Surface flaps (effect restart) while the store briefly reads idle
+    // between submit and chain start. With a per-instance gate the new
+    // instance's initial idle would bypass the debounce and herdr's
+    // prompt --wait would match it as completion; the shared gate holds
+    // it.
+    chatStore.set(idleChat)
+    stopFirst()
+    const stopSecond = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore,
+      gate,
+      schedule,
+      cancelScheduled,
+    })
+    expect(reports.map((r) => r.state)).toEqual(['idle', 'working'])
+    // Chain resumes: pending idle is cancelled, still no idle report.
+    chatStore.set({ ...idleChat, isChainInProgress: true })
+    expect(scheduled).toBeNull()
+    expect(reports.map((r) => r.state)).toEqual(['idle', 'working', 'working'])
+    // Genuine turn end: idle once the debounce elapses.
+    chatStore.set(idleChat)
+    scheduled?.()
+    expect(reports.map((r) => r.state)).toEqual([
+      'idle',
+      'working',
+      'working',
+      'idle',
+    ])
+    stopSecond()
   })
 
   test('login surface follows login-store error', () => {

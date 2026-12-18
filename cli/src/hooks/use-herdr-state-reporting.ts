@@ -10,6 +10,7 @@ import { useLoginStore } from '../state/login-store'
 import { getHerdrClient } from '../utils/herdr'
 import { getProgramStatusReporter } from '../utils/program-status'
 import {
+  createHerdrReportGate,
   createHerdrSessionTracker,
   startHerdrStateReporting,
 } from '../utils/herdr-state'
@@ -47,11 +48,17 @@ export const useHerdrStateReporting = (
     [],
   )
 
+  // One debounce gate per app mount, surviving surface changes: a
+  // restarted reporting instance must not reset the idle debounce and
+  // report idle mid-turn (see HerdrReportGate).
+  const reportGate = useMemo(() => createHerdrReportGate(), [])
+
   useEffect(
     () =>
       startHerdrStateReporting({
         surface,
         client,
+        gate: reportGate,
         chatStore: useChatStore,
         loginStore: useLoginStore,
         session: sessionTracker,
@@ -59,6 +66,6 @@ export const useHerdrStateReporting = (
         onState: ({ state, kind }) =>
           getProgramStatusReporter().report(state, kind),
       }),
-    [surface, client, sessionTracker],
+    [surface, client, sessionTracker, reportGate],
   )
 }
