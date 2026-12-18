@@ -104,6 +104,14 @@ const UPLOAD_ATTEMPTS = 4
 const UPLOAD_RETRY_MS = [2_000, 5_000, 15_000]
 /** A rate-limit wait longer than this fails the deploy instead. */
 const MAX_UPLOAD_WAIT_MS = 60_000
+// A usage check can defer a publish for a minute plus up to a minute of
+// per-owner jitter. Only extend the wait for that explicit pre-write refusal
+// when the caller can still cancel. Never retry an ambiguous write.
+function maxRetryWaitMs(status: number, code?: string, signal?: AbortSignal) {
+  return signal && status === 503 && code === 'sites_usage_unavailable'
+    ? 120_000
+    : MAX_UPLOAD_WAIT_MS
+}
 /** Transient upstream statuses safe to retry once on idempotent GET reads. */
 const TRANSIENT_GET_STATUSES = new Set([502, 503, 504])
 const DEFAULT_GET_RETRY_DELAY_MS = 300
@@ -328,7 +336,8 @@ export class SitesClient {
           preMutationDelays &&
           attempt < preMutationDelays.length &&
           !signal?.aborted &&
-          (retryAfterMs === undefined || retryAfterMs <= MAX_UPLOAD_WAIT_MS)
+          (retryAfterMs === undefined ||
+            retryAfterMs <= maxRetryWaitMs(response.status, data.error, signal))
         ) {
           const waitMs =
             this.options.preMutationRetryDelayMs ??
@@ -669,7 +678,8 @@ export class SitesClient {
           attempt >= UPLOAD_ATTEMPTS ||
           !(
             [429, 502, 503].includes(error.status) &&
-            (error.retryAfterMs ?? 0) <= MAX_UPLOAD_WAIT_MS
+            (error.retryAfterMs ?? 0) <=
+              maxRetryWaitMs(error.status, error.serverCode, signal)
           )
         )
           throw error

@@ -608,7 +608,8 @@ describe('a rejected argument says which one', () => {
               error: 'sites_usage_unavailable',
               message: 'Hosting usage is being checked. Try again shortly.',
             },
-            { status: 503 },
+            // The shared minute of backoff plus the owner's restart spread.
+            { status: 503, headers: { 'Retry-After': '120' } },
           )
         return Response.json({ operation: { id: 'op-1', state: 'succeeded' } })
       },
@@ -619,6 +620,7 @@ describe('a rejected argument says which one', () => {
         'POST',
         {},
         idempotencyKey,
+        new AbortController().signal,
       ),
     ).toEqual({ operation: { id: 'op-1', state: 'succeeded' } })
     expect(usageCalls).toBe(2)
@@ -680,6 +682,11 @@ describe('a rejected argument says which one', () => {
           { error: 'sites_busy' },
           { status: 503, headers: { 'Retry-After': '120' } },
         ),
+      () =>
+        Response.json(
+          { error: 'sites_usage_unavailable' },
+          { status: 503, headers: { 'Retry-After': '121' } },
+        ),
     ]) {
       let calls = 0
       const noRetryClient = new SitesClient({
@@ -693,7 +700,13 @@ describe('a rejected argument says which one', () => {
         },
       })
       await expect(
-        noRetryClient.request('', 'POST', { id: 's', name: 'A' }),
+        noRetryClient.request(
+          '',
+          'POST',
+          { id: 's', name: 'A' },
+          undefined,
+          new AbortController().signal,
+        ),
       ).rejects.toMatchObject({ status: 503, code: 'sites_request_failed' })
       expect(calls).toBe(1)
     }
@@ -705,13 +718,12 @@ describe('a rejected argument says which one', () => {
       getToken: () => 'token',
       host: 'https://example.invalid',
       originApp: 'web',
-      preMutationRetryDelayMs: 60_000,
       fetcher: async () => {
         abortRetryCalls++
         setTimeout(() => abortController.abort(new DOMException('stop', 'AbortError')), 5)
         return Response.json(
           { error: 'sites_usage_unavailable' },
-          { status: 503 },
+          { status: 503, headers: { 'Retry-After': '90' } },
         )
       },
     })
