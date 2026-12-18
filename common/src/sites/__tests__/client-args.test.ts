@@ -590,6 +590,46 @@ describe('a rejected argument says which one', () => {
       expect({ path, method, attempts: await attempts(path, method, body) }).toEqual({ path, method, attempts: 1 })
   })
 
+  test('a renewed usage cooldown can use only the time left from the first wait', async () => {
+    const publish = (seconds: number[], signal?: AbortSignal) => {
+      const key = crypto.randomUUID()
+      const client = new SitesClient({
+        getToken: () => crypto.randomUUID(),
+        host: 'https://example.invalid',
+        originApp: 'web',
+        preMutationRetryDelayMs: 0,
+        fetcher: async (_url, init) => {
+          if (new Headers(init.headers).get('Idempotency-Key') !== key)
+            return Response.json({ error: 'unexpected_key' }, { status: 409 })
+          const delay = seconds.shift()
+          return delay === undefined
+            ? Response.json({ operation: { state: 'succeeded' } })
+            : Response.json(
+                { error: 'sites_usage_unavailable' },
+                { status: 503, headers: { 'Retry-After': String(delay) } },
+              )
+        },
+      })
+      return client.request(
+        '/site/environments/production/deployments',
+        'POST',
+        {},
+        key,
+        signal,
+      )
+    }
+    const { signal } = new AbortController()
+    const refused = { status: 503, serverCode: 'sites_usage_unavailable' }
+    expect(await publish([43, 77], signal)).toEqual({
+      operation: { state: 'succeeded' },
+    })
+    await expect(publish([43, 78], signal)).rejects.toMatchObject(refused)
+    await expect(publish([0, 10], signal)).rejects.toMatchObject(refused)
+    await expect(publish([10, 0], signal)).rejects.toMatchObject(refused)
+    await expect(publish([10, 10, 10], signal)).rejects.toMatchObject(refused)
+    await expect(publish([10, 10])).rejects.toMatchObject(refused)
+  })
+
   test('mutations retry explicit pre-mutation 503s (sites_usage_unavailable, sites_busy) while never retrying bare 503s or other errors', async () => {
     const idempotencyKey = 'request-pre-mutation-1'
     const seenKeys: (string | null)[] = []

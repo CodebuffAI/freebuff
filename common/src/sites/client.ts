@@ -212,6 +212,7 @@ export class SitesClient {
     const retryDelayMs =
       this.options.getRetryDelayMs ?? DEFAULT_GET_RETRY_DELAY_MS
     let requestKey = idempotencyKey
+    let remainingUsageWaitMs = 0
     // All callers construct a relative path from validated ids; no redirects may receive the bearer.
     for (let attempt = 0; ; attempt++) {
       let response: Response
@@ -332,13 +333,22 @@ export class SitesClient {
           typeof data.error === 'string'
             ? PRE_MUTATION_RETRY_DELAYS_MS[data.error]
             : undefined
+        // Another owner can trigger a new shared cooldown while we wait.
+        // Honor one renewal only if both refusals specified a delay and
+        // the two waits together fit the original cancellable wait budget.
+        const maxWaitMs = maxRetryWaitMs(response.status, data.error, signal)
+        const usageCooldown =
+          data.error === 'sites_usage_unavailable' && retryAfterMs !== undefined
+        const renewedCooldown =
+          attempt === 1 && usageCooldown && retryAfterMs <= remainingUsageWaitMs
         if (
           preMutationDelays &&
-          attempt < preMutationDelays.length &&
+          (attempt < preMutationDelays.length || renewedCooldown) &&
           !signal?.aborted &&
-          (retryAfterMs === undefined ||
-            retryAfterMs <= maxRetryWaitMs(response.status, data.error, signal))
+          (retryAfterMs === undefined || retryAfterMs <= maxWaitMs)
         ) {
+          if (attempt === 0 && signal && usageCooldown)
+            remainingUsageWaitMs = maxWaitMs - retryAfterMs
           const waitMs =
             this.options.preMutationRetryDelayMs ??
             retryAfterMs ??
