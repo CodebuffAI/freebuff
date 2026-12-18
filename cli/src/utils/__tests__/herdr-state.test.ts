@@ -1076,9 +1076,10 @@ describe('queue turn lifecycle', () => {
     queueStore.set(queueSnap(['q1', 'q2']))
     queueStore.set(queueSnap(['q2'], { processing: true }))
     chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
-    // q1 chain ends while q2 still queued: q1 completes exactly,
-    // without waiting for idle/debounce.
+    // q1 chain ends and its dispatch releases while q2 still queued:
+    // q1 completes exactly, without waiting for idle/debounce.
     chatStore.set({ ...idleChat, messages: [{ id: 'ai-1', variant: 'ai' }] })
+    queueStore.set(queueSnap(['q2']))
     queueStore.set(queueSnap([], { processing: true }))
     chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
     queueStore.set(queueSnap([]))
@@ -1161,27 +1162,80 @@ describe('queue turn lifecycle', () => {
     stop()
   })
 
-  test('sponsored/wake chain synthesizes; queued user turn waits behind', () => {
+  test('chain flap while prompt queued: one prompt, one turn (herdr.9 ephemeral turn)', () => {
     const { turnEvents, chatStore, queueStore, stop } = setup()
     queueStore.set(queueSnap(['q1']))
-    // Sponsored chain starts while q1 still queued: synthesized turn,
-    // q1 not falsely started.
+    // Pre-claim chain flap (validation/title/admission chain claims
+    // and releases while q1 is still queued), twice. Neither flap may
+    // synthesize its own accepted/started/completed turn: that
+    // ephemeral turn settled herdr prompt --wait before the answer.
+    for (let i = 0; i < 2; i++) {
+      chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+      chatStore.set({ ...idleChat, messages: [] })
+    }
+    expect(turnEvents.map((e) => [e.event, e.turnId])).toEqual([
+      ['prompt_accepted', 'q1'],
+    ])
+    // Real dispatch: dequeue, chain claims, answer, dispatch releases.
+    queueStore.set(queueSnap([], { processing: true }))
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    chatStore.set({
+      ...idleChat,
+      messages: [{ id: 'ai-1', variant: 'ai' }],
+    })
+    queueStore.set(queueSnap([]))
+    expect(turnEvents.map((e) => [e.event, e.turnId])).toEqual([
+      ['prompt_accepted', 'q1'],
+      ['turn_started', 'q1'],
+      ['turn_completed', 'q1'],
+    ])
+    stop()
+  })
+
+  test('chain flap mid-dispatch does not complete the open turn', () => {
+    const { turnEvents, chatStore, queueStore, stop } = setup()
+    queueStore.set(queueSnap(['q1', 'q2']))
+    queueStore.set(queueSnap(['q2'], { processing: true }))
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    // Chain releases but q1's dispatch is still processing (flap
+    // inside sendMessage) and q2 waits behind: no exact completion.
+    chatStore.set({ ...idleChat, messages: [] })
+    expect(turnEvents.map((e) => [e.event, e.turnId])).toEqual([
+      ['prompt_accepted', 'q1'],
+      ['prompt_accepted', 'q2'],
+      ['turn_started', 'q1'],
+    ])
+    // Chain reclaims, answers, dispatch releases: q1 completes once.
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    chatStore.set({
+      ...idleChat,
+      messages: [{ id: 'ai-1', variant: 'ai' }],
+    })
+    queueStore.set(queueSnap(['q2']))
+    expect(turnEvents.at(-1)).toEqual({
+      event: 'turn_completed',
+      turnId: 'q1',
+      opts: { outcome: 'done' },
+    })
+    stop()
+  })
+
+  test('sponsored/wake chain while user prompt queued emits no synthesized turn', () => {
+    const { turnEvents, chatStore, queueStore, stop } = setup()
+    queueStore.set(queueSnap(['q1']))
+    // A chain with no dequeued user prompt (sponsored/wake, or the
+    // queued prompt's own pre-claim flap — indistinguishable here)
+    // must not synthesize a turn ahead of the accepted q1: herdr's
+    // prompt --wait binds to the first turn and would settle on it.
     chatStore.set({
       ...idleChat,
       isChainInProgress: true,
       messages: [{ id: 'msg-0', variant: 'user' }],
     })
+    chatStore.set({ ...idleChat, messages: [{ id: 'ai-s', variant: 'ai' }] })
     expect(turnEvents.map((e) => [e.event, e.turnId])).toEqual([
       ['prompt_accepted', 'q1'],
-      ['prompt_accepted', 'msg-0'],
-      ['turn_started', 'msg-0'],
     ])
-    chatStore.set({ ...idleChat, messages: [{ id: 'ai-s', variant: 'ai' }] })
-    expect(turnEvents.at(-1)).toEqual({
-      event: 'turn_completed',
-      turnId: 'msg-0',
-      opts: { outcome: 'done' },
-    })
     queueStore.set(queueSnap([], { processing: true }))
     chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
     expect(turnEvents.at(-1)).toEqual({

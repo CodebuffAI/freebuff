@@ -76,9 +76,13 @@ starts completes as `cancelled`, and completion with prompts queued
 behind is exact (no idle debounce). A user-paused queue or failed
 session admission reads `blocked` for the waiting turn; admission in
 flight reads `working`, so the pane never flickers idle between Enter
-and chain start. Sponsored/background-wake turns have no user-queue
-enqueue point and synthesize `prompt_accepted` + `turn_started` at
-chain start. `turn_id` is the queued message's id for user prompts,
+and chain start. One prompt is one turn: a chain flap before the
+queued prompt is dequeued (validation/title/admission) or inside its
+still-processing dispatch never synthesizes or completes a turn.
+Sponsored/background-wake turns have no user-queue enqueue point and
+synthesize `prompt_accepted` + `turn_started` at chain start, unless a
+user prompt is already accepted and queued, in which case no
+synthesized turn is emitted ahead of it. `turn_id` is the queued message's id for user prompts,
 otherwise the user message's id when available or generated per turn;
 it is never reused. Events share the state reports'
 monotonic `--seq`, are never coalesced or dropped (a queued

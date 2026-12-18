@@ -567,13 +567,17 @@ export const startHerdrStateReporting = (deps: {
     }
 
     // Open turn ended while accepted prompts wait behind it: derived
-    // state is queue working/blocked, chain inactive. Exact boundary,
-    // no debounce — each queued prompt keeps its own turn.
+    // state is queue working/blocked, chain inactive, and the open
+    // turn's dispatch has released (processingTurnId moved on).
+    // Exact boundary, no debounce — each queued prompt keeps its own
+    // turn. While its dispatch is still processing, a chain release
+    // is a flap inside sendMessage, not the turn's end.
     if (
       gate.openTurn &&
       !turnActive &&
       gate.pendingTurns.length > 0 &&
-      derived.state !== 'idle'
+      derived.state !== 'idle' &&
+      gate.processingTurnId !== gate.openTurn.turnId
     ) {
       completeOpenTurn()
     }
@@ -588,6 +592,15 @@ export const startHerdrStateReporting = (deps: {
         head.outcomeAtOpen = deriveHerdrTurnOutcome(messages)
         gate.openTurn = head
         client.reportTurnEvent('turn_started', head.turnId)
+      } else if (head) {
+        // A user prompt is accepted and still queued. This chain is
+        // either its own pre-claim flap (validation/title/admission
+        // chain claiming and releasing before dequeue) or a
+        // sponsored/wake chain running ahead of it — indistinguishable
+        // here, and synthesizing a turn for it is the herdr.9 bug:
+        // the ephemeral turn completed in ~40ms and settled herdr
+        // prompt --wait before the real answer. One prompt, one
+        // turn: emit nothing; the queued turn starts at its dequeue.
       } else {
         // No dequeued user prompt owns this chain: sponsored,
         // background-wake, or direct send. Synthesize accepted+started
@@ -646,8 +659,16 @@ export const startHerdrStateReporting = (deps: {
       return
     }
 
-    // Idle: the open turn is over, once the idle is settled.
-    if (gate.openTurn && idleSettled) completeOpenTurn()
+    // Idle: the open turn is over, once the idle is settled and its
+    // dispatch has released (a chain flap inside a still-processing
+    // dispatch must not complete it, however long the flap lasts).
+    if (
+      gate.openTurn &&
+      idleSettled &&
+      gate.processingTurnId !== gate.openTurn.turnId
+    ) {
+      completeOpenTurn()
+    }
   }
 
   const report = (allowIdle = false) => {
