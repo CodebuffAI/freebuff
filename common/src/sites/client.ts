@@ -175,6 +175,10 @@ export type SiteRequestContext = {
 
 export class SitesClient {
   private context = new AsyncLocalStorage<SiteRequestContext>()
+  // A Desktop Publish may wait across a change of account or checkout.
+  // Keep its live grant out of the serialized product context and isolate
+  // it from concurrent operations on the same client.
+  protected readonly requestGuard = new AsyncLocalStorage<() => void>()
   constructor(
     private options: {
       getToken: () => string | null | undefined
@@ -215,6 +219,7 @@ export class SitesClient {
     let remainingUsageWaitMs = 0
     // All callers construct a relative path from validated ids; no redirects may receive the bearer.
     for (let attempt = 0; ; attempt++) {
+      this.requestGuard.getStore()?.()
       let response: Response
       try {
         response = await (this.options.fetcher ?? fetch)(
