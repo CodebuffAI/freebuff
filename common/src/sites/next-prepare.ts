@@ -110,6 +110,46 @@ export function nextPreparationScript(
   )
 }
 
+// Both local preparation programs use Node first and the running Desktop Bun
+// when Node is absent. Keep the child environment restricted in either case.
+export async function runLocalPreparation(
+  attempt: (command: string, args: string[], env: NodeJS.ProcessEnv) => Promise<string | null>,
+): Promise<string | null> {
+  const env = nextPreparationEnvironment(process.env)
+  const bun = process.versions.bun ? process.execPath : undefined
+  const run = async () => {
+    const result = await attempt('node', ['--input-type=module', '-'], env)
+    // Like Node, the preparation program must never auto-load the project's .env.
+    return result === null && bun ? attempt(bun, ['--no-env-file', 'run', '-'], env) : result
+  }
+  if (!bun) return run()
+  env.FREEBUFF_BUN = bun
+  const { basename, join } = await import('node:path')
+  const suffix = process.platform === 'win32' ? '.exe' : ''
+  const name = basename(bun).toLowerCase()
+  if (name === 'bun' + suffix || !/^bun(?:-baseline)?(?:\.exe)?$/.test(name)) return run()
+
+  // Desktop can select bun-baseline.exe because its sibling bun.exe crashes
+  // on older CPUs. bunx also names its binary bun.exe on Unix. Give nested
+  // "bun run build" a private copy with the platform's expected name.
+  const { copyFile, mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  let dir: string | undefined
+  try {
+    dir = await mkdtemp(join(tmpdir(), 'freebuff-site-bun-'))
+    const alias = join(dir, 'bun' + suffix)
+    await copyFile(bun, alias)
+    env.FREEBUFF_BUN = alias
+  } catch {
+    // Static sites and projects with an installed package manager can still build.
+  }
+  try {
+    return await run()
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+  }
+}
+
 export async function prepareNextSite(
   cwd: string,
   projectDirectory = '.',
@@ -138,7 +178,7 @@ export async function prepareNextSite(
       'Next.js preparation needs Node.js 20.19 or newer in the workspace PATH.',
     )
   // Resolves null when `command` is not installed.
-  const attempt = (command: string, args: string[]) =>
+  const attempt = (command: string, args: string[], env: NodeJS.ProcessEnv) =>
     new Promise<string | null>((resolve, reject) => {
       if (buildSignal.aborted) return reject(cancelled())
       // No `signal` option: on abort Node would end only `node` itself, before
@@ -146,12 +186,7 @@ export async function prepareNextSite(
       const child = spawn(command, args, {
         cwd,
         detached: process.platform !== 'win32',
-        env: {
-          ...nextPreparationEnvironment(process.env),
-          // Desktop's orchestrator runs on its bundled Bun (bundled-bun-env.ts gives agent commands
-          // the same path): the last place a Bun project's preparation looks for Bun.
-          ...(process.versions.bun ? { FREEBUFF_BUN: process.execPath } : {}),
-        },
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
       })
       const stop = () => {
@@ -214,14 +249,7 @@ export async function prepareNextSite(
       })
       child.stdin.end(nextPreparationScript({ projectDirectory, ...options }))
     })
-  // Desktop's orchestrator runs on Bun, which prepares a Bun project when the
-  // computer has no Node.js. --no-env-file: Bun would otherwise load the
-  // project's .env into the program, which Node never does.
-  const stdout =
-    (await attempt('node', ['--input-type=module', '-'])) ??
-    (process.versions.bun
-      ? await attempt(process.execPath, ['--no-env-file', 'run', '-'])
-      : null)
+  const stdout = await runLocalPreparation(attempt)
   if (stdout === null) throw noRuntime()
   return parseNextPreparationOutput(stdout)
 }

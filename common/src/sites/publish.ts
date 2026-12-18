@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { SitesClientError } from './errors'
 import {
   NEXT_WRANGLER_VERSION,
-  nextPreparationEnvironment,
+  runLocalPreparation,
   stopPreparation,
 } from './next-prepare'
 import { SITE_DEPLOY_MANIFEST_FILES } from './project-context'
@@ -179,7 +179,7 @@ export async function prepareSiteLocally(
       'Publishing needs Node.js 20.19 or newer in the workspace PATH.',
     )
   // Resolves null when `command` is not installed.
-  const attempt = (command: string, args: string[]) =>
+  const attempt = (command: string, args: string[], env: NodeJS.ProcessEnv) =>
     new Promise<string | null>((resolve, reject) => {
       if (buildSignal.aborted) return reject(cancelled())
       // Stream the script over stdin (avoids Windows argv limits) and avoid
@@ -187,10 +187,7 @@ export async function prepareSiteLocally(
       const child = spawn(command, args, {
         cwd,
         detached: process.platform !== 'win32',
-        env: {
-          ...nextPreparationEnvironment(process.env),
-          ...(process.versions.bun ? { FREEBUFF_BUN: process.execPath } : {}),
-        },
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
       })
       const stop = () => {
@@ -238,13 +235,7 @@ export async function prepareSiteLocally(
       })
       child.stdin.end(sitePreparationScript())
     })
-  // --no-env-file: Bun would otherwise load the project's .env into the
-  // program, which Node never does.
-  const stdout =
-    (await attempt('node', ['--input-type=module', '-'])) ??
-    (process.versions.bun
-      ? await attempt(process.execPath, ['--no-env-file', 'run', '-'])
-      : null)
+  const stdout = await runLocalPreparation(attempt)
   if (stdout === null) throw noRuntime()
   try {
     return parseSitePreparationOutput(stdout)

@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from 'bun:test'
 import { existsSync, statSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { SitesClientError } from '../errors'
 import { bundleSite } from '../local-files'
 import {
@@ -1016,6 +1017,47 @@ async function withoutInstalledBun(home: string, path: string, run: () => Promis
     })
   }
 }
+
+test('Publish uses Desktop’s selected baseline Bun even for nested build commands', async () => {
+  const root = await project({
+    'index.html': '',
+    'node_modules/.keep': '',
+    'package.json': JSON.stringify({
+      name: 'baseline-app', packageManager: 'bun@1.4.2', devDependencies: { vite: '6' },
+      scripts: { build: 'bun build-site.js vite build' },
+    }),
+    'build-site.js': `import { mkdirSync, writeFileSync } from 'node:fs'
+      mkdirSync('dist')
+      writeFileSync('dist/index.html', process.execPath)`,
+  })
+  const bin = await project({})
+  const ext = process.platform === 'win32' ? '.exe' : ''
+  const baseline = join(bin, 'bun-baseline' + ext)
+  await copyFile(process.execPath, baseline)
+  // On a CPU without AVX2 the sibling bun.exe cannot run.
+  await writeFile(join(bin, 'bun' + ext), 'incompatible')
+  // Use Node for the preparation script. Bun's stdin runner can put its own
+  // executable on PATH, hiding the failure when the build looks up Bun.
+  const node = Bun.which('node')!
+  const nodeBin = await project({})
+  const localNode = join(nodeBin, 'node' + ext)
+  if (process.platform === 'win32') await copyFile(node, localNode)
+  else await symlink(node, localNode)
+  const source = pathToFileURL(join(import.meta.dir, '../publish.ts')).href
+  const proc = Bun.spawn([
+    baseline, '--no-env-file', '-e',
+    `import { prepareSiteLocally } from ${JSON.stringify(source)}; await prepareSiteLocally(process.cwd())`,
+  ], {
+    cwd: root,
+    env: { SystemRoot: process.env.SystemRoot, TEMP: tmpdir(), HOME: root, USERPROFILE: root, PATH: nodeBin },
+    stderr: 'pipe',
+  })
+  const error = await new Response(proc.stderr).text()
+  expect(await proc.exited, error).toBe(0)
+  const builtWith = await readFile(join(root, 'freebuff-sites-build/assets/index.html'), 'utf8')
+  expect(builtWith).not.toBe(join(bin, 'bun' + ext))
+  expect(existsSync(builtWith), builtWith).toBe(false)
+}, 60_000)
 
 test.skipIf(process.platform === 'win32')(
   'with no Node.js, Desktop’s Bun installs and builds an npm project and leaves its package files alone',
