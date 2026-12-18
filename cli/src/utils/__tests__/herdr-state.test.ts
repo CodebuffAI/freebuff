@@ -1220,6 +1220,45 @@ describe('queue turn lifecycle', () => {
     stop()
   })
 
+  test('admission requeue: synthesized turn completes only after the real turn (herdr.10 fresh session)', () => {
+    const { turnEvents, chatStore, queueStore, stop } = setup()
+    // Fresh session, direct send: sendMessage claims the chain before
+    // any queue enqueue, so a synthesized turn opens. Admission then
+    // requeues the same prompt under a new id (real prompt_accepted)
+    // and releases the chain. The synthesized completion must not
+    // settle herdr prompt --wait at that point: it is deferred until
+    // the real turn completes.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [{ id: 'msg-0', variant: 'user' }],
+    })
+    queueStore.set(queueSnap(['q1']))
+    chatStore.set({ ...idleChat, messages: [] })
+    expect(turnEvents.map((e) => [e.event, e.turnId])).toEqual([
+      ['prompt_accepted', 'msg-0'],
+      ['turn_started', 'msg-0'],
+      ['prompt_accepted', 'q1'],
+    ])
+    // Admission done: dequeue, chain claims the real turn, answers.
+    queueStore.set(queueSnap([], { processing: true }))
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    chatStore.set({
+      ...idleChat,
+      messages: [{ id: 'ai-1', variant: 'ai' }],
+    })
+    queueStore.set(queueSnap([]))
+    expect(turnEvents.map((e) => [e.event, e.turnId])).toEqual([
+      ['prompt_accepted', 'msg-0'],
+      ['turn_started', 'msg-0'],
+      ['prompt_accepted', 'q1'],
+      ['turn_started', 'q1'],
+      ['turn_completed', 'q1'],
+      ['turn_completed', 'msg-0'],
+    ])
+    stop()
+  })
+
   test('sponsored/wake chain while user prompt queued emits no synthesized turn', () => {
     const { turnEvents, chatStore, queueStore, stop } = setup()
     queueStore.set(queueSnap(['q1']))

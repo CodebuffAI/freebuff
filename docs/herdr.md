@@ -82,7 +82,11 @@ still-processing dispatch never synthesizes or completes a turn.
 Sponsored/background-wake turns have no user-queue enqueue point and
 synthesize `prompt_accepted` + `turn_started` at chain start, unless a
 user prompt is already accepted and queued, in which case no
-synthesized turn is emitted ahead of it. `turn_id` is the queued message's id for user prompts,
+synthesized turn is emitted ahead of it. If a synthesized turn is
+already open when a user prompt is accepted — fresh-session admission
+requeues a direct send under a new id — its `turn_completed` is held
+until the queued turn completes, so it cannot settle a wait early.
+`turn_id` is the queued message's id for user prompts,
 otherwise the user message's id when available or generated per turn;
 it is never reused. Events share the state reports'
 monotonic `--seq`, are never coalesced or dropped (a queued

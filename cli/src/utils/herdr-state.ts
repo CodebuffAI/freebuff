@@ -389,6 +389,19 @@ export type HerdrReportGate = {
   openTurn: HerdrOpenTurn | null
   /** Accepted queued turns not yet started, in queue order. */
   pendingTurns: HerdrOpenTurn[]
+  /**
+   * Synthesized turns that ended while an accepted queued turn was
+   * pending; their turn_completed is held until that queued turn
+   * completes (or is cancelled). Fresh-session admission is the
+   * case: a direct send claims the chain (synthesized turn opens),
+   * admission requeues the same prompt under a new id (real
+   * prompt_accepted), then the chain releases — completing the
+   * synthesized turn there settled herdr prompt --wait ~0.5s in,
+   * before the real answer (herdr.10 phone repro). A sponsored turn
+   * ending ahead of a queued prompt defers the same way; its
+   * completion reporting lags, but no wait can settle early on it.
+   */
+  deferredTurns: Array<{ turnId: string; outcome: HerdrTurnOutcome }>
   /** Queued ids seen in the last queue snapshot, for enqueue /
    * dequeue / cancel diffs. */
   knownQueuedIds: string[]
@@ -406,6 +419,7 @@ export const createHerdrReportGate = (): HerdrReportGate => ({
   pendingIdle: null,
   openTurn: null,
   pendingTurns: [],
+  deferredTurns: [],
   knownQueuedIds: [],
   processingTurnId: null,
   lastTurnId: null,
@@ -550,9 +564,7 @@ export const startHerdrStateReporting = (deps: {
         chat.isCapacityWait ||
         chat.askUserState !== null)
 
-    const completeOpenTurn = () => {
-      const turn = gate.openTurn
-      if (!turn) return
+    const outcomeFor = (turn: HerdrOpenTurn): HerdrTurnOutcome => {
       let outcome = deriveHerdrTurnOutcome(messages)
       const lastMessageId = messages[messages.length - 1]?.id ?? null
       if (
@@ -562,8 +574,40 @@ export const startHerdrStateReporting = (deps: {
       ) {
         outcome = 'done'
       }
+      return outcome
+    }
+
+    const flushDeferredTurns = () => {
+      for (const deferred of gate.deferredTurns.splice(0)) {
+        client.reportTurnEvent('turn_completed', deferred.turnId, {
+          outcome: deferred.outcome,
+        })
+      }
+    }
+
+    const completeOpenTurn = () => {
+      const turn = gate.openTurn
+      if (!turn) return
       gate.openTurn = null
-      client.reportTurnEvent('turn_completed', turn.turnId, { outcome })
+      client.reportTurnEvent('turn_completed', turn.turnId, {
+        outcome: outcomeFor(turn),
+      })
+      // A queued turn completing releases any synthesized completion
+      // deferred behind it (admission requeue: same prompt, two ids).
+      if (turn.queued) flushDeferredTurns()
+    }
+
+    // Synthesized turn ended while accepted queued turns wait: hold
+    // its completion behind theirs (see deferredTurns). Clearing
+    // openTurn lets the queued head start when its chain claims it.
+    const deferOpenTurn = () => {
+      const turn = gate.openTurn
+      if (!turn) return
+      gate.openTurn = null
+      gate.deferredTurns.push({
+        turnId: turn.turnId,
+        outcome: outcomeFor(turn),
+      })
     }
 
     // Open turn ended while accepted prompts wait behind it: derived
@@ -579,7 +623,13 @@ export const startHerdrStateReporting = (deps: {
       derived.state !== 'idle' &&
       gate.processingTurnId !== gate.openTurn.turnId
     ) {
-      completeOpenTurn()
+      // A synthesized turn here is either the queued prompt's own
+      // admission requeue (direct send claimed the chain, admission
+      // requeued it under a new id) or a sponsored/wake turn ahead
+      // of it. Completing it now settles herdr prompt --wait before
+      // the real answer; defer behind the queued turn instead.
+      if (gate.openTurn.queued) completeOpenTurn()
+      else deferOpenTurn()
     }
 
     if (!gate.openTurn && turnActive) {
@@ -630,6 +680,18 @@ export const startHerdrStateReporting = (deps: {
       }
     }
 
+    // Deferred synthesized completions flush once nothing is open,
+    // pending, or active — e.g. the queued turn they waited behind
+    // was cancelled before starting.
+    if (
+      gate.deferredTurns.length > 0 &&
+      !gate.openTurn &&
+      gate.pendingTurns.length === 0 &&
+      !turnActive
+    ) {
+      flushDeferredTurns()
+    }
+
     // Blocked/resumed target the running turn, else the head accepted
     // turn (paused queue, admission confirm/failed, login gate).
     const target = gate.openTurn ?? gate.pendingTurns[0]
@@ -667,7 +729,11 @@ export const startHerdrStateReporting = (deps: {
       idleSettled &&
       gate.processingTurnId !== gate.openTurn.turnId
     ) {
-      completeOpenTurn()
+      if (!gate.openTurn.queued && gate.pendingTurns.length > 0) {
+        deferOpenTurn()
+      } else {
+        completeOpenTurn()
+      }
     }
   }
 
