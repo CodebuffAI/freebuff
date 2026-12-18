@@ -519,6 +519,8 @@ export async function publishSite(options: {
   siteName?: string
   /** Runs one Sites tool with the caller's credentials and workspace. */
   tool: (name: string, args: Record<string, unknown>) => Promise<unknown>
+  /** The button can read one resource directly. Tool-only callers still use sites_inspect. */
+  read?: (parts: string[]) => Promise<unknown>
   prepare: () => Promise<SitePreparationResult>
   onEvent: (event: SitePublishEvent) => void
   id?: () => string
@@ -587,10 +589,11 @@ export async function publishSite(options: {
       await call('sites_create', { siteId, name })
     }
     const target = { siteId, environment }
-    const inspect = () =>
-      call<{ environment: SiteEnvironment }>('sites_inspect', target)
-    const inspected = await inspect()
-    const details = inspected.environment
+    const path = [siteId, 'environments', environment]
+    const inspect = async () => options.read
+      ? await options.read(path) as SiteEnvironment
+      : (await call<{ environment: SiteEnvironment }>('sites_inspect', target)).environment
+    const details = await inspect()
     if (prepared.usesAuth && !details.auth)
       await call('sites_enable_auth', target)
     const existing = new Set((details.bindings ?? []).map((b) => b.name))
@@ -619,13 +622,17 @@ export async function publishSite(options: {
     // Deployments normally settle in the request; a slow one is polled by key.
     for (let i = 0; operation.state === 'running' && i < 30; i++) {
       await sleep(2000)
-      const activity = (
-        await call<{
+      // The activity list holds just 50 operations. A busy site can push
+      // this deploy off that page before it finishes.
+      if (options.read) {
+        const next = await options.read([...path, 'operations', operation.id]) as Operation
+        if (next.id === operation.id) operation = next
+      } else {
+        const { activity } = await call<{
           activity?: { operations?: Operation[] }
         }>('sites_inspect', target)
-      ).activity
-      operation =
-        activity?.operations?.find((op) => op.id === operation.id) ?? operation
+        operation = activity?.operations?.find((op) => op.id === operation.id) ?? operation
+      }
     }
     if (operation.state === 'running')
       return fail(
@@ -641,7 +648,7 @@ export async function publishSite(options: {
 
     // A successful upload is not publication. Republish only when this request
     // started with an unpublished environment; preserve a newer Unpublish.
-    let current = (await inspect()).environment
+    let current = await inspect()
     if (!isPublished(current) && details.unpublished_at) {
       options.onEvent({ type: 'stage', stage: 'publishing' })
       const publication = await call<{ operation: Operation }>(
@@ -657,7 +664,7 @@ export async function publishSite(options: {
           'Publication was not confirmed. Check deployment activity in Manage site.',
           'deploy_rejected',
         )
-      current = (await inspect()).environment
+      current = await inspect()
     }
     if (!isPublished(current))
       return fail(

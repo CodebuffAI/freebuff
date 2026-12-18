@@ -591,6 +591,12 @@ export class SitesClient {
       )
     }
   }
+  publishReader(signal: AbortSignal, context?: SiteRequestContext) {
+    return (parts: string[]) => {
+      const read = () => this.read(parts, undefined, signal)
+      return context ? this.context.run(context, read) : read()
+    }
+  }
   async read(
     parts: string[],
     query = new URLSearchParams(),

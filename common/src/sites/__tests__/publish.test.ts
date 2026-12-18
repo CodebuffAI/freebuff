@@ -447,6 +447,36 @@ test('a deployment still running is polled by its operation id', async () => {
   expect(result).toMatchObject({ type: 'done', url: 'https://done.page' })
 })
 
+test('Publish can finish a running deployment outside the recent activity page and still checks publication', async () => {
+  const op = crypto.randomUUID()
+  const deploy = async (published: boolean) => {
+    let deployed = false
+    return publishSite({
+      environment: 'preview',
+      siteId: SITE,
+      tool: async name => {
+        if (name === 'sites_deploy') {
+          deployed = true
+          return { operation: { id: op, state: 'running' } }
+        }
+        return { environment: { published: true }, activity: { operations: [] } }
+      },
+      read: async parts => {
+        const path = parts.join('/')
+        if (path === SITE + '/environments/preview/operations/' + op)
+          return { id: op, state: 'succeeded', result: { url: 'https://done.page' } }
+        if (path === SITE + '/environments/preview') return { published: !deployed || published }
+        throw new Error('Unexpected Sites read')
+      },
+      prepare: async () => prepared(),
+      onEvent: () => {},
+      sleep: async () => {},
+    })
+  }
+  expect(await deploy(true)).toMatchObject({ type: 'done', url: 'https://done.page' })
+  expect(await deploy(false)).toMatchObject({ type: 'error', code: 'deploy_rejected' })
+})
+
 test('publishing preserves a newer Unpublish made during the upload', async () => {
   const sites = fakeSites()
   let inspections = 0
