@@ -33,16 +33,14 @@ const gatedRunner = () => {
   const releaseNext = async () => {
     gates.shift()?.()
     // Let the client's pump advance to the next queued job.
-    await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    for (let i = 0; i < 12; i++) await Promise.resolve()
   }
   return { calls, run, releaseNext }
 }
 
 /** Let the client's async pump dispatch/settle queued jobs. */
 const flush = async () => {
-  for (let i = 0; i < 5; i++) await Promise.resolve()
+  for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
 const seqOf = (call: Call): number =>
@@ -55,6 +53,7 @@ describe('herdr client env detection', () => {
     expect(client.enabled).toBe(false)
     client.reportState('working')
     client.reportSession('chat-1', ['freebuff', '--continue', 'chat-1'])
+    client.reportTurnEvent('turn_started', 'turn-1')
     await client.release()
     expect(calls).toEqual([])
   })
@@ -99,6 +98,7 @@ describe('herdr client argv construction', () => {
       'freebuff',
       '--state',
       'blocked',
+      '--turn-events',
       '--message',
       'needs login',
       '--agent-session-id',
@@ -309,6 +309,271 @@ describe('herdr releaseNow (exit paths)', () => {
     })
     hanging.reportState('idle')
     await hanging.releaseNow() // bounded by timeoutMs
+  })
+})
+
+describe('herdr turn events', () => {
+  test('reportTurnEvent builds report-turn-event argv with kind/outcome/message', async () => {
+    const { calls, run } = recordingRunner()
+    const client = createHerdrClient({
+      env: ENABLED_ENV,
+      run,
+      now: () => 1_700_000_000_000,
+    })
+    client.reportTurnEvent('prompt_accepted', 'msg-1')
+    client.reportTurnEvent('turn_blocked', 'msg-1', {
+      kind: 'question',
+      message: 'Waiting for your answer',
+    })
+    client.reportTurnEvent('turn_completed', 'msg-1', { outcome: 'done' })
+    await flush()
+    expect(calls.map((c) => c.args)).toEqual([
+      [
+        'pane',
+        'report-turn-event',
+        'w1:p1',
+        '--source',
+        'freebuff',
+        '--agent',
+        'freebuff',
+        '--event',
+        'prompt_accepted',
+        '--turn-id',
+        'msg-1',
+        '--seq',
+        '1700000000000',
+      ],
+      [
+        'pane',
+        'report-turn-event',
+        'w1:p1',
+        '--source',
+        'freebuff',
+        '--agent',
+        'freebuff',
+        '--event',
+        'turn_blocked',
+        '--turn-id',
+        'msg-1',
+        '--kind',
+        'question',
+        '--message',
+        'Waiting for your answer',
+        '--seq',
+        '1700000000001',
+      ],
+      [
+        'pane',
+        'report-turn-event',
+        'w1:p1',
+        '--source',
+        'freebuff',
+        '--agent',
+        'freebuff',
+        '--event',
+        'turn_completed',
+        '--turn-id',
+        'msg-1',
+        '--outcome',
+        'done',
+        '--seq',
+        '1700000000002',
+      ],
+    ])
+  })
+
+  test('seq is shared and monotonic across state reports and turn events', async () => {
+    const { calls, run } = recordingRunner()
+    const client = createHerdrClient({
+      env: ENABLED_ENV,
+      run,
+      now: () => 42,
+    })
+    client.reportState('idle')
+    client.reportTurnEvent('prompt_accepted', 't1')
+    client.reportTurnEvent('turn_started', 't1')
+    client.reportState('working')
+    await flush()
+    client.reportTurnEvent('turn_completed', 't1', { outcome: 'error' })
+    client.reportState('idle')
+    await flush()
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'report-turn-event',
+      'report-turn-event',
+      'report-agent',
+      'report-turn-event',
+      'report-agent',
+    ])
+    const seqs = calls.map(seqOf)
+    for (let i = 1; i < seqs.length; i++) {
+      expect(seqs[i]).toBeGreaterThan(seqs[i - 1])
+    }
+    // State reports declare the capability.
+    for (const call of calls.filter((c) => c.args[1] === 'report-agent')) {
+      expect(call.args).toContain('--turn-events')
+    }
+  })
+
+  test('turn events never coalesce, even when queued state reports do', async () => {
+    const { calls, run, releaseNext } = gatedRunner()
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('working') // in flight
+    client.reportTurnEvent('turn_blocked', 't1', { kind: 'auth' })
+    client.reportState('blocked', { message: 'ask' }) // queued
+    client.reportTurnEvent('turn_resumed', 't1')
+    client.reportState('idle') // supersedes queued blocked only
+    client.reportTurnEvent('turn_completed', 't1', { outcome: 'done' })
+    for (let i = 0; i < 5; i++) await releaseNext()
+    expect(
+      calls.map((c) =>
+        c.args[1] === 'report-turn-event'
+          ? c.args[c.args.indexOf('--event') + 1]
+          : c.args[c.args.indexOf('--state') + 1],
+      ),
+    ).toEqual([
+      'working',
+      'turn_blocked',
+      'turn_resumed',
+      'idle',
+      'turn_completed',
+    ])
+  })
+
+  test('release keeps a queued terminal turn_completed ahead of it', async () => {
+    const { calls, run, releaseNext } = gatedRunner()
+    const client = createHerdrClient({
+      env: ENABLED_ENV,
+      run,
+      timeoutMs: 50,
+    })
+    client.reportState('working') // in flight
+    client.reportTurnEvent('turn_completed', 't1', { outcome: 'cancelled' })
+    client.reportState('idle') // queued state: dropped by release
+    const released = client.release()
+    await releaseNext() // working settles, turn_completed dispatched
+    await releaseNext() // turn_completed settles, release dispatched
+    await releaseNext()
+    await released
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'report-turn-event',
+      'release-agent',
+    ])
+    const seqs = calls.map(seqOf)
+    for (let i = 1; i < seqs.length; i++) {
+      expect(seqs[i]).toBeGreaterThan(seqs[i - 1])
+    }
+  })
+
+  test('releaseNow spawns queued turn events synchronously before release', async () => {
+    const { calls, run, releaseNext } = gatedRunner()
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('working') // in flight, gated
+    await flush()
+    client.reportTurnEvent('turn_completed', 't1', { outcome: 'done' })
+    const released = client.releaseNow()
+    // Both spawns exist before anything settles: an exit path calling
+    // process.exit() right after still delivers the terminal event.
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'report-turn-event',
+      'release-agent',
+    ])
+    expect(seqOf(calls[1])).toBeGreaterThan(seqOf(calls[0]))
+    expect(seqOf(calls[2])).toBeGreaterThan(seqOf(calls[1]))
+    await releaseNext()
+    await releaseNext()
+    await releaseNext()
+    await released
+  })
+
+  test('old herdr without report-turn-event: disabled once, state continues flagless', async () => {
+    const calls: Call[] = []
+    const run = async (binPath: string, args: string[]) => {
+      calls.push({ binPath, args })
+      if (args[1] === 'report-turn-event') {
+        return {
+          stderr: "error: unrecognized subcommand 'report-turn-event'\n",
+          errorMessage: 'Command failed: herdr pane report-turn-event',
+        }
+      }
+      return undefined
+    }
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('working')
+    client.reportTurnEvent('prompt_accepted', 't1')
+    client.reportTurnEvent('turn_started', 't1') // queued: dropped on disable
+    await flush()
+    // No further turn events are attempted, and state reports no
+    // longer declare the capability this herdr does not have.
+    client.reportTurnEvent('turn_completed', 't1', { outcome: 'done' })
+    client.reportState('idle')
+    await flush()
+    await client.release()
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-agent',
+      'report-turn-event',
+      'report-agent',
+      'release-agent',
+    ])
+    expect(calls[0].args).toContain('--turn-events')
+    expect(calls[2].args).not.toContain('--turn-events')
+  })
+
+  test('old herdr rejecting --turn-events: state resent flagless, turn events off', async () => {
+    const calls: Call[] = []
+    const run = async (binPath: string, args: string[]) => {
+      calls.push({ binPath, args })
+      if (args.includes('--turn-events')) {
+        return {
+          stderr: "error: unexpected argument '--turn-events' found\n",
+          errorMessage: 'Command failed: herdr pane report-agent',
+        }
+      }
+      return undefined
+    }
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportState('working', { message: 'Starting' })
+    await flush()
+    // The rejected report went out again without the flag.
+    expect(calls).toHaveLength(2)
+    expect(calls[0].args).toContain('--turn-events')
+    expect(calls[1].args).not.toContain('--turn-events')
+    expect(calls[1].args[calls[1].args.indexOf('--state') + 1]).toBe('working')
+    expect(seqOf(calls[1])).toBeGreaterThan(seqOf(calls[0]))
+    // Turn events are not attempted against this herdr, identical
+    // state reports still dedupe, and release still works.
+    client.reportTurnEvent('turn_started', 't1')
+    client.reportState('working', { message: 'Starting' })
+    await flush()
+    expect(calls).toHaveLength(2)
+    await client.release()
+    expect(calls[2].args[1]).toBe('release-agent')
+  })
+
+  test('transient turn-event failures do not disable turn events', async () => {
+    const calls: Call[] = []
+    let failuresLeft = 1
+    const run = async (binPath: string, args: string[]) => {
+      calls.push({ binPath, args })
+      if (args[1] === 'report-turn-event' && failuresLeft-- > 0) {
+        return { stderr: 'failed to connect to herdr socket' }
+      }
+      return undefined
+    }
+    const client = createHerdrClient({ env: ENABLED_ENV, run })
+    client.reportTurnEvent('turn_started', 't1')
+    await flush()
+    client.reportTurnEvent('turn_completed', 't1', { outcome: 'done' })
+    client.reportState('idle')
+    await flush()
+    expect(calls.map((c) => c.args[1])).toEqual([
+      'report-turn-event',
+      'report-turn-event',
+      'report-agent',
+    ])
+    expect(calls[2].args).toContain('--turn-events')
   })
 })
 

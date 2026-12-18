@@ -5,12 +5,23 @@ import {
   createHerdrReportGate,
   createHerdrSessionTracker,
   deriveHerdrState,
+  deriveHerdrTurnOutcome,
   herdrSessionReportOptions,
   startHerdrStateReporting,
 } from '../herdr-state'
 
-import type { HerdrClient, HerdrReportOptions, HerdrState } from '../herdr'
-import type { HerdrChatSnapshot, HerdrLoginSnapshot } from '../herdr-state'
+import type {
+  HerdrClient,
+  HerdrReportOptions,
+  HerdrState,
+  HerdrTurnEvent,
+  HerdrTurnEventOptions,
+} from '../herdr'
+import type {
+  HerdrChatSnapshot,
+  HerdrLoginSnapshot,
+  HerdrTurnMessageSnapshot,
+} from '../herdr-state'
 
 describe('deriveHerdrState', () => {
   test('chat surface with nothing in flight is idle (fresh-login prompt)', () => {
@@ -56,7 +67,11 @@ describe('deriveHerdrState', () => {
         chainInProgress: true,
         streamingCount: 1,
       }),
-    ).toEqual({ state: 'blocked', message: 'Waiting for your answer', kind: 'question' })
+    ).toEqual({
+      state: 'blocked',
+      message: 'Waiting for your answer',
+      kind: 'question',
+    })
   })
 
   test('every in-flight signal counts as working (no early idle)', () => {
@@ -134,16 +149,29 @@ const recordingClient = (enabled = true) => {
     opts?: HerdrReportOptions
   }> = []
   const sessionReports: Array<{ chatId: string; resumeArgv?: string[] }> = []
+  const turnEvents: Array<{
+    event: HerdrTurnEvent
+    turnId: string
+    opts?: HerdrTurnEventOptions
+  }> = []
+  /** State reports and turn events interleaved, for ordering asserts. */
+  const log: string[] = []
   const client: HerdrClient = {
     enabled,
-    reportState: (state, opts) =>
-      reports.push({ state, message: opts?.message, opts }),
+    reportState: (state, opts) => {
+      reports.push({ state, message: opts?.message, opts })
+      log.push(`state:${state}`)
+    },
     reportSession: (chatId, resumeArgv) =>
       sessionReports.push({ chatId, resumeArgv }),
+    reportTurnEvent: (event, turnId, opts) => {
+      turnEvents.push({ event, turnId, opts })
+      log.push(`event:${event}`)
+    },
     release: async () => {},
     releaseNow: async () => {},
   }
-  return { client, reports, sessionReports }
+  return { client, reports, sessionReports, turnEvents, log }
 }
 
 describe('startHerdrStateReporting', () => {
@@ -186,18 +214,18 @@ describe('startHerdrStateReporting', () => {
   test('idle after working is debounced; turn-start flicker absorbed', () => {
     const { client, reports } = recordingClient()
     const chatStore = fakeStore(idleChat)
-    let scheduled: (() => void) | null = null
+    const scheduledRef: { fn: (() => void) | null } = { fn: null }
     const stop = startHerdrStateReporting({
       surface: 'chat',
       client,
       chatStore,
       loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
       schedule: (fn) => {
-        scheduled = fn
+        scheduledRef.fn = fn
         return fn
       },
       cancelScheduled: () => {
-        scheduled = null
+        scheduledRef.fn = null
       },
     })
     // Initial idle is immediate; working is immediate.
@@ -207,12 +235,12 @@ describe('startHerdrStateReporting', () => {
     chatStore.set(idleChat)
     expect(reports.map((r) => r.state)).toEqual(['idle', 'working'])
     chatStore.set({ ...idleChat, isChainInProgress: true })
-    expect(scheduled).toBeNull()
+    expect(scheduledRef.fn).toBeNull()
     // Genuine idle: reported once the delay elapses.
     chatStore.set(idleChat)
     // (duplicate working: the real client dedupes identical reports)
     expect(reports.map((r) => r.state)).toEqual(['idle', 'working', 'working'])
-    scheduled?.()
+    scheduledRef.fn?.()
     expect(reports.map((r) => r.state)).toEqual([
       'idle',
       'working',
@@ -227,13 +255,13 @@ describe('startHerdrStateReporting', () => {
     const chatStore = fakeStore(idleChat)
     const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
     const gate = createHerdrReportGate()
-    let scheduled: (() => void) | null = null
+    const scheduledRef: { fn: (() => void) | null } = { fn: null }
     const schedule = (fn: () => void) => {
-      scheduled = fn
+      scheduledRef.fn = fn
       return fn
     }
     const cancelScheduled = () => {
-      scheduled = null
+      scheduledRef.fn = null
     }
     // Turn starts on the chat surface: idle -> working.
     const stopFirst = startHerdrStateReporting({
@@ -266,11 +294,11 @@ describe('startHerdrStateReporting', () => {
     expect(reports.map((r) => r.state)).toEqual(['idle', 'working'])
     // Chain resumes: pending idle is cancelled, still no idle report.
     chatStore.set({ ...idleChat, isChainInProgress: true })
-    expect(scheduled).toBeNull()
+    expect(scheduledRef.fn).toBeNull()
     expect(reports.map((r) => r.state)).toEqual(['idle', 'working', 'working'])
     // Genuine turn end: idle once the debounce elapses.
     chatStore.set(idleChat)
-    scheduled?.()
+    scheduledRef.fn?.()
     expect(reports.map((r) => r.state)).toEqual([
       'idle',
       'working',
@@ -467,5 +495,422 @@ describe('session reporting in startHerdrStateReporting', () => {
       },
     ])
     stop()
+  })
+})
+
+describe('deriveHerdrTurnOutcome', () => {
+  test('done by default, error from banner/error message, cancelled from interruption', () => {
+    expect(deriveHerdrTurnOutcome(undefined)).toBe('done')
+    expect(deriveHerdrTurnOutcome([])).toBe('done')
+    expect(deriveHerdrTurnOutcome([{ id: 'a1', variant: 'ai' }])).toBe('done')
+    expect(
+      deriveHerdrTurnOutcome([
+        { id: 'a1', variant: 'ai', userError: 'Network timeout' },
+      ]),
+    ).toBe('error')
+    expect(deriveHerdrTurnOutcome([{ id: 'e1', variant: 'error' }])).toBe(
+      'error',
+    )
+    expect(
+      deriveHerdrTurnOutcome([
+        {
+          id: 'a1',
+          variant: 'ai',
+          blocks: [
+            { type: 'text', content: 'partial\n\n[response interrupted]' },
+          ],
+        },
+      ]),
+    ).toBe('cancelled')
+    // A cancelled subagent alone does not cancel the main turn.
+    expect(
+      deriveHerdrTurnOutcome([
+        {
+          id: 'a1',
+          variant: 'ai',
+          blocks: [{ type: 'agent', status: 'cancelled' }],
+        },
+      ]),
+    ).toBe('done')
+  })
+})
+
+describe('turn lifecycle in startHerdrStateReporting', () => {
+  const userMsg = (id: string): HerdrTurnMessageSnapshot => ({
+    id,
+    variant: 'user',
+  })
+  const aiMsg = (
+    id: string,
+    extra: Partial<HerdrTurnMessageSnapshot> = {},
+  ): HerdrTurnMessageSnapshot => ({ id, variant: 'ai', ...extra })
+
+  test('normal turn: accepted+started at chain start, completed before idle', () => {
+    const { client, turnEvents, log } = recordingClient()
+    const chatStore = fakeStore<HerdrChatSnapshot>({
+      ...idleChat,
+      messages: [userMsg('msg-1')],
+    })
+    const scheduledRef: { fn: (() => void) | null } = { fn: null }
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      schedule: (fn) => {
+        scheduledRef.fn = fn
+        return fn
+      },
+      cancelScheduled: () => {
+        scheduledRef.fn = null
+      },
+    })
+    // Initial idle: no turn, no events.
+    expect(log).toEqual(['state:idle'])
+
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [userMsg('msg-1')],
+    })
+    // Repeated working observations do not re-emit.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      streamingAgents: new Set(['a']),
+      messages: [userMsg('msg-1'), aiMsg('ai-1')],
+    })
+    expect(log).toEqual([
+      'state:idle',
+      'event:prompt_accepted',
+      'event:turn_started',
+      'state:working',
+      'state:working',
+    ])
+    expect(turnEvents.map((e) => e.turnId)).toEqual(['msg-1', 'msg-1'])
+
+    // Turn ends: completion waits out the idle debounce (a flicker
+    // must not complete the turn), then precedes the idle report.
+    chatStore.set({
+      ...idleChat,
+      messages: [userMsg('msg-1'), aiMsg('ai-1')],
+    })
+    expect(turnEvents).toHaveLength(2)
+    scheduledRef.fn?.()
+    expect(log.slice(-2)).toEqual(['event:turn_completed', 'state:idle'])
+    expect(turnEvents.at(-1)).toEqual({
+      event: 'turn_completed',
+      turnId: 'msg-1',
+      opts: { outcome: 'done' },
+    })
+    stop()
+  })
+
+  test('blocked sub-state: turn_blocked once, turn_resumed on answer', () => {
+    const { client, turnEvents, log } = recordingClient()
+    const chatStore = fakeStore<HerdrChatSnapshot>({
+      ...idleChat,
+      messages: [userMsg('msg-1')],
+    })
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      idleDelayMs: 0,
+    })
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [userMsg('msg-1')],
+    })
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      askUserState: { questions: [] },
+      messages: [userMsg('msg-1')],
+    })
+    // Still blocked on the next store change: no duplicate event.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      askUserState: { questions: [] },
+      streamingAgents: new Set(['a']),
+      messages: [userMsg('msg-1')],
+    })
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [userMsg('msg-1'), aiMsg('ai-1')],
+    })
+    chatStore.set({
+      ...idleChat,
+      messages: [userMsg('msg-1'), aiMsg('ai-1')],
+    })
+    expect(log).toEqual([
+      'state:idle',
+      'event:prompt_accepted',
+      'event:turn_started',
+      'state:working',
+      'event:turn_blocked',
+      'state:blocked',
+      'state:blocked',
+      'event:turn_resumed',
+      'state:working',
+      'event:turn_completed',
+      'state:idle',
+    ])
+    expect(turnEvents[2].opts).toEqual({
+      kind: 'question',
+      message: 'Waiting for your answer',
+    })
+    expect(turnEvents.at(-1)?.opts).toEqual({ outcome: 'done' })
+    stop()
+  })
+
+  test('error and cancelled outcomes', () => {
+    const { client, turnEvents } = recordingClient()
+    const chatStore = fakeStore<HerdrChatSnapshot>({
+      ...idleChat,
+      messages: [userMsg('m1')],
+    })
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      idleDelayMs: 0,
+    })
+    // Turn 1 fails: userError on the ai message.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [userMsg('m1')],
+    })
+    chatStore.set({
+      ...idleChat,
+      messages: [userMsg('m1'), aiMsg('a1', { userError: 'boom' })],
+    })
+    // Turn 2 is interrupted by the user.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [
+        userMsg('m1'),
+        aiMsg('a1', { userError: 'boom' }),
+        userMsg('m2'),
+      ],
+    })
+    chatStore.set({
+      ...idleChat,
+      messages: [
+        userMsg('m1'),
+        aiMsg('a1', { userError: 'boom' }),
+        userMsg('m2'),
+        aiMsg('a2', {
+          blocks: [
+            { type: 'text', content: 'partial\n\n[response interrupted]' },
+          ],
+        }),
+      ],
+    })
+    expect(
+      turnEvents
+        .filter((e) => e.event === 'turn_completed')
+        .map((e) => [e.turnId, e.opts?.outcome]),
+    ).toEqual([
+      ['m1', 'error'],
+      ['m2', 'cancelled'],
+    ])
+    stop()
+  })
+
+  test('stale error marker from the previous turn is not re-reported', () => {
+    const { client, turnEvents } = recordingClient()
+    // Previous turn errored; its ai message is still last at the next
+    // chain start, and that turn ends without a new message.
+    const messages = [userMsg('m1'), aiMsg('a1', { userError: 'boom' })]
+    const chatStore = fakeStore<HerdrChatSnapshot>({ ...idleChat, messages })
+    let nextId = 0
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      idleDelayMs: 0,
+      generateTurnId: () => `gen-${++nextId}`,
+    })
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages })
+    chatStore.set({ ...idleChat, messages })
+    expect(turnEvents.at(-1)?.opts).toEqual({ outcome: 'done' })
+    stop()
+  })
+
+  test('generated turn_id when no fresh user message id is available', () => {
+    const { client, turnEvents } = recordingClient()
+    const chatStore = fakeStore<HerdrChatSnapshot>({
+      ...idleChat,
+      messages: [],
+    })
+    let nextId = 0
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      idleDelayMs: 0,
+      generateTurnId: () => `gen-${++nextId}`,
+    })
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    chatStore.set({ ...idleChat, messages: [] })
+    // Second turn with the same (stale) latest user message: the id
+    // that named the first turn is never reused.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [userMsg('gen-1')],
+    })
+    chatStore.set({ ...idleChat, messages: [userMsg('gen-1')] })
+    expect(
+      turnEvents.filter((e) => e.event === 'turn_started').map((e) => e.turnId),
+    ).toEqual(['gen-1', 'gen-2'])
+    stop()
+  })
+
+  test('surface restart mid-turn: no duplicate started, blocked kind kept', () => {
+    const { client, turnEvents, log } = recordingClient()
+    const chatStore = fakeStore<HerdrChatSnapshot>({
+      ...idleChat,
+      isChainInProgress: true,
+      askUserState: { questions: [] },
+      messages: [userMsg('m1')],
+    })
+    const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
+    const gate = createHerdrReportGate()
+    const scheduledRef: { fn: (() => void) | null } = { fn: null }
+    const schedule = (fn: () => void) => {
+      scheduledRef.fn = fn
+      return fn
+    }
+    const cancelScheduled = () => {
+      scheduledRef.fn = null
+    }
+    const deps = {
+      client,
+      chatStore,
+      loginStore,
+      gate,
+      schedule,
+      cancelScheduled,
+    }
+    // Reporting starts mid-turn at the ask-user dialog (e.g. surface
+    // flap): the turn opens and is immediately blocked.
+    const stopFirst = startHerdrStateReporting({ surface: 'chat', ...deps })
+    expect(turnEvents.map((e) => e.event)).toEqual([
+      'prompt_accepted',
+      'turn_started',
+      'turn_blocked',
+    ])
+    stopFirst()
+    // Restart on the same gate while still blocked: state re-reports,
+    // turn events do not repeat.
+    const stopSecond = startHerdrStateReporting({ surface: 'chat', ...deps })
+    expect(turnEvents).toHaveLength(3)
+    // Answer, then a brief idle flicker across another restart must
+    // not complete the turn.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [userMsg('m1'), aiMsg('a1')],
+    })
+    expect(turnEvents.at(-1)?.event).toBe('turn_resumed')
+    chatStore.set({ ...idleChat, messages: [userMsg('m1'), aiMsg('a1')] })
+    stopSecond()
+    const stopThird = startHerdrStateReporting({ surface: 'chat', ...deps })
+    expect(turnEvents.filter((e) => e.event === 'turn_completed')).toHaveLength(
+      0,
+    )
+    expect(log).not.toContain('state:idle')
+    // Genuine end: idle persists through the debounce.
+    scheduledRef.fn?.()
+    expect(turnEvents.at(-1)).toEqual({
+      event: 'turn_completed',
+      turnId: 'm1',
+      opts: { outcome: 'done' },
+    })
+    expect(log.at(-1)).toBe('state:idle')
+    stopThird()
+  })
+
+  test('login/project-picker blocked with no open turn emits no turn events', () => {
+    const { client, turnEvents, reports } = recordingClient()
+    const chatStore = fakeStore(idleChat)
+    const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
+    const stopLogin = startHerdrStateReporting({
+      surface: 'login',
+      client,
+      chatStore,
+      loginStore,
+      idleDelayMs: 0,
+    })
+    loginStore.set({ error: 'invalid' })
+    stopLogin()
+    const stopPicker = startHerdrStateReporting({
+      surface: 'project-picker',
+      client,
+      chatStore,
+      loginStore,
+      idleDelayMs: 0,
+    })
+    stopPicker()
+    const stopChat = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore,
+      idleDelayMs: 0,
+    })
+    stopChat()
+    expect(turnEvents).toEqual([])
+    expect(reports.map((r) => r.state)).toEqual([
+      'blocked',
+      'blocked',
+      'blocked',
+      'idle',
+    ])
+  })
+
+  test('auth block mid-turn (surface leaves chat) blocks and resumes the turn', () => {
+    const { client, turnEvents } = recordingClient()
+    const chatStore = fakeStore<HerdrChatSnapshot>({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [userMsg('m1')],
+    })
+    const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
+    const gate = createHerdrReportGate()
+    const deps = {
+      client,
+      chatStore,
+      loginStore,
+      gate,
+      idleDelayMs: 0,
+    }
+    const stopChat = startHerdrStateReporting({ surface: 'chat', ...deps })
+    stopChat()
+    const stopLogin = startHerdrStateReporting({ surface: 'login', ...deps })
+    stopLogin()
+    const stopChat2 = startHerdrStateReporting({ surface: 'chat', ...deps })
+    chatStore.set({ ...idleChat, messages: [userMsg('m1'), aiMsg('a1')] })
+    stopChat2()
+    expect(
+      turnEvents.map((e) => [e.event, e.opts?.kind ?? e.opts?.outcome]),
+    ).toEqual([
+      ['prompt_accepted', undefined],
+      ['turn_started', undefined],
+      ['turn_blocked', 'auth'],
+      ['turn_resumed', undefined],
+      ['turn_completed', 'done'],
+    ])
   })
 })

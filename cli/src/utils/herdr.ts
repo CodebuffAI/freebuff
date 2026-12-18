@@ -12,6 +12,18 @@
  * background spawns with a short timeout, failures are ignored, and queued
  * state reports coalesce to the latest one. Release is never coalesced
  * away, and reporting again after a release works (the pane is re-claimed).
+ *
+ * Turn events (prompt_accepted / turn_started / turn_blocked /
+ * turn_resumed / turn_completed) are the agent-owned, typed lifecycle:
+ * each carries a turn_id and shares the state reports' monotonic --seq,
+ * so herdr can order every report from this pane on one timeline and
+ * treat turn_completed — not an idle state report — as the terminal
+ * signal for a turn. Turn events are never coalesced or dropped (a
+ * queued turn_completed survives a release). State reports declare the
+ * capability with `--turn-events`; an older herdr that rejects the flag
+ * or the report-turn-event subcommand disables turn events for the
+ * process and state reporting continues without the flag, so upgrading
+ * Freebuff ahead of herdr never breaks pane state.
  */
 
 import { execFile } from 'child_process'
@@ -20,6 +32,26 @@ import { getCliEnv } from './env'
 
 export type HerdrState = 'idle' | 'working' | 'blocked'
 
+export type HerdrTurnEvent =
+  | 'prompt_accepted'
+  | 'turn_started'
+  | 'turn_blocked'
+  | 'turn_resumed'
+  | 'turn_completed'
+
+export type HerdrTurnBlockedKind = 'question' | 'permission' | 'auth'
+
+export type HerdrTurnOutcome = 'done' | 'error' | 'cancelled'
+
+export type HerdrTurnEventOptions = {
+  /** Why the turn is blocked; only meaningful for turn_blocked. */
+  kind?: HerdrTurnBlockedKind
+  /** How the turn ended; only meaningful for turn_completed. */
+  outcome?: HerdrTurnOutcome
+  /** Human-readable detail, e.g. why the agent is blocked. */
+  message?: string
+}
+
 export type HerdrEnv = {
   HERDR_ENV?: string
   HERDR_PANE_ID?: string
@@ -27,8 +59,21 @@ export type HerdrEnv = {
   HERDR_SOCKET_PATH?: string
 }
 
+/**
+ * Outcome of one herdr CLI invocation, when the runner can report it.
+ * Only used to detect an older herdr without turn-event support (an
+ * unknown subcommand/flag error); every other failure is ignored.
+ */
+export type HerdrRunResult = {
+  stderr?: string
+  errorMessage?: string
+} | void
+
 /** Runs one herdr CLI invocation. Must not throw synchronously. */
-export type HerdrRunner = (binPath: string, args: string[]) => Promise<void>
+export type HerdrRunner = (
+  binPath: string,
+  args: string[],
+) => Promise<HerdrRunResult>
 
 export type HerdrReportOptions = {
   /** Human-readable detail, e.g. why the agent is blocked. */
@@ -48,6 +93,17 @@ export type HerdrClient = {
   readonly enabled: boolean
   reportState: (state: HerdrState, opts?: HerdrReportOptions) => void
   reportSession: (agentSessionId: string, resumeArgv?: string[]) => void
+  /**
+   * Report one typed turn-lifecycle event. Never coalesced or dropped,
+   * shares the monotonic --seq with state reports, and is a silent
+   * no-op when disabled or once an older herdr has rejected turn
+   * events (unknown subcommand/flag).
+   */
+  reportTurnEvent: (
+    event: HerdrTurnEvent,
+    turnId: string,
+    opts?: HerdrTurnEventOptions,
+  ) => void
   /**
    * Clear this agent from the pane. Resolves once the release has been
    * sent (or timed out / failed — never rejects), so exit paths can await
@@ -105,7 +161,11 @@ const defaultRunner =
           binPath,
           args,
           { timeout: timeoutMs, windowsHide: true, env: herdrChildEnv() },
-          () => resolve(),
+          (error, _stdout, stderr) =>
+            resolve({
+              stderr: stderr?.toString(),
+              errorMessage: error?.message,
+            }),
         )
         // A pending report must not keep the process alive on its own.
         child.unref()
@@ -137,7 +197,24 @@ export const isValidResumeArgv = (argv: string[]): boolean => {
 type Job =
   | { kind: 'state'; args: string[]; signature: string }
   | { kind: 'session'; args: string[] }
+  | { kind: 'turn-event'; args: string[] }
   | { kind: 'release'; args: string[]; done: () => void }
+
+/**
+ * An older herdr rejecting the turn-event surface: clap-style
+ * "unrecognized subcommand 'report-turn-event'" / "unexpected argument
+ * '--turn-events' found", and the equivalent phrasings other CLI
+ * parsers use. Deliberately narrow — a missing socket or a timeout
+ * must not disable turn events for the rest of the process.
+ */
+const TURN_EVENTS_UNSUPPORTED =
+  /unrecognized subcommand|unexpected argument|unknown (command|subcommand|argument|option|flag)|invalid (argument|option)/i
+
+const isTurnEventsUnsupported = (result: HerdrRunResult): boolean =>
+  !!result &&
+  TURN_EVENTS_UNSUPPORTED.test(
+    `${result.stderr ?? ''}\n${result.errorMessage ?? ''}`,
+  )
 
 export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
   const env = deps.env ?? getCliEnv()
@@ -160,6 +237,10 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
   const queue: Job[] = []
   let inFlight = false
   let lastStateSignature: string | null = null
+  // Cleared permanently when herdr rejects the turn-event flag or
+  // subcommand (older herdr): state reports then omit --turn-events
+  // and turn events stop being attempted.
+  let turnEventsSupported = true
   // True until a report claims the pane, and again once a release has
   // been sent: guards exit paths that can fire twice (signal + fatal
   // handler) and releases from invocations that never reported.
@@ -173,6 +254,29 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
     return sep >= 0
       ? [...args.slice(0, sep), ...seqArgs, ...args.slice(sep)]
       : [...args, ...seqArgs]
+  }
+
+  const disableTurnEvents = (failed: Job): void => {
+    turnEventsSupported = false
+    // Queued turn events would only fail the same way; drop them.
+    // (On a supporting herdr they are never dropped.)
+    for (let i = queue.length - 1; i >= 0; i--) {
+      if (queue[i].kind === 'turn-event') queue.splice(i, 1)
+    }
+    if (failed.kind !== 'state') return
+    // The state report itself was rejected for the --turn-events flag:
+    // resend it without the flag (unless a newer state report is
+    // already queued, which will go out flagless at dispatch), so an
+    // older herdr still gets pane state.
+    const args = failed.args.filter((arg) => arg !== '--turn-events')
+    if (args.length === failed.args.length) return
+    const signature = args.join('\u0000')
+    if (lastStateSignature === failed.signature) {
+      lastStateSignature = signature
+    }
+    if (!queue.some((j) => j.kind === 'state')) {
+      queue.unshift({ kind: 'state', args, signature })
+    }
   }
 
   const pump = (): void => {
@@ -191,9 +295,38 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
     // Bound every invocation even if an injected runner never settles.
     const timer = setTimeout(finish, timeoutMs)
     timer.unref?.()
+    // A state report queued before turn events were disabled still
+    // carries the flag; strip it at dispatch.
+    const args =
+      job.kind === 'state' && !turnEventsSupported
+        ? job.args.filter((arg) => arg !== '--turn-events')
+        : job.args
     Promise.resolve()
-      .then(() => run(binPath as string, withSeq(job.args)))
-      .catch(() => undefined)
+      .then(() => run(binPath as string, withSeq(args)))
+      .then(
+        (result) => {
+          if (
+            turnEventsSupported &&
+            (job.kind === 'turn-event' || job.kind === 'state') &&
+            isTurnEventsUnsupported(result)
+          ) {
+            disableTurnEvents(job)
+          }
+        },
+        (error: unknown) => {
+          // An injected runner may surface the CLI error by throwing.
+          if (
+            turnEventsSupported &&
+            (job.kind === 'turn-event' || job.kind === 'state') &&
+            isTurnEventsUnsupported({
+              errorMessage:
+                error instanceof Error ? error.message : String(error),
+            })
+          ) {
+            disableTurnEvents(job)
+          }
+        },
+      )
       .then(() => {
         clearTimeout(timer)
         finish()
@@ -211,10 +344,19 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
       const pending = queue.findIndex((j) => j.kind === 'session')
       if (pending >= 0) queue.splice(pending, 1)
       queue.push(job)
+    } else if (job.kind === 'turn-event') {
+      // Turn events are the lifecycle record: never coalesced, never
+      // dropped, dispatched in order with everything else so the
+      // shared --seq orders them against state reports.
+      queue.push(job)
     } else {
-      // Release supersedes anything still queued, and is never dropped.
+      // Release supersedes queued state/session reports and is never
+      // dropped — but queued turn events (above all a terminal
+      // turn_completed) still go out ahead of it.
       for (let i = queue.length - 1; i >= 0; i--) {
-        if (queue[i].kind !== 'release') queue.splice(i, 1)
+        if (queue[i].kind === 'state' || queue[i].kind === 'session') {
+          queue.splice(i, 1)
+        }
       }
       queue.push(job)
       lastStateSignature = null
@@ -252,6 +394,9 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
         '--state',
         state,
       ]
+      // Declare turn-event capability on every state report (until an
+      // older herdr rejects it; see disableTurnEvents).
+      if (turnEventsSupported) args.push('--turn-events')
       if (opts.message) args.push('--message', opts.message)
       if (opts.agentSessionId) {
         args.push('--agent-session-id', opts.agentSessionId)
@@ -281,6 +426,28 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
       enqueue({ kind: 'session', args })
     },
 
+    reportTurnEvent(event, turnId, opts = {}) {
+      if (!enabled || !turnEventsSupported) return
+      released = false
+      const args = [
+        'pane',
+        'report-turn-event',
+        paneId as string,
+        '--source',
+        SOURCE,
+        '--agent',
+        AGENT,
+        '--event',
+        event,
+        '--turn-id',
+        turnId,
+      ]
+      if (opts.kind) args.push('--kind', opts.kind)
+      if (opts.outcome) args.push('--outcome', opts.outcome)
+      if (opts.message) args.push('--message', opts.message)
+      enqueue({ kind: 'turn-event', args })
+    },
+
     release() {
       if (!enabled || released) return Promise.resolve()
       released = true
@@ -292,10 +459,23 @@ export const createHerdrClient = (deps: HerdrClientDeps = {}): HerdrClient => {
     releaseNow() {
       if (!enabled || released) return Promise.resolve()
       released = true
-      // Queued reports are moot once we are leaving; settle any queued
-      // release waiters so nobody hangs on a job that will never dispatch.
+      // Queued state/session reports are moot once we are leaving;
+      // settle any queued release waiters so nobody hangs on a job
+      // that will never dispatch. Queued turn events are not moot —
+      // a terminal turn_completed must not die with the process — so
+      // spawn them synchronously, in order, ahead of the release
+      // (the shared --seq keeps them ordered before it).
       for (const job of queue.splice(0)) {
         if (job.kind === 'release') job.done()
+        if (job.kind === 'turn-event' && turnEventsSupported) {
+          try {
+            Promise.resolve(run(binPath as string, withSeq(job.args))).catch(
+              () => undefined,
+            )
+          } catch {
+            // Ignored: exit paths never fail on reporting.
+          }
+        }
       }
       lastStateSignature = null
       return new Promise<void>((resolve) => {

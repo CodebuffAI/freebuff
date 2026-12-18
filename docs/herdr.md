@@ -50,6 +50,39 @@ Outside herdr nothing changes: if `HERDR_ENV`, `HERDR_PANE_ID`, or
 `HERDR_BIN_PATH` are missing, reporting is a no-op — no spawns, no errors,
 identical startup and exit.
 
+## Turn events
+
+State reports alone cannot say *which* turn finished, so Freebuff also
+reports a typed, agent-owned turn lifecycle. State reports declare the
+capability with `--turn-events` on `pane report-agent`, and each event
+goes out as:
+
+```bash
+herdr pane report-turn-event <pane_id> --source freebuff --agent freebuff \
+  --event <event> --turn-id <id> --seq <n> [--kind <kind>] \
+  [--outcome <outcome>] [--message <text>]
+```
+
+| Event             | When                                                                 |
+| ----------------- | -------------------------------------------------------------------- |
+| `prompt_accepted` | A turn's chain starts (submit)                                       |
+| `turn_started`    | Immediately after `prompt_accepted`                                  |
+| `turn_blocked`    | The open turn blocks: `--kind question\|permission\|auth`           |
+| `turn_resumed`    | The blocked sub-state clears and the turn continues                  |
+| `turn_completed`  | The turn ends: `--outcome done\|error\|cancelled`, before the idle state report |
+
+`turn_id` is the user message's id when available, otherwise generated
+per turn; it is never reused. Events share the state reports'
+monotonic `--seq`, are never coalesced or dropped (a queued
+`turn_completed` survives release/exit), and idle is reported only
+after `turn_completed` or as the initial/non-turn ready state (fresh
+chat, login or project-picker resolved — those blocked surfaces have
+no open turn and emit no turn events). An older herdr without the
+subcommand/flag is detected from its unknown-command error: turn
+events disable themselves for the process and state reporting
+continues without `--turn-events`, so Freebuff can upgrade ahead of
+herdr.
+
 ## Install
 
 Download a release build from this fork's GitHub releases and put `freebuff`
