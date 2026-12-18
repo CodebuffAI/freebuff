@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createHerdrClient, isValidResumeArgv } from '../herdr'
+import { createHerdrClient, herdrChildEnv, isValidResumeArgv } from '../herdr'
 
 import type { HerdrEnv } from '../herdr'
 
@@ -333,5 +333,26 @@ describe('isValidResumeArgv', () => {
     expect(isValidResumeArgv(Array(65).fill('x'))).toBe(false)
     expect(isValidResumeArgv(Array(64).fill('x'))).toBe(true)
     expect(isValidResumeArgv(['freebuff', 'x'.repeat(9000)])).toBe(false)
+  })
+})
+
+describe('herdrChildEnv', () => {
+  test('scrubs loader vars, keeps herdr vars, does not mutate input', () => {
+    const env = {
+      HERDR_ENV: '1',
+      HERDR_PANE_ID: 'w1:p1',
+      HERDR_SOCKET_PATH: '/tmp/herdr.sock',
+      LD_PRELOAD: '/home/u/.config/manicode/mbanucu-freebuff/libucontext.so.1',
+      LD_LIBRARY_PATH: '/home/u/.config/manicode/mbanucu-freebuff',
+      PATH: '/usr/bin',
+    }
+    const childEnv = herdrChildEnv(env)
+    expect(childEnv.LD_PRELOAD).toBeUndefined()
+    expect(childEnv.LD_LIBRARY_PATH).toBeUndefined()
+    expect(childEnv.HERDR_ENV).toBe('1')
+    expect(childEnv.HERDR_PANE_ID).toBe('w1:p1')
+    expect(childEnv.HERDR_SOCKET_PATH).toBe('/tmp/herdr.sock')
+    expect(childEnv.PATH).toBe('/usr/bin')
+    expect(env.LD_PRELOAD).toBeDefined()
   })
 })

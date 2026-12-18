@@ -79,6 +79,23 @@ const DEFAULT_TIMEOUT_MS = 2000
 const MAX_RESUME_ARGS = 64
 const MAX_RESUME_BYTES = 8 * 1024
 
+/**
+ * Env for the herdr CLI child. LD_PRELOAD/LD_LIBRARY_PATH are scrubbed:
+ * under the Termux musl bundle they point at the bundled libucontext,
+ * which needs musl libc, so a native (bionic/glibc) herdr binary
+ * inheriting them dies at the dynamic linker before it can report
+ * (CANNOT LINK EXECUTABLE ... libc.musl-aarch64.so.1 not found).
+ * Herdr never needs Freebuff's loader tweaks.
+ */
+export const herdrChildEnv = (
+  env: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv => {
+  const childEnv = { ...env }
+  delete childEnv.LD_PRELOAD
+  delete childEnv.LD_LIBRARY_PATH
+  return childEnv
+}
+
 const defaultRunner =
   (timeoutMs: number): HerdrRunner =>
   (binPath, args) =>
@@ -87,7 +104,7 @@ const defaultRunner =
         const child = execFile(
           binPath,
           args,
-          { timeout: timeoutMs, windowsHide: true },
+          { timeout: timeoutMs, windowsHide: true, env: herdrChildEnv() },
           () => resolve(),
         )
         // A pending report must not keep the process alive on its own.
