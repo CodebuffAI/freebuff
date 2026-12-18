@@ -23,11 +23,6 @@ const topics: Record<PageLabel, Topic[]> = {
   ],
   General: [
     {
-      label: 'Legacy mode',
-      keywords:
-        'advanced mode composer mode buttons skills context usage slash commands model picker show all models',
-    },
-    {
       label: 'Show all models',
       keywords:
         'model picker list more models one model simple thinking levels fast default max',
