@@ -117,8 +117,8 @@ export function buildGitCommitGuidePrompt(options: {
 }
 
 const GIT_COMMIT_ATTRIBUTION_STEP = `4. End the message with this footer, unless the user or an instruction file says no AI attribution:
-   🤖 Generated with Codebuff
-   Co-Authored-By: Codebuff <noreply@codebuff.com>`
+   🤖 Generated with Freebuff
+   Co-Authored-By: Freebuff <noreply@freebuff.com>`
 
 const GIT_COMMIT_PLAIN_STEP = `4. Add no footer, trailer or co-author line.`
 

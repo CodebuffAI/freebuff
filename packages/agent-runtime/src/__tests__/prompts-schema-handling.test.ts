@@ -371,13 +371,13 @@ describe('getToolSet: commit-attribution suppression', () => {
     const ordinary = await build()
     const ordinaryDescription = ordinary.run_terminal_command
       ?.description as string
-    expect(ordinaryDescription).toContain('Co-Authored-By: Codebuff')
-    expect(ordinaryDescription).toContain('noreply@codebuff.com')
+    expect(ordinaryDescription).toContain('Co-Authored-By: Freebuff')
+    expect(ordinaryDescription).toContain('noreply@freebuff.com')
 
     const suppressed = await build(true)
     const suppressedDescription = suppressed.run_terminal_command
       ?.description as string
-    expect(suppressedDescription).not.toContain('noreply@codebuff.com')
+    expect(suppressedDescription).not.toContain('noreply@freebuff.com')
 
     // Explicit false is the default, not a third state.
     const explicitlyOff = await build(false)
