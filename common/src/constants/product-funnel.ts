@@ -50,7 +50,7 @@ export const productFunnelStageSchema = z.enum([
   'turn',
   'response',
   'preview',
-  /** the Publish button's own build and deploy: succeeded or failed */
+  /** First Publish menu shown/opened, then a started press and its succeeded/failed result paired by input_id. */
   'publish',
   /** a chat's move between this computer and Cloud (the run-location control, or a send that
    *  moves it): succeeded or failed, `project_kind` the destination (`cloud`, `local`),
