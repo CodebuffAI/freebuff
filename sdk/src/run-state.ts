@@ -3,6 +3,7 @@ import path from 'path'
 
 import { getSystemInfo } from '@codebuff/common/util/system-info'
 import {
+  KNOWLEDGE_FILE_NAMES,
   KNOWLEDGE_FILE_NAMES_LOWERCASE,
   isKnowledgeFile,
 } from '@codebuff/common/constants/knowledge'
@@ -903,6 +904,80 @@ export async function loadUserKnowledgeFiles(params: {
 }
 
 /**
+ * Walks up from `cwd` through its parent directories, collecting project
+ * instruction files (AGENTS.md, CLAUDE.md, and .claude/CLAUDE.md) at each
+ * level. Mirrors how a coding agent discovers instructions in ancestor
+ * directories, so that running from a subdirectory still picks up the
+ * project's root-level instructions.
+ *
+ * Per directory, AGENTS.md takes priority over CLAUDE.md. Each found file is
+ * keyed by its path relative to `cwd` (e.g. "AGENTS.md", "../AGENTS.md",
+ * "../.claude/CLAUDE.md"). The home directory is never treated as a project
+ * directory; it is handled separately by `loadUserKnowledgeFiles`.
+ * @internal Exported for testing
+ */
+export async function loadAncestorKnowledgeFiles(params: {
+  cwd: string
+  fs: CodebuffFileSystem
+  logger: Logger
+  /** Optional home directory override for testing / to stop the walk */
+  homeDir?: string
+}): Promise<Record<string, string>> {
+  const { fs, logger } = params
+  const cwd = path.resolve(params.cwd)
+  const homeDir = params.homeDir ?? os.homedir()
+  const result: Record<string, string> = {}
+
+  let dir = cwd
+  while (true) {
+    if (dir === homeDir) break
+
+    const relativeDir = path.relative(cwd, dir)
+    const prefix =
+      relativeDir === '' ? '' : relativeDir.replace(/\\/g, '/') + '/'
+
+    // AGENTS.md takes priority over CLAUDE.md within the same directory.
+    for (const name of KNOWLEDGE_FILE_NAMES) {
+      const filePath = path.join(dir, name)
+      try {
+        const content = await fs.readFile(filePath, 'utf8')
+        const key = prefix + name
+        if (!(key in result)) {
+          result[key] = content
+        }
+        break
+      } catch (error) {
+        logger.debug?.(
+          { filePath, error: getErrorObject(error) },
+          'No ancestor knowledge file at this path',
+        )
+      }
+    }
+
+    // .claude/CLAUDE.md is collected in addition to the top-level file.
+    const claudeDirFile = path.join(dir, '.claude', 'CLAUDE.md')
+    try {
+      const content = await fs.readFile(claudeDirFile, 'utf8')
+      const key = prefix + '.claude/CLAUDE.md'
+      if (!(key in result)) {
+        result[key] = content
+      }
+    } catch (error) {
+      logger.debug?.(
+        { filePath: claudeDirFile, error: getErrorObject(error) },
+        'No .claude/CLAUDE.md at this ancestor',
+      )
+    }
+
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+
+  return result
+}
+
+/**
  * Selects knowledge files from a list of file paths with fallback logic.
  * For each directory, checks for knowledge.md first, then AGENTS.md, then CLAUDE.md.
  * @internal Exported for testing
@@ -1045,6 +1120,23 @@ export async function initialSessionState(
       })
     } else {
       knowledgeFiles = {}
+    }
+
+    // Walk up parent directories for project instructions (AGENTS.md,
+    // CLAUDE.md, .claude/CLAUDE.md) so a subdirectory run still picks up
+    // the project root's instructions. Explicit knowledgeFiles (even an
+    // empty object) opts out of this discovery.
+    if (cwd) {
+      const ancestorFiles = await loadAncestorKnowledgeFiles({
+        cwd,
+        fs,
+        logger,
+      })
+      for (const [key, content] of Object.entries(ancestorFiles)) {
+        if (!(key in knowledgeFiles)) {
+          knowledgeFiles[key] = content
+        }
+      }
     }
   }
 

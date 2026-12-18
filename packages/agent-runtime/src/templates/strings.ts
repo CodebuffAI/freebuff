@@ -134,8 +134,21 @@ export async function formatPrompt(
           Object.entries(fileContext.knowledgeFiles)
             .filter(([filePath]) => {
               const lowerPath = filePath.toLowerCase()
-              // Root-level knowledge files only (AGENTS.md, CLAUDE.md)
-              return KNOWLEDGE_FILE_NAMES_LOWERCASE.includes(lowerPath)
+              const segments = filePath.replace(/\\/g, '/').split('/')
+              const base = segments[segments.length - 1].toLowerCase()
+              // Only AGENTS.md / CLAUDE.md (and .claude/CLAUDE.md) qualify.
+              if (!KNOWLEDGE_FILE_NAMES_LOWERCASE.includes(base)) return false
+              // Exclude nested in-project files (e.g. packages/sub/AGENTS.md),
+              // but keep root-level, ancestor walk-up (../AGENTS.md), and
+              // .claude/CLAUDE.md files.
+              let excluded = false
+              for (let i = 0; i < segments.length - 1; i++) {
+                const seg = segments[i].toLowerCase()
+                if (seg === '..' || seg === '.' || seg === '.claude') continue
+                excluded = true
+                break
+              }
+              return !excluded
             })
             .map(([path, content]) => [path, content.trim()]),
         ),
