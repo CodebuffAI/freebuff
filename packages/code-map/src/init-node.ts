@@ -2,6 +2,7 @@ import { execFileSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 
+import { resolveBundlePath } from '@codebuff/common/util/cli-binary-path'
 import { Parser } from 'web-tree-sitter'
 
 const TREE_SITTER_WASM_ENV_VAR = 'CODEBUFF_TREE_SITTER_WASM_PATH'
@@ -123,7 +124,7 @@ function resolveTreeSitterWasm(scriptDir: string): string {
   // path later. emscripten calls this locateFile callback during
   // Parser.init's async work, by which time execPath has stabilized.
   try {
-    const siblingDir = path.dirname(process.execPath)
+    const siblingDir = path.dirname(resolveBundlePath())
     const sibling = path.join(siblingDir, 'tree-sitter.wasm')
     if (fs.existsSync(sibling)) {
       return sibling
@@ -154,7 +155,7 @@ function resolveTreeSitterWasm(scriptDir: string): string {
     ? ` (env ${TREE_SITTER_WASM_ENV_VAR}=${override} did not exist)`
     : ''
   throw new Error(
-    `Internal error: tree-sitter.wasm not found (looked at scriptDir=${scriptDir}, dirname(process.execPath)=${path.dirname(process.execPath)}, and via web-tree-sitter package${overrideDiagnostic}). Set ${TREE_SITTER_WASM_ENV_VAR} or ensure the file is included in your deployment bundle.`,
+    `Internal error: tree-sitter.wasm not found (looked at scriptDir=${scriptDir}, resolvedExecDir=${path.dirname(resolveBundlePath())}, dirname(process.execPath)=${path.dirname(process.execPath)}, and via web-tree-sitter package${overrideDiagnostic}). Set ${TREE_SITTER_WASM_ENV_VAR} or ensure the file is included in your deployment bundle.`,
   )
 }
 

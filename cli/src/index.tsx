@@ -55,6 +55,7 @@ import {
   REFUSE_FOREIGN_PRELOAD,
 } from './utils/preload-guard'
 import { getCliEnv } from './utils/env'
+import { resolveBundlePath } from './utils/cli-binary-path'
 import { getConfigDir, tightenConfigDirMode } from './utils/config-dir'
 import { isDoctorInvocation, runDoctorCommand } from './doctor'
 import {
@@ -185,7 +186,7 @@ async function main(): Promise<void> {
     // siblingPath we expect, and what's actually in that directory.
     const fs = await import('fs')
     const path = await import('path')
-    const execDir = path.dirname(process.execPath)
+    const execDir = path.dirname(resolveBundlePath())
     const siblingPath = path.join(execDir, 'tree-sitter.wasm')
     let dirListing: string[] = []
     try {

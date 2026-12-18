@@ -21,6 +21,7 @@
 
 import { existsSync, readFileSync } from 'fs'
 import { dirname, isAbsolute, join, resolve } from 'path'
+import { resolveBundlePath } from '../utils/cli-binary-path'
 
 // Where to look for the sibling tree-sitter.wasm. We can't just use
 // `dirname(process.execPath)`: at pre-init time inside a bun --compile
@@ -34,7 +35,7 @@ import { dirname, isAbsolute, join, resolve } from 'path'
 // always a real disk path, never bunfs. execPath is kept as a fallback
 // for environments where argv[0] is something exotic.
 const candidates = (
-  [process.argv[0], process.execPath] as Array<string | undefined>
+  [process.argv[0], resolveBundlePath(), process.execPath] as Array<string | undefined>
 )
   .filter((p): p is string => typeof p === 'string' && p.length > 0)
   .map((p) => (isAbsolute(p) ? p : resolve(p)))
