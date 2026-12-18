@@ -18,8 +18,10 @@ import type {
   HerdrTurnEventOptions,
 } from '../herdr'
 import type {
+  HerdrAdmissionSnapshot,
   HerdrChatSnapshot,
   HerdrLoginSnapshot,
+  HerdrQueueSnapshot,
   HerdrTurnMessageSnapshot,
 } from '../herdr-state'
 
@@ -912,5 +914,281 @@ describe('turn lifecycle in startHerdrStateReporting', () => {
       ['turn_resumed', undefined],
       ['turn_completed', 'done'],
     ])
+  })
+})
+
+describe('queue/admission derivation', () => {
+  test('queued prompt is working, never idle (submit->chain gap)', () => {
+    expect(deriveHerdrState({ surface: 'chat', queuedCount: 1 })).toEqual({
+      state: 'working',
+      message: 'Queued',
+    })
+    expect(
+      deriveHerdrState({ surface: 'chat', queueProcessing: true }),
+    ).toEqual({ state: 'working', message: 'Starting turn' })
+    expect(
+      deriveHerdrState({ surface: 'chat', streamStatus: 'waiting' }).state,
+    ).toBe('working')
+  })
+
+  test('admission pending is working; confirm/failed/paused blocked', () => {
+    for (const admissionPhase of ['requested', 'starting'] as const) {
+      expect(
+        deriveHerdrState({ surface: 'chat', queuedCount: 1, admissionPhase }),
+      ).toEqual({ state: 'working', message: 'Waiting for session' })
+    }
+    expect(
+      deriveHerdrState({
+        surface: 'chat',
+        queuedCount: 1,
+        admissionPhase: 'failed',
+      }),
+    ).toEqual({
+      state: 'blocked',
+      message: 'Session admission failed',
+      kind: 'auth',
+    })
+    expect(
+      deriveHerdrState({
+        surface: 'chat',
+        queuedCount: 1,
+        admissionPhase: 'confirm',
+      }).state,
+    ).toBe('blocked')
+    expect(
+      deriveHerdrState({ surface: 'chat', queuedCount: 2, queuePaused: true }),
+    ).toEqual({ state: 'blocked', message: 'Queue paused', kind: 'question' })
+  })
+
+  test('paused queue behind a running turn stays working', () => {
+    expect(
+      deriveHerdrState({
+        surface: 'chat',
+        chainInProgress: true,
+        queuedCount: 1,
+        queuePaused: true,
+        admissionPhase: 'failed',
+      }).state,
+    ).toBe('working')
+  })
+})
+
+describe('queue turn lifecycle', () => {
+  const queueSnap = (
+    queuedIds: string[],
+    extra: Partial<HerdrQueueSnapshot> = {},
+  ): HerdrQueueSnapshot => ({
+    queuedIds,
+    queuePaused: false,
+    processing: false,
+    streamStatus: 'idle',
+    ...extra,
+  })
+
+  const setup = () => {
+    const { client, reports, turnEvents, log } = recordingClient()
+    const chatStore = fakeStore<HerdrChatSnapshot>({
+      ...idleChat,
+      messages: [{ id: 'msg-0', variant: 'user' }],
+    })
+    const queueStore = fakeStore<HerdrQueueSnapshot>(queueSnap([]))
+    const admissionStore = fakeStore<HerdrAdmissionSnapshot>({
+      admission: null,
+    })
+    const stop = startHerdrStateReporting({
+      surface: 'chat',
+      client,
+      chatStore,
+      loginStore: fakeStore<HerdrLoginSnapshot>({ error: null }),
+      queueStore,
+      admissionStore,
+      idleDelayMs: 0,
+    })
+    return {
+      reports,
+      turnEvents,
+      log,
+      chatStore,
+      queueStore,
+      admissionStore,
+      stop,
+    }
+  }
+
+  test('accepted at enqueue, started at chain, completed before idle', () => {
+    const { reports, turnEvents, log, chatStore, queueStore, stop } = setup()
+    queueStore.set(queueSnap(['q1']))
+    // Enqueue alone: accepted + working, no chain flag yet.
+    expect(log).toEqual([
+      'state:idle',
+      'event:prompt_accepted',
+      'state:working',
+    ])
+    expect(reports.at(-1)?.message).toBe('Queued')
+
+    // Dequeue + dispatch, then chain claims it.
+    queueStore.set(queueSnap([], { processing: true }))
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [
+        { id: 'msg-0', variant: 'user' },
+        { id: 'msg-1', variant: 'user' },
+      ],
+    })
+    expect(turnEvents.map((e) => [e.event, e.turnId])).toEqual([
+      ['prompt_accepted', 'q1'],
+      ['turn_started', 'q1'],
+    ])
+
+    queueStore.set(queueSnap([]))
+    chatStore.set({
+      ...idleChat,
+      messages: [
+        { id: 'msg-1', variant: 'user' },
+        { id: 'ai-1', variant: 'ai' },
+      ],
+    })
+    expect(log.slice(-2)).toEqual(['event:turn_completed', 'state:idle'])
+    expect(turnEvents.at(-1)?.opts).toEqual({ outcome: 'done' })
+    stop()
+  })
+
+  test('immediate drain: no duplicate accepted/started', () => {
+    const { turnEvents, chatStore, queueStore, stop } = setup()
+    queueStore.set(queueSnap(['q1']))
+    queueStore.set(queueSnap([], { processing: true, streamStatus: 'waiting' }))
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    queueStore.set(
+      queueSnap([], { processing: true, streamStatus: 'streaming' }),
+    )
+    expect(turnEvents.map((e) => e.event)).toEqual([
+      'prompt_accepted',
+      'turn_started',
+    ])
+    stop()
+  })
+
+  test('multi-queue: distinct turns in order, exact boundary', () => {
+    const { turnEvents, chatStore, queueStore, stop } = setup()
+    queueStore.set(queueSnap(['q1']))
+    queueStore.set(queueSnap(['q1', 'q2']))
+    queueStore.set(queueSnap(['q2'], { processing: true }))
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    // q1 chain ends while q2 still queued: q1 completes exactly,
+    // without waiting for idle/debounce.
+    chatStore.set({ ...idleChat, messages: [{ id: 'ai-1', variant: 'ai' }] })
+    queueStore.set(queueSnap([], { processing: true }))
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    queueStore.set(queueSnap([]))
+    chatStore.set({ ...idleChat, messages: [{ id: 'ai-2', variant: 'ai' }] })
+    expect(turnEvents.map((e) => [e.event, e.turnId])).toEqual([
+      ['prompt_accepted', 'q1'],
+      ['prompt_accepted', 'q2'],
+      ['turn_started', 'q1'],
+      ['turn_completed', 'q1'],
+      ['turn_started', 'q2'],
+      ['turn_completed', 'q2'],
+    ])
+    stop()
+  })
+
+  test('cancelled queued prompt completes cancelled, no leak', () => {
+    const { reports, turnEvents, queueStore, stop } = setup()
+    queueStore.set(queueSnap(['q1', 'q2']))
+    queueStore.set(queueSnap(['q2']))
+    expect(turnEvents.map((e) => [e.event, e.turnId, e.opts?.outcome])).toEqual(
+      [
+        ['prompt_accepted', 'q1', undefined],
+        ['prompt_accepted', 'q2', undefined],
+        ['turn_completed', 'q1', 'cancelled'],
+      ],
+    )
+    queueStore.set(queueSnap([]))
+    expect(turnEvents.at(-1)).toEqual({
+      event: 'turn_completed',
+      turnId: 'q2',
+      opts: { outcome: 'cancelled' },
+    })
+    expect(reports.at(-1)?.state).toBe('idle')
+    stop()
+  })
+
+  test('paused queue blocks pending turn; resume unblocks pre-start', () => {
+    const { reports, turnEvents, chatStore, queueStore, stop } = setup()
+    queueStore.set(queueSnap(['q1'], { queuePaused: true }))
+    expect(reports.at(-1)).toEqual(
+      expect.objectContaining({ state: 'blocked', message: 'Queue paused' }),
+    )
+    expect(turnEvents.map((e) => e.event)).toEqual([
+      'prompt_accepted',
+      'turn_blocked',
+    ])
+    queueStore.set(queueSnap(['q1']))
+    // No turn_resumed before turn_started; start announces it.
+    expect(turnEvents.map((e) => e.event)).toEqual([
+      'prompt_accepted',
+      'turn_blocked',
+    ])
+    queueStore.set(queueSnap([], { processing: true }))
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    expect(turnEvents.map((e) => e.event)).toEqual([
+      'prompt_accepted',
+      'turn_blocked',
+      'turn_started',
+    ])
+    stop()
+  })
+
+  test('admission pending keeps working; failed blocks pending turn', () => {
+    const { reports, turnEvents, queueStore, admissionStore, stop } = setup()
+    admissionStore.set({ admission: { phase: 'starting' } })
+    queueStore.set(queueSnap(['q1']))
+    expect(reports.at(-1)).toEqual(
+      expect.objectContaining({
+        state: 'working',
+        message: 'Waiting for session',
+      }),
+    )
+    admissionStore.set({ admission: { phase: 'failed' } })
+    expect(reports.at(-1)?.state).toBe('blocked')
+    expect(turnEvents.at(-1)).toEqual({
+      event: 'turn_blocked',
+      turnId: 'q1',
+      opts: { kind: 'auth', message: 'Session admission failed' },
+    })
+    stop()
+  })
+
+  test('sponsored/wake chain synthesizes; queued user turn waits behind', () => {
+    const { turnEvents, chatStore, queueStore, stop } = setup()
+    queueStore.set(queueSnap(['q1']))
+    // Sponsored chain starts while q1 still queued: synthesized turn,
+    // q1 not falsely started.
+    chatStore.set({
+      ...idleChat,
+      isChainInProgress: true,
+      messages: [{ id: 'msg-0', variant: 'user' }],
+    })
+    expect(turnEvents.map((e) => [e.event, e.turnId])).toEqual([
+      ['prompt_accepted', 'q1'],
+      ['prompt_accepted', 'msg-0'],
+      ['turn_started', 'msg-0'],
+    ])
+    chatStore.set({ ...idleChat, messages: [{ id: 'ai-s', variant: 'ai' }] })
+    expect(turnEvents.at(-1)).toEqual({
+      event: 'turn_completed',
+      turnId: 'msg-0',
+      opts: { outcome: 'done' },
+    })
+    queueStore.set(queueSnap([], { processing: true }))
+    chatStore.set({ ...idleChat, isChainInProgress: true, messages: [] })
+    expect(turnEvents.at(-1)).toEqual({
+      event: 'turn_started',
+      turnId: 'q1',
+      opts: undefined,
+    })
+    stop()
   })
 })

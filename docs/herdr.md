@@ -52,7 +52,7 @@ identical startup and exit.
 
 ## Turn events
 
-State reports alone cannot say *which* turn finished, so Freebuff also
+State reports alone cannot say _which_ turn finished, so Freebuff also
 reports a typed, agent-owned turn lifecycle. State reports declare the
 capability with `--turn-events` on `pane report-agent`, and each event
 goes out as:
@@ -63,16 +63,24 @@ herdr pane report-turn-event <pane_id> --source freebuff --agent freebuff \
   [--outcome <outcome>] [--message <text>]
 ```
 
-| Event             | When                                                                 |
-| ----------------- | -------------------------------------------------------------------- |
-| `prompt_accepted` | A turn's chain starts (submit)                                       |
-| `turn_started`    | Immediately after `prompt_accepted`                                  |
-| `turn_blocked`    | The open turn blocks: `--kind question\|permission\|auth`           |
-| `turn_resumed`    | The blocked sub-state clears and the turn continues                  |
+| Event             | When                                                                            |
+| ----------------- | ------------------------------------------------------------------------------- |
+| `prompt_accepted` | Prompt enqueued (turn_id = queued message id)                                   |
+| `turn_started`    | The turn's chain starts (dequeue + dispatch)                                    |
+| `turn_blocked`    | The open turn blocks: `--kind question\|permission\|auth`                       |
+| `turn_resumed`    | The blocked sub-state clears and the turn continues                             |
 | `turn_completed`  | The turn ends: `--outcome done\|error\|cancelled`, before the idle state report |
 
-`turn_id` is the user message's id when available, otherwise generated
-per turn; it is never reused. Events share the state reports'
+Queued prompts each keep their own turn: a prompt removed before it
+starts completes as `cancelled`, and completion with prompts queued
+behind is exact (no idle debounce). A user-paused queue or failed
+session admission reads `blocked` for the waiting turn; admission in
+flight reads `working`, so the pane never flickers idle between Enter
+and chain start. Sponsored/background-wake turns have no user-queue
+enqueue point and synthesize `prompt_accepted` + `turn_started` at
+chain start. `turn_id` is the queued message's id for user prompts,
+otherwise the user message's id when available or generated per turn;
+it is never reused. Events share the state reports'
 monotonic `--seq`, are never coalesced or dropped (a queued
 `turn_completed` survives release/exit), and idle is reported only
 after `turn_completed` or as the initial/non-turn ready state (fresh
@@ -140,6 +148,8 @@ bun freebuff/cli/build.ts 0.2.39-herdr.1
   validates the resume argv client-side, and never lets reporting delay or
   break the CLI (bounded timeouts, failures ignored).
 - `cli/src/utils/herdr-state.ts` — derives `blocked > working > idle` from
-  the chat/login stores and tracks the current chat id for session reports.
+  the chat/login stores plus the message-queue snapshot (published
+  synchronously by the chat runtime) and session admission; drives the
+  turn lifecycle and tracks the current chat id for session reports.
 - A handful of call sites in `cli/src/index.tsx`, `cli/src/app.tsx`, the
   exit funnel (`cli/src/utils/exit-cleanly.ts`), and the fatal-error paths.

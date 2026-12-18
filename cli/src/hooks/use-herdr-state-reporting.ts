@@ -6,12 +6,14 @@ import {
   tryGetProjectRoot,
 } from '../project-files'
 import { useChatStore } from '../state/chat-store'
+import { useFreebuffChatStore } from '../state/freebuff-chat-store'
 import { useLoginStore } from '../state/login-store'
 import { getHerdrClient } from '../utils/herdr'
 import { getProgramStatusReporter } from '../utils/program-status'
 import {
   createHerdrReportGate,
   createHerdrSessionTracker,
+  sharedHerdrQueueTracker,
   startHerdrStateReporting,
 } from '../utils/herdr-state'
 
@@ -19,9 +21,11 @@ import type { HerdrClient } from '../utils/herdr'
 import type { HerdrSurface } from '../utils/herdr-state'
 
 /**
- * Report Freebuff's state to herdr (when running in a herdr pane) from a
- * single subscription point: the chat store (working / ask-user), the
- * login store (login error) and the app's top-level surface. State
+ * Report Freebuff's state to herdr (when running in a herdr pane) from
+ * subscription points: the chat store (working / ask-user), the login
+ * store (login error), the message-queue tracker (queued / paused /
+ * processing, published by the chat runtime), session admission, and
+ * the app's top-level surface. State
  * reports also carry the session identity (`--agent-session-id` = the
  * chatId) and resume command, so a herdr server restart returns to the
  * same chat; chat switches re-report the session. Outside herdr the
@@ -61,6 +65,8 @@ export const useHerdrStateReporting = (
         gate: reportGate,
         chatStore: useChatStore,
         loginStore: useLoginStore,
+        queueStore: sharedHerdrQueueTracker,
+        admissionStore: useFreebuffChatStore,
         session: sessionTracker,
         getCwd: () => tryGetProjectRoot(),
         onState: ({ state, kind }) =>
