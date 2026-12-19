@@ -8,8 +8,18 @@ import { LEARN_MORE } from '../help'
 
 // ---------------------------------------------------------------- disk
 
-const LOW_DISK_BYTES = 2 * 1024 ** 3
+export const LOW_DISK_BYTES = 2 * 1024 ** 3
 const CRITICAL_DISK_BYTES = 512 * 1024 ** 2
+
+/** Free bytes on the drive that holds `dir`, or null when the system does not report it. */
+export async function diskFreeBytes(dir: string): Promise<number | null> {
+  try {
+    const stats = await statfsAsync(dir)
+    return Number(stats.bavail) * Number(stats.bsize)
+  } catch {
+    return null
+  }
+}
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(bytes < 10 * 1024 ** 3 ? 1 : 0)} GB`
 

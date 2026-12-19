@@ -103,9 +103,23 @@ export function scanLogText(text: string, signatures: ReadonlyArray<LogSignature
   return [...counts.values()]
 }
 
-export function logScanFindings(scans: LogScan[], source: string): DoctorFinding[] {
-  return scans.map(({ signature, count }) =>
-    finding(signature.id, signature.severity, signature.area, signature.title,
+export type LogScanContext = {
+  /**
+   * Whether the drive that holds the log is short of space, when the caller measured it. A log line
+   * about a full disk only means a write failed when the drive really is full: the same words also
+   * appear in chat text, in a pasted error, or in a search command for them.
+   */
+  diskSpace?: 'low' | 'plenty'
+}
+
+export function logScanFindings(scans: LogScan[], source: string, context: LogScanContext = {}): DoctorFinding[] {
+  return scans.map(({ signature, count }) => {
+    if (signature.id === 'log.disk-full' && context.diskSpace === 'plenty')
+      return finding(signature.id, 'info', signature.area, 'The log mentions a full disk',
+        'Something in the log talks about a full disk, but the drive that holds it has plenty of free space. This is usually text in the conversation rather than a write that failed.',
+        ['Nothing to do unless writes start to fail.'])
+    return finding(signature.id, signature.severity, signature.area, signature.title,
       `${signature.detail} Seen ${count} time${count === 1 ? '' : 's'} in ${source}.`, signature.steps,
-      signature.learnMore ? { learnMore: signature.learnMore } : {}))
+      signature.learnMore ? { learnMore: signature.learnMore } : {})
+  })
 }

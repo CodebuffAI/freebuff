@@ -5,6 +5,7 @@ import { finding, type DoctorFinding } from '@codebuff/common/doctor/types'
 import type { DoctorRedactor } from '@codebuff/common/doctor/redact'
 import { COMMON_LOG_SIGNATURES, logScanFindings, scanLogText } from '@codebuff/common/doctor/log-signatures'
 import type { RunCommand } from '@codebuff/common/doctor/node/git'
+import { LOW_DISK_BYTES } from '@codebuff/common/doctor/node/system'
 
 /**
  * Checks only the CLI needs: how it is installed, what the shell runs when you type its name,
@@ -225,14 +226,16 @@ export function historyFindings(input: { configDir: string; now: number; fs?: Fs
   return { findings: out, newestLog: newest?.file ?? null }
 }
 
-export function logFindings(file: string | null, files: Fs = fs): DoctorFinding[] {
+export function logFindings(file: string | null, files: Fs = fs, freeBytes: number | null = null): DoctorFinding[] {
   if (!file) return []
   let text: string
   try {
     const raw = files.readFileSync(file, 'utf8') as string
     text = raw.length > 512 * 1024 ? raw.slice(-512 * 1024) : raw
   } catch { return [] }
-  return logScanFindings(scanLogText(text, COMMON_LOG_SIGNATURES), 'the most recent chat log')
+  const diskSpace = freeBytes === null ? undefined : freeBytes >= LOW_DISK_BYTES ? 'plenty' : 'low'
+  return logScanFindings(scanLogText(text, COMMON_LOG_SIGNATURES), 'the most recent chat log',
+    diskSpace ? { diskSpace } : {})
 }
 
 // ---------------------------------------------------------------- Node and npm

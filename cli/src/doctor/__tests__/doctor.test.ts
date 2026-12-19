@@ -104,6 +104,25 @@ describe('sign-in and history', () => {
     expect(logs.map(f => f.id)).toEqual(['log.tls-intercepted'])
     expect(JSON.stringify(logs)).not.toContain('secret prompt')
   })
+
+  test('a full-disk line is only a problem when the drive is short of space', () => {
+    const dir = scratch()
+    const chat = path.join(dir, 'projects', 'app', 'chats', '2026-12-12')
+    fs.mkdirSync(chat, { recursive: true })
+    const file = path.join(chat, 'log.jsonl')
+    // The phrase comes from the conversation, not from a failed write: a command that searches for it.
+    fs.writeFileSync(file, '{"msg":"grep -ril \\"ENOSPC|no space left on device\\" ."}\n')
+
+    const onAFullDrive = logFindings(file, undefined, 1024 ** 3)
+    expect(onAFullDrive.map(f => [f.id, f.severity])).toEqual([['log.disk-full', 'error']])
+
+    const onAHealthyDrive = logFindings(file, undefined, 600 * 1024 ** 3)
+    expect(onAHealthyDrive.map(f => [f.id, f.severity])).toEqual([['log.disk-full', 'info']])
+    expect(onAHealthyDrive[0]!.detail).toContain('plenty of free space')
+
+    // Without a measurement the scan keeps its old behaviour.
+    expect(logFindings(file, undefined, null).map(f => f.severity)).toEqual(['error'])
+  })
 })
 
 describe('command', () => {
