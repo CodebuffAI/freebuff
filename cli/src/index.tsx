@@ -674,6 +674,11 @@ async function main(): Promise<void> {
     exitSignals: CLI_RENDERER_EXIT_SIGNALS,
     screenMode: 'alternate-screen',
   })
+  // OpenTUI's useTerminalDimensions subscribes one 'resize' listener per
+  // component using it (13 call sites, all with cleanup), which trips
+  // Node's default MaxListeners=10 warning in normal sessions. The count
+  // is bounded by mounted components, not a leak: raise the cap.
+  renderer.setMaxListeners(100)
   renderer.once('destroy', restoreAiSdkWarnings)
 
   // Install the renderer-aware handlers before removing the startup safety net
