@@ -882,21 +882,28 @@ test.skipIf(process.platform === 'win32')(
 
 // Run npm and a local build executable offline to exercise its dev dependency
 // selection and executable linking on a production-only checkout.
-test.each(['vite build', 'tsc -b && vite build'])('Publish restores missing npm dev dependencies for %s', async (build) => {
+test.each([
+  'vite build',
+  'tsc -b && vite build',
+  'tsc --noEmit -p tsconfig.app.json && vite build',
+  'vue-tsc --build --force && vite build',
+])('Publish restores missing npm dev dependencies for %s', async (build) => {
   const vite = 'file:./vendor/vite'
+  const compiler = build.startsWith('vue-tsc') ? 'vue-tsc' : 'typescript'
+  const bin = compiler === 'typescript' ? 'tsc' : 'vue-tsc'
   const root = await project({
     'index.html': '<main>Source</main>',
     '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
     'node_modules/.package-lock.json': '{}',
     'package.json': JSON.stringify({
       name: 'partial-install',
-      ...(build.startsWith('tsc')
-        ? { dependencies: { vite }, devDependencies: { typescript: 'file:./vendor/typescript' } }
+      ...(build.startsWith(bin)
+        ? { dependencies: { vite }, devDependencies: { [compiler]: 'file:./vendor/typescript' } }
         : { devDependencies: { vite } }),
       scripts: { build },
     }),
     'vendor/typescript/package.json': JSON.stringify({
-      name: 'typescript', version: '5.9.3', bin: { tsc: 'tsc.cjs' },
+      name: compiler, version: '5.9.3', bin: { [bin]: 'tsc.cjs' },
     }),
     'vendor/typescript/tsc.cjs': '#!/usr/bin/env node\n',
     'vendor/vite/package.json': JSON.stringify({

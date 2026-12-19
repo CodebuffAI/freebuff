@@ -861,9 +861,13 @@ ${SITE_BUILD_DIRECTORY}
       typeof pkg.devDependencies?.[name] === 'string' && !installed(name) &&
       (!hasModules || ((await lstat(modules)).isDirectory() &&
         !await exists(join(modules, '.bin', process.platform === 'win32' ? bin + '.cmd' : bin))));
-    const vite = /^\s*(tsc(?:\s+(?:-b|--build|--noEmit))?\s*&&\s*)?vite\s+build(?:\s|$)/.exec(build);
+    // Allow compiler flags and project paths, but do not match across other
+    // shell commands. The package manager still runs the original script.
+    const vite = /^\s*(?:(tsc|vue-tsc)(?:\s+[\w./=:+-]+)*\s*&&\s*)?vite\s+build(?:\s|$)/.exec(build);
+    const compiler = vite?.[1];
     const needsDev = manager === 'npm' && vite &&
-      (await missing('vite', 'vite') || (vite[1] && await missing('typescript', 'tsc')));
+      (await missing('vite', 'vite') ||
+        (compiler && await missing(compiler === 'tsc' ? 'typescript' : 'vue-tsc', compiler)));
     if (!hasModules || needsDev) {
       stage = 'installing dependencies';
       await packageManager(needsDev ? 'installDev' : 'install');
