@@ -509,7 +509,41 @@ ${SITE_BUILD_DIRECTORY}
   if (missingIgnores.length) await writeFile(ignorePath, ignore + (ignore.endsWith('\n') || !ignore ? '' : '\n') + missingIgnores.join('\n') + '\n');
   stage = 'building Next.js for Workers';
   const adapterCli = join(packageRoot('@opennextjs/cloudflare'), 'dist/cli/index.js');
-  await runSelf([adapterCli,'build','--config','freebuff.wrangler.jsonc','--openNextConfigPath','freebuff.open-next.config.ts']);
+  // Next supports apps without a config. OpenNext requires one in the app
+  // directory. Never shadow a workspace config or hide an unsupported one.
+  const build = () => runSelf([adapterCli,'build','--config','freebuff.wrangler.jsonc','--openNextConfigPath','freebuff.open-next.config.ts']);
+  const hasNextConfig = async () => {
+    for (let dir = project; within(root, dir); dir = dirname(dir)) {
+      if ((await readdir(dir)).some(name => /^next\.config\.(?:[cm]?[jt]s|[jt]sx|json)$/i.test(name))) return true;
+      if (dir === root) break;
+    }
+    return false;
+  };
+  if (await hasNextConfig()) {
+    await build();
+  } else {
+    const path = join(project, 'next.config.mjs');
+    const source = '// Temporary Freebuff Sites config for OpenNext.\nexport default {};\n';
+    const file = await open(path, 'wx');
+    try {
+      await file.writeFile(source);
+      await build();
+    } finally {
+      // Leave edits, replacements and symlinks made during the build alone.
+      try {
+        const original = await file.stat();
+        const current = await lstat(path).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (current?.isFile() && current.dev === original.dev && current.ino === original.ino &&
+            current.size === source.length && await readFile(path, 'utf8') === source) {
+          await rm(path);
+        }
+      } finally {
+        await file.close();
+      }
+    }
+  }
   stage = 'preparing the Worker and public assets';
   const walk = async (folder, fn, prefix = '', depth = 0) => {
     if (depth > 20) throw safeError('The Next.js build output is nested too deeply.');

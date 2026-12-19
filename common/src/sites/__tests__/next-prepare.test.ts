@@ -102,7 +102,11 @@ async function fixture({ previewSeedExit = 0 } = {}) {
     join(adapter, 'index.js'),
     `
     import {mkdir,writeFile} from 'node:fs/promises';
+    import {existsSync} from 'node:fs';
+    import {pathToFileURL} from 'node:url';
     if(process.argv.includes('populateCache')) process.exit(${previewSeedExit});
+    // Like the pinned OpenNext adapter, require a config in the app directory.
+    if(!existsSync('next.config.ts')) await import(pathToFileURL('next.config.mjs').href);
     for(const path of ['.next','.open-next/assets/_next/static','.open-next/cache/build-123','.open-next/cache/__fetch/build-123']) await mkdir(path,{recursive:true});
     await writeFile('.next/BUILD_ID','build-123');
     await writeFile('.next/prerender-manifest.json',JSON.stringify({preview:{previewModeId:'a'.repeat(32)}}));
@@ -171,6 +175,16 @@ test('Publish includes the project OpenNext config under normal Next.js TypeScri
   )
   expect(program.getSourceFile(config)).toBeDefined()
   expect(program.getSemanticDiagnostics().map((d) => d.messageText)).toEqual([])
+})
+
+test('a Next app using framework defaults can publish without keeping a config file', async () => {
+  const root = await fixture()
+  await rm(join(root, 'next.config.ts'))
+  const result = await prepareNextSite(root, '.', undefined, { forPublish: true })
+  expect((await bundleSite(root, result.manifestPath)).runtime).toBe('opennext')
+  await expect(readFile(join(root, 'next.config.mjs'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  })
 })
 
 test('prepares the same private cache and public artifact contract without replacing user configs', async () => {
