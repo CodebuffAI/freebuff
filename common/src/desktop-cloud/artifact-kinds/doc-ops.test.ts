@@ -254,6 +254,27 @@ describe('doc patches that models send and that must still apply', () => {
     expect(sources(edited.body)).toEqual(['## Goal', 'Now', 'Ship it Monday.', '## Dangers'])
   })
 
+  test('a patch on a doc of thousands of blocks keeps its hash history without stalling the runner', () => {
+    const lines = Array.from({ length: 20_000 }, (_, index) => `Line ${index} of a long story.`)
+    const body = `${lines.join('\n\n')}\n`
+    const read = docBlockHash('Line 10 of a long story.')
+    const started = performance.now()
+    const edited = applyDocOps(body, [
+      { op: 'replaceText', block: 10, find: 'Line 10 of', replace: 'Line ten of' },
+      { op: 'insertAfterBlock', block: 5, markdown: 'A new line' },
+      { op: 'replaceText', block: 10, hash: read, find: 'ten', replace: 'TEN' },
+    ])
+    // Pairing every block with every other took seconds and gigabytes here, on the event loop
+    // every run on that Cloud runner shares.
+    expect(performance.now() - started).toBeLessThan(3000)
+    expect(edited.ok).toBe(true)
+    if (!edited.ok) return
+    const out = sources(edited.body)
+    expect(out).toHaveLength(20_001)
+    expect(out[6]).toBe('A new line')
+    expect(out[11]).toBe('Line TEN of a long story.')
+  })
+
   test('a table cell op reuses the table hash from before the row insert in the same patch', () => {
     const table = '| A | B |\n| --- | --- |\n| 1 | 2 |'
     const body = `Intro\n\n${table}\n`

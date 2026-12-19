@@ -934,26 +934,50 @@ function initialTracks(sources: readonly string[], ids: readonly string[]): Trac
   })
 }
 
-/** Pair blocks that kept their text, so a rewritten block keeps the hashes that named it. */
+/** The most cells `realign` puts in its table; a wider changed stretch is not paired block by block. */
+const REALIGN_MAX_CELLS = 1_000_000
+
+/**
+ * Pair blocks that kept their text, so a rewritten block keeps the hashes that named it.
+ * Blocks before and after the changed stretch pair as they stand; only the stretch goes through
+ * the longest-common-subsequence table, which grows as its two lengths multiplied (over a whole
+ * doc of thousands of blocks it held a Cloud runner's event loop for 7-20 s per edit).
+ */
 function realign(before: readonly string[], after: readonly string[], tracks: readonly Track[]): Track[] {
   if (tracks.length !== before.length) return initialTracks(after, [])
   const n = before.length
   const m = after.length
-  const dp: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0))
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = before[i] === after[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+  let head = 0
+  while (head < n && head < m && before[head] === after[head]) head++
+  let tail = 0
+  while (tail < n - head && tail < m - head && before[n - 1 - tail] === after[m - 1 - tail]) tail++
+  const rows = n - head - tail
+  const cols = m - head - tail
+  // Too wide to pair (a move across most of a big doc): the stretch keeps its current hashes only.
+  if (rows * cols > REALIGN_MAX_CELLS)
+    return [...tracks.slice(0, head), ...after.slice(head, m - tail).map((source) => freshTrack(source)), ...tracks.slice(n - tail)]
+  const pairs: Array<[number, number]> = []
+  for (let k = 0; k < head; k++) pairs.push([k, k])
+  if (rows > 0 && cols > 0) {
+    const width = cols + 1
+    const dp = new Int32Array((rows + 1) * width)
+    for (let i = rows - 1; i >= 0; i--) {
+      for (let j = cols - 1; j >= 0; j--) {
+        dp[i * width + j] = before[head + i] === after[head + j]
+          ? dp[(i + 1) * width + j + 1] + 1
+          : Math.max(dp[(i + 1) * width + j], dp[i * width + j + 1])
+      }
+    }
+    for (let i = 0, j = 0; i < rows && j < cols; ) {
+      if (before[head + i] === after[head + j] && dp[i * width + j] === dp[(i + 1) * width + j + 1] + 1) {
+        pairs.push([head + i, head + j])
+        i++
+        j++
+      } else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) i++
+      else j++
     }
   }
-  const pairs: Array<[number, number]> = []
-  for (let i = 0, j = 0; i < n && j < m; ) {
-    if (before[i] === after[j] && dp[i][j] === dp[i + 1][j + 1] + 1) {
-      pairs.push([i, j])
-      i++
-      j++
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++
-    else j++
-  }
+  for (let k = 0; k < tail; k++) pairs.push([n - tail + k, m - tail + k])
   const next: Track[] = []
   let prevI = 0
   let prevJ = 0
@@ -991,7 +1015,8 @@ export function applyDocOps(body: string, ops: readonly Fields[], now = new Date
     const op = canonicalizePatchOp(raw, names)
     const result = applyDocOp(doc, op, now, batch)
     if (!result.ok) return { ...result, index }
-    if (result.body !== doc) {
+    // The hash history only serves a later op.
+    if (result.body !== doc && index < ops.length - 1) {
       batch.tracks = realign(contentSources(doc), contentSources(result.body), batch.tracks)
       const next = splitDocSuggestions(result.body)
       const ids = docBlockIds(next.content, next.suggestions)
