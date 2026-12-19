@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { SitesClient } from '../client'
-import { bundleSite, readSiteSecret } from '../local-files'
+import { bundleSite, readSiteSecret, siteWorkspaceRoot } from '../local-files'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -100,6 +100,15 @@ test('a relative manifest inside the checkout bundles its modules relative to th
   )
   const bundle = await bundleSite(root, 'dist/deploy.json')
   expect(bundle.modules.map((module) => module.name)).toEqual(['worker.js'])
+})
+
+test('a Windows drive root keeps its trailing separator after realpath returns C:', async () => {
+  await expect(
+    siteWorkspaceRoot('C:\\', async () => 'C:', 'win32'),
+  ).resolves.toBe('C:\\')
+  await expect(
+    siteWorkspaceRoot('C:\\Users\\me', async (p) => p, 'win32'),
+  ).resolves.toBe('C:\\Users\\me')
 })
 
 test('a missing manifest, module or secret file names the relative path tried and nothing else', async () => {

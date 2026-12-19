@@ -16,6 +16,7 @@ import {
 } from 'fs'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'path'
+import { normalizeWindowsDriveRoot } from '@codebuff/common/desktop-cloud/windows-drive-root'
 
 /**
  * Where a project's file lives under `directory`: keyed by the SHA-256 of the
@@ -26,7 +27,7 @@ export function privateStateFile(
   directory: string,
   projectRoot: string,
 ): { directory: string; key: string; target: string } {
-  const canonicalRoot = realpathSync(projectRoot)
+  const canonicalRoot = normalizeWindowsDriveRoot(realpathSync(projectRoot))
   const key = createHash('sha256').update(canonicalRoot).digest('hex')
   return {
     directory,
