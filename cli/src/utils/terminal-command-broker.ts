@@ -19,6 +19,7 @@ import type {
 import type { ChildProcess } from 'child_process'
 
 import { getCliEnv, getSystemProcessEnv } from './env'
+import { selfInvocation } from './self-path'
 import { trackHelperProcess } from './helper-process-telemetry'
 import { reportWindowsTerminalFailure } from './windows-terminal-health'
 
@@ -546,9 +547,17 @@ export async function serveTerminalCommandBroker(): Promise<void> {
     try {
       const request = await readRequest()
       if (stop.signal) return { ok: true, exitCode: null }
+      // Under an ELF-loader launch (Termux musl) LD_PRELOAD points at
+      // the bundled libucontext, which needs musl libc: leaking it to
+      // bionic shell children makes every command fail to link
+      // (CANNOT LINK EXECUTABLE ... libc.musl-aarch64.so.1 not found).
+      const childEnv = { ...request.env }
+      if (getSystemProcessEnv().FREEBUFF_LOADER_PATH) {
+        delete childEnv.LD_PRELOAD
+      }
       const child = spawn(request.executable, request.args, {
         cwd: request.cwd,
-        env: request.env,
+        env: childEnv,
         // Commands are non-interactive. Their output is relayed through the
         // broker, while stdin is EOF and no console handle exists to inherit.
         stdio: ['ignore', 'inherit', 'inherit'],
@@ -691,16 +700,18 @@ function defaultBrokerInvocation(): {
   executable: string
   args: string[]
 } {
-  return {
-    executable: process.execPath,
-    args:
-      getCliEnv().CODEBUFF_IS_BINARY === 'true'
-        ? [TERMINAL_COMMAND_BROKER_FLAG]
-        : [
-            path.join(import.meta.dir, '..', 'entry.ts'),
-            TERMINAL_COMMAND_BROKER_FLAG,
-          ],
+  if (getCliEnv().CODEBUFF_IS_BINARY !== 'true') {
+    return {
+      executable: process.execPath,
+      args: [
+        path.join(import.meta.dir, '..', 'entry.ts'),
+        TERMINAL_COMMAND_BROKER_FLAG,
+      ],
+    }
   }
+  // Loader launches (Termux musl): execPath is the loader, respawn
+  // through it with the real binary (utils/self-path.ts).
+  return selfInvocation([TERMINAL_COMMAND_BROKER_FLAG])
 }
 
 let terminalStopsOnSignal = () => false
