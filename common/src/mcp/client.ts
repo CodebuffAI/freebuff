@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -53,6 +55,13 @@ function substituteEnvInRecord(
   return result
 }
 
+function hashHeaders(headers: Record<string, string>): string {
+  const resolved = substituteEnvInRecord(headers)
+  return createHash('sha256')
+    .update(JSON.stringify(resolved, Object.keys(resolved).sort()))
+    .digest('hex')
+}
+
 function hashConfig(config: MCPConfig): string {
   if (config.type === 'stdio') {
     return JSON.stringify({
@@ -66,6 +75,7 @@ function hashConfig(config: MCPConfig): string {
       type: 'http',
       url: config.url,
       params: config.params,
+      headers: hashHeaders(config.headers),
     })
   }
   if (config.type === 'sse') {
@@ -73,6 +83,7 @@ function hashConfig(config: MCPConfig): string {
       type: 'sse',
       url: config.url,
       params: config.params,
+      headers: hashHeaders(config.headers),
     })
   }
   config.type satisfies never
