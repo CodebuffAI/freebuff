@@ -2,8 +2,9 @@
  * THE COST LADDER (product, 2026-12-04, Victor): one slider instead of a
  * model picker and Daily hours, for new free accounts in two A/Bs
  * (`cost_ladder_2026_12`'s ladder arm at limited access and full access in
- * country tier 3; both arms of `ladder_limits_2026_12` in tiers 1 and 2;
- * web/src/server/free-session/cost-ladder.ts). The slider's label is the
+ * country tier 3; web/src/server/free-session/cost-ladder.ts). Tiers 1 and 2
+ * are on Daily hours since 2026-12-19 (product, James); only an admin's or
+ * tester's view puts them on it. The slider's label is the
  * model. There are no hours: the account's raw provider cost today decides
  * which stops are open.
  *
@@ -128,8 +129,9 @@ export function costLadderPopoverText(
  *
  *  - `arm`: `experiment` follows the account's own arm; `ladder`, `triple`
  *    and `control` force one (and record no exposure). `ladder` is the
- *    group's own limits (`ladder_limits_2026_12`'s paywall `control` in tiers
- *    1 and 2); `triple` is that A/B's `triple` arm, its limits stretched.
+ *    group's own limits; `triple` stretches them as `ladder_limits_2026_12`'s
+ *    `triple` arm did (neither arm puts anyone on the ladder since
+ *    2026-12-19).
  *  - `group`: the ladder's thresholds, whatever the account's access tier,
  *    country or plan; null keeps its own, and an account with none gets
  *    limited's under `ladder` and tier 1's under `triple`.
