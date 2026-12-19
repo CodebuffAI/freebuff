@@ -308,6 +308,57 @@ describe('terminalSupportsOSC', () => {
     process.env.TERM_PROGRAM = 'something-vscode-something'
     expect(terminalSupportsOSC()).toBe(true)
   })
+
+  describe('when no query can be answered', () => {
+    const run = (argv: string[]) => {
+      process.env.TERM_PROGRAM = 'iTerm.app'
+      delete process.env.NO_COLOR
+      return terminalSupportsOSC(undefined, ['bun', 'freebuff', ...argv])
+    }
+
+    test('returns false when NO_COLOR is set', () => {
+      process.env.TERM_PROGRAM = 'iTerm.app'
+      process.env.NO_COLOR = '1'
+      expect(terminalSupportsOSC(undefined, ['bun', 'freebuff'])).toBe(false)
+    })
+
+    test('ignores an empty NO_COLOR', () => {
+      process.env.TERM_PROGRAM = 'iTerm.app'
+      process.env.NO_COLOR = ''
+      expect(terminalSupportsOSC(undefined, ['bun', 'freebuff'])).toBe(true)
+    })
+
+    test.each(['--version', '-v', '--help', '-h'])(
+      'returns false for %s, which prints and exits',
+      (flag) => {
+        expect(run([flag])).toBe(false)
+      },
+    )
+
+    test('returns false when the flag follows other options', () => {
+      expect(run(['--cwd', '/tmp/project', '--help'])).toBe(false)
+      expect(run(['--continue', 'abc123', '-v'])).toBe(false)
+    })
+
+    test('returns true for a normal interactive start', () => {
+      expect(run([])).toBe(true)
+      expect(run(['--cwd', '/tmp/project', '--continue'])).toBe(true)
+      expect(run(['login'])).toBe(true)
+    })
+
+    test('does not treat a -v or -h that is an option value or follows -- as a flag', () => {
+      expect(run(['--cwd', '-v'])).toBe(true)
+      expect(run(['--agent', '-h'])).toBe(true)
+      expect(run(['--', '-v'])).toBe(true)
+      expect(run(['fix', '--', '-h'])).toBe(true)
+    })
+
+    test('only reads user arguments, not the runtime and script paths', () => {
+      process.env.TERM_PROGRAM = 'iTerm.app'
+      delete process.env.NO_COLOR
+      expect(terminalSupportsOSC(undefined, ['-v', '-h'])).toBe(true)
+    })
+  })
 })
 
 // ============================================================================
