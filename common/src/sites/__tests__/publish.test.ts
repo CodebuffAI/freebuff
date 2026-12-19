@@ -856,6 +856,39 @@ test('a Vite app runs its build script and publishes dist as a single-page app',
   expect(bundle.spa).toBe(true)
 })
 
+// Run npm and a local build executable offline to exercise its dev dependency
+// selection and executable linking on a production-only checkout.
+test('Publish restores the declared Vite build tool when npm omitted dev dependencies', async () => {
+  const root = await project({
+    'index.html': '<main>Source</main>',
+    '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
+    'node_modules/.package-lock.json': '{}',
+    'package.json': JSON.stringify({
+      name: 'partial-install',
+      devDependencies: { vite: 'file:./vendor/vite' },
+      scripts: { build: 'vite build' },
+    }),
+    'vendor/vite/package.json': JSON.stringify({
+      name: 'vite',
+      version: '6.0.0',
+      bin: { vite: 'build.cjs' },
+    }),
+    'vendor/vite/build.cjs': [
+      '#!/usr/bin/env node',
+      "const fs = require('node:fs')",
+      "fs.mkdirSync('dist', { recursive: true })",
+      "fs.writeFileSync('dist/index.html', '<main>Built</main>')",
+    ].join('\n'),
+  })
+  const result = await prepareSiteLocally(root)
+  const bundle = await bundleSite(root, result.manifestPath!)
+  expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
+  expect(
+    Buffer.from(bundle.assets![0]!.contentBase64, 'base64').toString(),
+  ).toBe('<main>Built</main>')
+  expect(existsSync(join(root, 'package-lock.json'))).toBe(false)
+}, 30_000)
+
 test('a Wrangler Worker is bundled with its assets and declared storage', async () => {
   const root = await project({
     'package.json': JSON.stringify({ name: 'edge', devDependencies: { wrangler: '4' } }),

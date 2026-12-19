@@ -54,14 +54,16 @@ type Invocation = {
 /** Only fixed package-manager words enter cmd.exe; project paths never do. */
 export function packageInvocation(
   manager: Manager,
-  action: 'install' | 'build' | 'wrangler',
+  action: 'install' | 'installDev' | 'build' | 'wrangler',
   platform: string,
 ): Invocation {
   if (!['npm', 'pnpm', 'yarn', 'bun'].includes(manager))
     throw new Error('Unsupported package manager')
   const args =
-    action === 'install'
-      ? ['install']
+    action === 'install' || action === 'installDev'
+      ? action === 'installDev' && manager === 'npm'
+        ? ['install', '--include=dev', '--no-save']
+        : ['install']
       : action === 'build'
         ? ['run', 'build']
         : manager === 'npm'
@@ -88,7 +90,7 @@ export function sitePreparationScript(): string {
         managers.map((manager) => [
           manager,
           Object.fromEntries(
-            (['install', 'build', 'wrangler'] as const).map((action) => [
+            (['install', 'installDev', 'build', 'wrangler'] as const).map((action) => [
               action,
               packageInvocation(manager, action, platform),
             ]),
@@ -839,7 +841,31 @@ ${SITE_BUILD_DIRECTORY}
   };
   // The runtime this program runs on, for the programs it starts itself.
   const runSelf = (args) => run(process.execPath, process.versions.bun ? ['--no-env-file', ...args] : args);
-  if (pkg && !await exists(join(project, 'node_modules'))) { stage = 'installing dependencies'; await packageManager('install'); }
+  // Walk node_modules directly on disk: calling createRequire().resolve before
+  // Wrangler is installed poisons Node 20/24/26's resolution cache so the lookup
+  // still fails after the install step succeeds.
+  const packageRoot = (name) => {
+    for (let directory = project; ; directory = dirname(directory)) {
+      const candidate = join(directory, 'node_modules', name);
+      if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
+      if (dirname(directory) === directory) throw new Error('Package not found: ' + name);
+    }
+  };
+  const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
+  // npm install --omit=dev leaves node_modules but no Vite executable.
+  // Restore the declared tool before the build, never rerun a failed script.
+  if (pkg) {
+    const modules = join(project, 'node_modules');
+    const hasModules = await exists(modules);
+    const needsVite = manager === 'npm' && typeof pkg.devDependencies?.vite === 'string' &&
+      /^\s*vite\s+build(?:\s|$)/.test(build) && !installed('vite') &&
+      (!hasModules || ((await lstat(modules)).isDirectory() &&
+        !await exists(join(modules, '.bin', process.platform === 'win32' ? 'vite.cmd' : 'vite'))));
+    if (!hasModules || needsVite) {
+      stage = 'installing dependencies';
+      await packageManager(needsVite ? 'installDev' : 'install');
+    }
+  }
   if (build) { stage = 'running the build script'; await packageManager('build'); }
 
   const copyPublic = async (source, target) => {
@@ -885,17 +911,6 @@ ${SITE_BUILD_DIRECTORY}
   } else {
     stage = 'reading the Wrangler configuration';
     const requireFrom = () => createRequire(pkg ? pkgPath : join(project, 'package.json'));
-    // Walk node_modules directly on disk: calling createRequire().resolve before
-    // Wrangler is installed poisons Node 20/24/26's resolution cache so the lookup
-    // still fails after the install step succeeds.
-    const packageRoot = (name) => {
-      for (let directory = project; ; directory = dirname(directory)) {
-        const candidate = join(directory, 'node_modules', name);
-        if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
-        if (dirname(directory) === directory) throw new Error('Package not found: ' + name);
-      }
-    };
-    const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
     if (!installed('wrangler')) {
       if (!pkg) throw safeError('Add a package.json to this Workers project so Freebuff can install Wrangler.');
       stage = 'installing Wrangler';
