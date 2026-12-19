@@ -18,6 +18,7 @@ import {
 import { handleDealsCommand } from './deals'
 import { handleCopyConversationCommand } from './copy-conversation'
 import { handleExportConversationCommand } from './export-conversation'
+import { handleRenameCommand } from './rename'
 import { handleSetupImport } from './setup-import'
 import { handleHelpCommand } from './help'
 import { handleInitializationFlowLocally } from './init'
@@ -320,6 +321,10 @@ export const COMMAND_REGISTRY: CommandDefinition[] = [
     handler: async (params, args) => {
       await handleExportConversationCommand(params, args)
     },
+  }),
+  defineCommandWithArgs({
+    name: 'rename',
+    handler: handleRenameCommand,
   }),
   defineCommandWithArgs({
     name: 'feedback',
