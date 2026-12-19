@@ -42,7 +42,18 @@ export type FirstPartyViewAckObservation = {
   client_event_id?: string
   /** Always 1 today; see `AD_EVENT_SAMPLE_RATE`. Absent from old builds. */
   sample_rate?: number
+  /**
+   * COD-2257. The app the unit was shown in: `desktop` inside the installed
+   * Desktop app's hosted workspace, `web` in a browser, so the ads board can
+   * count hybrid Desktop's displays as Desktop. Absent from older builds and
+   * native callers. A reporting label only.
+   */
+  client_app?: FirstPartyViewAckClientApp
 }
+
+export const FIRST_PARTY_VIEW_ACK_CLIENT_APPS = ['desktop', 'web'] as const
+export type FirstPartyViewAckClientApp =
+  (typeof FIRST_PARTY_VIEW_ACK_CLIENT_APPS)[number]
 
 export type FirstPartyViewAckRequest = {
   /** Stable, opaque impression identity used to coalesce remounts. */
@@ -51,6 +62,8 @@ export type FirstPartyViewAckRequest = {
   surface: string
   placementId: string
   clientFamily: FirstPartyViewAckObservation['client_family']
+  /** `client_app` on every attempt's observation; omit when unknown. */
+  clientApp?: FirstPartyViewAckClientApp
   init?: RequestInit
   /**
    * The id minted for this logical event. Omit and the transport mints one;
@@ -213,6 +226,7 @@ export function acknowledgeFirstPartyView(
           client_family: request.clientFamily,
           client_event_id: clientEventId,
           sample_rate: AD_EVENT_SAMPLE_RATE,
+          ...(request.clientApp ? { client_app: request.clientApp } : {}),
         })
       } catch {
         // Observability is best-effort; a telemetry client must never alter

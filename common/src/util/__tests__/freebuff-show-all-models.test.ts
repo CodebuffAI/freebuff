@@ -37,7 +37,7 @@ const row = (
 })
 
 const flash = row('m-flash0001', FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID, {
-  displayName: 'DeepSeek V4.1 Flash 10/17',
+  displayName: 'DeepSeek V4.1 Flash 12/14',
   efforts: ['low', 'high', 'max'],
   defaultEffort: 'high',
 })

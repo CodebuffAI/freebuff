@@ -83,9 +83,6 @@ const createModeDividerMessage = (id: string, mode: string): ChatMessage => ({
 
 const defaultCallbacks = {
   onToggleCollapsed: () => {},
-  onBuildFast: () => {},
-  onBuildMax: () => {},
-  onBuildLite: () => {},
   onFeedback: () => {},
   onCloseFeedback: () => {},
   onAdClick: () => {},
@@ -94,8 +91,6 @@ const defaultCallbacks = {
   onSponsoredProposalMenu: () => {},
   onSponsoredProposalDisclose: () => {},
   onSponsoredProposalAccept: () => {},
-  onSponsoredProposalConsent: () => {},
-  onSponsoredProposalProcedure: () => {},
   onSponsoredProposalUndo: () => {},
   onSponsoredProposalControl: () => {},
 }
@@ -200,17 +195,11 @@ describe('MessageBlockStore', () => {
   describe('setCallbacks', () => {
     test('replaces entire callbacks object', () => {
       const mockToggle = () => {}
-      const mockBuildFast = () => {}
-      const mockBuildMax = () => {}
-      const mockBuildFree = () => {}
       const mockFeedback = () => {}
       const mockCloseFeedback = () => {}
 
       useMessageBlockStore.getState().setCallbacks({
         onToggleCollapsed: mockToggle,
-        onBuildFast: mockBuildFast,
-        onBuildMax: mockBuildMax,
-        onBuildLite: mockBuildFree,
         onFeedback: mockFeedback,
         onCloseFeedback: mockCloseFeedback,
         onAdClick: () => {},
@@ -219,17 +208,12 @@ describe('MessageBlockStore', () => {
   onSponsoredProposalMenu: () => {},
   onSponsoredProposalDisclose: () => {},
   onSponsoredProposalAccept: () => {},
-  onSponsoredProposalConsent: () => {},
-  onSponsoredProposalProcedure: () => {},
   onSponsoredProposalUndo: () => {},
   onSponsoredProposalControl: () => {},
       })
 
       const state = useMessageBlockStore.getState()
       expect(state.callbacks.onToggleCollapsed).toBe(mockToggle)
-      expect(state.callbacks.onBuildFast).toBe(mockBuildFast)
-      expect(state.callbacks.onBuildMax).toBe(mockBuildMax)
-      expect(state.callbacks.onBuildLite).toBe(mockBuildFree)
       expect(state.callbacks.onFeedback).toBe(mockFeedback)
       expect(state.callbacks.onCloseFeedback).toBe(mockCloseFeedback)
     })
@@ -270,9 +254,6 @@ describe('MessageBlockStore', () => {
       const mockFn = () => console.log('test')
       useMessageBlockStore.getState().setCallbacks({
         onToggleCollapsed: mockFn,
-        onBuildFast: mockFn,
-        onBuildMax: mockFn,
-        onBuildLite: mockFn,
         onFeedback: mockFn,
         onCloseFeedback: mockFn,
         onAdClick: mockFn,
@@ -281,8 +262,6 @@ describe('MessageBlockStore', () => {
         onSponsoredProposalMenu: mockFn,
         onSponsoredProposalDisclose: mockFn,
         onSponsoredProposalAccept: mockFn,
-        onSponsoredProposalConsent: mockFn,
-        onSponsoredProposalProcedure: mockFn,
         onSponsoredProposalUndo: mockFn,
         onSponsoredProposalControl: mockFn,
       })
@@ -292,8 +271,6 @@ describe('MessageBlockStore', () => {
       const state = useMessageBlockStore.getState()
       // Callbacks should be noop functions (not undefined)
       expect(typeof state.callbacks.onToggleCollapsed).toBe('function')
-      expect(typeof state.callbacks.onBuildFast).toBe('function')
-      expect(typeof state.callbacks.onBuildLite).toBe('function')
       // They should not throw when called
       expect(() => state.callbacks.onToggleCollapsed('test-id')).not.toThrow()
     })
@@ -389,7 +366,7 @@ describe('MessageWithAgents', () => {
   })
 
   describe('mode divider block rendering', () => {
-    test('renders ModeDivider when message contains only a mode-divider block and ignores content', () => {
+    test('draws nothing for a saved mode-divider message', () => {
       const message = createModeDividerMessage('mode-1', 'Edit Mode')
 
       const markup = renderToStaticMarkup(
@@ -399,9 +376,7 @@ describe('MessageWithAgents', () => {
         />,
       )
 
-      // Mode text should appear
-      expect(markup).toContain('Edit Mode')
-      // Original message content should not be rendered
+      expect(markup).not.toContain('Edit Mode')
       expect(markup).not.toContain('this content should be ignored')
     })
   })

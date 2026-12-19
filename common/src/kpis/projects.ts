@@ -9,6 +9,34 @@ export const PROJECTS = [
   { id: 'artifacts', name: 'Artifacts', owner: 'Owen' },
   { id: 'notifications', name: 'Notifications', owner: 'Josh' },
   { id: 'ultra', name: 'Ultra', owner: 'James' },
+  {
+    id: 'infra_costs',
+    name: 'Cost optimizations & Stability on Inference & Infrastructure',
+    owner: 'Victor',
+  },
+  {
+    id: 'sites',
+    name: 'Freebuff Sites / Templates / Community portal',
+    owner: 'Victor',
+  },
+  { id: 'cloud', name: 'Cloud Projects and Sandboxes', owner: 'Victor' },
+  {
+    id: 'reliability',
+    name: 'Reliability, errors, trace successes',
+    owner: 'Victor',
+  },
+  { id: 'security_abuse', name: 'Security and Abuse', owner: 'Victor' },
+  { id: 'subscriptions', name: 'Subscriptions', owner: 'Victor' },
+  { id: 'net_income', name: 'Net income driven', owner: 'Victor' },
+  { id: 'seo_geo', name: 'SEO & GEO', owner: 'Victor' },
+  { id: 'agent_harness', name: 'Agent harness', owner: 'Obada' },
+  { id: 'ui_latency', name: 'UI latency', owner: 'Obada' },
+  { id: 'buffy', name: 'Buffy', owner: 'Sam' },
+  { id: 'ios', name: 'iOS', owner: 'Josh' },
+  { id: 'android', name: 'Android', owner: 'Josh' },
+  { id: 'xp', name: 'XP', owner: 'Henry' },
+  { id: 'wrapped', name: 'Freebuff Wrapped', owner: 'Henry' },
+  { id: 'ads', name: 'Ads', owner: 'Charles' },
 ] as const satisfies readonly ProjectInfo[]
 
 export type ProjectInfo = {

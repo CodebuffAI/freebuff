@@ -48,6 +48,8 @@ export const artifactRenderTargetSchema = z
     region: z.literal('image').optional(),
     /** Design: one board. */
     boardId: id.optional(),
+    /** Design: the authored breakpoint on that board. Output width only scales the PNG. */
+    breakpoint: id.optional(),
     /** Data: one block (kpi, chart, table). Doc: start at this block (its outline id). */
     blockId: id.optional(),
     /** Sheet: the tab (its id or name); doc: the tab. */

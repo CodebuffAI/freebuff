@@ -10,6 +10,8 @@
  * proposes the change instead (doc-suggestions.ts), for the reader to accept or reject.
  */
 
+import { canonicalizePatchOp } from '../artifact-patch-op'
+import { docBlockIds, hasKeptBlockId, carryDocBlockIds, pruneBlockIds } from './doc-block-ids'
 import {
   applyDocBodyEdit,
   docBlockHash,
@@ -17,7 +19,6 @@ import {
   docBodyLayout,
   type DocBlockRange,
 } from './doc-blocks'
-import { docBlockIds, hasKeptBlockId, carryDocBlockIds, pruneBlockIds } from './doc-block-ids'
 import {
   DOC_SUGGESTION_LIMITS,
   freshSuggestionId,
@@ -30,6 +31,7 @@ import {
   type DocProposalRecord,
   type DocSuggestionRecord,
 } from './doc-suggestions'
+import { whitespaceFlexibleMatches } from './doc-text-match'
 import {
   addTab,
   deleteTab,
@@ -87,6 +89,10 @@ export type DocRefusalCode = (typeof DOC_REFUSAL_CODES)[number]
 
 /** The doc's patch op names, in the order the guide lists them. */
 export const DOC_OP_NAMES = Object.keys(allowed)
+
+export function docOpFields(name: string): readonly string[] {
+  return Object.hasOwn(allowed, name) ? allowed[name] : []
+}
 
 /** One block's hashes and ids across a patch, so a later op can still name what it read. */
 type Track = { accepted: Set<string>; aliases: Set<string> }
@@ -469,12 +475,27 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
     if (isResult(suggest)) return suggest
     const find = op.find
     const nth = op.nth as number | undefined
-    const count = (text: string) => text.split(find).length - 1
+    // Exact text wins. When `find` misses every block, match the way doc edits do
+    // (whitespaceFlexibleMatches): tokens stay adjacent, and only spaces and line
+    // breaks between them may differ. That is an outline line against a wrapped
+    // paragraph or a pretty-printed fence. A match still cannot cross a block
+    // boundary. Several matches refuse unless `all` or `nth` names which.
+    const flexible = !ctx.blocks.some((block) => block.source.includes(find))
+    const ignored = flexible ? ' once spaces and line breaks are ignored' : ''
+    const count = (text: string) =>
+      flexible ? whitespaceFlexibleMatches(text, find).length : text.split(find).length - 1
     /** `text` with occurrence `which` (1-based; 0: every one) of find replaced. */
     const swapAt = (text: string, which: number) => {
-      const parts = text.split(find)
-      if (which === 0) return parts.join(replace)
-      return parts.slice(0, which).join(find) + replace + parts.slice(which).join(find)
+      if (!flexible) {
+        const parts = text.split(find)
+        if (which === 0) return parts.join(replace)
+        return parts.slice(0, which).join(find) + replace + parts.slice(which).join(find)
+      }
+      const hits = whitespaceFlexibleMatches(text, find)
+      const chosen = which === 0 ? hits : hits.filter((_, index) => index === which - 1)
+      let out = text
+      for (const hit of [...chosen].reverse()) out = out.slice(0, hit.start) + replace + out.slice(hit.end)
+      return out
     }
     if (op.block !== undefined || op.id !== undefined) {
       const target = guardedBlock(ctx, op)
@@ -483,7 +504,7 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
       if (found > 0) {
         if (nth !== undefined && nth > found) return fail(`find text is in block ${target.index} only ${found} times`, 'find_none')
         if (found > 1 && !op.all && nth === undefined)
-          return fail(`find text is in block ${target.index} ${found} times; add surrounding text, nth or all: true`, 'find_ambiguous')
+          return fail(`find text is in block ${target.index} ${found} times${ignored}; add surrounding text, nth or all: true`, 'find_ambiguous')
         const after = swapAt(target.block.source, op.all ? 0 : nth ?? 1)
         if (suggest) return propose(ctx, op, { kind: 'replace', before: target.block.source, after, hint: target.index })
         if (!after.trim()) return fail('the block would be empty; use removeBlock')
@@ -499,7 +520,7 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
       if (outside !== 1 || !only) {
         if (outside === 0)
           return fail(`find text is not in block ${target.index}, and was not found in any other block (it cannot span two blocks).${nearestNote(ctx, find)}`, 'find_none')
-        return fail(`find text is not in block ${target.index} and appears ${outside} times in other blocks; name the block that holds it`, 'find_ambiguous')
+        return fail(`find text is not in block ${target.index} and appears ${outside} times in other blocks${ignored}; name the block that holds it`, 'find_ambiguous')
       }
       const onlyAfter = swapAt(only.block.source, 1)
       if (!onlyAfter.trim()) return fail('the block would be empty; use removeBlock')
@@ -513,7 +534,7 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
     if (total === 0) return fail(`find text was not found in any block (it cannot span two blocks).${nearestNote(ctx, find)}`, 'find_none')
     if (nth !== undefined && nth > total) return fail(`find text appears only ${total} times`, 'find_none')
     if (total > 1 && !op.all && nth === undefined)
-      return fail(`find text appears ${total} times; pass block, more surrounding text, nth or all: true`, 'find_ambiguous')
+      return fail(`find text appears ${total} times${ignored}; pass block, more surrounding text, nth or all: true`, 'find_ambiguous')
     let content = ctx.content
     let records = ctx.records
     // The nth occurrence counted through the doc in order; the rest untouched.
@@ -913,26 +934,50 @@ function initialTracks(sources: readonly string[], ids: readonly string[]): Trac
   })
 }
 
-/** Pair blocks that kept their text, so a rewritten block keeps the hashes that named it. */
+/** The most cells `realign` puts in its table; a wider changed stretch is not paired block by block. */
+const REALIGN_MAX_CELLS = 1_000_000
+
+/**
+ * Pair blocks that kept their text, so a rewritten block keeps the hashes that named it.
+ * Blocks before and after the changed stretch pair as they stand; only the stretch goes through
+ * the longest-common-subsequence table, which grows as its two lengths multiplied (over a whole
+ * doc of thousands of blocks it held a Cloud runner's event loop for 7-20 s per edit).
+ */
 function realign(before: readonly string[], after: readonly string[], tracks: readonly Track[]): Track[] {
   if (tracks.length !== before.length) return initialTracks(after, [])
   const n = before.length
   const m = after.length
-  const dp: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0))
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = before[i] === after[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
+  let head = 0
+  while (head < n && head < m && before[head] === after[head]) head++
+  let tail = 0
+  while (tail < n - head && tail < m - head && before[n - 1 - tail] === after[m - 1 - tail]) tail++
+  const rows = n - head - tail
+  const cols = m - head - tail
+  // Too wide to pair (a move across most of a big doc): the stretch keeps its current hashes only.
+  if (rows * cols > REALIGN_MAX_CELLS)
+    return [...tracks.slice(0, head), ...after.slice(head, m - tail).map((source) => freshTrack(source)), ...tracks.slice(n - tail)]
+  const pairs: Array<[number, number]> = []
+  for (let k = 0; k < head; k++) pairs.push([k, k])
+  if (rows > 0 && cols > 0) {
+    const width = cols + 1
+    const dp = new Int32Array((rows + 1) * width)
+    for (let i = rows - 1; i >= 0; i--) {
+      for (let j = cols - 1; j >= 0; j--) {
+        dp[i * width + j] = before[head + i] === after[head + j]
+          ? dp[(i + 1) * width + j + 1] + 1
+          : Math.max(dp[(i + 1) * width + j], dp[i * width + j + 1])
+      }
+    }
+    for (let i = 0, j = 0; i < rows && j < cols; ) {
+      if (before[head + i] === after[head + j] && dp[i * width + j] === dp[(i + 1) * width + j + 1] + 1) {
+        pairs.push([head + i, head + j])
+        i++
+        j++
+      } else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) i++
+      else j++
     }
   }
-  const pairs: Array<[number, number]> = []
-  for (let i = 0, j = 0; i < n && j < m; ) {
-    if (before[i] === after[j] && dp[i][j] === dp[i + 1][j + 1] + 1) {
-      pairs.push([i, j])
-      i++
-      j++
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++
-    else j++
-  }
+  for (let k = 0; k < tail; k++) pairs.push([n - tail + k, m - tail + k])
   const next: Track[] = []
   let prevI = 0
   let prevJ = 0
@@ -964,11 +1009,14 @@ function realign(before: readonly string[], after: readonly string[], tracks: re
 export function applyDocOps(body: string, ops: readonly Fields[], now = new Date().toISOString()): DocOpResult & { index?: number } {
   const split = splitDocSuggestions(body)
   const batch: Batch = { tracks: initialTracks(contentSources(body), docBlockIds(split.content, split.suggestions)) }
+  const names = Object.keys(OPS)
   let doc = body
-  for (const [index, op] of ops.entries()) {
+  for (const [index, raw] of ops.entries()) {
+    const op = canonicalizePatchOp(raw, names)
     const result = applyDocOp(doc, op, now, batch)
     if (!result.ok) return { ...result, index }
-    if (result.body !== doc) {
+    // The hash history only serves a later op.
+    if (result.body !== doc && index < ops.length - 1) {
       batch.tracks = realign(contentSources(doc), contentSources(result.body), batch.tracks)
       const next = splitDocSuggestions(result.body)
       const ids = docBlockIds(next.content, next.suggestions)

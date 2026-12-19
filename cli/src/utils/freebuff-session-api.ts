@@ -8,6 +8,7 @@ import {
   FREEBUFF_CLIENT_VERSION_HEADER,
   FREEBUFF_DESKTOP_ATTEMPT_HEADER,
   FREEBUFF_PURCHASE_CONTINUITY_HEADER,
+  FREEBUFF_SESSION_RENEWAL_HEADER,
 } from '@codebuff/common/constants/freebuff-desktop-sessions'
 import { clientEnvironmentHeaders } from './client-environment'
 import { getCliEnv } from './env'
@@ -190,6 +191,9 @@ type FreebuffSessionCallOptions = {
   model?: string
   signal?: AbortSignal
   compact?: boolean
+  /** POST on a live CLI claim: renew its hour in place (the same claim, so
+   *  a running turn keeps going). A UUID; a retry reuses it to charge once. */
+  renewalId?: string
 }
 
 /**
@@ -279,6 +283,8 @@ async function requestFreebuffSession(
   if (method === 'POST') {
     if (opts.takeoverInstanceId)
       headers[FREEBUFF_TAKEOVER_INSTANCE_HEADER] = opts.takeoverInstanceId
+    if (opts.renewalId && multiSession)
+      headers[FREEBUFF_SESSION_RENEWAL_HEADER] = opts.renewalId
     if (opts.model) {
       // A key the catalog has no row for goes out as-is: the server answers
       // it stale, which refetches the catalog.

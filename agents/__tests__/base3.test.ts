@@ -1,3 +1,4 @@
+import { suggestFollowupsParams } from '@codebuff/common/tools/params/tool/suggest-followups'
 import { isFreebuffLimitedOfferModelId } from '@codebuff/common/constants/freebuff-models'
 import {
   FREEBUFF_CLI_BASE3_AGENT_ID_BY_MODEL,
@@ -7,24 +8,30 @@ import {
   compactionPolicyForModel,
   LEAN_COMPACTION_POLICY,
 } from '@codebuff/common/constants/compaction-policy'
+import { TURN_ENDING_RULE } from '@codebuff/common/constants/turn-ending-rule'
+import { BASE3_WRITING_TURN_PROMPT } from '@codebuff/common/constants/base3-step-prompt'
 import {
-  TURN_ENDING_NOTE,
-  TURN_ENDING_RULE,
-} from '@codebuff/common/constants/turn-ending-rule'
+  TURN_ENDING_NOTE_WITH_WRITING_REMINDER,
+  withSystemReminderTags,
+} from '@codebuff/common/util/system-reminder'
 import {
   FREEBUFF_MUSE_SPARK_13_CONTRIBUTOR_MODEL_ID,
   FREEBUFF_SOLAR_MINI_4_MODEL_ID,
   FREEBUFF_SOLAR_PRO_4_MODEL_ID,
   SUPPORTED_FREEBUFF_MODELS,
 } from '@codebuff/common/constants/freebuff-models'
+import {
+  agentChecksGuidance,
+  WORKSPACE_QUESTION_GUIDANCE,
+} from '@codebuff/common/constants/agent-work-style'
 import { describe, test, expect } from 'bun:test'
 
-import base3, {
-  CLI_FOLLOWUP_ORDER_RULE,
+import {
   createBase3,
   createBase3CliRoot,
 } from '../base3'
 import base3Evals from '../base3-evals'
+import { OPUS_MODEL } from '../constants'
 import { PLACEHOLDER } from '../types/secret-agent-definition'
 import base3FastFreeDeepseekFlash from '../base3-fast-free-deepseek-flash'
 import base3FreeDeepseek from '../base3-free-deepseek'
@@ -47,12 +54,11 @@ import base3FreeGemini4Argon from '../base3-free-gemini-4-argon'
 import base3FreeSolarPro4 from '../base3-free-solar-pro4'
 import base3FreeSolarMini4 from '../base3-free-solar-mini4'
 import base3FreeSpaceBunnyAlpha from '../base3-free-space-bunny-alpha'
-import base3Lite from '../base3-lite'
 
 /**
  * The CLI's base3 roots.
  *
- * `CLI_HARNESS` routes DEFAULT, LITE, and Freebuff turns here. These definitions
+ * `CLI_HARNESS` routes Freebuff turns here. These definitions
  * ship compiled into the CLI binary, so a regression requires a new release to
  * repair rather than a server-side kill switch (see
  * docs/freebuff-base3-harness.md).
@@ -65,8 +71,6 @@ import base3Lite from '../base3-lite'
  * into the binary instead.
  */
 const CLI_ROOTS = [
-  base3,
-  base3Lite,
   base3Evals,
   // The benchmark's own arm. If it lost a lever, the next run would compare
   // base3-minus-that-lever against base2 and report it as base3's score.
@@ -99,7 +103,7 @@ describe('base3 CLI roots', () => {
     // Fable 5.1 deliberately runs base2 for the trace campaign. The
     // count is asserted so a root added without the flags below cannot slip in
     // unnoticed.
-    expect(CLI_ROOTS.length).toBe(24)
+    expect(CLI_ROOTS.length).toBe(22)
     for (const agent of CLI_ROOTS) {
       // Windowed reads + the 100-entry glob cap + search-first tool wording.
       expect(agent.windowedFileReads).toBe(true)
@@ -113,7 +117,7 @@ describe('base3 CLI roots', () => {
       // Single loop: no subagents at all, which is what the harness IS.
       expect(agent.spawnableAgents ?? []).toEqual([])
       expect(agent.toolNames ?? []).not.toContain('spawn_agents')
-      // No per-turn instructions but the turn-ending note, and only for the
+      // Per turn: the writing reminder, after the turn-ending note on the
       // models that end turns on a status line. Written as a literal set, so a
       // refactor of base3's own list cannot move both sides at once.
       expect(agent.instructionsPrompt).toBe(
@@ -122,8 +126,8 @@ describe('base3 CLI roots', () => {
           FREEBUFF_SOLAR_PRO_4_MODEL_ID,
           FREEBUFF_SOLAR_MINI_4_MODEL_ID,
         ].includes(agent.model as string)
-          ? TURN_ENDING_NOTE
-          : undefined,
+          ? TURN_ENDING_NOTE_WITH_WRITING_REMINDER
+          : withSystemReminderTags(BASE3_WRITING_TURN_PROMPT),
       )
     }
   })
@@ -139,10 +143,10 @@ describe('base3 CLI roots', () => {
       base3FreeSolarMini4,
       base3FreeMuseSpark13,
     ]) {
-      expect(agent.instructionsPrompt).toBe(TURN_ENDING_NOTE)
+      expect(agent.instructionsPrompt).toBe(TURN_ENDING_NOTE_WITH_WRITING_REMINDER)
     }
     // And the comparison that made it measurable stays off it.
-    expect(base3FreeDeepseekFlash.instructionsPrompt).toBeUndefined()
+    expect(base3FreeDeepseekFlash.instructionsPrompt).toBe(withSystemReminderTags(BASE3_WRITING_TURN_PROMPT))
   })
 
   test('DeepSeek Flash roots get 15 minutes / 40k, the rest the hour / 140k', () => {
@@ -176,9 +180,8 @@ describe('base3 CLI roots', () => {
     // stay first.
     for (const agent of CLI_ROOTS) {
       expect(hasFreebuffRootSystemPromptOpening(agent.systemPrompt!)).toBe(true)
-      expect(
-        agent.systemPrompt!.match(/\{CODEBUFF_GIT_CHANGES_PROMPT\}/g),
-      ).toHaveLength(1)
+      // No git block: it differed per chat and broke the shared prompt cache.
+      expect(agent.systemPrompt!).not.toContain('{CODEBUFF_GIT_CHANGES_PROMPT}')
     }
   })
 
@@ -213,31 +216,27 @@ describe('base3 CLI roots', () => {
       'code_search',
       'glob',
       'list_directory',
+      'read_tool_output',
       'write_todos',
     ])
   })
 
   test('workspace roots omit todos and scope confirmation without changing CLI roots', () => {
     const workspace = createBase3(undefined, { workspace: true })
-    const cli = createBase3CliRoot()
+    const cli = createBase3CliRoot({ model: OPUS_MODEL })
 
     expect(workspace.toolNames).toEqual(
       createBase3().toolNames!.filter((name) => name !== 'write_todos'),
     )
     expect(workspace.systemPrompt).not.toContain('write_todos')
-    expect(workspace.systemPrompt).not.toContain('marking your last to-do completed')
-    expect(workspace.systemPrompt).not.toContain('settle the scope before building')
-    expect(workspace.systemPrompt).not.toContain('let the user confirm')
-    expect(workspace.systemPrompt).toContain('only when you cannot safely or correctly continue')
-    expect(workspace.systemPrompt).toContain('when the user explicitly asks you to ask questions')
-    expect(workspace.systemPrompt).toContain('choose the smallest useful scope')
+    expect(workspace.systemPrompt).toContain(WORKSPACE_QUESTION_GUIDANCE)
     expect(workspace.systemPrompt).toContain(TURN_ENDING_RULE)
     expect(hasFreebuffRootSystemPromptOpening(workspace.systemPrompt!)).toBe(true)
 
     expect(cli.toolNames).toContain('write_todos')
-    expect(cli.systemPrompt).toContain('settle the scope yourself, build the smallest version that meets the goal')
-    expect(cli.systemPrompt).toContain('Use write_todos only')
-    expect(cli.systemPrompt).not.toContain('only when you cannot safely or correctly continue')
+    // When to use it is in the tool's own description.
+    expect(cli.systemPrompt).toContain('(and the last to-do)')
+    expect(cli.systemPrompt).not.toContain(WORKSPACE_QUESTION_GUIDANCE)
   })
 
   test('noWeb drops web_search and read_url and nothing else', () => {
@@ -245,8 +244,8 @@ describe('base3 CLI roots', () => {
     // repositories are public, and a search result quoting their current
     // code is the answer key (2026-10-04: 36% of base3's search results in
     // the bench cited the repository under evaluation).
-    const withWeb = createBase3CliRoot({ noAskUser: true })
-    const withoutWeb = createBase3CliRoot({ noAskUser: true, noWeb: true })
+    const withWeb = createBase3CliRoot({ model: OPUS_MODEL, noAskUser: true })
+    const withoutWeb = createBase3CliRoot({ model: OPUS_MODEL, noAskUser: true, noWeb: true })
     expect(withWeb.toolNames).toContain('web_search')
     expect(withWeb.toolNames).toContain('read_url')
     expect(withoutWeb.toolNames).toEqual(
@@ -260,14 +259,13 @@ describe('base3 CLI roots', () => {
   test('noAskUser drops the human tools from the prompt as well as the toolset', () => {
     // The two have to move together. A prompt telling the model to call
     // ask_user when the tool is absent is a wasted step every eval run.
-    const withUser = createBase3CliRoot()
-    const withoutUser = createBase3CliRoot({ noAskUser: true })
+    const withUser = createBase3CliRoot({ model: OPUS_MODEL })
+    const withoutUser = createBase3CliRoot({ model: OPUS_MODEL, noAskUser: true })
 
     expect(withUser.toolNames).toContain('ask_user')
     expect(withUser.toolNames).toContain('suggest_followups')
-    // The prompt deliberately says nothing about ask_user; the tool's own
-    // description says when to use it.
-    expect(withUser.systemPrompt).toContain('suggest_followups')
+    // The prompt says nothing about either: each tool's own description
+    // says when to use it.
 
     expect(withoutUser.toolNames).not.toContain('ask_user')
     expect(withoutUser.toolNames).not.toContain('suggest_followups')
@@ -275,7 +273,7 @@ describe('base3 CLI roots', () => {
     expect(withoutUser.systemPrompt).not.toContain('suggest_followups')
 
     // Otherwise identical: the eval variant must stay a like-for-like
-    // comparison against base2-evals, not a differently-equipped agent.
+    // comparison, not a differently-equipped agent.
     expect(withoutUser.toolNames).toEqual(
       withUser.toolNames!.filter(
         (name) => name !== 'ask_user' && name !== 'suggest_followups',
@@ -283,17 +281,13 @@ describe('base3 CLI roots', () => {
     )
   })
 
-  test('tells the model to write its answer before suggest_followups, only when the tool is offered', () => {
+  test('suggest_followups itself says to write the answer first', () => {
     // 2026-11-07: 40% of CLI sessions hit the cards-before-the-answer nudge
-    // against 6% on Desktop, whose prompt carries this order rule.
-    const withUser = createBase3CliRoot()
-    const withoutUser = createBase3CliRoot({ noAskUser: true })
-
-    expect(withUser.systemPrompt).toContain(CLI_FOLLOWUP_ORDER_RULE)
-    expect(CLI_FOLLOWUP_ORDER_RULE).toContain('plain text')
-    expect(CLI_FOLLOWUP_ORDER_RULE).toContain('no tool call after it')
-    expect(CLI_FOLLOWUP_ORDER_RULE).toContain('Never put the answer inside the tool')
-    expect(withoutUser.systemPrompt).not.toContain(CLI_FOLLOWUP_ORDER_RULE)
+    // against 6% on Desktop, whose prompt carries this order rule. The CLI's
+    // copy moved from its system prompt into the tool's own description.
+    expect(suggestFollowupsParams.description).toContain(
+      'First finish all tool work and write your full answer as text, then call this last. Never put the answer in this tool.',
+    )
   })
 
   // Freebuff users reported models refusing work because they were "running
@@ -328,36 +322,21 @@ describe('base3 CLI roots', () => {
   // open-ended asks instead of settling scope (docs/freebuff-base3-harness.md,
   // "Scope discipline"). The completeness half stays: base3 once lost to base2
   // on Flash for leaving requested work undone.
-  test('sizes the work to the request, without dropping completeness', () => {
+  test('every root carries the progress and verification sections', () => {
     for (const prompt of [
       createBase3().systemPrompt!,
       ...CLI_ROOTS.map((root) => root.systemPrompt!),
     ]) {
-      expect(prompt).toContain('Size the work to the request')
-      expect(prompt).toContain('Do everything the user asked for, completely')
-      expect(prompt).toContain('settle the scope yourself')
-      expect(prompt).toContain('Keep verification minimal')
-      expect(prompt).toContain('Work through related tool calls as a group')
-      expect(prompt).toContain('Avoid tool-by-tool narration, filler, and repeating an unchanged plan')
-      expect(prompt).toContain('If about a minute has passed without a visible update')
-      expect(prompt).toContain('Use normal assistant text, not thinking/reasoning')
-      expect(prompt).toContain('Do not test every UI element')
-      // Unviewed UI work reported as done was 17-22% of sessions (Nov 2-3 trace reports).
-      expect(prompt).toContain('A visual or UI change you did not look at is unverified')
-      // Unasked screenshots cost minutes a turn: a local loop of 19 captures
-      // on a "make it full screen" ask, and Cloud turns rebuilding Chromium.
-      expect(prompt).toContain(
-        'Take screenshots or drive a browser for visual inspection only when the user explicitly asks',
-      )
-      expect(prompt).not.toContain('through the interface the user will use')
+      expect(prompt).toContain('# Messages')
+      expect(prompt).toContain(agentChecksGuidance({ website: false }))
     }
   })
 
   test('brands Freebuff roots as Freebuff, and Codebuff roots as Codebuff', () => {
     expect(base3FreeDeepseek.systemPrompt).toContain('Freebuff')
     expect(base3FreeDeepseek.systemPrompt).not.toContain('/usage')
-    // Codebuff's paid modes explain credits; Freebuff has none to explain.
-    expect(base3.systemPrompt).toContain('/usage')
+    // The Codebuff-branded eval root still explains credits; Freebuff has none.
+    expect(base3Evals.systemPrompt).toContain('/usage')
   })
 })
 
@@ -383,7 +362,7 @@ describe('a lean compaction policy', () => {
 
 describe('working in batches', () => {
   const FLASH = 'deepseek/deepseek-v4-flash'
-  const SECTION = '## Work in batches'
+  const SECTION = '# Work in batches'
 
   test('a root gets the section and its reminder only when it asks', () => {
     expect(createBase3(FLASH).systemPrompt).not.toContain(SECTION)
@@ -449,7 +428,7 @@ describe('working in batches', () => {
   test('it comes after the dynamic context, outside the core the server compares', () => {
     const prompt = createBase3(FLASH, { batching: true }).systemPrompt!
     expect(prompt.indexOf(SECTION)).toBeGreaterThan(
-      prompt.indexOf(PLACEHOLDER.GIT_CHANGES_PROMPT),
+      prompt.indexOf(PLACEHOLDER.KNOWLEDGE_FILES_CONTENTS),
     )
   })
 })

@@ -1,14 +1,14 @@
 # CLI Testing
 
-Comprehensive testing suite for the Codebuff CLI using tmux for interactive terminal emulation.
+Comprehensive testing suite for the Freebuff CLI using tmux for interactive terminal emulation.
 
 ## Test Naming Convention
 
 Follow these naming patterns:
 
 - **Unit tests:** `*.test.ts` (e.g., `cli-args.test.ts`)
-- **E2E tests:** `e2e-*.test.ts` (e.g., `e2e-cli.test.ts`)
-- **Integration tests:** `integration-*.test.ts` (e.g., `integration-tmux.test.ts`)
+- **E2E tests:** `e2e/*.test.ts` (e.g., `e2e/first-time-login.test.ts`)
+- **Integration tests:** `*.integration.test.ts` (e.g., `rerender-perf.integration.test.ts`)
 
 ## Quick Start
 
@@ -60,10 +60,10 @@ bun test
 bun test cli-args.test.ts
 
 # E2E tests (requires SDK)
-bun test e2e-cli.test.ts
+bun test src/__tests__/e2e
 
-# Integration tests (requires tmux)
-bun test integration-tmux.test.ts
+# Integration tests
+bun test $(bun run --silent test:files:integration)
 ```
 
 ### Manual tmux POC

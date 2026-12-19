@@ -34,7 +34,7 @@ export const productFunnelStageSchema = z.enum([
   'composer',
   'draft',
   'project',
-  /** hosted Desktop's first-project screen ("Open a project to get started"): shown, selected (`project_choice`); skipped (desktop_project_setup_skip_2026_11's skip arm, with `recent_*`) */
+  /** hosted Desktop's first run: skipped (a fresh install opened its recent folders as projects, with `recent_*`); shown, selected (`project_choice`) were its retired first-project screen */
   'project_setup',
   'template',
   /** a finished turn's review: shown, selected (one of its buttons), opened (its verdict, in the Overview) */
@@ -50,8 +50,12 @@ export const productFunnelStageSchema = z.enum([
   'turn',
   'response',
   'preview',
-  /** the Publish button's own build and deploy: succeeded or failed */
+  /** First Publish menu shown/opened, then a started press and its succeeded/failed result paired by input_id. */
   'publish',
+  /** a chat's move between this computer and Cloud (the run-location control, or a send that
+   *  moves it): succeeded or failed, `project_kind` the destination (`cloud`, `local`),
+   *  `duration_ms` from asking for the move to its answer (the Project KPIs' Cloud card) */
+  'runtime_move',
   /** a user action on a finished turn: undo, redo, rollback, edit, retry or copy (`source`).
    *  Stop is `turn:cancelled`. The server's outcome of an undo or redo is
    *  `freebuff.turn_action_outcome` (docs/product-analytics.md, "Turn actions"). */
@@ -149,6 +153,8 @@ export const REFERRAL_INVITE_VIA = Object.freeze({
   }),
   /** Settings → Usage → Share, the "year in Freebuff" card's link (docs/freebuff-account-hub.md). */
   year: Object.freeze({ link: 'year_link', email: 'year_email' }),
+  /** Freebuff Wrapped's Share, the year in review's picture and link (docs/referrals.md). */
+  wrapped: Object.freeze({ link: 'wrapped_link', email: 'wrapped_email' }),
   /** The invite dialog when lifetime tokens pass a tier (docs/referrals.md). */
   token_milestone: Object.freeze({
     link: 'token_milestone_link',
@@ -268,14 +274,17 @@ export function referralInviteUrl(
   return `${origin}/?ref=${encodeURIComponent(referralCode)}&${WELCOME_INVITE_VIA_PARAM}=${REFERRAL_INVITE_VIA[placement].link}`
 }
 
-/** The Desktop welcome's H1 test: one arm per account, stable, on every `welcome` event. */
+/** What every `welcome` event reports as `welcome_variant`: `flow_full_v2`
+ *  since the welcome A/B ended (2026-12-14, welcome-flow/steps.ts), or the
+ *  onboarding test's arm; the other values are the H1 and A/B tests' arms,
+ *  kept so their events still parse. */
 export const welcomeVariantSchema = z.enum([
   'unlocked',
   'give',
   'share',
   'paying',
-  // The click-through welcome flow's arms (welcome-flow/steps.ts): which steps
-  // it shows, or the one-screen welcome as it was (`flow_control`).
+  // The welcome A/B's arms: which steps the click-through showed, or the
+  // one-screen welcome (`flow_control`).
   'flow_control',
   'flow_full',
   'flow_no_integrations',
@@ -283,6 +292,10 @@ export const welcomeVariantSchema = z.enum([
   // (2026-11-12): new names, so their rows never mix with the dialog's.
   'flow_full_v2',
   'flow_no_integrations_v2',
+  // onboarding_welcome_2026_12's test arms: three screens, and three more for
+  // the picked role (`role_screens`). Its control keeps `flow_full_v2`.
+  'short',
+  'role_screens',
 ])
 /** The Get started checklist A/B's arms; since it ended (2026-11-13) every event says `checklist`. */
 export const checklistVariantSchema = z.enum(['control', 'checklist'])
@@ -301,6 +314,10 @@ export const welcomeStepSchema = z.enum([
   // welcome instead of in a card over the chat after the first send.
   'question_referral_source',
   'question_role',
+  // onboarding_welcome_2026_12's `role_screens` arm: the picked role's three screens.
+  'role_screen_1',
+  'role_screen_2',
+  'role_screen_3',
 ])
 export const productEntryRouteSchema = z.enum([
   '/',
@@ -339,7 +356,7 @@ export const productFunnelPropertiesSchema = z
     model: modelId.optional(),
     previous_model: modelId.optional(),
     harness: z
-      .enum(['codebuff', 'codex', 'claude-code', 'external', 'unknown'])
+      .enum(['codebuff', 'codex', 'claude-code', 'antigravity', 'external', 'unknown'])
       .optional(),
     project_kind: z
       .enum([
@@ -426,10 +443,35 @@ export const productFunnelPropertiesSchema = z
      *  (the workspace's `sendTransitFailure`), so its outcome is the automatic Retry's. */
     auto_retried: z.boolean().optional(),
     /** `publish:failed` and `preview:failed`, beside `reason`: a stable code for
-     *  what failed (`SitePublishFailureCode`, `previewFailureCode`), never its text. */
+     *  what failed (`SitePublishFailureCode`, `previewFailureCode`), never its text.
+     *  A Desktop `project:failed` carries `localProjectFailure`'s reason here. */
     failure_code: z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
+      .optional(),
+    /** `publish:failed`: the last progress step the page saw, `none` when it saw none. */
+    failure_stage: z
+      .enum(['none', 'building', 'deploying', 'publishing'])
+      .optional(),
+    /** `publish:failed`: what refused it when the server said (a Sites or
+     *  Cloudflare `reason` token, up to 64 characters), else the step or check one
+     *  of Publish's own fixed messages names (`sitePublishFailureReason`), `other`
+     *  for any other, never its text. */
+    failure_reason: z
+      .string()
+      .regex(/^[a-z0-9_]{1,64}$/)
+      .optional(),
+    /** `publish` after the project's own build failed and the agent was asked to
+     *  fix it (`useSitePublish` `autoFix`): whether that turn finished, so the
+     *  press built again, and the first build's code and reason. */
+    auto_fix: z.enum(['fixed', 'not_fixed']).optional(),
+    first_failure_code: z
+      .string()
+      .regex(/^[a-z0-9_]{1,40}$/)
+      .optional(),
+    first_failure_reason: z
+      .string()
+      .regex(/^[a-z0-9_]{1,64}$/)
       .optional(),
     /** `preview:failed`: an expected state, not a fault (no app running yet). */
     expected: z.boolean().optional(),
@@ -454,9 +496,13 @@ export const productFunnelPropertiesSchema = z
     review_offers_challenge: z.boolean().optional(),
     /** `turn_review:shown`: how many buttons the review offered. */
     review_action_count: z.number().int().min(0).max(9).optional(),
+    /** `turn_review:shown`: whether the review offered a recommended next message (`nextPrompt`). */
+    review_has_next_prompt: z.boolean().optional(),
     /** `turn_review` shown/selected: the turn finished while this page watched it run,
      *  so false is an older turn drawn again (a reload, a chat reopened, a scroll back). */
     live: z.boolean().optional(),
+    /** `turn_review:shown` with `live: false`: the share of runs kept, so a count is n / sample_rate. */
+    sample_rate: z.number().gt(0).lte(1).optional(),
     /** `turn_action`: a button on the turn, or a `/undo` `/redo` typed in the composer. */
     source: z.enum(['button', 'slash']).optional(),
     /** `send:clicked`: a message typed, the review's recommended next message taken into the
@@ -479,7 +525,7 @@ export const productFunnelPropertiesSchema = z
       .optional(),
     has_attachments: z.boolean().optional(),
     attachment_count: z.number().int().min(0).max(1000).optional(),
-    /** `project_setup:skipped`: the recent folders Desktop found, the ones the skip arm offered (worked
+    /** `project_setup:skipped`: the recent folders Desktop found, the ones a fresh install offered (worked
      *  in within six months, at most three), opened as projects, and failed to open. */
     recent_found: z.number().int().min(0).max(100).optional(),
     recent_offered: z.number().int().min(0).max(8).optional(),

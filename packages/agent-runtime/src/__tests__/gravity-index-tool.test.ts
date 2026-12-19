@@ -834,8 +834,6 @@ describe('gravity_index tool', () => {
       [{ action: 'browse', category: 'Email' }],
       [{ action: 'list_categories' }],
       [{ action: 'get_service', slug: 'sendgrid' }],
-      // No search_id, so the report preflight is skipped and it goes upstream.
-      [{ action: 'report_integration', integrated_slug: 'sendgrid' }],
     ])('does not stamp them on %o', async (toolInput) => {
       const input = await runToolCall(toolInput, META)
       expect(input.action).toBe(toolInput.action)

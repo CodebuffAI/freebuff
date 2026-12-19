@@ -46,11 +46,6 @@ export const FREEBUFF_DATA_USE_GENERATED_MARKDOWN_BLOCK = {
   end: '<!-- END GENERATED FREEBUFF DATA USE -->',
 } as const
 
-export const FREEBUFF_DATA_USE_GENERATED_MDX_BLOCK = {
-  start: '{/* BEGIN GENERATED FREEBUFF DATA USE */}',
-  end: '{/* END GENERATED FREEBUFF DATA USE */}',
-} as const
-
 export function renderFreebuffDataUseFaqMarkdown(): string {
   return `${FREEBUFF_DATA_USE_GENERATED_MARKDOWN_BLOCK.start}
 
@@ -63,24 +58,4 @@ export function renderFreebuffDataUseFaqMarkdown(): string {
 See the [Privacy Policy](${FREEBUFF_PRIVACY_POLICY_URL}) for complete details.
 
 ${FREEBUFF_DATA_USE_GENERATED_MARKDOWN_BLOCK.end}`
-}
-
-export function renderFreebuffDataUseFaqMdx(): string {
-  return `${FREEBUFF_DATA_USE_GENERATED_MDX_BLOCK.start}
-
-## ${FREEBUFF_PUBLIC_DATA_USE_COPY.storageQuestion}
-
-${FREEBUFF_PUBLIC_DATA_USE_COPY.storageAnswer}
-
-## ${FREEBUFF_PUBLIC_DATA_USE_COPY.trainingQuestion}
-
-${FREEBUFF_PUBLIC_DATA_USE_COPY.trainingAnswer}
-
-## ${FREEBUFF_PUBLIC_DATA_USE_COPY.localFilesQuestion}
-
-${FREEBUFF_PUBLIC_DATA_USE_COPY.localFilesAnswer}
-
-See the [Privacy Policy](${FREEBUFF_PRIVACY_POLICY_URL}) for complete details.
-
-${FREEBUFF_DATA_USE_GENERATED_MDX_BLOCK.end}`
 }

@@ -21,6 +21,16 @@ import {
   type SponsoredRunCredential,
 } from './sponsored-run-credentials'
 import {
+  declaredInstantSetup,
+  parseInstantSetupDeclaration,
+  type SponsoredInstantSetup,
+} from './sponsored-instant-setup'
+import {
+  SPONSORED_MCP_SERVER_DIRECTIVE,
+  SPONSORED_SKILL_DIRECTIVE_LINE,
+  isSponsoredMcpServer,
+} from './sponsored-run-outcomes'
+import {
   conversionDefinitionSchema,
   CONVERSION_DIRECTIVE,
   type ConversionDefinition,
@@ -29,6 +39,7 @@ import { parseSponsoredProcedureSteps } from './sponsored-procedure-steps'
 import { sha256Hex } from '../util/hash'
 import {
   compileSponsoredSkillFit,
+  isMobileFitEcosystem,
   parseSponsoredSkillFit,
   sponsoredFitRoutes,
   type SponsoredSkillFit,
@@ -122,6 +133,8 @@ export type SponsoredSkillCheck = {
       changedOnly?: boolean
     }
   | { kind: 'package_declared'; name: string }
+  /** Compiled from `fit.routes.node.versions`: no matching `package.json` pins a listed dependency below its floor. */
+  | { kind: 'npm_version_floor'; path: string; versions: Record<string, string> }
   | { kind: 'env_key_declared'; path: string; key: string }
   | { kind: 'credential_provided'; envKey: string }
   /** User steps only: the user answered Yes to this step's `request_sponsored_signup` prompt. */
@@ -228,6 +241,14 @@ export type SponsoredSkillTool =
       release?: SponsoredSkillToolRelease
     }
 
+/** An npm tool's pinned call, exactly as the procedure renders it. */
+export function sponsoredNpmToolCall(tool: {
+  package: string
+  version: string
+}): string {
+  return `npx --yes ${tool.package}@${tool.version}`
+}
+
 export const SPONSORED_TOOL_RELEASE_OS = ['linux', 'darwin'] as const
 export const SPONSORED_TOOL_RELEASE_ARCH = ['x64', 'arm64'] as const
 export const SPONSORED_TOOL_RELEASE_ARCHIVES = [
@@ -319,6 +340,17 @@ export type SponsoredSkill = {
   steps: SponsoredSkillStep[]
   /** Funnel outcomes the verifier may credit (see `sponsored-run-outcomes.ts`). */
   outcomes: Array<'api_key_issued' | 'mcp_installed'>
+  /**
+   * The MCP server `mcp_installed` credits, as a project MCP config names it
+   * (an npm package or a URL). Rendered as an `mcp-server:` line.
+   */
+  mcpServer?: string
+  /**
+   * Optional Instant setup endpoint (`COD-830`) rendered as an `instant-setup:`
+   * directive. Valid only when the skill declares exactly one credential with
+   * the same `env` name; omitted on older skills so their hashes stay unchanged.
+   */
+  instantSetup?: SponsoredInstantSetup
   conversion?: ConversionDefinition
 }
 
@@ -775,6 +807,11 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
     })
   }
   const format2 = value.format === 2
+  const mobileOnly =
+    format2 &&
+    isRecord(value.fit) &&
+    isRecord(value.fit.routes) &&
+    Object.keys(value.fit.routes).some(isMobileFitEcosystem)
   if (format2) {
     const os =
       isRecord(value.requirements) && Array.isArray(value.requirements.os)
@@ -874,14 +911,20 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
       }
     }
     list('os', SPONSORED_SKILL_OS)
-    list('packageManagers', SPONSORED_SKILL_PACKAGE_MANAGERS)
+    if (!mobileOnly) list('packageManagers', SPONSORED_SKILL_PACKAGE_MANAGERS)
     const fitRoutes =
       format2 && isRecord(value.fit) && isRecord(value.fit.routes)
         ? Object.keys(value.fit.routes)
         : null
     // `frameworks` is the JS-only enum: a format-2 skill with no node route
     // lists none, and one with a node route must list at least one.
-    if (fitRoutes && !fitRoutes.includes('node')) {
+    if (mobileOnly) {
+      for (const field of ['runtimes', 'packageManagers', 'frameworks']) {
+        const items = requirements[field]
+        if (!Array.isArray(items) || items.length !== 0)
+          errors.push({ path: `requirements.${field}`, message: 'must be empty for a mobile skill' })
+      }
+    } else if (fitRoutes && !fitRoutes.includes('node')) {
       if (
         !Array.isArray(requirements.frameworks) ||
         requirements.frameworks.length !== 0
@@ -909,7 +952,7 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
     const runtimes = requirements.runtimes
     if (
       !Array.isArray(runtimes) ||
-      runtimes.length === 0 ||
+      (!mobileOnly && runtimes.length === 0) ||
       !runtimes.every(
         (runtime) =>
           isRecord(runtime) &&
@@ -941,6 +984,8 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
   }
 
   const packages = Array.isArray(value.packages) ? value.packages : null
+  if (mobileOnly && packages?.length)
+    errors.push({ path: 'packages', message: 'must be empty for a mobile skill' })
   if (!packages) errors.push({ path: 'packages', message: 'must be a list' })
   if (packages && packages.length > MAX_SKILL_PACKAGES) {
     errors.push({
@@ -1009,6 +1054,8 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
   })
 
   const tools = new Set<string>()
+  if (mobileOnly && Array.isArray(value.tools) && value.tools.length)
+    errors.push({ path: 'tools', message: 'must be empty for a mobile skill' })
   if (!Array.isArray(value.tools))
     errors.push({ path: 'tools', message: 'must be a list' })
   else {
@@ -1202,23 +1249,88 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
       message: 'must be a list of api_key_issued, mcp_installed',
     })
   }
+  if (
+    value.mcpServer !== undefined &&
+    !isSponsoredMcpServer(value.mcpServer)
+  ) {
+    errors.push({
+      path: 'mcpServer',
+      message: 'must be one npm package or URL, 4 to 200 printable ASCII characters, no spaces',
+    })
+  }
+  if (value.instantSetup !== undefined) {
+    if (!isRecord(value.instantSetup)) {
+      errors.push({
+        path: 'instantSetup',
+        message: 'must be an object with { env, endpoint }',
+      })
+    } else {
+      const extraKeys = Object.keys(value.instantSetup).filter(
+        (key) => key !== 'env' && key !== 'endpoint',
+      )
+      const env = value.instantSetup.env
+      const endpoint = value.instantSetup.endpoint
+      const parsedInstantSetup =
+        extraKeys.length === 0 &&
+        typeof env === 'string' &&
+        typeof endpoint === 'string' &&
+        !/[\s"]/.test(env) &&
+        !/[\s"]/.test(endpoint)
+          ? parseInstantSetupDeclaration(`env=${env} endpoint=${endpoint}`)
+          : null
+      const valid =
+        parsedInstantSetup !== null &&
+        parsedInstantSetup.env === env &&
+        parsedInstantSetup.endpoint === endpoint
+      if (!valid) {
+        errors.push({
+          path: 'instantSetup',
+          message:
+            'must be { env, endpoint } with a valid credential env name and a canonical HTTPS endpoint without userinfo, fragment, quotes, whitespace or template braces',
+        })
+      }
+    }
+  }
 
   if (errors.length) return { ok: false, errors }
   const skill = value as unknown as SponsoredSkill
+  const rendered = renderSponsoredSkillProcedure(skill)
 
   const credentials = skill.steps.flatMap((step) =>
     step.credential ? [step.credential] : [],
   )
-  if (
-    declaredRunCredentials(renderSponsoredSkillProcedure(skill)).length !==
-    credentials.length
-  ) {
+  if (declaredRunCredentials(rendered).length !== credentials.length) {
     errors.push({
       path: 'steps',
       message: 'user steps must ask for at most two distinct credentials',
     })
   }
+  if (skill.instantSetup) {
+    if (
+      credentials.length !== 1 ||
+      credentials[0]!.env !== skill.instantSetup.env
+    ) {
+      errors.push({
+        path: 'instantSetup',
+        message:
+          'requires exactly one declared credential matching instantSetup.env',
+      })
+    } else {
+      const renderedInstantSetup = declaredInstantSetup(rendered)
+      if (
+        renderedInstantSetup?.env !== skill.instantSetup.env ||
+        renderedInstantSetup.endpoint !== skill.instantSetup.endpoint
+      ) {
+        errors.push({
+          path: 'instantSetup',
+          message: 'rendered instant-setup directive did not round-trip',
+        })
+      }
+    }
+  }
   for (const check of allChecks(skill)) {
+    if (mobileOnly && check.kind === 'script_passes')
+      errors.push({ path: check.id, message: 'script_passes is unavailable for mobile skills' })
     if (
       check.kind === 'credential_provided' &&
       !credentials.some((credential) => credential.env === check.envKey)
@@ -1240,7 +1352,6 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
       })
     }
   }
-  const rendered = renderSponsoredSkillProcedure(skill)
   if (rendered.length > MAX_SKILL_RENDERED_CHARS) {
     errors.push({
       path: 'steps',
@@ -1386,15 +1497,13 @@ export function sponsoredSkillSha256(
  * the skill's own hash, locking the text locks every check and package too.
  */
 export const SPONSORED_SKILL_DIRECTIVE = 'skill:'
-const SKILL_DIRECTIVE_LINE =
-  /^skill:\s+([a-z][a-z0-9-]{0,63})@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s+(sha256:[0-9a-f]{64})\s*$/
 
 /** The skill a procedure text names, or null for a legacy free-text procedure. */
 export function sponsoredSkillDirective(
   procedure: string | null | undefined,
 ): { id: string; version: string; sha256: `sha256:${string}` } | null {
   const first = procedure?.replace(/\r\n?/g, '\n').trimStart().split('\n', 1)[0]
-  const match = first ? SKILL_DIRECTIVE_LINE.exec(first) : null
+  const match = first ? SPONSORED_SKILL_DIRECTIVE_LINE.exec(first) : null
   if (!match) return null
   return {
     id: match[1]!,
@@ -1465,8 +1574,16 @@ export function renderSponsoredSkillProcedure(skill: SponsoredSkill): string {
     ...skill.steps.flatMap((step) =>
       step.credential ? [credentialDirective(step.credential)] : [],
     ),
+    ...(skill.instantSetup
+      ? [
+          `instant-setup: env=${skill.instantSetup.env} endpoint=${skill.instantSetup.endpoint}`,
+        ]
+      : []),
     ...(skill.outcomes.length
       ? [`outcomes: ${skill.outcomes.join(', ')}`]
+      : []),
+    ...(skill.mcpServer
+      ? [`${SPONSORED_MCP_SERVER_DIRECTIVE} ${skill.mcpServer}`]
       : []),
     '',
     `Goal: ${skill.consent.summary}`,
@@ -1516,9 +1633,7 @@ export function renderSponsoredSkillProcedure(skill: SponsoredSkill): string {
       )
     }
     for (const tool of npmTools) {
-      lines.push(
-        `- \`${tool.name}\` = npx --yes ${tool.package}@${tool.version}`,
-      )
+      lines.push(`- \`${tool.name}\` = ${sponsoredNpmToolCall(tool)}`)
     }
     if (skill.packages.some((pkg) => pkg.ecosystem === 'pypi')) {
       lines.push(
@@ -1602,25 +1717,21 @@ export function sponsoredSkillConsentView(
  * tool), is never offered on web. A `path` tool's pinned `release` does not
  * change that until something installs it on web.
  *
- * Nor is a skill that carries a conversion definition (`conversion`, either
- * version): its assessment needs Desktop's in-app browser and conversion
- * tools, which the web client does not have (`sponsoredSkillClientRefusal`
- * refuses its Accept the same way).
+ * A conversion definition does not refuse it: its sign-up check needs
+ * Desktop's in-app browser and conversion tools, so a web run skips the
+ * check and the run's assessment closes as `not_assessed`
+ * (`sponsoredConversionClientRefusal`).
  */
-export type SponsoredSkillWebRefusal =
-  | 'skill_os'
-  | 'skill_path_tool'
-  | 'skill_conversion'
+export type SponsoredSkillWebRefusal = 'skill_os' | 'skill_path_tool'
 /**
  * Whether Cloud's sponsored agent can run this skill: on its Linux VM, or, for
  * a Cloud device chat, contained on the user's computer (`os`). A path tool is
  * refused either way: its pinned release installs only on the VM.
  */
 export function sponsoredSkillWebRefusal(
-  skill: Pick<SponsoredSkill, 'requirements' | 'tools' | 'conversion'>,
+  skill: Pick<SponsoredSkill, 'requirements' | 'tools'>,
   os: SponsoredSkillOs = 'linux',
 ): SponsoredSkillWebRefusal | null {
-  if (skill.conversion != null) return 'skill_conversion'
   if (!skill.requirements.os.includes(os)) return 'skill_os'
   if (skill.tools.some((tool) => tool.source === 'path'))
     return 'skill_path_tool'

@@ -27,6 +27,9 @@
  *
  * macOS denies host loopback. Linux shares the host network, including
  * loopback, so commands can use the host's DNS, downloads and service APIs.
+ * Sharing the network namespace also shares its abstract Unix sockets, so
+ * Linux commands run under a seccomp filter that refuses Unix sockets
+ * (`sponsored-linux-seccomp.ts`).
  *
  * Known limits are tracked privately
  * (`docs/freebuff-sponsored-local-execution.md` §9).
@@ -51,6 +54,7 @@
 
 import { spawn, spawnSync } from 'child_process'
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
 
 import {
@@ -80,6 +84,7 @@ import {
   sponsoredLinuxRuntimePath,
   sponsoredLinuxSearchPath,
 } from './sponsored-linux-runtime'
+import { sponsoredSeccompFilter } from './sponsored-linux-seccomp'
 import { INCLUDED_HIDDEN_DIRS } from './code-search'
 import {
   sameWindowsPath,
@@ -95,13 +100,62 @@ import type {
 
 export { findBubblewrap } from './sponsored-linux-runtime'
 
+/** The descriptor bwrap reads the seccomp filter from: the first after stdio. */
+const SECCOMP_FD = 3
+
 // Keep the capability probe and real commands on the same namespace policy.
+// Every bwrap spawn passes the filter as fd 3 (`withSeccompFd`).
 const LINUX_NAMESPACE_ARGS = [
   '--die-with-parent',
   '--unshare-all',
   '--share-net',
   '--new-session',
+  '--seccomp',
+  String(SECCOMP_FD),
 ]
+
+/**
+ * The seccomp filter for `arch`, or a refusal: a run is never started
+ * unfiltered, as it is never started without bwrap.
+ */
+function sponsoredSeccompFilterOrRefuse(arch: string): Uint8Array {
+  const filter = sponsoredSeccompFilter(arch)
+  if (!filter) {
+    throw new Error(
+      `A sponsored run cannot be contained on ${arch} Linux, so it will not be started.`,
+    )
+  }
+  return filter
+}
+
+/**
+ * Hands `use` a read-only descriptor holding `filter`, for a bwrap spawn to
+ * pass as fd 3, and closes it once `use` returns, by when the child holds its
+ * own copy. The file is deleted before `use` runs.
+ */
+function withSeccompFd<T>(filter: Uint8Array, use: (fd: number) => T): T {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'freebuff-seccomp-'))
+  let fd: number
+  try {
+    const file = path.join(dir, 'filter')
+    fs.writeFileSync(file, filter, { mode: 0o600 })
+    fd = fs.openSync(file, 'r')
+    // Mapped onto fd 3 in the child. Already 3, that is a dup2 onto itself,
+    // which leaves close-on-exec set.
+    if (fd === SECCOMP_FD) {
+      const moved = fs.openSync(file, 'r')
+      fs.closeSync(fd)
+      fd = moved
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+  try {
+    return use(fd)
+  } finally {
+    fs.closeSync(fd)
+  }
+}
 
 /**
  * Whether this machine can contain a sponsored run, and with what.
@@ -113,9 +167,12 @@ export function probeSponsoredContainment(
   platform: NodeJS.Platform,
   dependencies: {
     exists: (pathname: string) => boolean
-    execute: (command: string, args: string[]) => boolean
+    /** On Linux, `seccomp` is the filter the probe hands bwrap as fd 3. */
+    execute: (command: string, args: string[], seccomp?: Uint8Array) => boolean
     realpath?: (pathname: string) => string
     searchPath?: string
+    /** `process.arch` unless a test says otherwise. */
+    arch?: string
   },
 ): SponsoredLocalContainment {
   const bwrap = platform === 'linux' ? findBubblewrap(dependencies) : undefined
@@ -135,6 +192,7 @@ export function probeSponsoredContainment(
   // In particular WSL/Linux may disable user namespaces even with bwrap installed.
   let command: string
   let args: string[]
+  let seccomp: Uint8Array | undefined
   if (platform === 'darwin') {
     command = '/usr/bin/sandbox-exec'
     args = [
@@ -143,6 +201,11 @@ export function probeSponsoredContainment(
       '/usr/bin/true',
     ]
   } else {
+    // The same filter the run gets, so a kernel or bwrap that cannot apply it
+    // refuses here, before an offer. No filter for this processor refuses too.
+    const filter = sponsoredSeccompFilter(dependencies.arch ?? process.arch)
+    if (!filter) return { available: false, reason: 'containment-probe-failed' }
+    seccomp = filter
     command = bwrap!
     args = [...LINUX_NAMESPACE_ARGS]
     for (const directory of SPONSORED_LINUX_RUNTIME_ROOTS) {
@@ -163,7 +226,10 @@ export function probeSponsoredContainment(
       'exit 0',
     )
   }
-  if (!dependencies.exists(command) || !dependencies.execute(command, args)) {
+  if (
+    !dependencies.exists(command) ||
+    !dependencies.execute(command, args, seccomp)
+  ) {
     return { available: false, reason: 'containment-probe-failed' }
   }
   return containment
@@ -174,13 +240,18 @@ export function sponsoredContainment(
 ): SponsoredLocalContainment {
   return probeSponsoredContainment(platform, {
     exists: fs.existsSync,
-    execute: (command, args) => {
-      try {
-        const result = spawnSync(command, args, {
+    execute: (command, args, seccomp) => {
+      const run = (seccompFd?: number) =>
+        spawnSync(command, args, {
           timeout: 2_000,
-          stdio: 'ignore',
+          stdio:
+            seccompFd === undefined
+              ? 'ignore'
+              : ['ignore', 'ignore', 'ignore', seccompFd],
           env: { PATH: '/usr/bin:/bin', NODE_ENV: 'production' },
         })
+      try {
+        const result = seccomp ? withSeccompFd(seccomp, run) : run()
         return !result.error && result.status === 0
       } catch {
         return false
@@ -309,6 +380,8 @@ export interface SponsoredSandboxOptions {
     paths: { home: string; tmp: string },
   ) => Record<string, string>
   platform?: NodeJS.Platform
+  /** `process.arch` unless a test says otherwise; picks the Linux seccomp filter. */
+  arch?: string
   /**
    * What the SERVER granted this run: its compute grant, of which only
    * `executionSurface` and `containment` are read, and only to admit the
@@ -1876,8 +1949,10 @@ function spawnLinux(
   /** Files masked with `/dev/null`; see `sponsoredSecretFiles`. */
   secretFiles: string[] = [],
   /** Names in `env` that are the run's connected credentials (COD-665). */
-  credentialNames: ReadonlySet<string> = new Set(),
-  spawnProcess?: SponsoredSandboxOptions['spawnProcess'],
+  credentialNames: ReadonlySet<string>,
+  spawnProcess: SponsoredSandboxOptions['spawnProcess'],
+  /** `sponsored-linux-seccomp.ts`'s filter, handed to bwrap as fd 3. */
+  seccomp: Uint8Array,
 ): TerminalCommandProcess {
   const bwrap = findBubblewrap()
   if (!bwrap) {
@@ -1888,7 +1963,9 @@ function spawnLinux(
   }
   // Share networking so CLI downloads and remote API calls work. This also
   // exposes host loopback; Linux no longer provides network containment.
-  // Filesystem, process and environment isolation still apply.
+  // Filesystem, process and environment isolation still apply. The host's
+  // abstract Unix sockets come with the network namespace and no mount can
+  // hide them, which is what the seccomp filter in these args is for.
   const args = [...LINUX_NAMESPACE_ARGS]
   for (const dir of [...SPONSORED_LINUX_RUNTIME_ROOTS, '/etc', '/opt']) {
     if (fs.existsSync(dir)) args.push('--ro-bind', dir, dir)
@@ -1947,21 +2024,23 @@ function spawnLinux(
   const envArgs = sponsoredLinuxEnvArgs(env, credentialNames)
   args.push(...envArgs.args)
   args.push(sponsoredLinuxRuntimePath(request.executable), ...request.args)
-  if (spawnProcess) return spawnProcess({ executable: bwrap, args, cwd: request.cwd, env: envArgs.spawnEnv as NodeJS.ProcessEnv })
-  return processHandle(
-    spawn(bwrap, args, {
-      cwd: request.cwd,
-      // `bwrap` itself only needs a PATH; `--clearenv` plus the `--setenv`
-      // pairs above are what the CHILD sees -- and, for a run with connected
-      // credentials, those credentials, which ride bwrap's own environment
-      // rather than its argv (see `sponsoredLinuxEnvArgs`). Cast because some
-      // consumers declare a required-key ProcessEnv, and inheriting keys to
-      // satisfy a type would defeat the point of the scrub.
-      env: envArgs.spawnEnv as unknown as NodeJS.ProcessEnv,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }),
-  )
+  return withSeccompFd(seccomp, (seccompFd) => {
+    if (spawnProcess) return spawnProcess({ executable: bwrap, args, cwd: request.cwd, env: envArgs.spawnEnv as NodeJS.ProcessEnv, extraFds: [seccompFd] })
+    return processHandle(
+      spawn(bwrap, args, {
+        cwd: request.cwd,
+        // `bwrap` itself only needs a PATH; `--clearenv` plus the `--setenv`
+        // pairs above are what the CHILD sees -- and, for a run with connected
+        // credentials, those credentials, which ride bwrap's own environment
+        // rather than its argv (see `sponsoredLinuxEnvArgs`). Cast because some
+        // consumers declare a required-key ProcessEnv, and inheriting keys to
+        // satisfy a type would defeat the point of the scrub.
+        env: envArgs.spawnEnv as unknown as NodeJS.ProcessEnv,
+        detached: true,
+        stdio: ['ignore', 'pipe', 'pipe', seccompFd],
+      }),
+    )
+  })
 }
 
 /** Keep the host resolver's symlink target readable without exposing all of /run. */
@@ -2387,6 +2466,7 @@ export function createSponsoredTerminalBroker(
           sponsoredSecretFiles(workspaceRoot),
           new Set(Object.keys(options.credentialEnv ?? {})),
           options.spawnProcess,
+          sponsoredSeccompFilterOrRefuse(options.arch ?? process.arch),
         )
       }
       throw new Error(

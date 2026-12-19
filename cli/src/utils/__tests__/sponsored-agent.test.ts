@@ -122,7 +122,7 @@ describe('install_package (COD-965)', () => {
   test('the definition offers the tool and says to use it only when registered', () => {
     const without = sponsoredAgentDefinition({
       agentId: 'base3-free-test',
-      isFreebuff: true,
+      model: 'freebuff/deepseek-v4-flash',
     })
     expect(without.toolNames).not.toContain('install_package')
     expect(without.systemPrompt).toContain('Every other install is refused')
@@ -130,7 +130,7 @@ describe('install_package (COD-965)', () => {
 
     const withTool = sponsoredAgentDefinition({
       agentId: 'base3-free-test',
-      isFreebuff: true,
+      model: 'freebuff/deepseek-v4-flash',
       installTool: true,
     })
     expect(withTool.toolNames).toContain('install_package')

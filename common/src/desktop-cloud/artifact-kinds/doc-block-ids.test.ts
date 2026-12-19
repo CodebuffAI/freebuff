@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { carryDocBlockIds, docBlockIds, docBlockIdWriteRefusal, pruneBlockIds, settleDocAgentWrite } from './doc-block-ids'
+import { carryDocBlockIds, docBlockIds, docBlockIdWriteRefusal, pairDocBlocks, pruneBlockIds, settleDocAgentWrite } from './doc-block-ids'
 import { applyDocBodyEdit, docBlockHash, docBodyLayout } from './doc-blocks'
 import { mergeArtifactBodies } from '../artifact-merge'
 import { applyDocOp } from './doc-ops'
@@ -91,7 +91,7 @@ test('an unclosed fence is completed to a whole block and does not swallow its n
   // The raw splice still merges the rest of the doc into the fence, so ids must not follow it.
   expect(carryDocBlockIds(body, [], edit, next)).toBeNull()
   const applied = apply(body, { op: 'replaceBlock', block: 0, hash: docBlockHash('Alpha'), markdown: '```' })
-  expect(docBodyLayout(applied).map((block) => block.source)).toEqual(['```\n```', 'Beta', 'End'])
+  expect(docBodyLayout(splitDocSuggestions(applied).content).map((block) => block.source)).toEqual(['```\n```', 'Beta', 'End'])
   expect(ids(applied)).toContain(`b-${docBlockHash('Beta')}`)
   expect(ids(applied)).toContain(`b-${docBlockHash('End')}`)
 })
@@ -104,7 +104,7 @@ test('completing a fence does not reassign the surrounding blocks', () => {
   expect(docBodyLayout(next).length).toBe(docBodyLayout(body).length)
   expect(carryDocBlockIds(body, [], edit, next)).toBeNull()
   const applied = apply(body, { op: 'replaceBlock', block: 0, hash: docBlockHash('Alpha'), markdown: '```' })
-  expect(docBodyLayout(applied).map((block) => block.source)).toEqual(['```\n```', code, 'End'])
+  expect(docBodyLayout(splitDocSuggestions(applied).content).map((block) => block.source)).toEqual(['```\n```', code, 'End'])
   expect(ids(applied)).toContain(`b-${docBlockHash(code)}`)
   expect(ids(applied)).toContain(`b-${docBlockHash('End')}`)
 })
@@ -141,4 +141,139 @@ test('raw writes cannot drop retained records and reuse duplicate identities', (
   const initial = 'Alpha\n\nAlpha\n'
   const moved = apply(initial, { op: 'moveBlock', id: ids(initial)[1], hash: docBlockHash('Alpha'), to: 0 })
   expect(docBlockIdWriteRefusal(moved, splitDocSuggestions(moved).content)).toContain('reuse a paragraph identity')
+})
+
+// ---- ids that survive text edits (COD-2074)
+
+/** One block edit made the way the editor makes it: splice, carry ids, rejoin the sidecar. */
+const edit = (body: string, change: { index: number; before?: string; after: string; span?: number; moveTo?: number }) => {
+  const split = splitDocSuggestions(body)
+  const sources = docBodyLayout(split.content).map((block) => block.source)
+  const span = change.span ?? 1
+  const full = { ...change, before: change.before ?? (span === 0 ? '' : sources.slice(change.index, change.index + span).join('\n\n')) }
+  const next = applyDocBodyEdit(split.content, full)
+  if (next === null) throw new Error('edit did not apply')
+  const records = carryDocBlockIds(split.content, split.suggestions, full, next)
+  if (records === null) throw new Error('ids not carried')
+  return joinDocSuggestions(next, records)
+}
+
+test('an old body without a sidecar reads ids from its text and round-trips unchanged', () => {
+  const old = '# Plan\r\n\r\nShip it.\r\n\r\nShip it.\r\n'
+  const split = splitDocSuggestions(old)
+  expect(split.suggestions).toEqual([])
+  expect(joinDocSuggestions(split.content, split.suggestions)).toBe(old)
+  expect(ids(old)).toEqual([`b-${docBlockHash('# Plan')}`, `b-${docBlockHash('Ship it.')}`, `b-${docBlockHash('Ship it.')}.1`])
+  // An edit undone, or a move and back, leaves no sidecar behind.
+  expect(edit(edit(old, { index: 0, after: '# Launch plan' }), { index: 0, after: '# Plan' })).toBe(old)
+  const top = edit(old, { index: 0, after: '# Plan', moveTo: 2 })
+  expect(edit(top, { index: 2, after: '# Plan', moveTo: 0 })).toBe(old)
+})
+
+test('editing a block keeps its id, every time, and the other blocks keep theirs', () => {
+  const body = 'Alpha\n\nBeta\n\nGamma\n'
+  const before = ids(body)
+  const once = edit(body, { index: 1, after: 'Beta, edited' })
+  expect(splitDocSuggestions(once).content).toBe('Alpha\n\nBeta, edited\n\nGamma\n')
+  expect(ids(once)).toEqual(before)
+  const twice = edit(once, { index: 1, after: 'Beta, edited again' })
+  expect(ids(twice)).toEqual(before)
+  // Only the edited block needs a record.
+  expect(splitDocSuggestions(twice).suggestions).toEqual([{ id: before[1], kind: 'id', hash: docBlockHash('Beta, edited again') }])
+})
+
+test('a split keeps the id on its first part and mints the rest; a merge keeps the first block id', () => {
+  const body = 'Alpha\n\nBeta one. Beta two.\n\nGamma\n'
+  const [alpha, beta, gamma] = ids(body)
+  const split = edit(body, { index: 1, after: 'Beta one.\n\nBeta two.' })
+  expect(ids(split)).toEqual([alpha, beta, `b-${docBlockHash('Beta two.')}`, gamma])
+  const merged = edit(split, { index: 1, span: 2, after: 'Beta one, Beta two.' })
+  expect(ids(merged)).toEqual([alpha, beta, gamma])
+  // A paste that keeps a block's text keeps that block's id, wherever it lands in the paste.
+  const pasted = edit(body, { index: 1, after: 'Pasted above\n\nBeta one. Beta two.' })
+  expect(ids(pasted)).toEqual([alpha, `b-${docBlockHash('Pasted above')}`, beta, gamma])
+})
+
+test('a reorder moves ids with their blocks, edited or not', () => {
+  const body = 'Alpha\n\nBeta\n\nGamma\n'
+  const [alpha, beta, gamma] = ids(body)
+  const edited = edit(body, { index: 0, after: 'Alpha, edited' })
+  const moved = edit(edited, { index: 0, after: 'Alpha, edited', moveTo: 2 })
+  expect(splitDocSuggestions(moved).content).toBe('Beta\n\nGamma\n\nAlpha, edited\n')
+  expect(ids(moved)).toEqual([beta, gamma, alpha])
+  // A new paragraph whose text is an edited block's old text gets an id of its own.
+  const again = edit(moved, { index: 0, span: 0, after: 'Alpha' })
+  expect(ids(again)).toEqual([`b-${docBlockHash('Alpha')}.1`, beta, gamma, alpha])
+})
+
+test('pairDocBlocks: same text first, then by position', () => {
+  expect(pairDocBlocks(['a', 'b'], ['a', 'x', 'b'])).toEqual([0, undefined, 1])
+  expect(pairDocBlocks(['a', 'b', 'c'], ['a2', 'c'])).toEqual([0, 2])
+  expect(pairDocBlocks(['a'], ['a1', 'a2'])).toEqual([0, undefined])
+  expect(pairDocBlocks([], ['x'])).toEqual([undefined])
+})
+
+test('comment anchors and suggestions keep resolving after an edit', () => {
+  const body = 'Intro\n\nTarget paragraph\n\nEnd\n'
+  const target = ids(body)[1]
+  const proposed = joinDocSuggestions(body, [{ id: 'sg-1', kind: 'replace', before: 'End', after: 'The end', hint: 2 }])
+  const edited = edit(proposed, { index: 1, after: 'Target paragraph, reworded' })
+  // A comment anchored by id finds the reworded paragraph; the suggestion still applies.
+  expect(ids(edited).indexOf(target)).toBe(1)
+  const accepted = resolveDocSuggestions(edited, ['sg-1'], 'accept')
+  expect(accepted.applied).toEqual(['sg-1'])
+  expect(ids(accepted.body)[1]).toBe(target)
+  expect(splitDocSuggestions(accepted.body).content).toBe('Intro\n\nTarget paragraph, reworded\n\nThe end\n')
+})
+
+test('the merge matches blocks by id: deleting one of two identical paragraphs is not mistaken for the other', () => {
+  const base = 'Same\n\nSame\n'
+  // Theirs deletes the FIRST copy; by text alone that looks like deleting the second.
+  const theirs = edit(base, { index: 0, after: '' })
+  expect(splitDocSuggestions(theirs).content).toBe('Same\n')
+  expect(ids(theirs)).toEqual([ids(base)[1]])
+  // Mine edits the first copy: the one theirs deleted. That is a conflict, not a silent loss.
+  const mine = edit(base, { index: 0, after: 'Same, edited' })
+  const merged = mergeArtifactBodies('doc', base, mine, theirs)
+  expect(merged.ok).toBe(false)
+  const kept = mergeArtifactBodies('doc', base, mine, theirs, { resolve: 'mine' })
+  if (!kept.ok) throw new Error('expected a merge')
+  expect(splitDocSuggestions(kept.body).content).toBe('Same, edited\n\nSame\n')
+  expect(ids(kept.body)).toEqual(ids(base))
+  // Mine edits the second copy instead: apart from theirs' deletion, so it merges.
+  const second = edit(base, { index: 1, after: 'Same, edited' })
+  const clean = mergeArtifactBodies('doc', base, second, theirs)
+  if (!clean.ok) throw new Error(clean.conflicts.join(', '))
+  expect(splitDocSuggestions(clean.body).content).toBe('Same, edited\n')
+  expect(ids(clean.body)).toEqual([ids(base)[1]])
+})
+
+test('both sides rewriting one paragraph is one block conflict, and its id follows the text kept', () => {
+  const base = 'Intro\n\nTarget\n\nEnd\n'
+  const target = ids(base)[1]
+  const mine = edit(base, { index: 1, after: 'Target, mine' })
+  const theirs = edit(edit(base, { index: 1, after: 'Target, theirs' }), { index: 2, after: 'The end' })
+  const result = mergeArtifactBodies('doc', base, mine, theirs)
+  expect(result.ok).toBe(false)
+  if (result.ok) return
+  // Only the paragraph: never a "suggestion" unit for its id record.
+  expect(result.units.map((u) => u.key)).toEqual(['blocks/1-2'])
+  for (const side of ['mine', 'theirs'] as const) {
+    const settled = mergeArtifactBodies('doc', base, mine, theirs, { resolve: side })
+    if (!settled.ok) throw new Error(settled.conflicts.join(', '))
+    expect(splitDocSuggestions(settled.body).content).toBe(`Intro\n\nTarget, ${side}\n\nThe end\n`)
+    expect(ids(settled.body)[1]).toBe(target)
+  }
+})
+
+test('a body without ids merges exactly as before; a body with ids merges with one without', () => {
+  const base = 'One\n\nTwo\n\nThree\n'
+  const plain = mergeArtifactBodies('doc', base, 'One\n\nTwo!\n\nThree\n', 'One\n\nTwo\n\nThree!\n')
+  expect(plain).toEqual({ ok: true, body: 'One\n\nTwo!\n\nThree!\n' })
+  // An old client (no sidecar) edits Three; this one edits Two and records its id.
+  const mine = edit(base, { index: 1, after: 'Two!' })
+  const merged = mergeArtifactBodies('doc', base, mine, 'One\n\nTwo\n\nThree!\n')
+  if (!merged.ok) throw new Error(merged.conflicts.join(', '))
+  expect(splitDocSuggestions(merged.body).content).toBe('One\n\nTwo!\n\nThree!\n')
+  expect(ids(merged.body)[1]).toBe(ids(base)[1])
 })

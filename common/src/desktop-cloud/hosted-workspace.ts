@@ -80,6 +80,11 @@ export type HostedWorkspaceStatus = {
   deviceId?: string
   /** Local installation receipt, not an account or browser preference. */
   projectSetupCompleted?: boolean
+  /** This orchestrator forks a rolled-back Antigravity chat's session at its kept turn
+   *  (`resumeSessionAt` on `harness_start`, ACP `session/fork` with `_meta.jetbrains.air.fork`).
+   *  Reported here as well as on `HostedWorkspaceHost` so an orchestrator hot bundle enables
+   *  mid-chat Antigravity edits without waiting for a full Desktop shell release. */
+  antigravityRollback?: true
   accountId: string | null
   enabled: boolean
   connections: HostedWorkspaceConnection[]
@@ -173,6 +178,21 @@ export type HostedBrowserLayout = HostedBrowserScope & {
   scroll?: { x: number; y: number }
   /** Keep a still image under a web menu while the native view is detached. */
   occluded?: boolean
+  /**
+   * Where the page meets the workspace frame (CSS pixels). A Desktop that reads it shows the
+   * page over its whole slot (`page`) and draws the frame's corner, ring and ledge over its
+   * edges, matted from three captures: `key` 0 with nothing under the page, then 1 and 2 with
+   * black and white painted there. `grip` is the resize handle's overlap of the page's left
+   * edge. Older ones use `bounds`.
+   */
+  edge?: {
+    page: { x: number; y: number; width: number; height: number }
+    frame: { x: number; y: number; width: number; height: number }
+    radius: number
+    grip: number
+    accent?: string
+    key?: 0 | 1 | 2
+  }
 }
 
 export type HostedTerminalFrame =
@@ -303,7 +323,7 @@ export type HostedCompanionAction =
 export type HostedWorkspaceMenuCommand = 'new-tab' | 'close-tab' | 'reopen-tab' | 'open-project' | 'settings' | 'zoom-in' | 'zoom-out' | 'zoom-reset'
 
 export type HostedNativeAgent = {
-  harness: 'claude-code' | 'codex'
+  harness: import('./agents').NativeCliAgent
   installed: boolean
   signedIn?: boolean
   /** Connected to the account in Settings → Model Providers (agent-logins.ts). */
@@ -311,21 +331,27 @@ export type HostedNativeAgent = {
   pending?: boolean
   needsUpdate?: boolean
   canInstall: boolean
-  models: Array<{ id: string; label: string; tagline: string; efforts?: readonly ('minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra')[] }>
+  models: Array<{
+    id: string
+    label: string
+    tagline: string
+    efforts?: readonly ('minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra')[]
+    serviceTiers?: readonly import('./agents').CodexServiceTier[]
+  }>
 }
 export type HostedNativeAgentsRequest = {
-  operation: 'status' | 'recheck' | 'install'
-  harness?: 'claude-code' | 'codex'
+  operation: 'status' | 'recheck' | 'install' | 'update'
+  harness?: import('./agents').NativeCliAgent
 }
 
-/** A folder Claude Code, Codex or Cursor worked in on this computer, as the page may see it: names
+/** A folder Claude Code, Codex, Cursor or Antigravity worked in on this computer, as the page may see it: names
  * and a window-scoped id, never a path. */
 export type HostedRecentProjectFolder = {
   id: string
   name: string
   /** The containing folder's name, to tell two `web` folders apart. */
   parentName: string
-  sources: Array<'claude-code' | 'codex' | 'cursor'>
+  sources: Array<'claude-code' | 'codex' | 'cursor' | 'antigravity'>
   lastActiveAt: string | null
 }
 
@@ -355,7 +381,16 @@ export type HostedWorkspaceHost = {
     branches: string[]
     /** What a worktree with no starting branch fetches (`origin/main`); older builds omit it. */
     defaultBranch?: string
+    /** A switch put the folder's uncommitted changes in the stash list first. */
+    stashed?: boolean
   } | null>
+  setupAntigravity?(operation: 'install' | 'update'): Promise<{ agents: HostedNativeAgent[] }>
+  antigravityLogin?: {
+    start(): Promise<{ handle: string; url: string; expiresAt: number }>
+    complete(handle: string, code: string): Promise<void>
+    cancel(handle: string): Promise<void>
+    logout?(): Promise<void>
+  }
   nativeAgents?(input: HostedNativeAgentsRequest): Promise<{ agents: HostedNativeAgent[] }>
   /** Answers only a native-issued quit request; never grants a generic IPC capability. */
   quit?: {
@@ -374,6 +409,15 @@ export type HostedWorkspaceHost = {
     run(options?: { deep?: boolean; includePaths?: boolean; includeChatTitles?: boolean }): Promise<import('../doctor/types').DoctorReport>
     repair(input: { kind: import('../doctor/types').DoctorRepairKind; ref?: string }): Promise<import('../doctor/types').DoctorRepairResult>
     undo(undoRef: string): Promise<import('../doctor/types').DoctorRepairResult>
+  }
+  /**
+   * Settings > Storage (freebuff-desktop/src/server/services/storage). Builds without it omit the
+   * key, and the page hides Storage. Worktrees are named by their chat's id, never by a path.
+   */
+  storage?: {
+    /** `refresh` measures again; otherwise it answers with what it has and measures what is new. */
+    report(options?: { refresh?: boolean }): Promise<import('./storage').StorageReport>
+    removeWorktrees(chatIds: string[]): Promise<import('./storage').StorageRemoveResult>
   }
   /**
    * Integrations > Custom: MCP servers on this computer (local-mcp.ts). Builds without it omit the
@@ -432,10 +476,15 @@ export type HostedWorkspaceHost = {
    * on shells without a companion; the page must treat it as optional.
    */
   companion?: {
+    /**
+     * This shell defaults companions off in Settings (electron/companion/settings.cjs). Older
+     * shells defaulted them on and omit this flag, so production stays admin-only on them.
+     */
+    defaultOff?: boolean
     report(report: HostedCompanionReport): Promise<void>
     /**
-     * Whether this account may have a companion, as the server answered (admin accounts only,
-     * for now). Desktop runs nothing of it until this says true. Absent on older shells.
+     * Whether this account may have a companion. Desktop runs nothing of it until this says true.
+     * Absent on older shells.
      */
     setAvailable?(available: boolean): Promise<void>
     /**
@@ -545,6 +594,13 @@ export type HostedWorkspaceHost = {
   /** This native build forks a Codex thread before a turn (`forkBeforeTurnId` on `harness_start`),
    *  so a Codex chat's side chat opens while its turn runs. Older builds omit it. */
   codexForkBeforeTurn?: true
+  /** This native build branches an Antigravity session via ACP `session/fork` (`forkSession` on
+   *  `harness_start`), so Fork and Side chat work on Antigravity chats. Older builds omit it. */
+  antigravityFork?: true
+  /** This native build forks a rolled-back Antigravity chat's session at its kept turn
+   *  (`resumeSessionAt` on `harness_start`, ACP `session/fork` with `_meta.jetbrains.air.fork`),
+   *  so Edit is offered on mid-chat messages. Older builds omit it. */
+  antigravityRollback?: true
   files?: import('./hosted-files').HostedFilesHost
   git?: import('./hosted-git').HostedGitHost
   /** A local Claude Code or Codex chat's background tasks and subagents (`hosted-tasks.ts`). Older
@@ -557,10 +613,17 @@ export type HostedWorkspaceHost = {
   launchId?: string
   appVersion: string
   buildSha?: string
+  /** This Desktop opens Antigravity to every account (the release after 0.0.210). Older shells omit it and stay staff-only. */
+  antigravityEveryone?: boolean
   nativeProtocolVersion?: number
   customTitleBar?: boolean
-  /** The native window stays hidden until the authenticated workspace has rendered. */
-  ready?(): Promise<void>
+  /**
+   * The native window stays hidden until the authenticated workspace has rendered. For the first
+   * window of a launch that waited on nobody, this resolves once that window is shown, with when
+   * Desktop's process started (ms since the epoch): where App start is timed from (ui-latency.ts).
+   * Otherwise, and on an older Desktop, it resolves at once with nothing.
+   */
+  ready?(): Promise<{ processStartedAt?: number } | void>
   /** Discover native run locations or explicitly change a chat’s sandbox. */
   runtime?(scope: {
     projectId: string
@@ -608,6 +671,11 @@ export type HostedWorkspaceHost = {
     supportsOpener?: boolean
     worktreeSourceBranch?: string | null
     progress?: HostedRuntimeProgress
+    /**
+     * A move goes on when its request is dropped (Electron main drops it at 5 minutes), and asking
+     * for the same move again waits on it. Older builds omit it: their move stopped with the request.
+     */
+    movesContinue?: true
     /**
      * A move that started and did not finish (its request failed, or Desktop quit). Another choice
      * is refused until it finishes: a request for this location and branch finishes it. Builds

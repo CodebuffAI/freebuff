@@ -3,7 +3,6 @@ import { BYOK_LOCAL_USER_ID, BYOK_RUN_ID_PREFIX } from '@codebuff/common/constan
 import { env as clientEnvDefault } from '@codebuff/common/env'
 import { getCiEnv } from '@codebuff/common/env-ci'
 import { shouldTrackAnalyticsEvent } from '@codebuff/common/util/analytics-sampling'
-import { success } from '@codebuff/common/util/error'
 import { HostedServiceUnavailableError } from '@codebuff/agent-runtime/llm-api/codebuff-web-api'
 
 import { getWebsiteUrl } from '../constants'
@@ -64,6 +63,8 @@ export function getAgentRuntimeImpl(
     disableAgentRegistry?: boolean
     /** Extra headers per backend completions request; see `CodebuffClientOptions.requestHeaders`. */
     requestHeaders?: CodebuffRequestHeadersProvider
+    /** Gzip backend completions request bodies; see `CodebuffClientOptions.compressRequestBodies`. */
+    compressRequestBodies?: boolean
   } & Pick<
     AgentRuntimeScopedDeps,
     | 'handleStepsLogChunk'
@@ -84,6 +85,7 @@ export function getAgentRuntimeImpl(
     trustedAgentPublishers,
     disableAgentRegistry,
     requestHeaders,
+    compressRequestBodies,
     clientEnv: clientEnvInput,
     handleStepsLogChunk,
     requestToolCall,
@@ -99,6 +101,12 @@ export function getAgentRuntimeImpl(
     ...(clientEnvInput ?? clientEnvDefault),
     NEXT_PUBLIC_CODEBUFF_APP_URL: getWebsiteUrl(),
   }
+
+  // How this host's requests to the Codebuff backend differ from the default.
+  const backendRequest =
+    requestHeaders || compressRequestBodies
+      ? { requestHeaders, compressRequestBodies }
+      : undefined
 
   const trackSdkRuntimeEvent: TrackEventFn = (eventParams) => {
     if (
@@ -136,28 +144,22 @@ export function getAgentRuntimeImpl(
     finishAgentRun: byok ? async () => {} : finishAgentRun,
     addAgentStep: byok ? async () => `byok-step-${crypto.randomUUID()}` : addAgentStep,
 
-    // Billing
-    consumeCreditsWithFallback: async () =>
-      success({
-        chargedToOrganization: false,
-      }),
-
     // LLM. A BYOK run talks to the user's own provider, so the host's backend
-    // request headers never apply to it.
+    // request headers and body compression never apply to it.
     promptAiSdkStream: byok
       ? ((params) => promptAiSdkStream({ ...params, byok } as any))
-      : requestHeaders
-        ? ((params) => promptAiSdkStream({ ...params, requestHeaders }))
+      : backendRequest
+        ? ((params) => promptAiSdkStream({ ...params, ...backendRequest }))
         : promptAiSdkStream,
     promptAiSdk: byok
       ? ((params) => promptAiSdk({ ...params, byok } as any))
-      : requestHeaders
-        ? ((params) => promptAiSdk({ ...params, requestHeaders }))
+      : backendRequest
+        ? ((params) => promptAiSdk({ ...params, ...backendRequest }))
         : promptAiSdk,
     promptAiSdkStructured: byok
       ? ((params) => promptAiSdkStructured({ ...params, byok } as any))
-      : requestHeaders
-        ? ((params) => promptAiSdkStructured({ ...params, requestHeaders }) as any)
+      : backendRequest
+        ? ((params) => promptAiSdkStructured({ ...params, ...backendRequest }) as any)
         : promptAiSdkStructured,
 
     // Mutable State

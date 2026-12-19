@@ -1,11 +1,7 @@
 import { FREEBUFF_WEB_URL_PROD } from '@codebuff/common/constants/hosts'
 import { env, IS_DEV } from '@codebuff/common/env'
 
-import { IS_FREEBUFF } from '../utils/constants'
 import { FREEBUFF_WORDMARK, FREEBUFF_WORDMARK_COMPACT } from '../utils/freebuff-wordmark'
-
-// Get the website URL from environment or use default
-export const WEBSITE_URL = env.NEXT_PUBLIC_CODEBUFF_APP_URL
 
 /**
  * The freebuff web app, which is where the login flow goes instead of
@@ -22,29 +18,10 @@ export const WEBSITE_URL = env.NEXT_PUBLIC_CODEBUFF_APP_URL
 export const FREEBUFF_WEB_URL = IS_DEV
   ? 'http://localhost:3002'
   : (env.NEXT_PUBLIC_FREEBUFF_APP_URL ?? FREEBUFF_WEB_URL_PROD)
-export const LOGIN_WEBSITE_URL = IS_FREEBUFF ? FREEBUFF_WEB_URL : WEBSITE_URL
+export const LOGIN_WEBSITE_URL = FREEBUFF_WEB_URL
 
-// Codebuff ASCII Logo - compact version for 80-width terminals
-const LOGO_CODEBUFF = `
-  ██████╗ ██████╗ ██████╗ ███████╗██████╗ ██╗   ██╗███████╗███████╗
- ██╔════╝██╔═══██╗██╔══██╗██╔════╝██╔══██╗██║   ██║██╔════╝██╔════╝
- ██║     ██║   ██║██║  ██║█████╗  ██████╔╝██║   ██║█████╗  █████╗
- ██║     ██║   ██║██║  ██║██╔══╝  ██╔══██╗██║   ██║██╔══╝  ██╔══╝
- ╚██████╗╚██████╔╝██████╔╝███████╗██████╔╝╚██████╔╝██║     ██║
-  ╚═════╝ ╚═════╝ ╚═════╝ ╚══════╝╚═════╝  ╚═════╝ ╚═╝     ╚═╝
-`
-
-const LOGO_SMALL_CODEBUFF = `
-  ██████╗ ██████╗
- ██╔════╝ ██╔══██╗
- ██║      ██████╔╝
- ██║      ██╔══██╗
- ╚██████╗ ██████╔╝
-  ╚═════╝ ╚═════╝
-`
-
-export const LOGO = IS_FREEBUFF ? FREEBUFF_WORDMARK : LOGO_CODEBUFF
-export const LOGO_SMALL = IS_FREEBUFF ? FREEBUFF_WORDMARK_COMPACT : LOGO_SMALL_CODEBUFF
+export const LOGO = FREEBUFF_WORDMARK
+export const LOGO_SMALL = FREEBUFF_WORDMARK_COMPACT
 
 // Shadow/border characters that receive the sheen animation effect
 export const SHADOW_CHARS = new Set([

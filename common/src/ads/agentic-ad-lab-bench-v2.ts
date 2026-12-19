@@ -31,6 +31,9 @@ export type LabBenchV2Language =
   | LabBenchFacets['language']
   | 'php'
   | 'java'
+  | 'kotlin'
+  | 'dart'
+  | 'swift'
   | 'rust'
   | 'csharp'
   | 'none'
@@ -996,6 +999,22 @@ export const LAB_BENCH_V2: readonly LabBenchV2Entry[] = [
     'core',
     f({ language: 'python', pythonManager: 'pip', pythonFramework: 'fastapi' }),
     'A FastAPI app as a Windows user has it: CRLF, run.bat, requirements.txt, an untracked venv\\.',
+  ),
+  fixture(
+    'mobile-android', 'commit', 'lf', 'extended', f({ language: 'kotlin' }),
+    'An Android app with an app-level Gradle build file.',
+  ),
+  fixture(
+    'mobile-flutter', 'commit', 'lf', 'extended', f({ language: 'dart' }),
+    'A Flutter project with Android and iOS targets.',
+  ),
+  fixture(
+    'mobile-ios', 'commit', 'lf', 'extended', f({ language: 'swift' }),
+    'A native iOS project with an Xcode project and Swift package manifest.',
+  ),
+  fixture(
+    'mobile-dart-pkg', 'commit', 'lf', 'extended', f({ language: 'dart' }),
+    'A Dart package without Android or iOS targets.',
   ),
 ]
 

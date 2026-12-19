@@ -1,11 +1,10 @@
 # Release launcher core
 
-This directory is the canonical implementation of the npm launchers used by
-Codebuff, Codecane, and Freebuff. Each product keeps a small `index.js` in its
-release package that supplies product-specific configuration to
-`createLauncher()`.
+This directory is the canonical implementation of the Freebuff npm launcher.
+The release package (`freebuff/cli/release`) keeps a small `index.js` that
+supplies product-specific configuration to `createLauncher()`.
 
-The npm packages must remain standalone, so their `prepack` scripts copy
+The npm package must remain standalone, so its `prepack` script copies
 `launcher.js` and `http.js` into the package directory. `postpack` removes those
 generated, gitignored files again. No lifecycle scripts run when users install
 or uninstall the packages.
@@ -38,11 +37,9 @@ original host, `codebuff.com`, `freebuff.com`, `github.com` (with `www.`
 variants) or `*.githubusercontent.com`. Extraction admits only the binary and
 `tree-sitter.wasm` as root-level plain files.
 
-When changing launcher behavior, edit this directory and test all package
-assemblies with:
+When changing launcher behavior, edit this directory and test the package
+assembly with:
 
 ```bash
-npm pack ./cli/release --dry-run
-npm pack ./cli/release-staging --dry-run
 npm pack ./freebuff/cli/release --dry-run
 ```

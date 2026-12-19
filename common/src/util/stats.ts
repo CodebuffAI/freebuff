@@ -105,8 +105,10 @@ export type SampleRatioCheck = {
  * Sample-ratio-mismatch check: Pearson chi-square goodness of fit of the
  * observed per-arm counts against the configured weights. A tiny p-value
  * (conventionally < 0.001) means assignment or logging is broken and the
- * experiment's comparison cannot be trusted. `null` with fewer than two
- * weighted arms or no observations.
+ * experiment's comparison cannot be trusted. Arms with no weight are left
+ * out entirely. `null` with fewer than two weighted arms or no observations.
+ * The p-value is not rounded: every reader compares it with the cutoff, and
+ * rounding can lift a failing 0.00099999 to 0.001.
  */
 export function sampleRatioMismatch(
   observed: readonly number[],
@@ -115,24 +117,45 @@ export function sampleRatioMismatch(
   if (observed.length !== weights.length) {
     throw new Error('observed and weights must have the same length')
   }
-  const total = observed.reduce((sum, n) => sum + n, 0)
-  const weightTotal = weights.reduce((sum, w) => sum + w, 0)
-  if (total <= 0 || weightTotal <= 0) return null
-  let chiSquare = 0
+  let total = 0
+  let weightTotal = 0
   let cells = 0
+  for (let i = 0; i < observed.length; i++) {
+    if (weights[i] <= 0) continue
+    total += observed[i]
+    weightTotal += weights[i]
+    cells++
+  }
+  if (cells < 2 || total <= 0) return null
+  let chiSquare = 0
   for (let i = 0; i < observed.length; i++) {
     if (weights[i] <= 0) continue
     const expected = (total * weights[i]) / weightTotal
     chiSquare += (observed[i] - expected) ** 2 / expected
-    cells++
   }
-  if (cells < 2) return null
   const degreesOfFreedom = cells - 1
   return {
     chiSquare: round6(chiSquare),
     degreesOfFreedom,
-    pValue: round6(chiSquareSurvival(chiSquare, degreesOfFreedom)),
+    pValue: chiSquareSurvival(chiSquare, degreesOfFreedom),
   }
+}
+
+/**
+ * Below this sample-ratio p-value an experiment's comparison is not to be
+ * trusted (assignment or logging is broken).
+ */
+export const SRM_ALPHA = 0.001
+
+/**
+ * A p-value for people, with its operator: `< SRM_ALPHA` below the cutoff, so
+ * a failing value never prints as the cutoff itself; otherwise `= ` and two
+ * significant digits below 0.01, three decimals above. Write it after the
+ * name: `p ${formatPValue(p)}`.
+ */
+export function formatPValue(p: number): string {
+  if (p < SRM_ALPHA) return `< ${SRM_ALPHA}`
+  return `= ${p < 0.01 ? p.toPrecision(2) : p.toFixed(3)}`
 }
 
 /**
@@ -292,14 +315,70 @@ function validSums(s: RevenueSums): boolean {
   )
 }
 
-/** Unrounded mean and standard error, per 1,000 opportunities. */
-function perThousandRaw(sums: RevenueSums): { value: number; se: number } {
+/** Unrounded mean and its standard error, per unit. */
+function meanRaw(sums: RevenueSums): { value: number; se: number } {
   const mean = sums.sum / sums.n
   const variance = Math.max(
     0,
     (sums.sumSquares - (sums.sum * sums.sum) / sums.n) / (sums.n - 1),
   )
-  return { value: 1_000 * mean, se: 1_000 * Math.sqrt(variance / sums.n) }
+  return { value: mean, se: Math.sqrt(variance / sums.n) }
+}
+
+/** Unrounded mean and standard error, per 1,000 opportunities. */
+function perThousandRaw(sums: RevenueSums): { value: number; se: number } {
+  const { value, se } = meanRaw(sums)
+  return { value: 1_000 * value, se: 1_000 * se }
+}
+
+/** A mean per unit with its interval. */
+export type MeanInterval = {
+  readonly value: number
+  readonly lower: number
+  readonly upper: number
+}
+
+/**
+ * Mean per unit (a user, an opportunity) with a 95% normal (CLT) interval,
+ * from the unit values' sums, as `revenuePerThousand` but per unit. A value
+ * most units hold at 0 (revenue per user) is skewed, so the interval needs
+ * hundreds of non-zero units to hold. `null` below two units or on invalid
+ * sums. Pass `z` for another level.
+ */
+export function meanInterval(
+  sums: RevenueSums,
+  z = Z_95,
+): MeanInterval | null {
+  if (!validSums(sums)) return null
+  const { value, se } = meanRaw(sums)
+  return {
+    value: round6(value),
+    lower: round6(value - z * se),
+    upper: round6(value + z * se),
+  }
+}
+
+/**
+ * The difference of two independent means, a - b, with a normal interval
+ * whose standard error is sqrt(se_a^2 + se_b^2) (Welch's, at large n). The
+ * mean counterpart of `newcombeDifference`. `null` when either side has
+ * under two units.
+ */
+export function meanDifference(
+  a: RevenueSums,
+  b: RevenueSums,
+  z = Z_95,
+): DifferenceInterval | null {
+  if (!validSums(a) || !validSums(b)) return null
+  const ra = meanRaw(a)
+  const rb = meanRaw(b)
+  const d = ra.value - rb.value
+  const se = Math.sqrt(ra.se ** 2 + rb.se ** 2)
+  return {
+    difference: round6(d),
+    lower: round6(d - z * se),
+    upper: round6(d + z * se),
+  }
 }
 
 /**

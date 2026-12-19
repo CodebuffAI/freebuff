@@ -102,6 +102,7 @@ export const sharedQueueRowSchema = z.object({
   /** The composer mode it is sent in (build, plan, mission, chat). */
   mode: z.string().max(20),
   effort: z.string().max(30).optional(),
+  serviceTier: z.enum(['fast', 'ultrafast']).optional(),
   /** Images, uploaded when queued: a row carries references, never bytes. */
   attachments: z.array(chatAttachmentSchema).max(CHAT_ATTACHMENT_MAX_COUNT).optional(),
   documents: z.array(cloudDocumentSchema).max(CLOUD_DOCUMENT_MAX_COUNT).optional(),

@@ -138,3 +138,26 @@ test('a deploy the content check refuses relays the server’s message', async (
   )) as { error: string; message: string }
   expect(result).toMatchObject({ error: 'sites_request_failed', message })
 })
+
+test('an invalid request keeps the server\'s field-level reason', async () => {
+  const message = 'Invalid Sites request. modules.0.type: Invalid option'
+  const client = new SitesClient({
+    getToken: randomUUID,
+    host: 'https://example.invalid',
+    originApp: 'desktop',
+    fetcher: async () =>
+      Response.json({ error: 'invalid_request', message }, { status: 400 }),
+  })
+  const result = await client.runToolWithContext(
+    'sites_set_published',
+    {
+      siteId,
+      environment: 'production',
+      published: true,
+      requestId: 'request-0002',
+    },
+    '/workspace',
+    'build',
+  )
+  expect(result).toMatchObject({ message })
+})

@@ -33,9 +33,6 @@ interface BlocksRendererProps {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   isLastMessage?: boolean
   contentToCopy?: string
   /**
@@ -56,9 +53,6 @@ interface BlocksRendererPropsRef {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   isLastMessage?: boolean
   contentToCopy?: string
   lastTextBlockIndex: number
@@ -75,9 +69,6 @@ export const BlocksRenderer = memo(
     availableWidth,
     markdownPalette,
     onToggleCollapsed,
-    onBuildFast,
-    onBuildMax,
-    onBuildLite,
     isLastMessage,
     contentToCopy,
     measureEnd,
@@ -102,9 +93,6 @@ export const BlocksRenderer = memo(
       availableWidth,
       markdownPalette,
       onToggleCollapsed,
-      onBuildFast,
-      onBuildMax,
-      onBuildLite,
       isLastMessage,
       contentToCopy,
       lastTextBlockIndex,
@@ -180,9 +168,6 @@ export const BlocksRenderer = memo(
                   availableWidth={width}
                   markdownPalette={p.markdownPalette}
                   onToggleCollapsed={p.onToggleCollapsed}
-                  onBuildFast={p.onBuildFast}
-                  onBuildMax={p.onBuildMax}
-                  onBuildLite={p.onBuildLite}
                   siblingBlocks={p.sourceBlocks}
                   isLastMessage={p.isLastMessage}
                 />
@@ -207,9 +192,6 @@ export const BlocksRenderer = memo(
               availableWidth={p.availableWidth}
               markdownPalette={p.markdownPalette}
               onToggleCollapsed={p.onToggleCollapsed}
-              onBuildFast={p.onBuildFast}
-              onBuildMax={p.onBuildMax}
-              onBuildLite={p.onBuildLite}
               isLastMessage={p.isLastMessage}
               contentToCopy={index === p.lastTextBlockIndex ? p.contentToCopy : undefined}
             />

@@ -11,7 +11,7 @@ export type SetupImportMcp =
       env: Record<string, string>
     }
   | { type: 'http'; url: string; headers: Record<string, string> }
-export type SetupImportSource = 'claude' | 'codex' | 'cursor'
+export type SetupImportSource = 'claude' | 'codex' | 'cursor' | 'antigravity'
 export type SetupImportKind =
   | 'skill'
   | 'command'
@@ -23,6 +23,8 @@ export type SetupImportOptions = {
   claudeDir?: string
   codexDir?: string
   cursorDir?: string
+  antigravityDir?: string
+  geminiDir?: string
 }
 
 export type SetupImportItem = {

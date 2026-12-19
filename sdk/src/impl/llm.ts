@@ -228,6 +228,7 @@ export async function* promptAiSdkStream(
   params: ParamsOf<PromptAiSdkStreamFn> & {
     byok?: ResolvedByokConnection
     requestHeaders?: CodebuffRequestHeadersProvider
+    compressRequestBodies?: boolean
   },
   /** Internal: this is the one repeat of a request that timed out silently. */
   idleTimeoutRetried = false,
@@ -260,6 +261,7 @@ export async function* promptAiSdkStream(
     userId: params.userId,
     byok: params.byok,
     requestHeaders: params.requestHeaders,
+    compressRequestBodies: params.compressRequestBodies,
   })
 
   const response = streamText({
@@ -912,6 +914,7 @@ export async function promptAiSdk(
   params: ParamsOf<PromptAiSdkFn> & {
     byok?: ResolvedByokConnection
     requestHeaders?: CodebuffRequestHeadersProvider
+    compressRequestBodies?: boolean
   },
 ): ReturnType<PromptAiSdkFn> {
   const { logger } = params
@@ -934,6 +937,7 @@ export async function promptAiSdk(
     userId: params.userId,
     byok: params.byok,
     requestHeaders: params.requestHeaders,
+    compressRequestBodies: params.compressRequestBodies,
   })
 
   const response = await generateText({
@@ -996,6 +1000,7 @@ export async function promptAiSdkStructured<T>(
   params: PromptAiSdkStructuredInput<T> & {
     byok?: ResolvedByokConnection
     requestHeaders?: CodebuffRequestHeadersProvider
+    compressRequestBodies?: boolean
   },
 ): PromptAiSdkStructuredOutput<T> {
   const { logger } = params
@@ -1017,6 +1022,7 @@ export async function promptAiSdkStructured<T>(
     userId: params.userId,
     byok: params.byok,
     requestHeaders: params.requestHeaders,
+    compressRequestBodies: params.compressRequestBodies,
   })
 
   const response = await generateText({

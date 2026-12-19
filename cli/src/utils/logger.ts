@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, unlinkSync } from 'fs'
+import { appendFileSync, mkdirSync } from 'fs'
 import path, { dirname } from 'path'
 import { format as stringFormat } from 'util'
 
@@ -102,31 +102,6 @@ function setLogPath(p: string): void {
     },
     fileStream, // <-- no worker thread involved
   )
-}
-
-export function clearLogFile(): void {
-  const projectRoot = getProjectRoot()
-  const debugDir = path.join(projectRoot, 'debug')
-  const targets = new Set<string>()
-
-  if (logPath) {
-    targets.add(logPath)
-  }
-  targets.add(path.join(debugDir, 'cli.jsonl'))
-  targets.add(path.join(debugDir, 'trace.jsonl'))
-
-  for (const target of targets) {
-    try {
-      if (existsSync(target)) {
-        unlinkSync(target)
-      }
-    } catch {
-      // Ignore errors when clearing logs
-    }
-  }
-
-  logPath = undefined
-  pinoLogger = undefined
 }
 
 function sendAnalyticsAndLog(

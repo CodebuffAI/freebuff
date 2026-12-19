@@ -16,6 +16,8 @@
  *   - Export: Use --export-gif to create animated GIF replays
  */
 
+import path from 'path'
+
 import { createCliRenderer } from '@opentui/core'
 import { createRoot } from '@opentui/react'
 import { Command } from 'commander'
@@ -23,8 +25,9 @@ import { red, cyan, yellow, dim } from 'picocolors'
 import React from 'react'
 
 import { SessionViewer } from './components/session-viewer'
-import { renderSessionToGif, getSuggestedFilename } from './gif-exporter'
+import { renderSessionToGif } from './gif-exporter'
 import { loadSession, listSessions, sessionToJSON } from './session-loader'
+import { getSuggestedFilename, isInsideDir, SESSIONS_DIR } from './session-paths'
 
 interface ParsedArgs {
   session: string | null
@@ -46,7 +49,7 @@ function parseArgs(): ParsedArgs {
     .option('--json', 'Output session data as JSON (for AI consumption)')
     .option('--list', 'List available sessions')
     .option('--replay', 'Start in replay mode (auto-playing through captures)')
-    .option('--export-gif [path]', 'Export session as animated GIF (default: <session>.gif)')
+    .option('--export-gif [path]', 'Export session as animated GIF (default: <session>-<timestamp>.gif in the session folder)')
     .option('--frame-delay <ms>', 'Frame delay in ms for GIF export (default: 1500)', parseInt)
     .option('--font-size <px>', 'Font size in pixels for GIF export (default: 14)', parseInt)
     .argument('[session]', 'Session name to view')
@@ -146,10 +149,18 @@ async function runViewer(
 
   // GIF export mode
   if (exportGif) {
-    const outputPath = typeof exportGif === 'string' 
-      ? exportGif 
-      : getSuggestedFilename(data)
-    
+    let outputPath: string
+    if (typeof exportGif === 'string') {
+      outputPath = exportGif
+    } else {
+      // The default path is built from session-info.yaml, so it must stay in the sessions folder
+      outputPath = getSuggestedFilename(data)
+      if (!isInsideDir(outputPath, path.join(projectRoot, SESSIONS_DIR))) {
+        console.log(red(`✗ Refusing to export GIF outside ${SESSIONS_DIR}: ${outputPath}`))
+        process.exit(1)
+      }
+    }
+
     console.log(cyan(`Exporting session "${sessionName}" to GIF...`))
     console.log(dim(`  Frames: ${data.captures.length}`))
     console.log(dim(`  Delay: ${frameDelay ?? 1500}ms per frame`))

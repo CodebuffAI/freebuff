@@ -47,14 +47,10 @@ export const createMockApiClient = (
   request: (overrides.request ??
     mock(defaultOkResponse)) as CodebuffApiClient['request'],
   me: (overrides.me ?? mock(defaultOkResponse)) as CodebuffApiClient['me'],
-  usage: (overrides.usage ??
-    mock(defaultOkResponse)) as CodebuffApiClient['usage'],
   loginCode: (overrides.loginCode ??
     mock(defaultOkResponse)) as CodebuffApiClient['loginCode'],
   loginStatus: (overrides.loginStatus ??
     mock(defaultOkResponse)) as CodebuffApiClient['loginStatus'],
-  publish: (overrides.publish ??
-    mock(defaultOkResponse)) as CodebuffApiClient['publish'],
   logout: (overrides.logout ??
     mock(defaultOkResponse)) as CodebuffApiClient['logout'],
   feedback: (overrides.feedback ??

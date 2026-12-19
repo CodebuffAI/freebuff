@@ -1,4 +1,4 @@
-import { DESIGN_LIMITS, type Design, type DesignBoard, type DesignNode, type DesignNote, type DesignTokens, type FrameNode } from './design'
+import { DESIGN_LIMITS, type Design, type DesignBoard, type DesignNode, type DesignNote, type DesignTokens, type FrameNode, type Gradient, type ShadowLayer } from './design'
 
 /**
  * Pure operations on a design: find, update, insert, remove, duplicate and reorder nodes and
@@ -371,9 +371,11 @@ export function tokenUsage(design: Design, name: string): number {
     for (const { node } of walkNodes(board.root)) {
       const record = node as Record<string, unknown>
       for (const key of keys) if (record[key] === name) count += 1
-      const gradient = record.gradient as { from?: string; to?: string } | undefined
+      const gradient = record.gradient as Gradient | undefined
       if (gradient?.from === name) count += 1
       if (gradient?.to === name) count += 1
+      for (const stop of gradient?.stops ?? []) if (stop.color === name) count += 1
+      if (Array.isArray(record.shadow)) for (const layer of record.shadow as ShadowLayer[]) if (layer.color === name) count += 1
     }
   }
   return count
@@ -394,17 +396,29 @@ export function removeColorToken(design: Design, name: string): Design {
   if (!design.tokens || hex === undefined) return design
   const { [name]: _removed, ...colors } = design.tokens.colors
   const keys = ['fill', 'stroke', 'color', 'background'] as const
+  const swapColor = (value: string) => (value === name ? hex : value)
+  /** The same gradient object when it names nothing to swap. */
+  const swapGradient = (gradient: Gradient): Gradient => {
+    const hit = gradient.from === name || gradient.to === name || (gradient.stops ?? []).some((stop) => stop.color === name)
+    if (!hit) return gradient
+    return {
+      ...gradient,
+      from: swapColor(gradient.from),
+      to: swapColor(gradient.to),
+      ...(gradient.stops ? { stops: gradient.stops.map((stop) => ({ ...stop, color: swapColor(stop.color) })) } : {}),
+    }
+  }
   const swap = (node: DesignNode): DesignNode => {
     const record: Record<string, unknown> = { ...node }
     for (const key of keys) if (record[key] === name) record[key] = hex
-    const gradient = record.gradient as { from: string; to: string } | undefined
-    if (gradient && (gradient.from === name || gradient.to === name)) {
-      record.gradient = { ...gradient, from: gradient.from === name ? hex : gradient.from, to: gradient.to === name ? hex : gradient.to }
+    const gradient = record.gradient as Gradient | undefined
+    if (gradient) record.gradient = swapGradient(gradient)
+    if (Array.isArray(record.shadow) && (record.shadow as ShadowLayer[]).some((layer) => layer.color === name)) {
+      record.shadow = (record.shadow as ShadowLayer[]).map((layer) => (layer.color === name ? { ...layer, color: hex } : layer))
     }
     if (node.type === 'frame') record.children = node.children.map(swap)
     return record as DesignNode
   }
-  const swapColor = (value: string) => (value === name ? hex : value)
   const styles = design.styles
     ? {
         ...design.styles,
@@ -414,7 +428,7 @@ export function removeColorToken(design: Design, name: string): Design {
               fills: design.styles.fills.map((style) => ({
                 ...style,
                 fill: swapColor(style.fill),
-                ...(style.gradient ? { gradient: { ...style.gradient, from: swapColor(style.gradient.from), to: swapColor(style.gradient.to) } } : {}),
+                ...(style.gradient ? { gradient: swapGradient(style.gradient) } : {}),
               })),
             }
           : {}),

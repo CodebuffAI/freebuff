@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { applyDocBodyEdit, docBlockHash, docBlockKind, docBodyLayout, docBodySources } from './doc-blocks'
+import { docBlockIds } from './doc-block-ids'
 import { applyDocOp, applyDocOps, docAgentOutline, DOC_OP_NAMES } from './doc-ops'
 import {
   isSuggestionBlock,
@@ -15,9 +16,17 @@ import { splitBlocks, tabMarker } from './doc-tabs'
 
 const NOW = '2026-11-16T10:00:00.000Z'
 const hash = (body: string, index: number) => docBlockHash(docBodySources(body)[index])
+/**
+ * The body as a reader sees it: an edit's block-id records (doc-block-ids.ts) are left out, so
+ * these assertions are about the text. The id tests live in doc-block-ids.test.ts.
+ */
+const visible = (body: string) => {
+  const split = splitDocSuggestions(body)
+  return joinDocSuggestions(split.content, split.suggestions.filter((record) => record.kind !== 'id'))
+}
 const ok = (result: ReturnType<typeof applyDocOp>) => {
   if (!result.ok) throw new Error(result.error)
-  return result.body
+  return visible(result.body)
 }
 
 describe('doc body layout', () => {
@@ -81,7 +90,9 @@ describe('doc suggestions sidecar', () => {
   test('accepting applies the change and drops the record in one body; rejecting only drops it', () => {
     const body = joinDocSuggestions('Intro\n\nOld “quoted” line\n\nEnd\n', [record])
     const accepted = resolveDocSuggestions(body, ['sg-1'], 'accept')
-    expect(accepted).toEqual({ body: 'Intro\n\nNew line ✓\n\nEnd\n', applied: ['sg-1'], stale: [] })
+    expect({ ...accepted, body: visible(accepted.body) }).toEqual({ body: 'Intro\n\nNew line ✓\n\nEnd\n', applied: ['sg-1'], stale: [] })
+    // The accepted paragraph is the same paragraph: it keeps its id.
+    expect(docBlockIds(splitDocSuggestions(accepted.body).content, splitDocSuggestions(accepted.body).suggestions)[1]).toBe(`b-${docBlockHash('Old “quoted” line')}`)
     const rejected = resolveDocSuggestions(body, ['sg-1'], 'reject')
     expect(rejected.body).toBe('Intro\n\nOld “quoted” line\n\nEnd\n')
   })
@@ -101,6 +112,17 @@ describe('doc suggestions sidecar', () => {
 
 describe('doc patch ops', () => {
   const body = `## Goal\n\nShip the page.\n\n## Risks\n\nNone yet.\n\n${tabMarker('Notes')}\n\nA note.\n`
+
+  test('replace_block and type replaceBlock are the same edit', () => {
+    const shipped = body.replace('Ship the page.', 'Ship it today.')
+    const snake = applyDocOps(body, [{ op: 'replace_block', block: 1, markdown: 'Ship it today.' }])
+    const typed = applyDocOps(body, [{ type: 'replaceBlock', block: 1, markdown: 'Ship it today.' }])
+    if (!snake.ok) throw new Error(snake.error)
+    if (!typed.ok) throw new Error(typed.error)
+    expect(visible(snake.body)).toBe(shipped)
+    expect(visible(typed.body)).toBe(shipped)
+    expect(applyDocOps(body, [{ op: 'explodeBlock', block: 1, markdown: 'x' }]).ok).toBe(false)
+  })
 
   test('replaceBlock keeps every other byte; the hash is optional and a wrong one still refuses', () => {
     const shipped = body.replace('Ship the page.', 'Ship it **today**.')
@@ -156,7 +178,7 @@ describe('doc patch ops', () => {
     const later = ok(applyDocOp(next, { op: 'replaceBlock', block: 1, hash: hash(body, 1), markdown: 'Ship now.' }))
     expect(splitDocSuggestions(later).suggestions).toHaveLength(1)
     const accepted = resolveDocSuggestions(later, [split.suggestions[0].id], 'accept')
-    expect(accepted.body).toBe(body.replace('Ship the page.', 'Ship now.').replace('None yet.', 'Two risks.'))
+    expect(visible(accepted.body)).toBe(body.replace('Ship the page.', 'Ship now.').replace('None yet.', 'Two risks.'))
     const withdrawn = ok(applyDocOp(next, { op: 'withdrawSuggestion', id: split.suggestions[0].id }))
     expect(withdrawn).toBe(body)
   })
@@ -230,6 +252,27 @@ describe('doc patches that models send and that must still apply', () => {
     expect(edited.ok).toBe(true)
     if (!edited.ok) return
     expect(sources(edited.body)).toEqual(['## Goal', 'Now', 'Ship it Monday.', '## Dangers'])
+  })
+
+  test('a patch on a doc of thousands of blocks keeps its hash history without stalling the runner', () => {
+    const lines = Array.from({ length: 20_000 }, (_, index) => `Line ${index} of a long story.`)
+    const body = `${lines.join('\n\n')}\n`
+    const read = docBlockHash('Line 10 of a long story.')
+    const started = performance.now()
+    const edited = applyDocOps(body, [
+      { op: 'replaceText', block: 10, find: 'Line 10 of', replace: 'Line ten of' },
+      { op: 'insertAfterBlock', block: 5, markdown: 'A new line' },
+      { op: 'replaceText', block: 10, hash: read, find: 'ten', replace: 'TEN' },
+    ])
+    // Pairing every block with every other took seconds and gigabytes here, on the event loop
+    // every run on that Cloud runner shares.
+    expect(performance.now() - started).toBeLessThan(3000)
+    expect(edited.ok).toBe(true)
+    if (!edited.ok) return
+    const out = sources(edited.body)
+    expect(out).toHaveLength(20_001)
+    expect(out[6]).toBe('A new line')
+    expect(out[11]).toBe('Line TEN of a long story.')
   })
 
   test('a table cell op reuses the table hash from before the row insert in the same patch', () => {
@@ -349,5 +392,96 @@ describe('doc patches that models send and that must still apply', () => {
       expect(missed.error.startsWith('find_none:')).toBe(true)
       expect(missed.error.includes('Nearest block 0: "Ship the page tomorrow."')).toBe(true)
     }
+  })
+})
+
+describe('replaceText whitespace-flexible fallback (COD-2244)', () => {
+  const content = (body: string) => docBodySources(splitDocSuggestions(body).content)
+  const wrapped =
+    'Intro\n\nRevenue grew 12% to **$4.2M** in Q3, ahead of the $3.9M plan. The\ngrowth came mostly from Enterprise.\n\nEnd\n'
+  const chartDoc =
+    '```chart\n{\n  "type": "bar",\n  "data": [\n    {\n      "q": "Q3",\n      "rev": 4.2\n    }\n  ]\n}\n```\n\nEnd\n'
+
+  test('a find that differs only by a soft line break applies when it matches once', () => {
+    const r = applyDocOps(wrapped, [
+      { op: 'replaceText', find: 'The growth came mostly from Enterprise.', replace: 'The growth came mostly from SMB.' },
+    ])
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.body).toContain('SMB.')
+      expect(r.body).toContain('$3.9M plan.')
+      expect(content(r.body)[0]).toBe('Intro')
+      expect(content(r.body).at(-1)).toBe('End')
+    }
+  })
+
+  test('a compact find on a pretty-printed chart fence applies when it matches once', () => {
+    const r = applyDocOps(chartDoc, [
+      { op: 'replaceText', find: '{ "q": "Q3", "rev": 4.2 }', replace: '{ "q": "Q3", "rev": 4.8 }' },
+    ])
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(r.body).toContain('"rev": 4.8')
+      expect(content(r.body).at(-1)).toBe('End')
+    }
+  })
+
+  test('an exact match still wins, several whitespace matches refuse unless all or nth, and a stale hash refuses', () => {
+    const mixed = 'A b c\n\nA b\nc\n'
+    const exact = applyDocOps(mixed, [{ op: 'replaceText', find: 'A b c', replace: 'X' }])
+    expect(exact.ok).toBe(true)
+    if (exact.ok) expect(content(exact.body)).toEqual(['X', 'A b\nc'])
+    // An exact copy exists, so all stays on exact text and does not also rewrite the wrapped twin.
+    const exactAll = applyDocOps(mixed, [{ op: 'replaceText', find: 'A b c', replace: 'X', all: true }])
+    expect(exactAll.ok).toBe(true)
+    if (exactAll.ok) expect(content(exactAll.body)).toEqual(['X', 'A b\nc'])
+
+    const twice = 'A b\nc\n\nA  b\nc\n'
+    const refused = applyDocOps(twice, [{ op: 'replaceText', find: 'A b c', replace: 'X' }])
+    expect(refused.ok).toBe(false)
+    if (!refused.ok) {
+      expect(refused.error).toStartWith('find_ambiguous:')
+      expect(refused.error).toContain('spaces and line breaks')
+    }
+    const all = applyDocOps(twice, [{ op: 'replaceText', find: 'A b c', replace: 'X', all: true }])
+    expect(all.ok).toBe(true)
+    if (all.ok) expect(content(all.body)).toEqual(['X', 'X'])
+    const oneBlock = applyDocOps('A b\nc then A  b\nc\n', [{ op: 'replaceText', find: 'A b c', replace: 'Z', all: true }])
+    expect(oneBlock.ok).toBe(true)
+    if (oneBlock.ok) expect(content(oneBlock.body)).toEqual(['Z then Z'])
+    const second = applyDocOps(twice, [{ op: 'replaceText', find: 'A b c', replace: 'X', nth: 2 }])
+    expect(second.ok).toBe(true)
+    if (second.ok) expect(content(second.body)).toEqual(['A b\nc', 'X'])
+    // all does not widen off a named block that does not hold the text.
+    const widened = applyDocOps('Nope.\n\nA b\nc\n\nA  b\nc\n', [
+      { op: 'replaceText', block: 0, find: 'A b c', replace: 'X', all: true },
+    ])
+    expect(widened.ok).toBe(false)
+    if (!widened.ok) expect(widened.error).toStartWith('find_ambiguous:')
+
+    const hashed = 'A b\nc\n\nEnd\n'
+    const source = content(hashed)[0] ?? ''
+    const stale = applyDocOps(hashed, [{ op: 'replaceText', block: 0, hash: 'stale', find: 'A b c', replace: 'X' }])
+    expect(stale.ok).toBe(false)
+    if (!stale.ok) expect(stale.error).toStartWith('guard_mismatch:')
+    const fresh = applyDocOps(hashed, [
+      { op: 'replaceText', block: 0, hash: docBlockHash(source), find: 'A b c', replace: 'X' },
+    ])
+    expect(fresh.ok).toBe(true)
+    if (fresh.ok) {
+      expect(content(fresh.body)[0]).toBe('X')
+      expect(content(fresh.body).at(-1)).toBe('End')
+    }
+  })
+
+  test('words that are not adjacent, or that sit in two blocks, never match', () => {
+    const r = applyDocOps(wrapped, [{ op: 'replaceText', find: 'The Enterprise', replace: 'X' }])
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.error).toStartWith('find_none:')
+    const spanned = applyDocOps('The growth\n\ncame from Enterprise.\n', [
+      { op: 'replaceText', find: 'The growth came from Enterprise.', replace: 'X' },
+    ])
+    expect(spanned.ok).toBe(false)
+    if (!spanned.ok) expect(spanned.error).toStartWith('find_none:')
   })
 })

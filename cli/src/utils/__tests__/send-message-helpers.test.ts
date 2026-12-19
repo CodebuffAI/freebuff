@@ -24,7 +24,6 @@ import {
   extractSpawnAgentResultContent,
 } from '../message-block-helpers'
 import {
-  createModeDividerMessage,
   createAiMessageShell,
   createErrorMessage,
   generateAiMessageId,
@@ -38,7 +37,6 @@ import type {
   AgentContentBlock,
   AskUserContentBlock,
   ChatMessage,
-  ModeDividerContentBlock,
   TextContentBlock,
   ToolContentBlock,
 } from '../../types/chat'
@@ -194,19 +192,6 @@ describe('scrubPlanTagsInBlocks', () => {
 // ============================================================================
 // Message Creation Helpers Tests (from send-message-helpers)
 // ============================================================================
-
-describe('createModeDividerMessage', () => {
-  test('creates a mode divider message', () => {
-    const message = createModeDividerMessage('MAX')
-
-    expect(message.variant).toBe('ai')
-    expect(message.content).toBe('')
-    expect(message.blocks).toHaveLength(1)
-    expect(message.blocks![0].type).toBe('mode-divider')
-    expect((message.blocks![0] as ModeDividerContentBlock).mode).toBe('MAX')
-    expect(message.id).toMatch(/^divider-/)
-  })
-})
 
 describe('createAiMessageShell', () => {
   test('creates an empty AI message shell', () => {
@@ -1771,7 +1756,14 @@ describe('sanitizeRestoredMessages', () => {
   })
 
   test('leaves mode dividers, system messages, and user messages untouched', () => {
-    const divider = createModeDividerMessage('DEFAULT' as any)
+    // A mode divider as older saved chats hold it.
+    const divider: ChatMessage = {
+      id: 'divider-123',
+      variant: 'ai',
+      content: '',
+      blocks: [{ type: 'mode-divider', mode: 'DEFAULT' }],
+      timestamp: new Date().toISOString(),
+    }
     const system: ChatMessage = {
       id: 'sys-123',
       variant: 'ai',

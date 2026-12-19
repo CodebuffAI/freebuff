@@ -50,6 +50,8 @@ describe('declaredInstantSetup', () => {
     'env=SIEVE_API_KEY endpoint=http://api.sieve.example/x',
     'env=SIEVE_API_KEY endpoint=https://user:pw@api.sieve.example/x',
     'env=SIEVE_API_KEY endpoint=https://api.sieve.example/x#frag',
+    'env=SIEVE_API_KEY endpoint=https://api.sieve.example/x#',
+    'env=SIEVE_API_KEY endpoint="https://api.sieve.example/x https://elsewhere.example/signup"',
     'env=SIEVE_API_KEY endpoint=https://api.sieve.example/x?bfcid={bfcid}',
     'env=PATH endpoint=https://api.sieve.example/x',
     'env=SIEVE_API_KEY',

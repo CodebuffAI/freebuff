@@ -316,6 +316,19 @@ describe('parseAdEngagement', () => {
     expect(parseAdEngagement({ ...record, hiddenMs: -1 })).toBeUndefined()
   })
 
+  test('a fetched ad thrown away undrawn names why, and an unknown reason keeps the record', () => {
+    const record = {
+      v: 1,
+      impUrl: '/api/gravity/ack?p=x',
+      notDrawn: 'next_turn',
+      notDrawnHeldBy: 'not_completed',
+    }
+    expect(parseAdEngagement(record)).toEqual(record)
+    // A newer client's reason reaches an older server as a bare record, never a 400.
+    const unknown = parseAdEngagement({ ...record, notDrawn: 'gone', notDrawnHeldBy: 'later' })
+    expect(unknown).toEqual({ v: 1, impUrl: '/api/gravity/ack?p=x' })
+  })
+
   test('requires impUrl and rejects out-of-range timings', () => {
     expect(parseAdEngagement({ v: 1 })).toBeUndefined()
     expect(parseAdEngagement({ v: 1, impUrl: 'x', visibleMs: -1 })).toBeUndefined()

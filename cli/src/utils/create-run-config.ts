@@ -71,6 +71,10 @@ const SENSITIVE_BASENAMES = new Set([
   '.htpasswd',
   '.netrc',
   'credentials',
+  // The CLI's own: its bearer token (auth.ts) and signing key
+  // (freebuff-device-key.ts) when the OS keychain is unavailable.
+  'credentials.json',
+  'device-key.json',
   '.npmrc',
   '.yarnrc',
   '.yarnrc.yml',

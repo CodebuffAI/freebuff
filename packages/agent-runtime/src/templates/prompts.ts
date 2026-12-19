@@ -59,12 +59,9 @@ export function buildAgentToolInputSchema(
     schemaFields.params = inputSchema.params
   }
 
-  return z
-    .object(schemaFields)
-    .describe(
-      agentTemplate.spawnerPrompt ||
-        `Spawn the ${agentTemplate.displayName} agent`,
-    )
+  // No .describe(): the tool's own description is the spawner prompt, and a
+  // copy here sent it twice in every request.
+  return z.object(schemaFields)
 }
 
 // A direct agent call runs as spawn_agents, so an agent without that tool (one

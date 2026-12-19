@@ -607,6 +607,13 @@ export const FREEBUFF_GEMINI_4_ARGON_REASONING_EFFORT = 'medium' as const
  *  `allow_fallbacks: false` in applyOpenRouterProviderRouting. */
 export const SOLAR_PRO_4_OPENROUTER_ENDPOINT = 'upstage'
 
+/** OpenRouter's slug for Solar Mini 4.5, which replaced Solar Mini 4 behind
+ *  `upstage/solar-mini4` on 2026-12-03. The catalog id stays
+ *  FREEBUFF_SOLAR_MINI_4_MODEL_ID (saved picks, agents and shipped clients
+ *  key on it); the request to OpenRouter, and so the usage it reports, name
+ *  this slug. */
+export const SOLAR_MINI_4_5_OPENROUTER_MODEL = 'upstage/solar-mini-4-5'
+
 /**
  * Gemini 3.8 Flash (Google), served through OpenRouter. The id is OpenRouter's
  * own slug, so it falls through to the default OpenRouter route with no
@@ -1762,13 +1769,12 @@ const DEEPSEEK_V4_FLASH_MODEL = {
   // build date was standing in for, in the vocabulary the vendor and the user
   // both already use.
   //
-  // DATED AGAIN 2026-10-19: DeepSeek moved the id onto V4.1 Flash's 1017 build
-  // on 2026-10-17 with no new version number, so a build date says which V4.1
-  // this is. Every lane serves 1017 (web/src/llm-api/deepseek-router.ts).
-  // `compactChatModelName` and `shortModelName` strip a trailing ` MM/DD`, so
-  // the collapsed triggers still read 'DeepSeek V4.1 Flash'; open menus show
-  // the date.
-  displayName: 'DeepSeek V4.1 Flash 10/17',
+  // DATED AGAIN 2026-10-19 (10/17), updated 2026-12-15 (12/14): DeepSeek moved
+  // V4.1 Flash onto its 1214 build with no new version number, so a build date
+  // says which V4.1 this is. `compactChatModelName` and `shortModelName` strip
+  // a trailing ` MM/DD`, so collapsed triggers still read 'DeepSeek V4.1 Flash';
+  // open menus and tooltips show the date.
+  displayName: 'DeepSeek V4.1 Flash 12/14',
   // "Smart & Fast" survived Flash becoming premium on 2026-08-18: it describes
   // the model, and the one word in it that described the TIER ("unlimited") had
   // already gone when Pro took the recommendation on 2026-08-12. The picker
@@ -1856,7 +1862,10 @@ const DEEPSEEK_V4_FLASH_MODEL = {
   // It only holds on the DIRECT lane, which is why the router flattens image
   // parts for every other lane rather than trusting this flag alone.
   multimodal: true,
-  reasoningEffort: 'high',
+  // Low (shown as Balanced) since 2026-12-17, was high: with the step
+  // reminder's "Keep your thinking short." it cost 22% less per MaxxBench task
+  // and solved as many. An explicit pick of High still wins.
+  reasoningEffort: 'low',
   // The 07/31 build has native low/high/max prompt templates. Medium is not a
   // distinct level and is intentionally absent.
   //
@@ -1867,7 +1876,7 @@ const DEEPSEEK_V4_FLASH_MODEL = {
   // an opportunity to stop collapsing, not a break. Measured n=3/level: minimal
   // ~6.9k reasoning tokens, max ~30.7k, so the parameter is finally real.
   efforts: DEEPSEEK_V4_REASONING_EFFORTS,
-  defaultEffort: 'high',
+  defaultEffort: 'low',
   isNew: true,
 } as const satisfies FreebuffModelOption
 
@@ -1907,7 +1916,7 @@ const DEEPSEEK_V4_FLASH_FAST_MODEL = {
   id: FREEBUFF_DEEPSEEK_V4_FLASH_FAST_MODEL_ID,
   // The build date trails 'Fast' so the collapsed triggers strip it, as on the
   // Flash row.
-  displayName: 'DeepSeek V4.1 Flash Fast 10/17',
+  displayName: 'DeepSeek V4.1 Flash Fast 12/14',
   tagline: 'Fast',
   taglineTooltip: 'Runs on DeepSeek’s own API.',
   availability: 'always',
@@ -2779,7 +2788,7 @@ const SOLAR_PRO_4_MODEL = {
  */
 const SOLAR_MINI_4_MODEL = {
   id: FREEBUFF_SOLAR_MINI_4_MODEL_ID,
-  displayName: 'Solar Mini 4',
+  displayName: 'Solar Mini 4.5',
   tagline: 'Fast and light',
   availability: 'always',
   // As Pro 4: labelled for AI training, and traced.

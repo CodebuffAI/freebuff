@@ -40,18 +40,6 @@ describe('getGravityIndexParts', () => {
     })
   })
 
-  test('describes completed integration reports', () => {
-    expect(
-      getGravityIndexParts({
-        action: 'report_integration',
-        integrated_slug: 'sendgrid',
-      }),
-    ).toEqual({
-      name: 'Report integration',
-      description: 'sendgrid integration',
-    })
-  })
-
   test('names the action even when the target is missing', () => {
     expect(getGravityIndexParts({ action: 'search' })).toEqual({
       name: 'Search services',

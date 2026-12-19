@@ -28,8 +28,8 @@ export type CompanionTier = 'full' | 'limited' | null | undefined
 
 /**
  * The XP `character` needs, on the scale XP is counted at `tier`: limited
- * access earns a tenth (`xpAtTier`), so it needs a tenth. ALWAYS compare it
- * with XP read at the SAME tier value: a tenth-size threshold against
+ * access earns a fortieth (`xpAtTier`), so it needs a fortieth. ALWAYS compare it
+ * with XP read at the SAME tier value: a fortieth-size threshold against
  * full-size XP would unlock everything.
  */
 export function companionXpNeeded(

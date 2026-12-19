@@ -38,6 +38,53 @@ export function mcpExposedToolName(server: string, tool: string): string {
   return `${cleaned.slice(0, 55)}_${hash}`
 }
 
+const USER_INPUT_SEPARATOR = '/'
+
+/**
+ * Parses `<mcpServer>/<toolName>` entries from `agentTemplate.toolNames`.
+ *
+ * A server with at least one `<server>/<tool>` entry is restricted to that
+ * explicit allowlist; a server absent from the returned map allows all tools
+ * exposed by that server.
+ */
+export function requestedMcpToolsByServer(
+  toolNames: AgentTemplate['toolNames'],
+): Map<string, string[]> {
+  const requested = new Map<string, string[]>()
+  for (const t of toolNames) {
+    if (!t.includes(USER_INPUT_SEPARATOR)) {
+      continue
+    }
+    const [mcpName, ...remaining] = t.split(USER_INPUT_SEPARATOR)
+    const toolName = remaining.join(USER_INPUT_SEPARATOR)
+    let list = requested.get(mcpName)
+    if (!list) {
+      list = []
+      requested.set(mcpName, list)
+    }
+    list.push(toolName)
+  }
+  return requested
+}
+
+/**
+ * Call-time authorization check for an MCP tool target against the agent's
+ * configured `mcpServers` and any per-server `<server>/<tool>` allowlist in
+ * `toolNames`.
+ */
+export function isMcpToolAllowed(
+  target: { server: string; tool: string } | undefined,
+  mcpServers: AgentTemplate['mcpServers'],
+  toolNames: AgentTemplate['toolNames'],
+): boolean {
+  if (!target) return false
+  if (!Object.prototype.hasOwnProperty.call(mcpServers, target.server)) {
+    return false
+  }
+  const allowed = requestedMcpToolsByServer(toolNames).get(target.server)
+  return allowed === undefined || allowed.includes(target.tool)
+}
+
 export async function getMCPToolData(
   params: OptionalFields<
     {
@@ -56,31 +103,23 @@ export async function getMCPToolData(
 
   // User-facing toolNames use '/' as separator (e.g., 'supabase/list_tables')
   // but internally we use MCP_TOOL_SEPARATOR ('__') for LLM API compatibility
-  const USER_INPUT_SEPARATOR = '/'
-  const requestedToolsByMcp: Record<string, string[] | undefined> = {}
-  for (const t of toolNames) {
-    if (!t.includes(USER_INPUT_SEPARATOR)) {
-      continue
-    }
-    const [mcpName, ...remaining] = t.split(USER_INPUT_SEPARATOR)
-    const toolName = remaining.join(USER_INPUT_SEPARATOR)
-    if (!requestedToolsByMcp[mcpName]) {
-      requestedToolsByMcp[mcpName] = []
-    }
-    requestedToolsByMcp[mcpName].push(toolName)
-  }
+  const requestedToolsByMcp = requestedMcpToolsByServer(toolNames)
 
   const promises: Promise<any>[] = []
   for (const [mcpName, mcpConfig] of Object.entries(mcpServers)) {
     promises.push(
       (async () => {
         try {
+          const allowedTools = requestedToolsByMcp.get(mcpName)
           const mcpData = await requestMcpToolData({
             mcpConfig,
-            toolNames: requestedToolsByMcp[mcpName] ?? null,
+            toolNames: allowedTools ?? null,
           })
 
           for (const { name, description, inputSchema } of mcpData) {
+            if (allowedTools && !allowedTools.includes(name)) {
+              continue
+            }
             const raw = mcpName + MCP_TOOL_SEPARATOR + name
             let exposed = mcpExposedToolName(mcpName, name)
             if (exposed !== raw && exposed in writeTo) {

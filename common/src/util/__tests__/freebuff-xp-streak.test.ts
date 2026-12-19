@@ -123,10 +123,10 @@ describe('streakXp', () => {
     expect(streakXp([...run(7), ...run(7)])).toBe(70 + 250)
   })
 
-  test('limited access earns a tenth of each day, rounded up to a whole XP', () => {
-    // Week one's 5 XP days are 1 each, not 0.5; week two's 10 are 1 too.
+  test('limited access earns a fortieth of each day, at least 1 XP', () => {
+    // Every streak day is 1; the 7-day milestone's 250 is 5.
     expect(streakXp(run(6), 'limited')).toBe(6)
-    expect(streakXp(run(14), 'limited')).toBe(14 + 25)
+    expect(streakXp(run(14), 'limited')).toBe(14 + 5)
   })
 
   test('a 30-day streak', () => {

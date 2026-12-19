@@ -1,15 +1,14 @@
 import { createBase3CliRoot } from './base3'
+import { OPUS_MODEL } from './constants'
 
 /**
- * Codebuff DEFAULT (base3) as buffbench runs it.
+ * base3 on Opus as buffbench runs it.
  *
- * `noAskUser` is the only difference, and it matters: there is no human in an
- * eval, so an ask_user call would stall the run rather than gather anything.
- * The base2 evals variants (`base2-evals`, `base2-lite-evals`) exist for the
- * same reason, so a base3-vs-base2 score comparison is like-for-like.
+ * `noAskUser` matters: there is no human in an eval, so an ask_user call would
+ * stall the run rather than gather anything.
  */
 const definition = {
-  ...createBase3CliRoot({ noAskUser: true }),
+  ...createBase3CliRoot({ model: OPUS_MODEL, noAskUser: true }),
   id: 'base3-evals',
   displayName: 'Buffy the Evals Agent',
 }

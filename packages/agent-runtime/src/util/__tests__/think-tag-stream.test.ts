@@ -313,3 +313,34 @@ describe('historyLeaksThinkTags — head window', () => {
     ).toBe(false)
   })
 })
+
+// One `content` delta is a BYOK endpoint's to choose, megabytes of it at once.
+describe('ThinkTagStream on a hostile chunk', () => {
+  const textOf = (segments: ThinkStreamSegment[]) =>
+    segments.map((segment) => `${segment.type}:${segment.text}`).join('|')
+
+  it('drops two megabytes of orphan closes in linear time', () => {
+    const stream = new ThinkTagStream()
+    const started = performance.now()
+    const segments = stream.push('a' + '</think>'.repeat(250_000) + 'b')
+    // Re-searching the rest of the chunk at every tag took ~9 s here.
+    expect(performance.now() - started).toBeLessThan(1000)
+    expect(textOf([...segments, ...stream.flush()])).toBe('text:ab')
+  })
+
+  it('still finds an open after many orphan closes, and the close after it', () => {
+    const stream = new ThinkTagStream()
+    const segments = stream.push(
+      'a' + '</think>'.repeat(1000) + 'b<think>c</think>d',
+    )
+    expect(textOf([...segments, ...stream.flush()])).toBe(
+      'text:ab|reasoning:c|text:d',
+    )
+  })
+
+  it('strips scaffolding from a megabyte of unclosed opens in linear time', () => {
+    const started = performance.now()
+    expect(stripThinkScaffolding('x' + '<think>'.repeat(150_000))).toBe('x')
+    expect(performance.now() - started).toBeLessThan(1000)
+  })
+})

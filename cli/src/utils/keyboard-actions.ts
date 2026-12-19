@@ -1,4 +1,4 @@
-import { getInputModeConfig, type InputMode } from './input-modes'
+import type { InputMode } from './input-modes'
 import { profileSurveyInputForKey } from './profile-survey-machine'
 import { isPlainEnterKey } from './terminal-enter-detection'
 import type {
@@ -118,8 +118,9 @@ export type ChatKeyboardAction =
   | { type: 'history-up' }
   | { type: 'history-down' }
 
-  // Agent mode
-  | { type: 'toggle-agent-mode' }
+  // Tab and shift-tab outside the menus do nothing, and must not reach the
+  // composer as a tab character.
+  | { type: 'swallow-key' }
   | { type: 'unfocus-agent' }
 
   // Toggle all collapsed/expanded
@@ -143,9 +144,6 @@ export type ChatKeyboardAction =
 
   // Paste action (dispatcher checks clipboard content to route to image or text handler)
   | { type: 'paste' }
-
-  // Out of credits action
-  | { type: 'open-buy-credits' }
 
   // Sponsor dock (COD-457)
   | { type: 'toggle-dock-panel' }
@@ -186,19 +184,6 @@ export function resolveChatKeyboardAction(
   // History pages from an empty draft or from the entry it last recalled.
   const inHistoryDraft =
     state.inputValue.length === 0 || state.lastEditDueToNav
-
-  // Priority 0: Out of credits mode - Enter opens buy credits page
-  if (state.inputMode === 'outOfCredits') {
-    if (isEnter) {
-      return { type: 'open-buy-credits' }
-    }
-    // Allow Escape or Ctrl+C to exit out-of-credits mode (return to normal input)
-    if (isEscape || isCtrlC) {
-      return { type: 'exit-input-mode' }
-    }
-    // Block most other inputs in this mode
-    return { type: 'none' }
-  }
 
   // Priority 1: Feedback mode - block global keys except Escape/Ctrl-C/Ctrl-V
   if (state.feedbackMode) {
@@ -263,9 +248,7 @@ export function resolveChatKeyboardAction(
 
   // Priority 2: Non-default input mode escape
   // Escape should exit the current mode BEFORE interrupting streams
-  // Exception: modes with blockKeyboardExit cannot be escaped
-  const modeConfig = getInputModeConfig(state.inputMode)
-  if (isEscape && state.inputMode !== 'default' && !modeConfig.blockKeyboardExit) {
+  if (isEscape && state.inputMode !== 'default') {
     return { type: 'exit-input-mode' }
   }
 
@@ -297,12 +280,10 @@ export function resolveChatKeyboardAction(
   }
 
   // Priority 5: Backspace at position 0 exits non-default mode
-  // Exception: modes with blockKeyboardExit cannot be exited via keyboard
   if (
     isBackspace &&
     state.cursorPosition === 0 &&
     state.inputMode !== 'default' &&
-    !modeConfig.blockKeyboardExit &&
     state.inputValue.length === 0
   ) {
     return { type: 'backspace-exit-mode' }
@@ -425,13 +406,13 @@ export function resolveChatKeyboardAction(
     return { type: 'toggle-all' }
   }
 
-  // Priority 12: Agent mode toggle (tab or shift-tab when not in menus)
+  // Priority 12: tab or shift-tab when not in menus
   if (
     (isShiftTab || isTab) &&
     !state.slashMenuActive &&
     !state.mentionMenuActive
   ) {
-    return { type: 'toggle-agent-mode' }
+    return { type: 'swallow-key' }
   }
 
   // Priority 13: Unfocus agent

@@ -1,22 +1,15 @@
 import z from 'zod/v4'
 
-import { $getNativeToolCallExampleString, jsonToolResultSchema } from '../utils'
+import { jsonToolResultSchema } from '../utils'
 
 import type { $ToolParams } from '../../constants'
 
 const toolName = 'skill'
 const endsAgentStep = true
 
-const inputSchema = z
-  .object({
-    name: z
-      .string()
-      .min(1)
-      .describe('The name of the skill to load'),
-  })
-  .describe(
-    'Load a skill by name to get its full instructions. Skills provide reusable behaviors and instructions.',
-  )
+const inputSchema = z.object({
+  name: z.string().min(1),
+})
 
 const outputValueSchema = z.object({
   name: z.string(),
@@ -32,23 +25,9 @@ const outputValueSchema = z.object({
 export const AVAILABLE_SKILLS_PLACEHOLDER = '{{AVAILABLE_SKILLS}}'
 
 // Base description - the full description with available skills is generated dynamically
-const baseDescription = `Load a skill by name to get its full instructions. Skills provide reusable behaviors and domain-specific knowledge that you can use to complete tasks.
-
-The following are the pre-loaded skills available at session start:
+const baseDescription = `Load a skill's full instructions by name. Skills:
 ${AVAILABLE_SKILLS_PLACEHOLDER}
-
-Note: You can load any skill by name, including ones created or installed during this session (e.g. via \`npx skills add\`). The skill is always read fresh from disk, so its latest contents are used.
-
-Example:
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    name: 'git-release',
-  },
-  endsAgentStep,
-})}
-`
+Skills added in this session also load.`
 
 export const skillParams = {
   toolName,

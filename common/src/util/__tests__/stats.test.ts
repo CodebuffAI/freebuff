@@ -3,9 +3,12 @@ import { describe, expect, test } from 'bun:test'
 import {
   chiSquareSurvival,
   inverseNormalCdf,
+  meanDifference,
+  meanInterval,
   newcombeDifference,
   revenuePerThousand,
   revenueUplift,
+  formatPValue,
   sampleRatioMismatch,
   sampleSizePerArm,
   wilsonInterval,
@@ -49,7 +52,27 @@ describe('newcombeDifference', () => {
   })
 })
 
+describe('formatPValue', () => {
+  test('a value under the cutoff never prints as the cutoff', () => {
+    expect(formatPValue(0.00099999)).toBe('< 0.001')
+    expect(formatPValue(0.001)).toBe('= 0.0010')
+    expect(formatPValue(0.4)).toBe('= 0.400')
+  })
+})
+
 describe('sampleRatioMismatch', () => {
+  test('a 97/3 split just under the cutoff reads under it (p is not rounded)', () => {
+    const srm = sampleRatioMismatch([129_980, 4_232], [9700, 300])!
+    expect(srm.pValue).toBeLessThan(0.001)
+  })
+
+  test('an arm with no weight is left out, not counted against the others', () => {
+    expect(sampleRatioMismatch([9700, 300, 500], [9700, 300, 0])!.pValue).toBe(
+      1,
+    )
+    expect(sampleRatioMismatch([0, 0, 100], [9700, 300, 0])).toBeNull()
+  })
+
   test('a perfect split has p = 1', () => {
     expect(sampleRatioMismatch([5000, 5000], [5000, 5000])).toEqual({
       chiSquare: 0,
@@ -247,5 +270,49 @@ describe('revenueUplift', () => {
 
   test('null when an arm is empty', () => {
     expect(revenueUplift(ranked, { n: 0, sum: 0, sumSquares: 0 })).toBeNull()
+  })
+})
+
+describe('meanInterval', () => {
+  test('per-unit mean with a normal interval from the sums', () => {
+    // v = [0, 0, 10, 30]: mean 10, sample variance 200, se sqrt(200 / 4).
+    const out = meanInterval({ n: 4, sum: 40, sumSquares: 1_000 })!
+    const se = Math.sqrt(50)
+    expect(out.value).toBe(10)
+    expect(out.lower).toBeCloseTo(10 - 1.959964 * se, 5)
+    expect(out.upper).toBeCloseTo(10 + 1.959964 * se, 5)
+  })
+
+  test('null on too few or invalid sums', () => {
+    expect(meanInterval({ n: 1, sum: 15, sumSquares: 225 })).toBeNull()
+    expect(meanInterval({ n: 10, sum: -1, sumSquares: 1 })).toBeNull()
+  })
+})
+
+describe('meanDifference', () => {
+  test('a - b with se = sqrt(se_a^2 + se_b^2)', () => {
+    // a = [0, 0, 15, 15]: mean 7.5, variance 75; b = [0, 0, 0, 8]: mean 2, variance 16.
+    const out = meanDifference(
+      { n: 4, sum: 30, sumSquares: 450 },
+      { n: 4, sum: 8, sumSquares: 64 },
+    )!
+    const se = Math.sqrt(75 / 4 + 16 / 4)
+    expect(out.difference).toBe(5.5)
+    expect(out.lower).toBeCloseTo(5.5 - 1.959964 * se, 5)
+    expect(out.upper).toBeCloseTo(5.5 + 1.959964 * se, 5)
+  })
+
+  test('a wider level with z', () => {
+    const a = { n: 4, sum: 30, sumSquares: 450 }
+    const b = { n: 4, sum: 8, sumSquares: 64 }
+    const wide = meanDifference(a, b, 2.241403)!
+    const normal = meanDifference(a, b)!
+    expect(wide.upper - wide.lower).toBeGreaterThan(normal.upper - normal.lower)
+  })
+
+  test('null when either side has under two units', () => {
+    expect(
+      meanDifference({ n: 1, sum: 15, sumSquares: 225 }, { n: 4, sum: 8, sumSquares: 64 }),
+    ).toBeNull()
   })
 })

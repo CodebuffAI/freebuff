@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { shellMismatchHint } from '../shell-mismatch-hint'
+import { shellMismatchHint, withBashOnWindowsHint } from '../shell-mismatch-hint'
 
 const run = (
   platform: string,
@@ -47,6 +47,25 @@ describe('bash on Windows', () => {
 
   test('a genuinely missing program gets no hint', () => {
     expect(bashWin('pnpm i', 'bash: pnpm: command not found')).toBeUndefined()
+  })
+
+  test('the Microsoft Store python placeholder', () => {
+    // The placeholder exits 9009; bash keeps the low byte, 49.
+    const stub =
+      'Python was not found; run without arguments to install from the Microsoft Store, or disable this shortcut from Settings > Manage App Execution Aliases.'
+    expect(bashWin('python script.py', stub, 49)).toContain('py -3')
+    expect(bashWin('cd app && python3 -m pip install -r req.txt', '', 49)).toContain('Microsoft Store placeholder')
+    expect(bashWin('python.exe -c "print(1)"', '', 9009)).toContain('Microsoft Store placeholder')
+    // A script that itself fails, and exit 49 from something else, get none.
+    expect(bashWin('python script.py', 'Traceback (most recent call last):', 1)).toBeUndefined()
+    expect(bashWin('node build.js', '', 49)).toBeUndefined()
+    expect(bashWin('./pythonic.sh', '', 49)).toBeUndefined()
+  })
+
+  test('Unix tools Git Bash never ships name the Windows way', () => {
+    expect(bashWin('lsof -i :3000', 'bash: lsof: command not found', 127)).toContain('netstat -ano')
+    expect(bashWin('pkill -f vite', 'bash: pkill: command not found', 127)).toContain('taskkill //F')
+    expect(bashWin('python3 x.py', 'bash: python3: command not found', 127)).toContain('py -3')
   })
 
   test('a PowerShell $env: variable bash expanded is named', () => {
@@ -126,5 +145,28 @@ describe('never', () => {
       expect(
         run(platform, 'bash', 'dir', 'bash: dir: command not found', 127),
       ).toBeUndefined()
+  })
+})
+
+describe("a released Desktop's result", () => {
+  const result = (value: Record<string, unknown>) => [{ type: 'json', value }]
+
+  test('gains a hint its own rules lacked', () => {
+    const [entry] = withBashOnWindowsHint(
+      result({ command: 'python app.py', stdout: '', exitCode: 49 }),
+    ) as Array<{ value: Record<string, unknown> }>
+    expect(entry!.value).toMatchObject({ command: 'python app.py', stdout: '', exitCode: 49 })
+    expect(entry!.value.hint).toContain('Microsoft Store placeholder')
+  })
+
+  test('keeps its own hint, and is untouched with nothing to add', () => {
+    const own = result({ command: 'dir', stdout: '', stderr: 'bash: dir: command not found', exitCode: 127, hint: 'mine' })
+    expect(withBashOnWindowsHint(own)).toBe(own)
+    const ok = result({ command: 'python app.py', stdout: 'hi', exitCode: 0 })
+    expect(withBashOnWindowsHint(ok)).toBe(ok)
+    const background = result({ command: 'python app.py', backgroundProcessStatus: 'running' })
+    expect(withBashOnWindowsHint(background)).toBe(background)
+    for (const other of [undefined, 'text', [], [{ type: 'text', value: 'x' }]])
+      expect(withBashOnWindowsHint(other)).toBe(other)
   })
 })

@@ -27,7 +27,12 @@ import { withSuspendedRenderer } from '../utils/renderer-cleanup'
 import { getSystemMessage } from '../utils/message-history'
 import type { RouterParams } from './command-registry'
 
-const sourceNames = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor' }
+const sourceNames: Record<SetupImportItem['source'], string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  antigravity: 'Antigravity',
+}
 const itemTypes = {
   skill: 'Skill',
   command: 'Command',

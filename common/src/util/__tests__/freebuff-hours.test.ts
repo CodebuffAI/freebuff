@@ -144,13 +144,13 @@ describe('freebucksShortfallLine', () => {
     )
   })
 
-  test('without a visible picker the hint says where to find one', () => {
+  test('without a visible picker the hint omits model switching', () => {
     const { line } = freebucksShortfallLine({
       price: 15,
       balance: 10,
       modelPickerHidden: true,
     })
-    expect(line).toContain('turn on Advanced Mode')
+    expect(line).not.toContain('Legacy mode')
     expect(line).not.toContain('Pick a model')
   })
 
