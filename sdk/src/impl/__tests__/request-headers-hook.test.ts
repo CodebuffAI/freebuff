@@ -62,7 +62,10 @@ describe('requestHeaders hook', () => {
     const seen: Array<{ method: string; url: string; body: unknown }> = []
     const requestHeaders: CodebuffRequestHeadersProvider = async (request) => {
       seen.push(request)
-      return { 'x-extra': `len:${String(request.body).length}` }
+      return {
+        'x-extra': `len:${String(request.body).length}`,
+        Authorization: 'Bearer host-token',
+      }
     }
     await streamText({
       model: getModelForRequest({
@@ -81,8 +84,9 @@ describe('requestHeaders hook', () => {
     expect(calls[0]!.headers.get('x-extra')).toBe(
       `len:${calls[0]!.body.length}`,
     )
-    // the SDK's own headers survive the merge
-    expect(calls[0]!.headers.get('authorization')).toBe('Bearer tok')
+    expect(calls[0]!.headers.get('authorization')).toBe('Bearer host-token')
+    // Headers the hook did not override survive the merge.
+    expect(calls[0]!.headers.get('user-agent')).toContain('/codebuff')
   })
 
   test('a throwing hook sends the request without extra headers', async () => {
