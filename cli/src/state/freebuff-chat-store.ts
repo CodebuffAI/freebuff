@@ -6,7 +6,10 @@ import {
 } from './freebuff-model-store'
 import { useFreebuffSessionStore } from './freebuff-session-store'
 
-import type { FreebuffSessionResponse } from '../types/freebuff-session'
+import type {
+  FreebuffBackgroundWakes,
+  FreebuffSessionResponse,
+} from '../types/freebuff-session'
 
 export type ChatAdmission = {
   phase: 'requested' | 'confirm' | 'starting' | 'failed'
@@ -17,6 +20,9 @@ export type ChatAdmission = {
   /** A refusal whose way out is another model (too few hours, a spent
    *  session limit): Enter opens the picker instead of retrying it. */
   chooseModel?: boolean
+  /** `failed`: what refused it, for `admission:failed`'s `admission_status`
+   *  (the session's refusing status, or the client step that failed). */
+  status?: string
 }
 
 /** Choosing a model is a preference. Only submitting a message admits it. */
@@ -76,6 +82,30 @@ export function freebuffChatNeedsAdmission() {
     session?.status !== 'active' ||
     (session?.status === 'active' && session.model !== freebuffChatModel())
   )
+}
+
+/** Whether the server lets this account's background commands wake its agent, as it last said. */
+export function freebuffBackgroundWakes(): boolean {
+  const { session } = useFreebuffSessionStore.getState()
+  return (
+    session?.status === 'active' &&
+    (session as FreebuffBackgroundWakes).backgroundWakes === true
+  )
+}
+
+/**
+ * The live session an event turn would run in. `key` is null when there is
+ * none, and changes with every admission. `ready` is false while a model pick
+ * is pending: sending then would admit a new session.
+ */
+export function freebuffWakeSession(): { key: string | null; ready: boolean } {
+  const { session } = useFreebuffSessionStore.getState()
+  if (session?.status !== 'active' || !freebuffBackgroundWakes())
+    return { key: null, ready: false }
+  return {
+    key: `${session.instanceId}|${session.admittedAt}`,
+    ready: !freebuffChatNeedsAdmission(),
+  }
 }
 
 export function requestFreebuffChatAdmission() {

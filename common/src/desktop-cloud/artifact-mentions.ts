@@ -1,4 +1,4 @@
-import { ARTIFACT_KINDS, type ArtifactKind } from './artifacts'
+import { ARTIFACT_ID_PATTERN, ARTIFACT_KINDS, type ArtifactKind } from './artifacts'
 import { QUOTE_LEAD_IN } from './artifact-quote-frame'
 
 export const ARTIFACT_MENTION_LABELS: Record<ArtifactKind, string> = {
@@ -8,6 +8,8 @@ export const ARTIFACT_MENTION_LABELS: Record<ArtifactKind, string> = {
   data: 'Data',
   whiteboard: 'Whiteboard',
   design: 'Design',
+  pdf: 'PDF',
+  video: 'Video',
 }
 
 export const ARTIFACT_MENTIONS: readonly {
@@ -22,6 +24,8 @@ export const ARTIFACT_MENTIONS: readonly {
   { kind: 'data', name: 'data', label: 'Data', aliases: ['data', 'dashboard', 'dashboards'] },
   { kind: 'whiteboard', name: 'whiteboard', label: 'Whiteboard', aliases: ['whiteboard', 'whiteboards', 'board'] },
   { kind: 'design', name: 'design', label: 'Design', aliases: ['design', 'designs'] },
+  { kind: 'video', name: 'video', label: 'Video', aliases: ['video', 'videos', 'movie'] },
+  { kind: 'pdf', name: 'pdf', label: 'PDF', aliases: ['pdf', 'pdfs'] },
 ]
 
 export type ArtifactMention = {
@@ -30,6 +34,7 @@ export type ArtifactMention = {
   text: string
   kind: ArtifactKind
   label: string
+  id?: string
 }
 
 /** The selected format is carried by the same prompt through drafts, queues and history. */
@@ -37,13 +42,20 @@ export function artifactMention(kind: ArtifactKind): string {
   return `@[${ARTIFACT_MENTION_LABELS[kind]}](artifact:${kind})`
 }
 
+/** An existing Video reference. The title is display text and the ID grants no access. */
+export function videoArtifactMention({ id, title }: { id: string; title: string }): string {
+  const label = title.replace(/[\\\[\]\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Video'
+  return `@[${label}](artifact:video:${id})`
+}
+
 /** Raw token ranges for composer and message chips. Tokens do not grant artifact access. */
 export function readArtifactMentions(text: string): ArtifactMention[] {
   const mentions: ArtifactMention[] = []
-  for (const match of text.matchAll(/@\[(Docs|Slides|Sheets|Data|Whiteboard|Design)\]\(artifact:(doc|slides|sheet|data|whiteboard|design)\)/g)) {
+  for (const match of text.matchAll(/@\[([^\[\]\r\n]+)\]\(artifact:(doc|slides|sheet|data|whiteboard|design|pdf|video)(?::([0-9a-f-]{36}))?\)/g)) {
     const kind = match[2] as ArtifactKind
-    if (match[1] !== ARTIFACT_MENTION_LABELS[kind]) continue
-    mentions.push({ start: match.index, end: match.index + match[0].length, text: match[0], kind, label: match[1] })
+    const id = match[3]
+    if (id ? kind !== 'video' || !ARTIFACT_ID_PATTERN.test(id) : match[1] !== ARTIFACT_MENTION_LABELS[kind]) continue
+    mentions.push({ start: match.index, end: match.index + match[0].length, text: match[0], kind, label: match[1], ...(id ? { id } : {}) })
   }
   return mentions
 }
@@ -75,7 +87,7 @@ export function artifactMentionKinds(prompt: string, allowed: readonly ArtifactK
     for (const mention of readArtifactMentions(prose)) {
       const escapes = /\\+$/.exec(prose.slice(0, mention.start))?.[0].length ?? 0
       if (escapes % 2) continue
-      if (allowed.includes(mention.kind)) kinds.add(mention.kind)
+      if (!mention.id && allowed.includes(mention.kind)) kinds.add(mention.kind)
     }
   }
   return [...kinds]

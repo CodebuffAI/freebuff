@@ -3,7 +3,7 @@ import { z } from 'zod/v4'
 import { ALLOWED_MODEL_PREFIXES, models } from '../old-constants'
 import { mcpConfigSchema } from './mcp'
 
-import type { JSONSchema } from 'zod/v4/core'
+import type { JsonSchema } from '../templates/initial-agents-dir/types/util-types'
 
 // Filter models to only include those that begin with allowed prefixes
 const filteredModels = Object.values(models).filter((model) =>
@@ -15,10 +15,7 @@ if (filteredModels.length === 0) {
 }
 
 // Simplified JSON Schema definition - supports object schemas with nested properties
-export const JsonSchemaSchema: z.ZodType<
-  JSONSchema.BaseSchema,
-  JSONSchema.BaseSchema
-> = z.lazy(() =>
+export const JsonSchemaSchema: z.ZodType<JsonSchema, JsonSchema> = z.lazy(() =>
   z.looseObject({
     type: z
       .enum([
@@ -210,6 +207,7 @@ export const DynamicAgentDefinitionSchema = z.object({
           maxOutputTokens: z.number().int().positive().optional(),
           cacheExpiryMs: z.number().nullish(),
           cacheExpiryMinTokens: z.number().nullish(),
+          summary: z.enum(['personal']).optional(),
         })
         .strict(),
     ])

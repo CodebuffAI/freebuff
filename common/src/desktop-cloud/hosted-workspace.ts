@@ -80,6 +80,11 @@ export type HostedWorkspaceStatus = {
   deviceId?: string
   /** Local installation receipt, not an account or browser preference. */
   projectSetupCompleted?: boolean
+  /** This orchestrator forks a rolled-back Antigravity chat's session at its kept turn
+   *  (`resumeSessionAt` on `harness_start`, ACP `session/fork` with `_meta.jetbrains.air.fork`).
+   *  Reported here as well as on `HostedWorkspaceHost` so an orchestrator hot bundle enables
+   *  mid-chat Antigravity edits without waiting for a full Desktop shell release. */
+  antigravityRollback?: true
   accountId: string | null
   enabled: boolean
   connections: HostedWorkspaceConnection[]
@@ -173,6 +178,21 @@ export type HostedBrowserLayout = HostedBrowserScope & {
   scroll?: { x: number; y: number }
   /** Keep a still image under a web menu while the native view is detached. */
   occluded?: boolean
+  /**
+   * Where the page meets the workspace frame (CSS pixels). A Desktop that reads it shows the
+   * page over its whole slot (`page`) and draws the frame's corner, ring and ledge over its
+   * edges, matted from three captures: `key` 0 with nothing under the page, then 1 and 2 with
+   * black and white painted there. `grip` is the resize handle's overlap of the page's left
+   * edge. Older ones use `bounds`.
+   */
+  edge?: {
+    page: { x: number; y: number; width: number; height: number }
+    frame: { x: number; y: number; width: number; height: number }
+    radius: number
+    grip: number
+    accent?: string
+    key?: 0 | 1 | 2
+  }
 }
 
 export type HostedTerminalFrame =
@@ -205,10 +225,105 @@ export type HostedTerminalResponse = {
   closed?: boolean
 }
 
+/** What the agent is doing, as the desktop companion shows it. */
+export type HostedCompanionState =
+  | 'idle'
+  | 'thinking'
+  | 'working'
+  | 'running'
+  | 'waiting'
+  | 'needs-you'
+  | 'question'
+  | 'done'
+  | 'celebrate'
+  | 'stuck'
+
+export type HostedCompanionActionId = 'approve' | 'deny' | 'open'
+
+/** The companion's speech bubble: one short line, and buttons only where they answer something. */
+export type HostedCompanionBubble = {
+  text: string
+  kind: 'status' | 'needs-you' | 'question' | 'done' | 'error'
+  actions?: { id: HostedCompanionActionId; label: string }[]
+}
+
+export type HostedCompanionReport = {
+  state: HostedCompanionState
+  bubble?: HostedCompanionBubble | null
+  /** The chat this is about: a click on the companion opens it. */
+  threadId?: string | null
+  /** The open question card the bubble's buttons answer. */
+  requestId?: string | null
+  /** The run, so a repeated report of the same moment (done, stuck) is not shown twice. */
+  runId?: string | null
+  /**
+   * The run was started by a message typed in the companion: it glows while the run works, and a
+   * finished run's summary is the long one (up to ~160 chars, three lines); any other finished run's
+   * is one line of up to 72. Sent only when true.
+   */
+  fromCompanion?: boolean
+  /**
+   * Something worth a party, sent at most once per page load with whatever report goes out next;
+   * Desktop main de-dupes across sessions, rate-limits and turns it into `celebrate`. Absent from
+   * older pages.
+   */
+  milestone?: HostedCompanionMilestone
+  /**
+   * Runs that just ended in other chats while this report shows something else (another run, a
+   * card): Desktop main counts each once (by `state:runId`) as unread and in the recap, without
+   * changing what the pet shows. At most HOSTED_COMPANION_ENDED_MAX. Absent from older pages.
+   */
+  ended?: HostedCompanionEnded[]
+}
+
+/** A run that ended, as `HostedCompanionReport.ended` carries it. */
+export type HostedCompanionEnded = {
+  threadId: string
+  runId: string
+  status: 'done' | 'stuck'
+  /** The done summary or the stuck reason, as the moment's bubble would say it; null: none. */
+  text: string | null
+  /** Started from the companion: `text` is the long summary. Sent only when true. */
+  fromCompanion?: boolean
+}
+
+export const HOSTED_COMPANION_ENDED_MAX = 4
+
+/**
+ * Streak day 7 or 30 (the account's daily streak), the first finished run started from the pet,
+ * a run of 30 minutes or more ending green, and the 100th run this page saw finish.
+ */
+export type HostedCompanionMilestone = 'streak_7' | 'streak_30' | 'first_pet_run' | 'long_run_green' | 'run_100'
+
+export type HostedCompanionSettings = {
+  enabled: boolean
+  character: 'buffy' | 'doc' | 'chef' | 'old-buff' | 'rocker'
+  /** Off: the pet stays idle whatever the agent does. */
+  reactions: boolean
+  /** Bounce and badge the Dock icon while Freebuff waits on the user (macOS). */
+  badge: boolean
+  /** A party for milestones; off, a calm done instead. */
+  celebrate: boolean
+  /** Minutes away before the pet sleeps; 0 is never. */
+  sleepAfterMin: 5 | 10 | 30 | 0
+  /** A soft chime once per needs-you request. */
+  sound: boolean
+  /** The ⌥Space shortcut. */
+  shortcut: boolean
+}
+
+/**
+ * A companion button for the request it was shown with, or a message to Buffy. A typed reply to
+ * a question carries its `requestId` and `threadId`. Older shells can also send summary context.
+ */
+export type HostedCompanionAction =
+  | { id: HostedCompanionActionId; requestId: string | null; threadId: string | null }
+  | { id: 'send'; text: string; requestId: string | null; threadId: string | null; reply?: boolean }
+
 export type HostedWorkspaceMenuCommand = 'new-tab' | 'close-tab' | 'reopen-tab' | 'open-project' | 'settings' | 'zoom-in' | 'zoom-out' | 'zoom-reset'
 
 export type HostedNativeAgent = {
-  harness: 'claude-code' | 'codex'
+  harness: import('./agents').NativeCliAgent
   installed: boolean
   signedIn?: boolean
   /** Connected to the account in Settings → Model Providers (agent-logins.ts). */
@@ -216,21 +331,27 @@ export type HostedNativeAgent = {
   pending?: boolean
   needsUpdate?: boolean
   canInstall: boolean
-  models: Array<{ id: string; label: string; tagline: string; efforts?: readonly ('minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra')[] }>
+  models: Array<{
+    id: string
+    label: string
+    tagline: string
+    efforts?: readonly ('minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra')[]
+    serviceTiers?: readonly import('./agents').CodexServiceTier[]
+  }>
 }
 export type HostedNativeAgentsRequest = {
-  operation: 'status' | 'recheck' | 'install'
-  harness?: 'claude-code' | 'codex'
+  operation: 'status' | 'recheck' | 'install' | 'update'
+  harness?: import('./agents').NativeCliAgent
 }
 
-/** A folder Claude Code, Codex or Cursor worked in on this computer, as the page may see it: names
+/** A folder Claude Code, Codex, Cursor or Antigravity worked in on this computer, as the page may see it: names
  * and a window-scoped id, never a path. */
 export type HostedRecentProjectFolder = {
   id: string
   name: string
   /** The containing folder's name, to tell two `web` folders apart. */
   parentName: string
-  sources: Array<'claude-code' | 'codex' | 'cursor'>
+  sources: Array<'claude-code' | 'codex' | 'cursor' | 'antigravity'>
   lastActiveAt: string | null
 }
 
@@ -250,6 +371,9 @@ export type LocalMcpHostList = {
   cloud?: import('./local-mcp').LocalMcpCloudStatus
 }
 
+/** macOS's answer for Desktop's notifications (HostedWorkspaceHost.notificationPermission). */
+export type DesktopNotificationPermission = 'allowed' | 'blocked' | 'not-asked' | 'unknown'
+
 export type HostedWorkspaceHost = {
   /** Local branch names only; native resolves the enrolled folder and refuses unsafe switches. */
   projectBranches?(input: { projectId: string; branch?: string }): Promise<{
@@ -257,7 +381,16 @@ export type HostedWorkspaceHost = {
     branches: string[]
     /** What a worktree with no starting branch fetches (`origin/main`); older builds omit it. */
     defaultBranch?: string
+    /** A switch put the folder's uncommitted changes in the stash list first. */
+    stashed?: boolean
   } | null>
+  setupAntigravity?(operation: 'install' | 'update'): Promise<{ agents: HostedNativeAgent[] }>
+  antigravityLogin?: {
+    start(): Promise<{ handle: string; url: string; expiresAt: number }>
+    complete(handle: string, code: string): Promise<void>
+    cancel(handle: string): Promise<void>
+    logout?(): Promise<void>
+  }
   nativeAgents?(input: HostedNativeAgentsRequest): Promise<{ agents: HostedNativeAgent[] }>
   /** Answers only a native-issued quit request; never grants a generic IPC capability. */
   quit?: {
@@ -278,6 +411,15 @@ export type HostedWorkspaceHost = {
     undo(undoRef: string): Promise<import('../doctor/types').DoctorRepairResult>
   }
   /**
+   * Settings > Storage (freebuff-desktop/src/server/services/storage). Builds without it omit the
+   * key, and the page hides Storage. Worktrees are named by their chat's id, never by a path.
+   */
+  storage?: {
+    /** `refresh` measures again; otherwise it answers with what it has and measures what is new. */
+    report(options?: { refresh?: boolean }): Promise<import('./storage').StorageReport>
+    removeWorktrees(chatIds: string[]): Promise<import('./storage').StorageRemoveResult>
+  }
+  /**
    * Integrations > Custom: MCP servers on this computer (local-mcp.ts). Builds without it omit the
    * key, and Integrations lists only the account's other computers' servers.
    */
@@ -287,9 +429,88 @@ export type HostedWorkspaceHost = {
     remove(id: string): Promise<LocalMcpHostList>
     setEnabled(id: string, enabled: boolean): Promise<LocalMcpHostList>
   }
+  /**
+   * Settings > Hooks: the user's hooks on this computer (`~/.agents/hooks.json`, hooks-host.ts).
+   * Builds without it omit the key, and Settings hides Hooks. Every call answers with the whole list.
+   * `setEnabled(id, true)` always re-approves the version on disk through Desktop's native
+   * confirmation, even for a hook already enabled. A cancelled or declined confirmation resolves
+   * with the list unchanged, never rejects; so does a cancelled `add`. Everything else that stops a
+   * change rejects with a short readable message: busy (another approval open), unavailable (no
+   * secure storage), the same bytes declined within the last minute, this window paused after three
+   * declines in a minute, a command or matcher Desktop cannot show for approval, a matcher the
+   * hooks file would not load (`matcherProblem`, refused before the confirmation), a file already
+   * holding `HOOKS_LIMIT` hooks, a hook that changed since the list, and a file Desktop will not
+   * rewrite. A rejected add says the shared rules' sentence (hooks.ts), as `hookAddInput` does.
+   *
+   * `rename`, `remove` and `setEnabled(id, true)` must pass `expected`, the row's own `{event, matcher,
+   * command, timeout}` as the list gave them (`HookListedBytes`): Desktop acts only when this window
+   * was listed exactly those bytes at that id and the file still holds them, else it rejects with
+   * `HOOK_CHANGED_ON_DISK`. The `expected` argument to `remove` and `setEnabled` remains optional so
+   * an older page still compiles. `setEnabled(id, false)` ignores it.
+   * `rename` only changes the display label. Pass the row's current `displayName` in `expected`.
+   * Passing null for the new label clears it.
+   */
+  hooks?: {
+    list(): Promise<import('./hooks-host').HooksHostList>
+    add(hook: import('./hooks-host').HookAddInput): Promise<import('./hooks-host').HooksHostList>
+    rename?(id: string, displayName: string | null, expected: import('./hooks-host').HookRenameExpected): Promise<import('./hooks-host').HooksHostList>
+    remove(id: string, expected?: import('./hooks-host').HookListedBytes): Promise<import('./hooks-host').HooksHostList>
+    setEnabled(
+      id: string,
+      enabled: boolean,
+      expected?: import('./hooks-host').HookListedBytes,
+    ): Promise<import('./hooks-host').HooksHostList>
+  }
+  /** Desktop-only discovery. Paths, command bodies and connector credentials never return to the page. */
+  setupImport?: {
+    scan(): Promise<{ items: import('../setup-import/types').SetupImportItem[] }>
+    apply(ids: string[]): Promise<{ results: import('../setup-import/types').SetupImportResult[] }>
+  }
   /** Mirrors cloud-managed local work for the native quit confirmation. */
   activity?: {
     report(busy: boolean): Promise<void>
+  }
+  /**
+   * The desktop companion (freebuff-desktop/electron/companion/README.md): the page reports what
+   * the agent is doing, on transitions only, and receives the companion bubble's buttons. Absent
+   * on shells without a companion; the page must treat it as optional.
+   */
+  companion?: {
+    /**
+     * This shell defaults companions off in Settings (electron/companion/settings.cjs). Older
+     * shells defaulted them on and omit this flag, so production stays admin-only on them.
+     */
+    defaultOff?: boolean
+    report(report: HostedCompanionReport): Promise<void>
+    /**
+     * Whether this account may have a companion. Desktop runs nothing of it until this says true.
+     * Absent on older shells.
+     */
+    setAvailable?(available: boolean): Promise<void>
+    /**
+     * Which characters this account has unlocked. Until a page says so Desktop
+     * locks nothing (an older page never does). Absent on older shells.
+     */
+    setUnlocks?(unlocks: import('../constants/freebuff-companions').CompanionUnlocksForDesktop): Promise<void>
+    /** The active theme's three base colours: the companion is tinted from them as the app's Buffy is. */
+    setColors?(colors: { surface: string; accent: string; text: string }): Promise<void>
+    onAction(callback: (action: HostedCompanionAction) => void): () => void
+    /** Acknowledge a typed message once the workspace has accepted it. Absent on older shells. */
+    onSend?(callback: (action: Extract<HostedCompanionAction, { id: 'send' }>) => boolean | Promise<boolean>): () => void
+    /**
+     * The companion's mic: Desktop hands the page a recorded WAV to transcribe exactly as its
+     * composer does (`/api/workspace/dictation`); the text goes back to the companion's compose
+     * box. Absent on shells whose companion has no mic.
+     */
+    onTranscribe?(callback: (audio: ArrayBuffer) => Promise<string>): () => void
+    /**
+     * Usage the companion saw (a hover, a poke, dictation, visible time): small enums and buckets
+     * only, re-checked by the page before it is captured (companion-usage.ts). Absent on older shells.
+     */
+    onUsage?(callback: (usage: unknown) => void): () => void
+    /** Null on a shell that keeps no companion settings. */
+    settings(): Promise<HostedCompanionSettings | null>
+    setSettings(patch: Partial<HostedCompanionSettings>): Promise<HostedCompanionSettings | null>
   }
   /**
    * The native updater (freebuff-desktop/electron/updater.cjs). While this
@@ -311,6 +532,18 @@ export type HostedWorkspaceHost = {
   discordPresence?: {
     enabled(): Promise<boolean | null>
     setEnabled(enabled: boolean): Promise<boolean | null>
+  }
+  /**
+   * Whether macOS shows this app's notifications
+   * (freebuff-desktop/electron/notification-permission.cjs): `unknown` off macOS and wherever
+   * Desktop cannot tell. `request()` asks macOS's one-time question only while it is `not-asked`.
+   * Older builds omit the key, and the page shows no permission notices.
+   */
+  notificationPermission?: {
+    state(): Promise<DesktopNotificationPermission>
+    request(): Promise<DesktopNotificationPermission>
+    openSettings(): Promise<boolean>
+    onChange(listener: (state: DesktopNotificationPermission) => void): () => void
   }
   /** Open a reviewed HTTP(S) authorization link in the system browser. */
   openExternal?(url: string): Promise<void>
@@ -361,6 +594,13 @@ export type HostedWorkspaceHost = {
   /** This native build forks a Codex thread before a turn (`forkBeforeTurnId` on `harness_start`),
    *  so a Codex chat's side chat opens while its turn runs. Older builds omit it. */
   codexForkBeforeTurn?: true
+  /** This native build branches an Antigravity session via ACP `session/fork` (`forkSession` on
+   *  `harness_start`), so Fork and Side chat work on Antigravity chats. Older builds omit it. */
+  antigravityFork?: true
+  /** This native build forks a rolled-back Antigravity chat's session at its kept turn
+   *  (`resumeSessionAt` on `harness_start`, ACP `session/fork` with `_meta.jetbrains.air.fork`),
+   *  so Edit is offered on mid-chat messages. Older builds omit it. */
+  antigravityRollback?: true
   files?: import('./hosted-files').HostedFilesHost
   git?: import('./hosted-git').HostedGitHost
   /** A local Claude Code or Codex chat's background tasks and subagents (`hosted-tasks.ts`). Older
@@ -373,10 +613,17 @@ export type HostedWorkspaceHost = {
   launchId?: string
   appVersion: string
   buildSha?: string
+  /** This Desktop opens Antigravity to every account (the release after 0.0.210). Older shells omit it and stay staff-only. */
+  antigravityEveryone?: boolean
   nativeProtocolVersion?: number
   customTitleBar?: boolean
-  /** The native window stays hidden until the authenticated workspace has rendered. */
-  ready?(): Promise<void>
+  /**
+   * The native window stays hidden until the authenticated workspace has rendered. For the first
+   * window of a launch that waited on nobody, this resolves once that window is shown, with when
+   * Desktop's process started (ms since the epoch): where App start is timed from (ui-latency.ts).
+   * Otherwise, and on an older Desktop, it resolves at once with nothing.
+   */
+  ready?(): Promise<{ processStartedAt?: number } | void>
   /** Discover native run locations or explicitly change a chat’s sandbox. */
   runtime?(scope: {
     projectId: string
@@ -425,6 +672,11 @@ export type HostedWorkspaceHost = {
     worktreeSourceBranch?: string | null
     progress?: HostedRuntimeProgress
     /**
+     * A move goes on when its request is dropped (Electron main drops it at 5 minutes), and asking
+     * for the same move again waits on it. Older builds omit it: their move stopped with the request.
+     */
+    movesContinue?: true
+    /**
      * A move that started and did not finish (its request failed, or Desktop quit). Another choice
      * is refused until it finishes: a request for this location and branch finishes it. Builds
      * before 11-18 omit it.
@@ -470,6 +722,15 @@ export type HostedWorkspaceHost = {
       action: 'minimize' | 'maximize' | 'close' | 'back' | 'forward',
     ): Promise<void>
     onState(listener: (state: HostedWindowState) => void): () => void
+    /**
+     * macOS only (newer Desktop): the window's own buttons, which the interface size does not
+     * scale. The page places the centre of the first one, in window pixels; `span` is how far
+     * the three reach from that centre.
+     */
+    buttons?: {
+      span: number
+      place(centre: { x: number; y: number }): Promise<void>
+    }
   }
   browser?: {
     data?<T extends HostedBrowserDataRequest>(

@@ -19,15 +19,13 @@ export const ALLOWED_MODEL_PREFIXES = [
   'tencent',
 ] as const
 
-export const costModes = [
-  'free',
-  'lite',
-  'normal',
-  'max',
-  'experimental',
-  'ask',
-] as const
-export type CostMode = (typeof costModes)[number]
+export type CostMode =
+  | 'free'
+  | 'lite'
+  | 'normal'
+  | 'max'
+  | 'experimental'
+  | 'ask'
 
 export const openaiModels = {
   gpt4_1: 'gpt-4.1-2025-04-14',

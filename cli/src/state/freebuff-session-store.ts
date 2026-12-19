@@ -157,13 +157,14 @@ export const useFreebuffSessionStore = create<FreebuffSessionStore>(
       },
       releaseSlot: (target = get().session ?? undefined, signal) => {
         if (get().slotKeptForRelaunch) return Promise.resolve()
-        // Released on purpose: nothing is left for a later launch to resume.
-        forgetLiveFreebuffSession()
         const pending = get().pendingAdmission
         const instanceId = holdsLiveFreebuffSlot(target ?? null)
           ? instanceOf(target)
           : pending?.instanceId
-        if (!instanceId) return Promise.resolve()
+        if (!instanceId) {
+          forgetLiveFreebuffSession()
+          return Promise.resolve()
+        }
         const token =
           pending?.instanceId === instanceId
             ? pending.token
@@ -195,6 +196,11 @@ export const useFreebuffSessionStore = create<FreebuffSessionStore>(
                 'The server did not confirm that the session ended.',
               )
             }
+            // Released on purpose: nothing is left for a later launch to
+            // resume. Only now: a quit exits a second after sending this
+            // DELETE, and one that never landed left the hour held on the
+            // server with no record, so the next launch bought another.
+            forgetLiveFreebuffSession(instanceId)
             if (get().pendingAdmission === pending)
               set({ pendingAdmission: null })
             if (stillOwned())

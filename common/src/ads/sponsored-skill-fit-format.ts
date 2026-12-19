@@ -26,7 +26,15 @@ import type {
 } from './sponsored-skill'
 
 /** The ecosystems a fit route can name. Add one (go, php …) when a skill needs it. */
-export const SPONSORED_FIT_ROUTE_ECOSYSTEMS = ['node', 'python'] as const
+const MOBILE_FIT_ECOSYSTEMS = ['android', 'flutter', 'ios'] as const
+type MobileFitEcosystem = (typeof MOBILE_FIT_ECOSYSTEMS)[number]
+const SPONSORED_MOBILE_FIT_ECOSYSTEMS = new Set<string>(MOBILE_FIT_ECOSYSTEMS)
+export const SPONSORED_FIT_ROUTE_ECOSYSTEMS = ['node', 'python', ...MOBILE_FIT_ECOSYSTEMS] as const
+
+export function isMobileFitEcosystem(ecosystem: string): ecosystem is MobileFitEcosystem {
+  return SPONSORED_MOBILE_FIT_ECOSYSTEMS.has(ecosystem)
+}
+
 export type SponsoredFitRouteEcosystem =
   (typeof SPONSORED_FIT_ROUTE_ECOSYSTEMS)[number]
 
@@ -76,7 +84,7 @@ type EcosystemTable<F extends string> = {
 export const SPONSORED_FIT_ECOSYSTEMS: {
   readonly node: EcosystemTable<SponsoredNodeFramework>
   readonly python: EcosystemTable<SponsoredPythonFramework>
-} = {
+} & Readonly<Record<MobileFitEcosystem, EcosystemTable<never>>> = {
   node: {
     manifests: ['package.json'],
     frameworks: {
@@ -115,7 +123,31 @@ export const SPONSORED_FIT_ECOSYSTEMS: {
       gradio: ['gradio'],
     },
   },
+  android: { manifests: ['AndroidManifest.xml'], frameworks: {} },
+  flutter: { manifests: ['pubspec.yaml'], frameworks: {} },
+  ios: { manifests: ['project.pbxproj', 'Podfile'], frameworks: {} },
 }
+
+/**
+ * Mobile build files: listed by path, never read. Older clients omit them
+ * yet report `complete`, so nothing may read them (`file_contains`,
+ * `npm_version_floor`) and only a mobile fit block may require them absent
+ * (`fit.mustNotExist`): its route needs a mobile file, so on a listing
+ * without them it fails before `mustNotExist` is read.
+ */
+const SPONSORED_FIT_MOBILE_NAMES = [
+  'AndroidManifest.xml',
+  'settings.gradle',
+  'settings.gradle.kts',
+  'libs.versions.toml',
+  'pubspec.yaml',
+  'pubspec.lock',
+  'Podfile',
+  'Podfile.lock',
+  'Package.swift',
+  'Package.resolved',
+  'project.pbxproj',
+] as const
 
 /**
  * The CLOSED set of basenames (globs over one path segment) the fit oracle
@@ -150,6 +182,7 @@ export const SPONSORED_FIT_FILE_NAMES = [
   'pom.xml',
   'build.gradle',
   'build.gradle.kts',
+  ...SPONSORED_FIT_MOBILE_NAMES,
   // Markers a skill may require to be absent.
   '.coderabbit.yaml',
   '.coderabbit.yml',
@@ -174,6 +207,17 @@ export type SponsoredFitRoute<F extends string> = {
   anyDependency?: string[]
 }
 
+export type SponsoredNodeFitRoute = SponsoredFitRoute<SponsoredNodeFramework> & {
+  /**
+   * Node-only fit blocks: the lowest major version of a dependency the skill
+   * works with, as `>=MAJOR` (`{ react: '>=19', next: '>=15' }`). A manifest
+   * that pins the dependency below it as a plain version (`18.3.1`, `^18.2.0`,
+   * `~18`, `18.x`) does not fit; any other range (`>=18`, `^18 || ^19`,
+   * `latest`) is not held against it ({@link plainNpmMajor}).
+   */
+  versions?: Record<string, string>
+}
+
 /**
  * Format 2's fit block. Routes are ORed: any route that fits makes the skill
  * fit. Within a route, `frameworks` and `anyDependency` are ORed too; a route
@@ -183,8 +227,11 @@ export type SponsoredSkillFit = {
   /** The OSes the skill runs on; absent is all three. Must equal `requirements.os`. */
   os?: SponsoredSkillOs[]
   routes: {
-    node?: SponsoredFitRoute<SponsoredNodeFramework>
+    node?: SponsoredNodeFitRoute
     python?: SponsoredFitRoute<SponsoredPythonFramework>
+    android?: Record<string, never>
+    flutter?: Record<string, never>
+    ios?: Record<string, never>
   }
   /** Fit files that must not exist (e.g. `.coderabbit.yaml`). Paths are repo-relative globs. */
   mustNotExist?: string[]
@@ -197,8 +244,84 @@ export const MAX_FIT_MUST_NOT_EXIST = 8
 export const SPONSORED_FIT_CHECK_IDS = {
   manifest: 'fit-manifest',
   route: 'fit-route',
+  versions: 'fit-versions',
   mustNotExist: 'fit-must-not-exist',
 } as const
+
+/** Largest plain npm major accepted by repository facts and {@link plainNpmMajor}. */
+export const MAX_REPO_FACT_MAJOR = 1_000_000
+export const MAX_DEPENDENCY_NAME_CHARS = 214
+
+export const NPM_DEPENDENCY_SECTIONS = [
+  'dependencies',
+  'devDependencies',
+  'peerDependencies',
+  'optionalDependencies',
+] as const
+
+const MIN_VERSION = /^>=([1-9]\d{0,2})$/
+/** One plain npm version: an optional `^`, `~`, `=` or `v`, then MAJOR[.MINOR[.PATCH]], `x` allowed (no leading zeros on MAJOR). */
+const PLAIN_NPM_VERSION =
+  /^\s*(?:[\^~=v]\s*)?(0|[1-9]\d*)(?:\.(?:\d+|[xX*])){0,2}\s*$/
+
+/**
+ * The major of a package.json range that is one plain version (`18.3.1`,
+ * `^18.2.0`, `~18`, `18.x`: each stays inside its major, `^0.y` inside 0),
+ * else null (`>=18`, `^18 || ^19`, `*`, `latest`, a tag, a URL,
+ * `workspace:`, leading-zero majors, or values past {@link MAX_REPO_FACT_MAJOR}).
+ * Repository facts carry the lowest such major of each dependency, and nothing
+ * else of a version.
+ */
+export function plainNpmMajor(range: string): number | null {
+  const major = PLAIN_NPM_VERSION.exec(range)?.[1]
+  if (major === undefined) return null
+  const parsed = Number(major)
+  return Number.isSafeInteger(parsed) && parsed <= MAX_REPO_FACT_MAJOR
+    ? parsed
+    : null
+}
+
+/** A route's `versions` minimum (`>=19`) as its major. */
+export function sponsoredFitFloor(minimum: string): number {
+  return Number(MIN_VERSION.exec(minimum)?.[1] ?? NaN)
+}
+
+/**
+ * Parses a `package.json` across {@link NPM_DEPENDENCY_SECTIONS}, returning its
+ * dependency names and each name's lowest plain npm major. Shared by both the
+ * offer-time facts builder and live `npm_version_floor` preflight checks so
+ * they agree on every manifest (JSON escapes, non-dependency sections such as
+ * `overrides`/`resolutions`/`engines`, and prototype-named keys).
+ */
+export function parsePackageJsonDependencies(
+  text: string,
+  maxNameChars = MAX_DEPENDENCY_NAME_CHARS,
+): { names: string[]; majors: Map<string, number>; complete: boolean } {
+  const names = new Set<string>()
+  const majors = new Map<string, number>()
+  try {
+    const parsed = JSON.parse(text.replace(/^\uFEFF/, '')) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return { names: [], majors, complete: false }
+    for (const field of NPM_DEPENDENCY_SECTIONS) {
+      const deps = (parsed as Record<string, unknown>)[field]
+      if (deps && typeof deps === 'object' && !Array.isArray(deps)) {
+        for (const [key, range] of Object.entries(deps)) {
+          if (!key || key.length > maxNameChars) continue
+          names.add(key)
+          const major = typeof range === 'string' ? plainNpmMajor(range) : null
+          if (major !== null) {
+            const prev = majors.get(key)
+            majors.set(key, prev === undefined ? major : Math.min(major, prev))
+          }
+        }
+      }
+    }
+  } catch {
+    return { names: [], majors, complete: false }
+  }
+  return { names: [...names], majors, complete: true }
+}
 
 const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
 const PYPI_NAME = /^(?:[A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9._-]{0,98}[A-Za-z0-9])$/
@@ -269,14 +392,27 @@ export function sponsoredFitGlobDecidable(glob: string): boolean {
   })
 }
 
-function validRouteGlob(glob: unknown): glob is string {
+/** Whether `glob` can match a mobile build file, which facts list but never read. */
+export function sponsoredFitGlobNamesMobileFile(glob: string): boolean {
+  return expandSponsoredGlobBraces(glob).some((alternative) =>
+    (SPONSORED_FIT_MOBILE_NAMES as readonly string[]).includes(
+      alternative.split('/').at(-1) ?? '',
+    ),
+  )
+}
+
+function validRouteGlob(
+  glob: unknown,
+  { mobileNames }: { mobileNames: boolean },
+): glob is string {
   return (
     typeof glob === 'string' &&
     glob.length > 0 &&
     glob.length <= 200 &&
     !glob.startsWith('/') &&
     !glob.split('/').includes('..') &&
-    sponsoredFitGlobDecidable(glob)
+    sponsoredFitGlobDecidable(glob) &&
+    (mobileNames || !sponsoredFitGlobNamesMobileFile(glob))
   )
 }
 
@@ -343,9 +479,40 @@ export function parseSponsoredSkillFit(
         errors.push({ path: at, message: 'must be an object' })
         continue
       }
+      if (isMobileFitEcosystem(ecosystem)) {
+        if (Object.keys(routes).length !== 1)
+          errors.push({ path: at, message: "a mobile route must be the fit block's only route" })
+        for (const key of Object.keys(route))
+          errors.push({ path: `${at}.${key}`, message: 'mobile routes accept no fields' })
+        continue
+      }
       for (const key of Object.keys(route)) {
-        if (!['frameworks', 'anyDependency'].includes(key))
+        if (!['frameworks', 'anyDependency', 'versions'].includes(key))
           errors.push({ path: `${at}.${key}`, message: 'is not a route field' })
+      }
+      if (route.versions !== undefined) {
+        const entries = isRecord(route.versions)
+          ? Object.entries(route.versions)
+          : null
+        // `fit-versions` compiles to a top-level `npm_version_floor` check across package.json
+        // files, so it matches the oracle's ORed route semantics only when `node` is the sole route.
+        const nodeOnly = ecosystem === 'node' && Object.keys(routes).length === 1
+        if (
+          !nodeOnly ||
+          !entries ||
+          entries.length === 0 ||
+          entries.length > MAX_FIT_ROUTE_DEPENDENCIES ||
+          !entries.every(
+            ([name, minimum]) =>
+              NPM_NAME.test(name) &&
+              typeof minimum === 'string' &&
+              MIN_VERSION.test(minimum),
+          )
+        )
+          errors.push({
+            path: `${at}.versions`,
+            message: `node-only fit block: 1-${MAX_FIT_ROUTE_DEPENDENCIES} npm names, each with a minimum major as ">=N" (1-999)`,
+          })
       }
       const table = SPONSORED_FIT_ECOSYSTEMS[ecosystem as SponsoredFitRouteEcosystem]
       if (route.frameworks !== undefined) {
@@ -382,7 +549,12 @@ export function parseSponsoredSkillFit(
       !Array.isArray(value.mustNotExist) ||
       value.mustNotExist.length === 0 ||
       value.mustNotExist.length > MAX_FIT_MUST_NOT_EXIST ||
-      !value.mustNotExist.every(validRouteGlob)
+      !value.mustNotExist.every((glob) =>
+        validRouteGlob(glob, {
+          mobileNames:
+            isRecord(routes) && Object.keys(routes).some(isMobileFitEcosystem),
+        }),
+      )
     )
       errors.push({
         path: 'fit.mustNotExist',
@@ -405,7 +577,10 @@ export function sponsoredFitVocabularyText(): string {
         deps.length === 1 && deps[0] === name ? name : `${name} (${deps.join(' or ')})`,
       )
       .join(', ')
-    return `${ecosystem} (manifests ${table.manifests.join(', ')}): ${frameworks}`
+    const manifests = table.manifests.join(', ')
+    return frameworks
+      ? `${ecosystem} (manifests ${manifests}): ${frameworks}`
+      : `${ecosystem} (manifests ${manifests}; no frameworks yet)`
   }).join('\n')
 }
 
@@ -425,6 +600,9 @@ export function requirementsForFit(
   },
   nodeFrameworks: readonly string[],
 ): Record<string, unknown> {
+  const os = [...(fit.os ?? ['darwin', 'linux', 'win32'])]
+  if (Object.keys(fit.routes).some(isMobileFitEcosystem))
+    return { ...requirements, os, runtimes: [], packageManagers: [], frameworks: [] }
   const runtimes = Array.isArray(requirements.runtimes)
     ? [...(requirements.runtimes as Array<Record<string, unknown>>)]
     : []
@@ -433,23 +611,26 @@ export function requirementsForFit(
   if (fit.routes.python && !named.has('python')) runtimes.push({ name: 'python' })
   return {
     ...requirements,
-    os: [...(fit.os ?? ['darwin', 'linux', 'win32'])],
+    os,
     runtimes,
     frameworks: fit.routes.node ? [...nodeFrameworks] : [],
   }
 }
 
 /** The routes a fit block declares, in a fixed order. */
-export function sponsoredFitRoutes(
-  fit: SponsoredSkillFit,
-): Array<{ ecosystem: SponsoredFitRouteEcosystem; dependencies: string[] | null }> {
+export function sponsoredFitRoutes(fit: SponsoredSkillFit): Array<{
+  ecosystem: SponsoredFitRouteEcosystem
+  dependencies: string[] | null
+  versions: Record<string, string> | null
+}> {
   const out: Array<{
     ecosystem: SponsoredFitRouteEcosystem
     dependencies: string[] | null
+    versions: Record<string, string> | null
   }> = []
   for (const ecosystem of SPONSORED_FIT_ROUTE_ECOSYSTEMS) {
     const route = fit.routes[ecosystem] as
-      | SponsoredFitRoute<string>
+      | (SponsoredFitRoute<string> & { versions?: Record<string, string> })
       | undefined
     if (!route) continue
     const table = SPONSORED_FIT_ECOSYSTEMS[ecosystem].frameworks as Record<
@@ -463,6 +644,7 @@ export function sponsoredFitRoutes(
     out.push({
       ecosystem,
       dependencies: deps.length ? [...new Set(deps)] : null,
+      versions: route.versions ?? null,
     })
   }
   return out
@@ -504,6 +686,8 @@ function routePattern(route: {
       ? `"(?:${route.dependencies.map(escapeRegex).join('|')})"\\s*:`
       : `${FILE_START}\\s*\\{`
   }
+  if (isMobileFitEcosystem(route.ecosystem))
+    throw new Error('mobile fit routes do not match dependencies')
   return route.dependencies
     ? `${PYTHON_LINE}(?:${route.dependencies.map(pypiNameRegex).join('|')})${PYTHON_NAME_END}`
     : `${FILE_START}(?!\\s*\\{)`
@@ -523,7 +707,9 @@ export function sponsoredFitManifestGlob(fit: SponsoredSkillFit): string {
  * 1. `fit-manifest`: a manifest of a declared route exists;
  * 2. `fit-route`: one such manifest declares a route's dependency (dropped
  *    when every route is unconstrained);
- * 3. `fit-must-not-exist`: none of `mustNotExist` exists (even empty).
+ * 3. `fit-versions`: no package.json pins a dependency of the node route's
+ *    `versions` below its minimum as a plain version;
+ * 4. `fit-must-not-exist`: none of `mustNotExist` exists (even empty).
  * The OS rides `requirements.os`, which the step driver already checks.
  * Generated, never hand-edited, so the regex cap on authored checks does not
  * apply.
@@ -533,9 +719,14 @@ export function compileSponsoredSkillFit(
 ): SponsoredSkillCheck[] {
   const routes = sponsoredFitRoutes(fit)
   const path = sponsoredFitManifestGlob(fit)
-  const ecosystems = routes.map((route) =>
-    route.ecosystem === 'node' ? 'a package.json' : 'a Python manifest',
-  )
+  const labels: Record<SponsoredFitRouteEcosystem, string> = {
+    node: 'a package.json',
+    python: 'a Python manifest',
+    android: 'an Android app (AndroidManifest.xml)',
+    flutter: 'a Flutter pubspec.yaml',
+    ios: 'an Xcode project or Podfile',
+  }
+  const ecosystems = routes.map((route) => labels[route.ecosystem])
   const checks: SponsoredSkillCheck[] = [
     {
       id: SPONSORED_FIT_CHECK_IDS.manifest,
@@ -561,6 +752,26 @@ export function compileSponsoredSkillFit(
       flags: 'im',
       changedOnly: false,
     })
+  }
+  const nodeVersions = fit.routes.node?.versions
+  if (nodeVersions && Object.keys(nodeVersions).length) {
+    const validVersions = Object.fromEntries(
+      Object.entries(nodeVersions).filter(([, minimum]) => {
+        const floor = sponsoredFitFloor(minimum)
+        return Number.isInteger(floor) && floor > 0
+      }),
+    )
+    if (Object.keys(validVersions).length) {
+      checks.push({
+        id: SPONSORED_FIT_CHECK_IDS.versions,
+        label: `the project uses ${Object.entries(validVersions)
+          .map(([name, minimum]) => `${name} ${minimum.slice(2)} or later`)
+          .join(', ')}`,
+        kind: 'npm_version_floor',
+        path: `**/{${SPONSORED_FIT_ECOSYSTEMS.node.manifests.join(',')}}`,
+        versions: validVersions,
+      })
+    }
   }
   if (fit.mustNotExist?.length) {
     checks.push({

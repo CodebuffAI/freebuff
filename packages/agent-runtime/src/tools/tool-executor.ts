@@ -4,23 +4,29 @@ import { FILE_WRITE_GUARD_EVENT } from '@codebuff/common/util/axiom-only-log'
 import { generateCompactId } from '@codebuff/common/util/string'
 import { cloneDeepKeepingZod } from '../util/zod-safe-clone'
 
-import { getMCPToolData } from '../mcp'
+import { getMCPToolData, isMcpToolAllowed } from '../mcp'
 import { MCP_TOOL_SEPARATOR } from '../mcp-constants'
 import { getAgentShortName, getAgentToolName } from '../templates/prompts'
 import { formatValueForError } from '../util/format-value'
+import { countTurnBadToolCall, countTurnToolCall } from '../turn-kpis'
 import { codebuffToolHandlers } from './handlers/list'
-import { getMatchingSpawn } from './handlers/tool/spawn-agent-utils'
+import {
+  getMatchingSpawn,
+  rootOnlySpawnRefusal,
+} from './handlers/tool/spawn-agent-utils'
 import { getAgentTemplate } from '../templates/agent-registry'
 import { repairCustomToolInput } from '../util/repair-custom-tool-input'
 import { resolveGravityIndexLink } from './gravity-index-cta'
 import { ensureZodSchema } from './prompts'
 import { boundToolResult } from '../util/context-size-guard'
+import { capToolResult } from '../util/tool-output-cap'
 import {
   extractPathFromPartialArguments,
   isTruncatedJsonPrefix,
   truncatedToolCallMessage,
 } from '../util/truncated-write-guard'
 
+import type { AcquireSubagentSlots } from '@codebuff/common/types/contracts/subagent-slots'
 import type { AgentTemplate } from '../templates/types'
 import type { CodebuffToolHandlerFunction } from './handlers/handler-function-type'
 import type { FileProcessingState } from './handlers/tool/write-file'
@@ -318,6 +324,10 @@ export type ExecuteToolCallParams<T extends string = ToolName> = {
   fileProcessingState: FileProcessingState
   fingerprintId: string
   fromHandleSteps?: boolean
+  /** Only the run's root agent may spawn (rootOnlySpawnRefusal). */
+  rootOnlySpawning?: boolean
+  /** The host's limit on running subagents (spawn_agents). */
+  acquireSubagentSlots?: AcquireSubagentSlots
   fullResponse: string
   localAgentTemplates: Record<string, AgentTemplate>
   logger: Logger
@@ -374,6 +384,9 @@ export async function executeToolCall<T extends ToolName>(
     requestToolCall,
   } = params
   const toolCallId = params.toolCallId ?? generateCompactId()
+  // The model's own calls count toward the turn's bad tool calls
+  // (turn-kpis.ts); a `handleSteps` yield is the template's, not the model's.
+  if (!fromHandleSteps) countTurnToolCall(agentState)
 
   const toolCall: CodebuffToolCall<T> | ToolCallError = parseRawToolCall<T>({
     rawToolCall: {
@@ -383,21 +396,43 @@ export async function executeToolCall<T extends ToolName>(
     },
   })
 
+  // A spawn by a child of a root-only run goes straight to its handler, which
+  // answers it with the refusal as the call's result. Every way of asking for
+  // a spawn arrives here as one of these two tools: the model's own call, an
+  // agent called by name (stream-parser.ts), the SDK's repair of an unknown
+  // tool name, and a `handleSteps` yield. So the tool-name gate and the
+  // spawn_agents pre-validation below are skipped for it: neither may answer
+  // first with a vaguer error, load a template, or (for a base agent or a
+  // `handleSteps` call, which they wave through) let it reach a spawn.
+  const spawnRefused =
+    (toolName === 'spawn_agents' || toolName === 'spawn_agent_inline') &&
+    !('error' in toolCall) &&
+    rootOnlySpawnRefusal({
+      rootOnlySpawning: params.rootOnlySpawning,
+      agentState,
+      toolName,
+      inlineAgentType: (toolCall.input as Record<string, unknown>).agent_type,
+    }) !== null
+
   // Filter out restricted tools - emit error instead of tool call/result
   // This prevents the CLI from showing tool calls that the agent doesn't have permission to use
   if (
     toolCall.toolName &&
     !agentTemplate.toolNames.includes(toolCall.toolName) &&
-    !fromHandleSteps
+    !fromHandleSteps &&
+    !spawnRefused
   ) {
     // Emit an error event instead of tool call/result pair
     // The stream parser will convert this to a user message for proper API compliance
+    countTurnBadToolCall(agentState)
     await onResponseChunk({
       type: 'error',
       message: unavailableToolMessage(toolName),
     })
     return previousToolCallFinished
   }
+
+  if ('error' in toolCall && !fromHandleSteps) countTurnBadToolCall(agentState)
 
   if ('error' in toolCall && toolCall.truncated) {
     // No "Original tool call input" echo: for a file write that is the head of
@@ -438,7 +473,7 @@ export async function executeToolCall<T extends ToolName>(
   // TODO: Allow tools to provide a validation function, and move this logic into the spawn_agents validation function.
   // Pre-validate spawn_agents to filter out non-existent agents before streaming
   let effectiveInput = toolCall.input as Record<string, unknown>
-  if (toolName === 'spawn_agents') {
+  if (toolName === 'spawn_agents' && !spawnRefused) {
     const agents = effectiveInput.agents
     if (Array.isArray(agents)) {
       const BASE_AGENTS = ['base', 'base-free', 'base-max', 'base-experimental']
@@ -566,8 +601,11 @@ export async function executeToolCall<T extends ToolName>(
         ...renderUIInput,
         widget: {
           ...renderUIInput.widget,
-          link: resolved.value,
+          link: resolved.value.url,
           gravity_search_id: link.search_id,
+          ...(resolved.value.service
+            ? { gravity_service: resolved.value.service }
+            : {}),
         },
       }
     }
@@ -651,7 +689,10 @@ export async function executeToolCall<T extends ToolName>(
 
     if (!excludeToolFromMessageHistory) {
       toolResultsToAddToMessageHistory.push(
-        boundToolResult(toolResult, agentTemplate),
+        boundToolResult(
+          capToolResult(toolResult, agentState, agentTemplate.toolNames),
+          agentTemplate,
+        ),
       )
     }
   })
@@ -785,6 +826,7 @@ export async function executeCustomToolCall(
     },
     autoInsertEndStepParam,
   })
+  if (!fromHandleSteps) countTurnToolCall(agentState)
 
   // Filter out restricted tools - emit error instead of tool call/result
   // This prevents the CLI from showing tool calls that the agent doesn't have permission to use
@@ -792,10 +834,15 @@ export async function executeCustomToolCall(
     toolCall.toolName &&
     !(agentTemplate.toolNames as string[]).includes(toolCall.toolName) &&
     !fromHandleSteps &&
-    !((mcpTarget(toolCall.toolName)?.server ?? '') in agentTemplate.mcpServers)
+    !isMcpToolAllowed(
+      mcpTarget(toolCall.toolName),
+      agentTemplate.mcpServers,
+      agentTemplate.toolNames,
+    )
   ) {
     // Emit an error event instead of tool call/result pair
     // The stream parser will convert this to a user message for proper API compliance
+    countTurnBadToolCall(agentState)
     await onResponseChunk({
       type: 'error',
       message: unavailableToolMessage(toolName),
@@ -804,6 +851,7 @@ export async function executeCustomToolCall(
   }
 
   if ('error' in toolCall) {
+    if (!fromHandleSteps) countTurnBadToolCall(agentState)
     const formattedInput = formatValueForError(input)
     await onResponseChunk({
       type: 'error',
@@ -845,7 +893,14 @@ export async function executeCustomToolCall(
         userInputId,
         toolName: target ? target.tool : toolCall.toolName,
         input: toolCall.input,
-        mcpConfig: target ? agentTemplate.mcpServers[target.server] : undefined,
+        mcpConfig:
+          target &&
+          Object.prototype.hasOwnProperty.call(
+            agentTemplate.mcpServers,
+            target.server,
+          )
+            ? agentTemplate.mcpServers[target.server]
+            : undefined,
       })
       return clientToolResult.output satisfies ToolResultOutput[]
     })
@@ -874,7 +929,10 @@ export async function executeCustomToolCall(
 
       if (!excludeToolFromMessageHistory) {
         toolResultsToAddToMessageHistory.push(
-          boundToolResult(toolResult, agentTemplate),
+          boundToolResult(
+            capToolResult(toolResult, agentState, agentTemplate.toolNames),
+            agentTemplate,
+          ),
         )
       }
 

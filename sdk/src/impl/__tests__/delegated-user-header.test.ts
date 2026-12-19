@@ -4,7 +4,7 @@ import {
   FREEBUFF_SSE_GZIP_RECOVERY_HEADER,
   FREEBUFF_SSE_GZIP_RECOVERY_VALUE,
 } from '@codebuff/common/constants/sse-compression'
-import { afterEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, describe, expect, jest, mock, test } from 'bun:test'
 
 import { addAgentStep, finishAgentRun, startAgentRun } from '../database'
 import {
@@ -15,6 +15,7 @@ import {
   redactProviderStream,
   sanitizeByokTransportError,
 } from '../model-provider'
+import { onFakeRetryClock } from '../../../test/fake-retry-clock'
 import { streamText } from 'ai'
 
 import type { Logger } from '@codebuff/common/types/contracts/logger'
@@ -30,6 +31,7 @@ const logger = {
 afterEach(() => {
   globalThis.fetch = originalFetch
   mock.restore()
+  jest.useRealTimers()
 })
 
 describe('SDK delegated user headers', () => {
@@ -159,6 +161,28 @@ describe('SDK delegated user headers', () => {
       '{"error":{"message":"For model deepseek-chat, audio content is not supported"}}',
     ]
     for (const body of others) expect(isByokModelIdRejection(body)).toBe(false)
+  })
+
+  test('classifies a hostile provider body in linear time', () => {
+    // A BYOK user owns the provider, so the error body is theirs to choose.
+    // Before, 2,000 spaces after "model" took 2 s and 16 KB took minutes.
+    // The first fails fast without the fix; the rest would hang.
+    const hostile = [
+      'model' + ' '.repeat(1_500),
+      'model' + ' '.repeat(16_000),
+      '{"error":{"message":"model' + ' \t'.repeat(8_000) + 'x"}}',
+      ('model' + ' '.repeat(40) + 'x').repeat(400),
+    ]
+    for (const body of hostile) {
+      const started = performance.now()
+      expect(isByokModelIdRejection(body)).toBe(false)
+      expect(performance.now() - started).toBeLessThan(250)
+    }
+    expect(
+      isByokModelIdRejection(
+        '{"error":{"message":"The model   `gpt-9`\n\n  does not exist"}}',
+      ),
+    ).toBe(true)
   })
 
   test('names the configured model, never the upstream text, when the model id is rejected', () => {
@@ -413,7 +437,7 @@ describe('BYOK transport recovery classification', () => {
       } }),
       messages: [{ role: 'user', content: 'hello' }], maxRetries: 1,
     })
-    expect(await result.text).toBe('ok')
+    expect(await onFakeRetryClock(async () => result.text)).toBe('ok')
     expect(calls).toBe(2)
   })
 })

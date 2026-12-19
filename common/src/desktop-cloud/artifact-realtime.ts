@@ -94,6 +94,8 @@ export const artifactPresenceSelectionSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('data'), blockId: id.optional(), tabId: id.optional() }),
   z.strictObject({ kind: z.literal('whiteboard'), elementIds: z.array(id).max(20).optional() }),
   z.strictObject({ kind: z.literal('design'), pageId: id.optional(), boardId: id.optional(), nodeId: id.optional() }),
+  z.strictObject({ kind: z.literal('pdf'), pageId: id.optional(), markId: id.optional(), pageIds: z.array(id).max(12).optional() }),
+  z.strictObject({ kind: z.literal('video'), clipId: id.optional(), titleId: id.optional() }),
 ])
 export type ArtifactPresenceSelection = z.infer<typeof artifactPresenceSelectionSchema>
 
@@ -169,6 +171,8 @@ export function presenceSelectionOf(
     data: 'data',
     whiteboard: 'whiteboard',
     design: 'design',
+    pdf: 'pdf',
+    video: 'video',
   }
   if (kindOf[selection.kind] !== kind) return null
   let out: ArtifactPresenceSelection
@@ -201,6 +205,17 @@ export function presenceSelectionOf(
       out = defined({ kind: 'design', pageId: clip(selection.pageId), boardId: clip(selection.boardId), nodeId: clip(nodeId) })
       break
     }
+    case 'pdf':
+      out = defined({
+        kind: 'pdf',
+        pageId: clip(selection.pageId),
+        markId: clip(selection.markId),
+        pageIds: selection.pageIds?.slice(0, 12).map((pageId) => pageId.slice(0, 64)),
+      })
+      break
+    case 'video':
+      out = defined({ kind: 'video', clipId: clip(selection.clipId), titleId: clip(selection.titleId) })
+      break
   }
   return artifactPresenceSelectionSchema.safeParse(out).success ? out : null
 }

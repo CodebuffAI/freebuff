@@ -1,7 +1,6 @@
 {
   "extends": "../../../cli/tsconfig.json",
   "compilerOptions": {
-    "baseUrl": ".",
     "skipLibCheck": true,
     "paths": {}
   },

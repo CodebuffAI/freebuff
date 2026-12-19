@@ -12,15 +12,16 @@ const gmail: IntegrationConnection = {
 describe('integrationsPrompt', () => {
   test('offers an app before a task is impossible without it, in both states', () => {
     for (const prompt of [integrationsPrompt([]), integrationsPrompt([gmail])]) {
-      expect(prompt).toContain(`Offer an app with ${INTEGRATION_TOOLS.connect}`)
-      expect(prompt).toContain('at most once in a conversation')
+      expect(prompt).toContain(INTEGRATION_TOOLS.connect)
       expect(prompt).not.toContain('This chat is for everyday work')
     }
   })
 
   test('chat mode leans towards offering', () => {
-    expect(integrationsPrompt([], { chatMode: true })).toContain('This chat is for everyday work')
-    expect(integrationsPrompt([gmail], { chatMode: true })).toContain('This chat is for everyday work')
+    const offer = 'When the user asks about an app that is not connected, offer it.'
+    expect(integrationsPrompt([], { chatMode: true })).toContain(offer)
+    expect(integrationsPrompt([gmail], { chatMode: true })).toContain(offer)
+    expect(integrationsPrompt([gmail])).not.toContain(offer)
   })
 
   test("a CLI's helper command names the connect step", () => {
@@ -31,7 +32,7 @@ describe('integrationsPrompt', () => {
       connect: 'freebuff integrations connect',
     }
     const prompt = integrationsPrompt([], { names })
-    expect(prompt).toContain('Offer an app with freebuff integrations connect')
+    expect(prompt).toContain('freebuff integrations connect')
     expect(prompt).not.toContain(INTEGRATION_TOOLS.connect)
   })
 })

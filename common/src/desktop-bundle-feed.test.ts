@@ -31,9 +31,23 @@ describe('desktopBundleFeedSchema', () => {
     expect(desktopBundleFeedSchema.parse({ format: 1, current })).toEqual({
       format: 1,
       current: { ...current, installIds: [] },
+      canary: null,
       revoked: [],
     })
     expect(desktopBundleFeedSchema.parse({ format: 1, current: null, revoked: ['0.0.204-b3'] }).revoked).toEqual(['0.0.204-b3'])
+  })
+
+  test('takes a canary and the daily release\'s state on current', () => {
+    const canary = { version: '0.0.205-b2', shellAbi: 1, manifest: 'bQ==', signature: 'cw==', publishedAt: '2026-12-04T09:00:00.000Z' }
+    const feed = desktopBundleFeedSchema.parse({
+      format: 1,
+      current: { ...current, promotedAt: '2026-12-03T09:00:00.000Z', rampedAt: '2026-12-03T11:00:00.000Z', halted: { at: '2026-12-03T11:00:00.000Z', reason: 'drops' } },
+      canary,
+    })
+    expect(feed.canary).toEqual({ ...canary, installIds: [] })
+    expect(feed.current?.halted?.reason).toBe('drops')
+    expect(desktopBundleFeedSchema.safeParse({ format: 1, current: null, canary: { ...canary, publishedAt: undefined } }).success).toBe(false)
+    expect(desktopBundleFeedSchema.safeParse({ format: 1, current: { ...current, promotedAt: 'yesterday' } }).success).toBe(false)
   })
 
   test('refuses what a client would refuse or could not use', () => {

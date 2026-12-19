@@ -11,6 +11,7 @@ import {
   addIgnoreFileContents,
   isIgnoredByIgnoreChain,
   PROJECT_IGNORE_FILES,
+  testChain,
 } from './util/project-ignore'
 
 import type { CodebuffFileSystem } from './types/filesystem'
@@ -247,6 +248,71 @@ export async function parseGitignore(params: {
   fs: CodebuffFileSystem
 }): Promise<ignore.Ignore> {
   return parseGitignoreWithMode({ ...params, throwOnReadError: false })
+}
+
+/**
+ * `getProjectFileTree`'s ignore decision for a flat list of files that another
+ * lister found (the SDK's ripgrep listing), built from the same rules in the
+ * same order: the defaults, then each directory's ignore files from the root
+ * down. `ignoreFileDirs` names every directory (POSIX, relative, `''` for the
+ * root) holding one of PROJECT_IGNORE_FILES; any other directory adds no rules.
+ * Returns whether a file is ignored.
+ */
+export async function createProjectIgnoreFilter(params: {
+  projectRoot: string
+  fs: CodebuffFileSystem
+  ignoreFileDirs: Iterable<string>
+}): Promise<(relativeFilePath: string) => boolean> {
+  const { projectRoot, fs } = params
+  const rulesByDir = new Map<string, ignore.Ignore>()
+  await Promise.all(
+    [...new Set(params.ignoreFileDirs)].map(async (dir) => {
+      const fullDirPath = path.join(projectRoot, dir)
+      rulesByDir.set(dir, await parseGitignore({ fullDirPath, fs }))
+    }),
+  )
+
+  const chainByDir = new Map<string, DirIgnore[]>()
+  const chainFor = (dir: string): DirIgnore[] => {
+    const cached = chainByDir.get(dir)
+    if (cached) return cached
+    const inherited =
+      dir === ''
+        ? [{ base: '', ig: createDefaultIgnore() }]
+        : chainFor(parentDir(dir))
+    const own = rulesByDir.get(dir)
+    const chain = own ? [...inherited, { base: dir, ig: own }] : inherited
+    chainByDir.set(dir, chain)
+    return chain
+  }
+
+  // What the walk decides for a directory, decided once instead of once per
+  // file under it. The walk prunes it when its parent's chain ignores either
+  // its bare name, tested before it descends, or its `dir/` form, tested for
+  // each file inside; a `!` that matches only one form does not save it.
+  const dirIgnored = new Map<string, boolean>()
+  const isDirIgnored = (dir: string): boolean => {
+    if (dir === '') return false
+    const cached = dirIgnored.get(dir)
+    if (cached !== undefined) return cached
+    const parent = parentDir(dir)
+    const chain = chainFor(parent)
+    const ignored =
+      isDirIgnored(parent) ||
+      testChain(chain, dir) ||
+      testChain(chain, `${dir}/`)
+    dirIgnored.set(dir, ignored)
+    return ignored
+  }
+
+  return (relativeFilePath) => {
+    const dir = parentDir(relativeFilePath)
+    return isDirIgnored(dir) || testChain(chainFor(dir), relativeFilePath)
+  }
+}
+
+function parentDir(posixPath: string): string {
+  return posixPath.slice(0, Math.max(posixPath.lastIndexOf('/'), 0))
 }
 
 export function getAllFilePaths(

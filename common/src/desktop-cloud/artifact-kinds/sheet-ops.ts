@@ -9,7 +9,7 @@ import { formulaSafeCell } from './export-safe'
 import { parseSheetRange, rectSize, toAddress, type CellPos, type CellRect } from './sheet-address'
 import { parseCsv, parseTsv, toCsv, toTsv } from './sheet-delimited'
 import { applyInput, formatValue, pruneCell } from './sheet-format'
-import { isError, renameTabInFormula, shiftFormula, type SheetEngine } from './sheet-formula'
+import { isError, renameTabInFormula, shiftFormula, type CellValue, type SheetEngine } from './sheet-formula'
 import {
   DEFAULT_COLS,
   DEFAULT_ROWS,
@@ -406,11 +406,13 @@ export function renameTab(workbook: Workbook, tabId: string, name: string): Work
         cells[address] = { ...cell, f }
       }
       let charts = t.charts
-      if (charts?.some((chart) => parseSheetRange(chart.spec.range)?.tab?.toLowerCase() === from.toLowerCase())) {
-        charts = charts.map((chart) => {
-          const f = renameTabInFormula(`=${chart.spec.range}`, from, name)
-          return { ...chart, spec: { ...chart.spec, range: f.slice(1) } }
-        })
+      const names = (range: string) => parseSheetRange(range)?.tab?.toLowerCase() === from.toLowerCase()
+      if (charts?.some((chart) => names(chart.spec.range) || chart.spec.series?.some(names))) {
+        const rename = (range: string) => renameTabInFormula(`=${range}`, from, name).slice(1)
+        charts = charts.map((chart) => ({
+          ...chart,
+          spec: { ...chart.spec, range: rename(chart.spec.range), ...(chart.spec.series ? { series: chart.spec.series.map(rename) } : {}) },
+        }))
       }
       const next = cells || charts !== t.charts ? { ...t, ...(cells ? { cells } : {}), ...(charts ? { charts } : {}) } : t
       return t.id === tabId ? { ...next, name } : next
@@ -612,49 +614,64 @@ export function chartSpecFor(
   tabId: string,
   chart: SheetChart,
 ): DocChartSpec | null {
-  const parsed = parseSheetRange(chart.spec.range)
-  if (!parsed) return null
-  const tab = parsed.tab
-    ? workbook.tabs.find((t) => t.name.toLowerCase() === parsed.tab!.toLowerCase())
-    : tabById(workbook, tabId)
-  if (!tab) return null
-  const rect = {
-    ...parsed.rect,
-    bottom: Math.min(parsed.rect.bottom, tabRows(tab) - 1, parsed.rect.top + MAX_CHART_ROWS),
-    // Either axis may hold the series (seriesIn), so clip both to the row cap; the loops cap series.
-    right: Math.min(parsed.rect.right, tabCols(tab) - 1, parsed.rect.left + MAX_CHART_ROWS),
-  }
-  if (rect.bottom <= rect.top && rect.right <= rect.left) return null
-  // Read the block as a grid, turned so that each series is a column of it.
   const byRows = chart.spec.seriesIn === 'rows'
   const hasHeader = chart.spec.header !== false
-  const height = byRows ? rect.right - rect.left + 1 : rect.bottom - rect.top + 1
-  const width = byRows ? rect.bottom - rect.top + 1 : rect.right - rect.left + 1
-  const at = (r: number, c: number) => (byRows ? { row: rect.top + c, col: rect.left + r } : { row: rect.top + r, col: rect.left + c })
-  const value = (r: number, c: number) => {
-    const p = at(r, c)
-    return engine.value(tab.id, p.row, p.col)
+  /** A block read as a grid turned so that each series is a column of it: `lanes` columns, `length` rows. */
+  const block = (range: string) => {
+    const parsed = parseSheetRange(range)
+    if (!parsed) return null
+    const tab = parsed.tab
+      ? workbook.tabs.find((t) => t.name.toLowerCase() === parsed.tab!.toLowerCase())
+      : tabById(workbook, tabId)
+    if (!tab) return null
+    const rect = {
+      ...parsed.rect,
+      bottom: Math.min(parsed.rect.bottom, tabRows(tab) - 1, parsed.rect.top + MAX_CHART_ROWS),
+      // Either axis may hold the series (seriesIn), so clip both to the row cap; the loops cap series.
+      right: Math.min(parsed.rect.right, tabCols(tab) - 1, parsed.rect.left + MAX_CHART_ROWS),
+    }
+    if (rect.bottom < rect.top || rect.right < rect.left) return null
+    const at = (r: number, c: number) => (byRows ? { row: rect.top + c, col: rect.left + r } : { row: rect.top + r, col: rect.left + c })
+    return {
+      tab,
+      at,
+      value: (r: number, c: number) => {
+        const p = at(r, c)
+        return engine.value(tab.id, p.row, p.col)
+      },
+      length: byRows ? rect.right - rect.left + 1 : rect.bottom - rect.top + 1,
+      lanes: byRows ? rect.bottom - rect.top + 1 : rect.right - rect.left + 1,
+    }
   }
-  if (width < 2 || height < (hasHeader ? 2 : 1)) return null
-  const header = (c: number) => {
-    const v = hasHeader ? value(0, c) : null
-    return v === null || isError(v) ? `Series ${c}` : String(v)
+  const main = block(chart.spec.range)
+  if (!main) return null
+  // Lane 0 of the range is the x labels; its other lanes, then each extra block's, are the series.
+  const lanes: Array<{ read: (r: number) => CellValue | null }> = []
+  for (let c = 1; c < main.lanes; c += 1) lanes.push({ read: (r) => main.value(r, c) })
+  for (const range of chart.spec.series ?? []) {
+    const extra = block(range)
+    if (!extra) continue
+    for (let c = 0; c < extra.lanes; c += 1) lanes.push({ read: (r) => (r < extra.length ? extra.value(r, c) : null) })
   }
-  const series = []
-  for (let c = 1; c < Math.min(width, MAX_CHART_SERIES + 1); c += 1) series.push({ key: `s${c}`, label: header(c) })
+  const height = main.length
+  if (lanes.length === 0 || height < (hasHeader ? 2 : 1)) return null
+  const shown = lanes.slice(0, MAX_CHART_SERIES)
+  const series = shown.map((lane, i) => {
+    const v = hasHeader ? lane.read(0) : null
+    return { key: `s${i + 1}`, label: v === null || isError(v) ? `Series ${i + 1}` : String(v) }
+  })
   const data: DocChartSpec['data'] = []
   const xNumbers: Array<number | null> = []
   for (let r = hasHeader ? 1 : 0; r < Math.min(height, MAX_CHART_ROWS + 1); r += 1) {
-    const xValue = value(r, 0)
+    const xValue = main.value(r, 0)
     if (xValue === null) continue
-    const p = at(r, 0)
-    const xCell = tab.cells[toAddress(p)]
-    const entry: Record<string, string | number> = { x: formatValue(xValue, xCell?.fmt, displayOf(workbook, xCell)) }
+    const xCell = main.tab.cells[toAddress(main.at(r, 0))]
+    const entry: Record<string, string | number> = { x: formatValue(xValue, xCell?.fmt, { ...(xCell ?? {}), ...displayOf(workbook, xCell) }) }
     xNumbers.push(typeof xValue === 'number' && Number.isFinite(xValue) ? xValue : null)
-    for (let c = 1; c < Math.min(width, MAX_CHART_SERIES + 1); c += 1) {
-      const v = value(r, c)
-      if (typeof v === 'number' && Number.isFinite(v)) entry[`s${c}`] = v
-    }
+    shown.forEach((lane, i) => {
+      const v = lane.read(r)
+      if (typeof v === 'number' && Number.isFinite(v)) entry[`s${i + 1}`] = v
+    })
     data.push(entry)
   }
   if (data.length === 0) return null
@@ -703,12 +720,20 @@ export function updateChart(
 
 /** The rect clipped to the block that holds data, so a whole-column select stays cheap. */
 export function clipToUsed(tab: SheetTab, rect: CellRect, engine?: SheetEngine): CellRect {
+  const { top, left, bottom, right } = rect
+  // A stored cell at the bottom-right proves this rectangle is already inside the used extent.
+  // In particular, pasting into a populated rectangle doesn't need to scan every address.
+  if (
+    Number.isInteger(bottom) && bottom >= top && bottom >= 0 && bottom < SHEET_LIMITS.rows &&
+    Number.isInteger(right) && right >= left && right >= 0 && right < SHEET_LIMITS.cols &&
+    Object.hasOwn(tab.cells, toAddress({ row: bottom, col: right }))
+  ) return { top, left, bottom, right }
   const used = usedExtent(tab, engine)
   return {
-    top: rect.top,
-    left: rect.left,
-    bottom: Math.max(rect.top, Math.min(rect.bottom, used.rows - 1)),
-    right: Math.max(rect.left, Math.min(rect.right, used.cols - 1)),
+    top,
+    left,
+    bottom: Math.max(top, Math.min(bottom, used.rows - 1)),
+    right: Math.max(left, Math.min(right, used.cols - 1)),
   }
 }
 

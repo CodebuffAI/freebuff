@@ -20,16 +20,22 @@ import {
   sheetBase,
   sheetScript,
   survivingValues,
+  type DocScript,
   type KeyedModel,
   type KeyedSpec,
   type Side,
 } from './__tests__/merge-generators'
 import { mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
+import { carryDocBlockIds, docBlockIds } from './artifact-kinds/doc-block-ids'
+import { applyDocBodyEdit } from './artifact-kinds/doc-blocks'
+import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } from './artifact-kinds/doc-suggestions'
 import { parseBoard } from './artifact-kinds/whiteboard'
 import { parseDashboard } from './artifact-kinds/data'
 import { validateDesign } from './artifact-kinds/design'
+import { pdfSourceBodySchema } from './artifact-pdf-source'
 import { parseDeck } from './artifact-kinds/slides'
 import { parseWorkbook } from './artifact-kinds/sheet'
+import { videoProjectSchema } from './artifact-kinds/video'
 
 import type { ArtifactKind } from './artifacts'
 
@@ -44,7 +50,9 @@ const VALID: Record<Exclude<ArtifactKind, 'doc'>, (value: unknown) => boolean> =
   whiteboard: (v) => parseBoard(v).ok,
   data: (v) => parseDashboard(v).ok,
   design: (v) => validateDesign(v).ok,
+  pdf: (v) => pdfSourceBodySchema.safeParse(v).success,
   sheet: (v) => parseWorkbook(v).ok,
+  video: (v) => videoProjectSchema.safeParse(v).success,
 }
 
 const json = (value: unknown) => JSON.stringify(value)
@@ -202,6 +210,90 @@ describe('doc: blocks edited, deleted and inserted on both sides', () => {
         }
       }
     }
+  })
+})
+
+/** A side's script made the way the editor makes it, block by block, carrying block ids. */
+function applyDocWithIds(base: string[], script: DocScript): string {
+  let content = `${base.join('\n\n')}\n`
+  let records: DocSuggestionRecord[] = []
+  const step = (edit: { index: number; before: string; after: string; span?: number }) => {
+    const next = applyDocBodyEdit(content, edit)
+    if (next === null) throw new Error('edit did not apply')
+    const carried = carryDocBlockIds(content, records, edit, next)
+    if (carried === null) throw new Error('ids not carried')
+    ;[content, records] = [next, carried]
+  }
+  // From the end, so every base block not yet reached is still at its base index.
+  for (let p = base.length; p >= 0; p -= 1) {
+    if (p < base.length && script.deletes.has(p)) step({ index: p, before: base[p]!, after: '' })
+    else if (p < base.length && script.edits.has(p)) step({ index: p, before: base[p]!, after: script.edits.get(p)! })
+    const inserts = script.inserts.get(p)
+    if (inserts) step({ index: p, span: 0, before: '', after: inserts.join('\n\n') })
+  }
+  return joinDocSuggestions(content, records)
+}
+
+const docIds = (body: string) => {
+  const split = splitDocSuggestions(body)
+  return docBlockIds(split.content, split.suggestions)
+}
+
+describe('doc with block ids: the same random cases, each side edited as the editor edits', () => {
+  test(`${CASES} random cases`, () => {
+    const r = rng(SEED)
+    let withIds = 0
+    for (let c = 0; c < CASES; c += 1) {
+      const what = `doc ids seed ${SEED} case ${c}`
+      const base = docBase(r)
+      const mine = docScript(r, base)
+      const theirs = docScript(r, base)
+      const b = `${base.join('\n\n')}\n`
+      const [m, t] = [applyDocWithIds(base, mine), applyDocWithIds(base, theirs)]
+      // The content is exactly what the text-only fixtures produce.
+      expect(splitDocSuggestions(m).content, what).toBe(`${applyDoc(base, mine).join('\n\n')}\n`)
+      if (splitDocSuggestions(m).suggestions.length || splitDocSuggestions(t).suggestions.length) withIds += 1
+      const baseIds = docIds(b)
+      // Every block of a side keeps its base id when that side kept it, edited or not.
+      for (const [body, script] of [[m, mine], [t, theirs]] as const) {
+        const blocks = splitDocSuggestions(body).content.trim().split('\n\n')
+        base.forEach((text, i) => {
+          if (script.deletes.has(i)) return
+          expect(docIds(body)[blocks.indexOf(script.edits.get(i) ?? text)], `${what}: side keeps id ${i}`).toBe(baseIds[i])
+        })
+      }
+      const result = mergeArtifactBodies('doc', b, m, t)
+      checkUnits(result, what)
+      const sameBlock = [...mine.edits.keys(), ...mine.deletes].some(
+        (i) => (theirs.edits.has(i) && theirs.edits.get(i) !== mine.edits.get(i)) || (theirs.deletes.has(i) && mine.edits.has(i)),
+      )
+      const near = docTouches(mine).some((x) => docTouches(theirs).some((y) => Math.abs(x - y) < 3))
+      if (sameBlock) expect(result.ok, what).toBe(false)
+      if (!near) expect(result.ok, `${what}: ${result.ok ? '' : result.conflicts.join(', ')}`).toBe(true)
+      const settled = [
+        ...(result.ok ? [[result.body, null] as const] : []),
+        ...(['mine', 'theirs'] as const).map((side) => [body(mergeArtifactBodies('doc', b, m, t, { resolve: side }), `${what} resolve ${side}`), side] as const),
+      ]
+      for (const [merged, side] of settled) {
+        const label = `${what}${side ? ` resolve ${side}` : ''}`
+        const blocks = splitDocSuggestions(merged).content.trim().split('\n\n')
+        if (!side) {
+          const shared = [...mine.inserts.keys()].some((p) => theirs.inserts.has(p))
+          const sorted = (list: string[]) => (shared ? [...list].sort() : list)
+          expect(sorted(blocks), label).toEqual(sorted(expectDoc(base, mine, theirs)))
+        }
+        // Ids are unique, and a base block in the merge, edited or not, has its base id.
+        const ids = docIds(merged)
+        expect(new Set(ids).size, label).toBe(ids.length)
+        base.forEach((text, i) => {
+          for (const candidate of [mine.edits.get(i), theirs.edits.get(i), text]) {
+            const at = candidate === undefined ? -1 : blocks.indexOf(candidate)
+            if (at >= 0) expect(ids[at], `${label}: base block ${i}`).toBe(baseIds[i])
+          }
+        })
+      }
+    }
+    expect(withIds).toBeGreaterThan(CASES / 2)
   })
 })
 

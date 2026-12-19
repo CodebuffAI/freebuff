@@ -1,4 +1,3 @@
-import { FREEBUFF_BOUNTIES_ENABLED } from '../constants/freebuff-bounties'
 import { SHARED_SETTINGS_PAGES } from '../constants/settings-pages'
 
 type Surface = 'desktop' | 'web'
@@ -10,7 +9,7 @@ type PageLabel =
   | 'Updates'
   | 'Account standing'
   | 'Apps & downloads'
-  | 'Artifacts'
+  | 'Import setup'
 
 // Index the settings themselves, including common names people use for them.
 // Keep this alongside the shared navigation, without mounting inactive pages or
@@ -23,11 +22,6 @@ const topics: Record<PageLabel, Topic[]> = {
     },
   ],
   General: [
-    {
-      label: 'Advanced Mode',
-      keywords:
-        'composer mode buttons skills context usage slash commands model picker show all models',
-    },
     {
       label: 'Show all models',
       keywords:
@@ -102,11 +96,10 @@ const topics: Record<PageLabel, Topic[]> = {
       surface: 'web',
     },
   ],
-  Artifacts: [
+  'Import setup': [
     {
-      label: 'Your artifacts',
-      keywords:
-        'docs documents slides decks sheets spreadsheets data whiteboards designs shared links share rename delete library',
+      label: 'Claude Code, Codex, Cursor and Antigravity',
+      keywords: 'import migrate setup settings skills agents instructions slash commands hooks mcp servers connectors antigravity agy',
       surface: 'web',
     },
   ],
@@ -148,16 +141,6 @@ const topics: Record<PageLabel, Topic[]> = {
     },
     { label: 'Prepaid credits', keywords: 'developer api credit balance' },
   ],
-  Earn: [
-    {
-      label: 'Referrals',
-      keywords: 'invite friends referral link rewards leaderboard',
-    },
-    ...(FREEBUFF_BOUNTIES_ENABLED
-      ? [{ label: 'Bounties', keywords: 'submissions tasks rewards hours freebucks' }]
-      : []),
-    { label: 'Offers', keywords: 'earn rewards hours freebucks' },
-  ],
   Integrations: [
     {
       label: 'Connected apps',
@@ -179,6 +162,10 @@ const topics: Record<PageLabel, Topic[]> = {
     {
       label: 'Codex',
       keywords: 'codex openai chatgpt plan sign in api key cli install',
+    },
+    {
+      label: 'Antigravity',
+      keywords: 'antigravity agy google gemini sign in cli install update',
     },
     {
       label: 'Provider API key',

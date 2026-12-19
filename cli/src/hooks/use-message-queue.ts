@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { noteAdQueuedCount } from '../ads/ad-signals'
+import { MAX_PENDING_WAKES, recentKills } from '../utils/background-wake'
 import { logger } from '../utils/logger'
 
+import type { BackgroundWake } from '../utils/background-wake'
 import type { PendingAttachment } from '../types/store'
 
 export type StreamStatus = 'idle' | 'waiting' | 'streaming'
+
+type PendingWake = { wake: BackgroundWake; session: string }
 
 export type QueuedMessage = {
   /** Stable across edits and reorders so the queue editor can address a row
@@ -29,6 +33,18 @@ export const useMessageQueue = (
      *  requests would be rejected). Queued messages are kept, not dropped;
      *  processing resumes automatically when this flips back to false. */
     sendBlocked?: boolean
+    /** Event turns. They wait in their own lane, never in `queuedMessages`:
+     *  they are not the user's text, so the queue editor, its count and
+     *  session admission must not see them. */
+    wakes?: {
+      /** Sends every waiting wake as one turn. */
+      send: (wakes: BackgroundWake[]) => Promise<void>
+      /** The session a wake would run in. A wake waits for `ready`, and is
+       *  dropped once the session it arrived in is gone. */
+      session: () => { key: string | null; ready: boolean }
+      /** Spends one of the hour's event turns; false when none is left. */
+      takeTurn: () => boolean
+    }
     /** Test seam for the stuck-lock watchdog. */
     watchdogTimeoutMs?: number
   } = {},
@@ -43,6 +59,16 @@ export const useMessageQueue = (
 
   // Keep a ref so clearQueue can return the current queue synchronously.
   const queuedMessagesRef = useRef<QueuedMessage[]>([])
+  const wakeOptsRef = useRef(opts.wakes)
+  wakeOptsRef.current = opts.wakes
+  const wakesReady = opts.wakes?.session().ready
+  const pendingWakesRef = useRef<PendingWake[]>([])
+  // A revision, not the length: a wake that replaces a taken one in the same
+  // render must still be processed.
+  const [wakesRevision, setWakesRevision] = useState(0)
+  // Set by the user's interrupt until their own next turn settles: wakes wait,
+  // so that none restarts the agent they just stopped.
+  const interruptHoldRef = useRef(false)
   const streamTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const streamIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const streamMessageIdRef = useRef<string | null>(null)
@@ -66,6 +92,11 @@ export const useMessageQueue = (
     // COD-757: the queue length rides the ad client context as a bucket.
     noteAdQueuedCount(next.length)
     setQueuedMessages(next)
+  }, [])
+
+  const writeWakes = useCallback((next: PendingWake[]) => {
+    pendingWakesRef.current = next
+    setWakesRevision((revision) => revision + 1)
   }, [])
 
   const clearStreaming = useCallback(() => {
@@ -97,7 +128,19 @@ export const useMessageQueue = (
     const queuedList = queuedMessagesRef.current
     const queueLength = queuedList.length
 
-    if (queueLength === 0) {
+    const wakeSession = wakeOptsRef.current?.session()
+    const liveWakes = pendingWakesRef.current.filter(
+      ({ session }) => session === wakeSession?.key,
+    )
+    if (liveWakes.length < pendingWakesRef.current.length) {
+      logger.info(
+        { dropped: pendingWakesRef.current.length - liveWakes.length },
+        '[message-queue] Session over; dropping background wakes',
+      )
+      writeWakes(liveWakes)
+    }
+
+    if (queueLength === 0 && pendingWakesRef.current.length === 0) {
       return
     }
 
@@ -160,8 +203,26 @@ export const useMessageQueue = (
       return
     }
 
+    // Queued user messages go first; every waiting wake then folds into one.
+    let wakes: BackgroundWake[] = []
+    if (queueLength === 0) {
+      if (interruptHoldRef.current || !wakeSession?.ready) return
+      wakes = pendingWakesRef.current
+        .map(({ wake }) => wake)
+        .filter((wake) => wake.isCurrent() && !wake.isSeen())
+      writeWakes([])
+      if (wakes.length === 0) return
+      if (!wakeOptsRef.current?.takeTurn()) {
+        logger.warn(
+          { dropped: wakes.length },
+          '[message-queue] Hourly event turns spent; dropping background wakes',
+        )
+        return
+      }
+    }
+
     logger.info(
-      { queueLength },
+      { queueLength, wakes: wakes.length },
       '[message-queue] Processing next message from queue',
     )
 
@@ -207,7 +268,7 @@ export const useMessageQueue = (
     // Read the message to process from the synchronous queue source.
     const messageToProcess = queuedMessagesRef.current[0]
 
-    if (!messageToProcess) {
+    if (!messageToProcess && wakes.length === 0) {
       queueProcessingOwnerRef.current = null
       isProcessingQueueRef.current = false
       // Clear watchdog timer on early return
@@ -221,9 +282,12 @@ export const useMessageQueue = (
     // Remove it from both sources synchronously. Cancellation decisions read
     // the ref between renders, so deferring this update inside a React state
     // updater can make an in-flight message look queued.
-    writeQueue(queuedMessagesRef.current.slice(1))
+    if (messageToProcess) writeQueue(queuedMessagesRef.current.slice(1))
 
-    sendMessage(messageToProcess)
+    const sent = messageToProcess
+      ? sendMessage(messageToProcess)
+      : (wakeOptsRef.current?.send(wakes) ?? Promise.resolve())
+    sent
       .catch((err: unknown) => {
         logger.warn(
           { error: err },
@@ -249,6 +313,7 @@ export const useMessageQueue = (
     isChainInProgressRef,
     activeAgentStreamsRef,
     writeQueue,
+    writeWakes,
     watchdogTimeoutMs,
   ])
 
@@ -258,6 +323,8 @@ export const useMessageQueue = (
     canProcessQueue,
     streamStatus,
     queuedMessages.length,
+    wakesRevision,
+    wakesReady,
     processNextMessage,
     isChainInProgressRef,
   ])
@@ -273,6 +340,29 @@ export const useMessageQueue = (
     },
     [writeQueue],
   )
+
+  /** A background command of this chat ended. */
+  const addWake = useCallback(
+    (wake: BackgroundWake) => {
+      const session = wakeOptsRef.current?.session().key
+      if (!session || !wake.isCurrent()) return
+      if (recentKills.killed(wake.exit)) return
+      writeWakes(
+        [...pendingWakesRef.current, { wake, session }].slice(
+          -MAX_PENDING_WAKES,
+        ),
+      )
+    },
+    [writeWakes],
+  )
+
+  /** The user's own turn settled: an earlier interrupt is behind them. */
+  const releaseInterruptHold = useCallback(() => {
+    if (!interruptHoldRef.current) return
+    interruptHoldRef.current = false
+    // Nothing else need change when the hold lifts, so say so.
+    setWakesRevision((revision) => revision + 1)
+  }, [])
 
   /** Put a message back at the HEAD of the queue. Used when a send was
    *  aborted before it did anything (e.g. the freebuff session ended between
@@ -365,6 +455,7 @@ export const useMessageQueue = (
   }, [])
 
   const pauseQueueIfPending = useCallback(() => {
+    interruptHoldRef.current = true
     if (queuedMessagesRef.current.length === 0) return
     pauseQueue()
   }, [pauseQueue])
@@ -386,6 +477,8 @@ export const useMessageQueue = (
    * same-provider /new cannot inherit a phantom paused queue. */
   const discardQueue = useCallback(() => {
     writeQueue([])
+    writeWakes([])
+    interruptHoldRef.current = false
     isQueuePausedRef.current = false
     setQueuePausedState(false)
     queueProcessingOwnerRef.current = null
@@ -395,7 +488,7 @@ export const useMessageQueue = (
       watchdogTimeoutRef.current = null
     }
     setCanProcessQueue(false)
-  }, [writeQueue])
+  }, [writeQueue, writeWakes])
 
   const startStreaming = useCallback(() => {
     setStreamStatus('streaming')
@@ -410,6 +503,8 @@ export const useMessageQueue = (
     streamMessageIdRef,
     addToQueue,
     addToQueueFront,
+    addWake,
+    releaseInterruptHold,
     editQueuedMessage,
     removeQueuedMessage,
     dropQueuedCopies,

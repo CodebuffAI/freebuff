@@ -184,6 +184,8 @@ export type SponsoredStepDriverDeps = {
   prompt: (text: string) => Promise<boolean>
   /** False once the run is aborted or its compute grant is about to lapse. */
   canContinue: () => boolean
+  /** The host may close further agent turns while keeping checks enabled. */
+  canResume?: () => boolean
   maxFixesPerRun?: number
   /** Progress only: the step about to be checked (a UI's "Step 2/4"). */
   onStep?: (step: SponsoredStepProgress) => void
@@ -263,6 +265,7 @@ export async function driveSponsoredSkillSteps(
     let stepFixes = 0
     while (walking && !outcome.passed) {
       if (stepFixes >= maxFixes || fixes >= maxPerRun) break
+      if (deps.canResume?.() === false) break
       if (!deps.canContinue()) {
         walking = false
         stoppedBecause = 'out_of_time'
@@ -326,6 +329,8 @@ export type SponsoredStepLoopDeps<State> = {
   resume: (prompt: string, previous: State) => Promise<State | null>
   /** False once the run is aborted or out of time. */
   canContinue: () => boolean
+  /** See {@link SponsoredStepDriverDeps.canResume}. */
+  canResume?: () => boolean
   /** Takes the run's credentials out of command output before the agent reads it. */
   redact?: (text: string) => string
   /** A `report_friction` blocker, sent for each step left blocked. */
@@ -355,6 +360,7 @@ export async function runSponsoredStepLoop<State>(
     skill: deps.skill,
     ctx: redactedCheckContext(deps.ctx, redact),
     canContinue: deps.canContinue,
+    canResume: deps.canResume,
     ...(deps.onStep ? { onStep: deps.onStep } : {}),
     prompt: async (text) => {
       const next = await deps.resume(text, state)
@@ -369,7 +375,11 @@ export async function runSponsoredStepLoop<State>(
   // The report the user reads must match the checks, not the model's memory
   // of what it tried. Summary-capable clients always request this closing
   // segment; older clients need it only after a fix.
-  if ((result.fixes > 0 || deps.alwaysReport) && deps.canContinue()) {
+  if (
+    (result.fixes > 0 || deps.alwaysReport) &&
+    deps.canResume?.() !== false &&
+    deps.canContinue()
+  ) {
     const next = await deps.resume(sponsoredStepReportPrompt(result), state)
     if (next !== null) state = next
   }
@@ -613,7 +623,7 @@ export function sponsoredPreflightRefusalKind(
   const body = lower.slice(at)
   if (/this skill supports [^;]*; this run is on/.test(body)) return 'os'
   if (
-    /no file matches |no (?:changed )?file matching .*? contains |no (?:changed )?file matches |, which must not appear|package\.json is missing|package\.json does not declare|declares [a-z0-9_]+=/.test(
+    /no file matches |no (?:changed )?file matching .*? contains |no (?:changed )?file matches |, which must not appear|package\.json is missing|package\.json does not declare|pins [^\s]+ below >=|declares [a-z0-9_]+=/.test(
       body,
     )
   )

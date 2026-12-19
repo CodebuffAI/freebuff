@@ -30,21 +30,28 @@ export const STREAK_THEME_REQUIRED_DAYS = FREEBUFF_STREAK_REWARD_INTERVAL_DAYS
  * its `days` after they launched (2026-11-12), counting the streak already
  * running then, so 100 days in a row unlock them all at once and an older
  * streak unlocks nothing. All are kept for good (`freebuff_streak_theme_unlock`).
+ * `level` names the streak itself from its first week, by its fire's colour:
+ * the share dialog says it was reached, the streak popup says it is held.
  */
 export const STREAK_THEME_TIERS = [
-  { id: STREAK_THEME_PRESET_ID, name: 'Streak Fire', days: STREAK_THEME_REQUIRED_DAYS },
-  { id: 'gold-streak-fire', name: 'Gold Streak', days: 14 },
-  { id: 'white-streak-fire', name: 'White Streak', days: 21 },
-  { id: 'blue-streak-fire', name: 'Blue Streak', days: 28 },
-  { id: 'plasma-streak-fire', name: 'Plasma Streak', days: 50 },
-  { id: 'rainbow-streak-fire', name: 'Rainbow Streak', days: 100 },
+  { id: STREAK_THEME_PRESET_ID, name: 'Streak Fire', days: STREAK_THEME_REQUIRED_DAYS, level: 'Orange Fire' },
+  { id: 'gold-streak-fire', name: 'Gold Streak', days: 14, level: 'Gold Fire' },
+  { id: 'white-streak-fire', name: 'White Streak', days: 21, level: 'White Fire' },
+  { id: 'blue-streak-fire', name: 'Blue Streak', days: 28, level: 'Blue Fire' },
+  { id: 'plasma-streak-fire', name: 'Plasma Streak', days: 50, level: 'Plasma Fire' },
+  { id: 'rainbow-streak-fire', name: 'Rainbow Streak', days: 100, level: 'Rainbow Fire' },
 ] as const
 export type StreakThemeTier = (typeof STREAK_THEME_TIERS)[number]
 
 /** The highest streak theme a streak of `days` has reached, or undefined
- *  below 7: the streak's own colours (`workspace-streak-classic.css`). */
+ *  below 7: the streak's own colours (`streak/streak-tones.ts`). */
 export function streakThemeTierForDays(days: number): StreakThemeTier | undefined {
   return [...STREAK_THEME_TIERS].reverse().find((tier) => days >= tier.days)
+}
+
+/** The level a streak of `days` holds ('White Fire'), or undefined below 7 days. */
+export function streakLevelForDays(days: number): string | undefined {
+  return streakThemeTierForDays(days)?.level
 }
 
 /** The streak theme `id` names, or undefined for any other preset. */

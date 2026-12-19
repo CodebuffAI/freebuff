@@ -7,16 +7,15 @@
  *   `packages/internal/src/ad-serving/ad-policy.ts`, live for Web/Desktop);
  * - this file's {@link CLI_INLINE_LINK_AD_LIVE}.
  *
- * The CLI gate is separate because a change of CLI ad format needs the ad
- * network's written approval (#10807), which Web/Desktop's switch says
- * nothing about. With the gate off the CLI requests and draws exactly the
- * card it drew before this file existed.
+ * The CLI gate is separate so the CLI rolls out independently of Web/Desktop.
+ * With the gate off the CLI requests and draws exactly the card it drew before
+ * this file existed.
  */
 
 /**
  * Whether the CLI may draw the inline link ad when the policy asks for it. A
  * checked-in constant, not an env var: flipping it is a reviewed one-line PR
- * and a CLI release, after the ad network's written approval.
+ * and a CLI release.
  */
 export const CLI_INLINE_LINK_AD_LIVE = false
 

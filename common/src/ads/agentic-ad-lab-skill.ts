@@ -39,7 +39,6 @@ export const labSkillMakeInputSchema = z
     goal: z.string().trim().min(10).max(600),
     frameworks: z
       .array(z.enum(SPONSORED_SKILL_FRAMEWORKS))
-      .min(1)
       .max(SPONSORED_SKILL_FRAMEWORKS.length),
     /** The agentic campaign whose Lab folder the made version goes in. */
     campaignId: z.string().uuid().optional(),

@@ -7,7 +7,6 @@ import { Button } from './button'
 import { ErrorBoundaryPlaceholder } from './error-boundary'
 import { GridLayout } from './grid-layout'
 import { MessageBlock } from './message-block'
-import { ModeDivider } from './mode-divider'
 import { useChatStore } from '../state/chat-store'
 import { useMessageBlockStore } from '../state/message-block-store'
 import { splitByAgentSize } from '../utils/block-processor'
@@ -117,13 +116,10 @@ export const MessageWithAgents = memo(
         })),
       )
 
-    const { onToggleCollapsed, onBuildFast, onBuildMax, onBuildLite, onFeedback, onCloseFeedback } =
+    const { onToggleCollapsed, onFeedback, onCloseFeedback } =
       useMessageBlockStore(
         useShallow((state) => ({
           onToggleCollapsed: state.callbacks.onToggleCollapsed,
-          onBuildFast: state.callbacks.onBuildFast,
-          onBuildMax: state.callbacks.onBuildMax,
-          onBuildLite: state.callbacks.onBuildLite,
           onFeedback: state.callbacks.onFeedback,
           onCloseFeedback: state.callbacks.onCloseFeedback,
         })),
@@ -165,19 +161,14 @@ export const MessageWithAgents = memo(
     const isUser = message.variant === 'user'
     const isError = message.variant === 'error'
 
+    // Older saved chats hold an empty mode-divider message per session; it
+    // draws nothing.
     if (
       message.blocks &&
       message.blocks.length === 1 &&
       message.blocks[0].type === 'mode-divider'
     ) {
-      const dividerBlock = message.blocks[0]
-      return (
-        <ModeDivider
-          key={message.id}
-          mode={dividerBlock.mode}
-          width={availableWidth}
-        />
-      )
+      return null
     }
 
     const lineColor = isError
@@ -261,7 +252,6 @@ export const MessageWithAgents = memo(
                   timestamp={message.timestamp}
                   isComplete={message.isComplete}
                   completionTime={message.completionTime}
-                  credits={message.credits}
                   timerStartTime={timerStartTime}
                   textColor={textColor}
                   timestampColor={timestampColor}
@@ -269,9 +259,6 @@ export const MessageWithAgents = memo(
                   availableWidth={availableWidth}
                   markdownPalette={markdownPalette!}
                   onToggleCollapsed={onToggleCollapsed}
-                  onBuildFast={onBuildFast}
-                  onBuildMax={onBuildMax}
-                  onBuildLite={onBuildLite}
                   onFeedback={onFeedback}
                   onCloseFeedback={onCloseFeedback}
                   validationErrors={message.validationErrors}
@@ -297,7 +284,6 @@ export const MessageWithAgents = memo(
                 timestamp={message.timestamp}
                 isComplete={message.isComplete}
                 completionTime={message.completionTime}
-                credits={message.credits}
                 timerStartTime={timerStartTime}
                 textColor={textColor}
                 timestampColor={timestampColor}
@@ -305,9 +291,6 @@ export const MessageWithAgents = memo(
                 availableWidth={availableWidth}
                 markdownPalette={markdownPalette!}
                 onToggleCollapsed={onToggleCollapsed}
-                onBuildFast={onBuildFast}
-                onBuildMax={onBuildMax}
-                onBuildLite={onBuildLite}
                 onFeedback={onFeedback}
                 onCloseFeedback={onCloseFeedback}
                 validationErrors={message.validationErrors}

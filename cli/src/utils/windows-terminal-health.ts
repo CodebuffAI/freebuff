@@ -100,8 +100,8 @@ export function reportWindowsTerminalFailure(
   event: WindowsTerminalFailureEvent,
   failure: WindowsTerminalFailure,
 ): void {
+  if (process.platform !== 'win32') return
   const env = getCliEnv()
-  if (process.platform !== 'win32' || env.FREEBUFF_MODE !== 'true') return
 
   const properties: WindowsTerminalFailureProperties = {
     version: sanitizeWindowsCliVersion(env.CODEBUFF_CLI_VERSION ?? ''),
@@ -143,7 +143,7 @@ function deliverCliHealthEvent(
 
 /**
  * Report a client-side helper-process anomaly (see
- * common/src/util/helper-process-census.ts). Every platform, both products:
+ * common/src/util/helper-process-census.ts). Every platform:
  * a process flood is invisible server-side wherever it happens. The payload is
  * counts and fixed labels only; version and platform are added here.
  */
@@ -159,6 +159,6 @@ export function reportCliProcessHealth(
     version: sanitizeWindowsCliVersion(env.CODEBUFF_CLI_VERSION ?? ''),
     platform: process.platform,
     arch: process.arch,
-    freebuff: env.FREEBUFF_MODE === 'true',
+    freebuff: true,
   })
 }

@@ -159,12 +159,17 @@ export function updateElement(deck: Deck, slideId: string, elementId: string, pa
   })
 }
 
-/** Remove the elements with these ids from the slide (unknown ids are ignored). */
+/**
+ * Remove the elements with these ids from the slide (unknown ids are ignored). A connector
+ * joined to a removed element goes too: it has nothing left to point at.
+ */
 export function removeElements(deck: Deck, slideId: string, ids: readonly string[]): Deck {
   const drop = new Set(ids)
   return editSlide(deck, slideId, (slide) => {
     const elements = slide.elements ?? []
-    const kept = elements.filter((element) => !drop.has(element.id))
+    const kept = elements.filter(
+      (element) => !drop.has(element.id) && !(element.type === 'connector' && (drop.has(element.from) || drop.has(element.to))),
+    )
     return kept.length === elements.length ? slide : withElements(slide, kept)
   })
 }
@@ -207,10 +212,7 @@ export function moveElements(deck: Deck, slideId: string, ids: readonly string[]
   })
 }
 
-/**
- * Copy these elements on top, offset by `offset` px, under fresh ids. Returns the copies' ids
- * (empty when nothing was copied, e.g. at the element cap).
- */
+/** Copy these elements of the slide onto it, `offset` px down and right, under fresh ids. */
 export function duplicateElements(
   deck: Deck,
   slideId: string,
@@ -219,19 +221,55 @@ export function duplicateElements(
 ): { deck: Deck; ids: string[] } {
   const slide = deck.slides.find((item) => item.id === slideId)
   if (!slide) return { deck, ids: [] }
+  return pasteElements(deck, slideId, (slide.elements ?? []).filter((element) => ids.includes(element.id)), offset)
+}
+
+/**
+ * Add copies of `sources` (elements copied from this slide or another) to the slide, `offset` px
+ * down and right, under fresh ids, in their order, on top. A copied connector joins the copies
+ * of its ends when both came along, else the slide's own elements it named; with an end on
+ * neither it is left out. Nothing is added past the slide's element limit.
+ */
+export function pasteElements(
+  deck: Deck,
+  slideId: string,
+  sources: readonly SlideElement[],
+  offset = 16,
+): { deck: Deck; ids: string[] } {
+  const slide = deck.slides.find((item) => item.id === slideId)
+  if (!slide) return { deck, ids: [] }
   const elements = slide.elements ?? []
-  const sources = elements.filter((element) => ids.includes(element.id))
   if (!sources.length || elements.length + sources.length > LIMITS.elements) return { deck, ids: [] }
-  let working: Slide = slide
-  const copies: SlideElement[] = []
+  // Fresh ids first, one per source by position (two sources may share an id), each unique
+  // among the rest; a connector's end names the first copied element with that id.
+  let named: Slide = slide
+  const fresh: string[] = []
+  const endCopy = new Map<string, string>()
   for (const source of sources) {
-    const id = uniqueElementId(working, source.id)
-    const box = clampBox({ ...source, x: source.x + offset, y: source.y + offset })
-    const copy = { ...structuredClone(source), id, x: box.x, y: box.y } as SlideElement
-    copies.push(copy)
-    working = withElements(working, [...(working.elements ?? []), copy])
+    const id = uniqueElementId(named, source.id)
+    fresh.push(id)
+    if (source.type !== 'connector' && !endCopy.has(source.id)) endCopy.set(source.id, id)
+    named = withElements(named, [...(named.elements ?? []), { ...source, id } as SlideElement])
   }
-  return { deck: editSlide(deck, slideId, () => working), ids: copies.map((copy) => copy.id) }
+  const onSlide = new Set(elements.filter((element) => element.type !== 'connector').map((element) => element.id))
+  const end = (id: string) => endCopy.get(id) ?? (onSlide.has(id) ? id : null)
+  const copies: SlideElement[] = []
+  for (const [index, source] of sources.entries()) {
+    const copy = { ...structuredClone(source), id: fresh[index] } as SlideElement
+    if (copy.type === 'connector') {
+      const from = end(copy.from)
+      const to = end(copy.to)
+      if (!from || !to || from === to) continue
+      copy.from = from
+      copy.to = to
+    }
+    const box = clampBox({ ...copy, x: copy.x + offset, y: copy.y + offset })
+    copy.x = box.x
+    copy.y = box.y
+    copies.push(copy)
+  }
+  if (!copies.length) return { deck, ids: [] }
+  return { deck: editSlide(deck, slideId, (current) => withElements(current, [...elements, ...copies])), ids: copies.map((copy) => copy.id) }
 }
 
 // ---------------------------------------------------------------------------

@@ -9,13 +9,16 @@ import {
 import { generateCompactId } from '@codebuff/common/util/string'
 
 import { processStreamWithTools } from '../tool-stream-parser'
+import { createToolInputStream } from './tool-input-stream'
 import { INCLUDE_REASONING_IN_MESSAGE_HISTORY } from '../constants'
+import { noteTurnFirstToken } from '../turn-kpis'
 import {
   executeCustomToolCall,
   executeToolCall,
   parseRawToolCall,
   tryTransformAgentToolCall,
 } from './tool-executor'
+import { rootOnlySpawnRefusal } from './handlers/tool/spawn-agent-utils'
 import { withSystemTags } from '../util/messages'
 import {
   historyLeaksThinkTags,
@@ -37,7 +40,10 @@ import type {
   ToolMessage,
 } from '@codebuff/common/types/messages/codebuff-message'
 import type { ProviderMetadata } from '@codebuff/common/types/messages/provider-metadata'
-import type { PrintModeEvent } from '@codebuff/common/types/print-mode'
+import type {
+  PrintModeEvent,
+  PrintModeText,
+} from '@codebuff/common/types/print-mode'
 import type { Subgoal } from '@codebuff/common/types/session-state'
 import type { ProjectFileContext } from '@codebuff/common/util/file'
 
@@ -245,6 +251,17 @@ export async function processStream(
   const thinkTagStream = new ThinkTagStream({
     implicitOpen: historyLeaksThinkTags(agentState.messageHistory),
   })
+  // The parser's `text` events, each a copy of text chunks the split may still
+  // be holding. Every consumer keeps the event when no chunk came before it, so
+  // one sent ahead of its held chunks shows the text twice (2026-12-07: a step
+  // with no reasoning on an armed thread held its whole reply until the step's
+  // end, after the event). They wait here until the split has let go.
+  const pendingTextEvents: PrintModeText[] = []
+  const forwardTextEvents = async () => {
+    while (pendingTextEvents.length > 0 && !thinkTagStream.holding) {
+      await onResponseChunk(pendingTextEvents.shift()!)
+    }
+  }
   const emitThinkSegments = async (segments: ThinkStreamSegment[]) => {
     for (const segment of segments) {
       if (segment.type === 'text') {
@@ -259,6 +276,7 @@ export async function processStream(
         })
       }
     }
+    await forwardTextEvents()
   }
 
   // === MUTABLE STATE ===
@@ -290,6 +308,15 @@ export async function processStream(
     resolveStreamDonePromise = resolve
   })
   let previousToolCallFinished = streamDonePromise
+  // Tool calls whose arguments are still streaming: painted by clients, never run.
+  const toolInputs = createToolInputStream({
+    emit: onResponseChunk,
+    logger,
+    model: agentTemplate.model,
+    agentTemplateId: agentTemplate.id,
+    agentId: agentState.agentId,
+    parentAgentId: agentState.parentId,
+  })
   // What the current run of concurrent reads waits for, and how many it holds.
   let readGate: Promise<void> | null = null
   let readsBehindGate = 0
@@ -408,10 +435,19 @@ export async function processStream(
                 rawToolCall: { toolName, toolCallId, input },
               })
             : null
+        // A refused inline spawn runs nothing, so it replaces no history and
+        // must not claim this response's messages either.
         const inlineWillConsumeHistory = Boolean(
           parsedInlineCall &&
           !('error' in parsedInlineCall) &&
-          agentTemplate.toolNames.includes('spawn_agent_inline'),
+          agentTemplate.toolNames.includes('spawn_agent_inline') &&
+          !rootOnlySpawnRefusal({
+            rootOnlySpawning: params.rootOnlySpawning,
+            agentState: params.agentState,
+            toolName,
+            inlineAgentType: (parsedInlineCall.input as Record<string, unknown>)
+              .agent_type,
+          }),
         )
         if (inlineWillConsumeHistory) {
           currentAssistantMessages.forEach((message) =>
@@ -535,9 +571,10 @@ export async function processStream(
         // delta above went to the thinking box instead. Forwarding it raw would
         // put the scaffolding back on screen through the side door.
         const visible = stripThinkScaffolding(chunk.text)
-        if (visible !== chunk.text) {
-          return onResponseChunk({ ...chunk, text: visible })
-        }
+        pendingTextEvents.push(
+          visible === chunk.text ? chunk : { ...chunk, text: visible },
+        )
+        return forwardTextEvents()
       } else if (chunk.type === 'error') {
         // do nothing
       } else {
@@ -548,6 +585,9 @@ export async function processStream(
       }
       return onResponseChunk(chunk)
     },
+    // Ends the call's streamed preview before it runs, so the preview is gone
+    // before its tool_call card arrives.
+    onToolCallChunk: (chunk) => toolInputs.finished(chunk),
     // Execute XML-parsed tool calls immediately during streaming
     executeXmlToolCall: async ({ toolName, input }) => {
       if (signal.aborted) {
@@ -584,6 +624,9 @@ export async function processStream(
         }
         break
       }
+
+      // The turn's first token, whatever kind (turn-kpis.ts).
+      if (chunk.type !== 'error') noteTurnFirstToken(agentState)
 
       if (chunk.type === 'reasoning') {
         if (
@@ -636,6 +679,9 @@ export async function processStream(
         // Stripping it here would erase both signals.
         await emitThinkSegments(thinkTagStream.push(chunk.text))
         fullResponseChunks.push(chunk.text)
+        if (chunk.text) toolInputs.text()
+      } else if (chunk.type === 'tool-input') {
+        await toolInputs.delta(chunk)
       } else if (chunk.type === 'error') {
         await onResponseChunk(chunk)
         if (chunk.source) {
@@ -695,11 +741,14 @@ export async function processStream(
       } else if (chunk.type === 'tool-call') {
       } else {
         chunk satisfies never
-        throw new Error(
-          `Unhandled chunk type: ${(chunk as { type: unknown }).type}`,
+        // A chunk type this runtime predates carries nothing it needs.
+        logger.warn(
+          { chunkType: (chunk as { type: unknown }).type },
+          'Skipping unknown stream chunk type',
         )
       }
     }
+    await toolInputs.endAll()
 
     if (followupSuggestionLimitHit) {
       // Not a tool error: it must not force another step, since a response of
@@ -783,6 +832,8 @@ export async function processStream(
     }
   } finally {
     // === FINALIZATION ===
+    // A stream that threw or was aborted leaves no call to finish.
+    await toolInputs.endAll().catch(() => {})
     // Release anything the think-tag split is still holding — a partial tag
     // that never completed, or a head held for an orphan `</think>` that never
     // came. Runs on the abort paths too, so speculation can never lose text.

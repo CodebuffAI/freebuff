@@ -6,7 +6,6 @@ import { useTerminalDimensions } from '../../hooks/use-terminal-dimensions'
 import { useTheme } from '../../hooks/use-theme'
 import { getLatestFollowupToolCallId, useChatStore } from '../../state/chat-store'
 import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
-import { IS_FREEBUFF } from '../../utils/constants'
 import { Button } from '../button'
 
 import type { ToolRenderConfig } from './types'
@@ -226,7 +225,7 @@ const SuggestFollowupsItem = ({
   const theme = useTheme()
   const inputFocused = useChatStore((state) => state.inputFocused)
   const isFreebuffSessionOver = useFreebuffSessionStore(
-    (state) => IS_FREEBUFF && state.session?.status === 'ended',
+    (state) => state.session?.status === 'ended',
   )
   const setSuggestedFollowups = useChatStore(
     (state) => state.setSuggestedFollowups,

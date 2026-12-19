@@ -33,7 +33,7 @@ async function main() {
   await runBuffBench({
     sandbox: process.argv.includes('--freestyle') ? 'freestyle' : 'local',
     evalDataPaths: evalPaths,
-    agents: ['base2', 'external:claude'],
+    agents: ['base2-free-evals', 'external:claude'],
     taskIds: allTaskIds,
     taskConcurrency: 4,
     saveTraces,

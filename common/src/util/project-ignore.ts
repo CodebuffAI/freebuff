@@ -22,7 +22,11 @@ function normalizeRelativePath(filePath: string): string | null {
   return segments.join('/') || null
 }
 
-function testChain(chain: DirIgnore[], candidate: string): boolean {
+/**
+ * Whether the chain's last matching rule ignores exactly `candidate`, without
+ * looking at its parent directories (`isIgnoredByIgnoreChain` does both).
+ */
+export function testChain(chain: DirIgnore[], candidate: string): boolean {
   let ignored = false
   for (const { base, ig } of chain) {
     if (base && !candidate.startsWith(`${base}/`)) continue

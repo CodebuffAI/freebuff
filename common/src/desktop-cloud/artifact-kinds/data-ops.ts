@@ -31,6 +31,12 @@ export type BlockKind = DataBlock['kind']
 
 // ---- Grid span
 
+/** A block's width as the editor's Width menu names it, by span (DataBlocks.tsx, the agent's outline). */
+export const SPAN_LABEL: Record<number, string> = { 1: '¼ width', 2: '½ width', 3: '¾ width', 4: 'Full width' }
+
+/** A block's kind as the editor names it ("KPI", "Chart"). */
+export const BLOCK_KIND_LABEL: Record<BlockKind, string> = { kpi: 'KPI', chart: 'Chart', table: 'Table', text: 'Text', section: 'Section' }
+
 /** How many of the 4 grid columns a block fills: its `span`, else the kind's default. */
 export function blockSpan(block: DataBlock): number {
   if (block.span !== undefined) return block.span

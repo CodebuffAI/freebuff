@@ -31,7 +31,7 @@ const NOEXEC_TMP =
   'Failed to initialize OpenTUI render library: Failed to open library "/tmp/.5bfffdeb1fb7e7d2-00000001.so": /tmp/.5bfffdeb1fb7e7d2-00000001.so: failed to map segment from shared object'
 
 function embedded(name: string, bytes: Uint8Array) {
-  return Object.assign(new Blob([bytes]), { name })
+  return Object.assign(new Blob([new Uint8Array(bytes)]), { name })
 }
 
 function fakeLibraryBytes(size = 200 * 1024, seed = 7): Uint8Array {

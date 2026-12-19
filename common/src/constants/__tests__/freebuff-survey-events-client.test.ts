@@ -261,8 +261,10 @@ describe('createSurveyCardTracker', () => {
       surveyRef: '2',
       surface: 'cli',
     })
-    card.rendered()
-    card.viewed(0, 'role')
-    card.ended()
+    expect(() => {
+      card.rendered()
+      card.viewed(0, 'role')
+      card.ended()
+    }).not.toThrow()
   })
 })

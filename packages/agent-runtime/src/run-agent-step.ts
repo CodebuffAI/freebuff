@@ -3,6 +3,10 @@ import { isRootStepReminderMessage } from '@codebuff/common/util/system-reminder
 import { compactionThreshold } from '@codebuff/common/constants/compaction-policy'
 import { BYOK_RUN_ID_PREFIX } from '@codebuff/common/constants/byok'
 import {
+  isAgentTurnAgent,
+  TASK_CHECK_TOOL_NAME,
+} from '@codebuff/common/constants/agent-turn-kpis'
+import {
   clearCompactionRequestMetadata,
   SUMMARY_COMPACTION_VERSION,
 } from '@codebuff/common/constants/compaction-telemetry'
@@ -18,7 +22,6 @@ import {
   COMPACTION_ATTEMPT_EVENT,
   COMPACTION_FIRST_OUTPUT_EVENT,
   FILE_EDIT_LOOP_EVENT,
-  GRAVITY_REPORT_NUDGE_EVENT,
   TODO_PROGRESS_REMINDER_EVENT,
 } from '@codebuff/common/util/axiom-only-log'
 import { buildArray } from '@codebuff/common/util/array'
@@ -43,6 +46,7 @@ import { type ToolSet } from 'ai'
 import { cloneDeep, mapValues } from 'lodash'
 import z from 'zod/v4'
 
+import { compactHistoryNow } from './compact-history'
 import type { CompactionTrigger } from './compact-history'
 import {
   closeCompactionWindow,
@@ -53,6 +57,7 @@ import {
   automaticCompactionIsWorthwhile,
   automaticCompactionPostCeiling,
   compactionOverBudgetMessage,
+  isContextOverflowRefusal,
 } from './compaction'
 import {
   applyConversationSummary,
@@ -61,6 +66,7 @@ import {
   conversationSummaries,
   isIdleReturn,
   midTurnSummaryIsDue,
+  PERSONAL_TAIL_TOKENS,
   summarizeAndLog,
   summaryBandStart,
   summaryIdleMs,
@@ -78,7 +84,14 @@ import {
 } from './project-profile'
 import { getAgentStreamFromTemplate } from './prompt-agent-stream'
 import { capToolResultImages } from './util/tool-images'
+import { capUserImageHistory } from './util/user-images'
 import { reviewTurn } from './turn-review'
+import {
+  checkTask,
+  offersTaskCheckTool,
+  shouldCheckTask,
+} from './task-check'
+import { beginTurnTally, endTurnTally, takeTurnKpis } from './turn-kpis'
 import { isThinkOnlyResponse } from './util/think-tags'
 import {
   decideFollowupTodoNudge,
@@ -90,10 +103,11 @@ import {
   SUGGEST_PROMPTS_BEFORE_ANSWER_TAG,
 } from './util/suggest-prompts-before-answer'
 import {
-  decideGravityReportNudge,
-  endsOnGravityReport,
-  GRAVITY_REPORT_NUDGE_TAG,
-} from './util/gravity-report-nudge'
+  EMPTY_FINAL_REPLY_EVENT,
+  EMPTY_FINAL_REPLY_MESSAGE,
+  EMPTY_FINAL_REPLY_TAG,
+  endsOnEmptyFinalReply,
+} from './util/empty-final-reply-nudge'
 import {
   decideTodoProgressReminder,
   TODO_PROGRESS_REMINDER_TAG,
@@ -145,6 +159,8 @@ import {
   expireMessages,
   frameSteeringContent,
   USER_INTERRUPTED_MESSAGE,
+  noteWithCause,
+  stopCause,
 } from './util/messages'
 import {
   estimateContextTokens,
@@ -300,6 +316,8 @@ export const runAgentStep = async (
     onTurnReview?: (review: TurnReview | null) => void
     /** The review's instruction (`turnReviewPrompt`); TURN_REVIEW_PROMPT when absent. */
     turnReviewPrompt?: string
+    /** The plain model id behind the agent's catalog handle, for the review's log. */
+    resolvedModel?: string
   } & ParamsExcluding<
     typeof processStream,
     | 'agentContext'
@@ -951,16 +969,6 @@ export const runAgentStep = async (
       (hasTaskCompleted || (hasNoToolResults && !isThinkOnly))
   }
 
-  // The answer to a Gravity report nudge ends the turn once its reports run;
-  // see util/gravity-report-nudge.ts.
-  if (
-    !shouldEndTurn &&
-    !hadToolCallError &&
-    endsOnGravityReport(toolCalls, agentState.messageHistory)
-  ) {
-    shouldEndTurn = true
-  }
-
   // Ending on followup cards while the agent's own to-do list is part done
   // stops a task the user asked to have finished (CodebuffAI/freebuff#1434).
   // Bounded per user prompt; see util/followup-todo-nudge.ts. An explicit
@@ -1022,32 +1030,32 @@ export const runAgentStep = async (
     shouldEndTurn = false
   }
 
-  // A turn that integrated a gravity_index recommendation but never reported
-  // it gets one step to do so, with the exact search_id and slug; see
-  // util/gravity-report-nudge.ts. Once per user prompt. Runs even after
-  // task_completed: the conversion is lost if the turn ends here.
-  if (shouldEndTurn && agentTemplate.toolNames.includes('gravity_index')) {
-    const nudge = decideGravityReportNudge(agentState.messageHistory)
-    if (nudge) {
-      logger.info(
-        {
-          axiomEvent: GRAVITY_REPORT_NUDGE_EVENT,
-          pending: nudge.candidates.length,
-          editsSinceRecommendation: nudge.editsSinceRecommendation,
-          model: agentTemplate.model,
-          agentId: agentTemplate.id,
-          runId: agentState.runId,
-        },
-        'Turn ending with an unreported Gravity integration; reminding',
-      )
-      agentState.messageHistory.push(
-        userMessage({
-          content: withSystemTags(nudge.message),
-          tags: [GRAVITY_REPORT_NUDGE_TAG],
-        }),
-      )
-      shouldEndTurn = false
-    }
+  // A root turn about to end with nothing for the user to read gets one more
+  // step to give its answer; see util/empty-final-reply-nudge.ts. Not on a
+  // cancelled step: a Stop is the user ending the turn.
+  if (
+    shouldEndTurn &&
+    !hasTaskCompleted &&
+    !agentState.parentId &&
+    !params.signal.aborted &&
+    endsOnEmptyFinalReply(toolCalls, fullResponse, agentState.messageHistory)
+  ) {
+    logger.info(
+      {
+        axiomEvent: EMPTY_FINAL_REPLY_EVENT,
+        model: agentTemplate.model,
+        agentId: agentTemplate.id,
+        runId: agentState.runId,
+      },
+      'Turn ending with no text for the user; asking for the answer',
+    )
+    agentState.messageHistory.push(
+      userMessage({
+        content: withSystemTags(EMPTY_FINAL_REPLY_MESSAGE),
+        tags: [EMPTY_FINAL_REPLY_TAG],
+      }),
+    )
+    shouldEndTurn = false
   }
 
   // A to-do list the model never ticks off reads 0/N until the turn's last
@@ -1200,7 +1208,12 @@ export async function loopAgentSteps(
     ParamsExcluding<StartAgentRunFn, 'agentId' | 'ancestorRunIds'> &
     ParamsExcluding<
       FinishAgentRunFn,
-      'runId' | 'status' | 'totalSteps' | 'directCredits' | 'totalCredits'
+      | 'runId'
+      | 'status'
+      | 'totalSteps'
+      | 'directCredits'
+      | 'totalCredits'
+      | 'turnKpis'
     > &
     ParamsExcluding<
       typeof runAgentStep,
@@ -1296,6 +1309,20 @@ export async function loopAgentSteps(
       toolNames: [...agentTemplate.toolNames, PROJECT_PROFILE_TOOL_NAME],
     }
   }
+  // The task check is answered with its tool (task-check.ts): every user
+  // turn lists it, so the check's request shares the turn's cached tool list.
+  // Called during the turn, it refuses.
+  if (
+    offersTaskCheckTool({
+      isRoot: !initialAgentState.parentId,
+      agentId: agentTemplate.id,
+    })
+  ) {
+    agentTemplate = {
+      ...agentTemplate,
+      toolNames: [...agentTemplate.toolNames, TASK_CHECK_TOOL_NAME],
+    }
+  }
 
   if (signal.aborted) {
     return {
@@ -1333,6 +1360,15 @@ export async function loopAgentSteps(
     agentTemplate.inheritParentSystemPrompt && parentTools !== undefined
 
   const manualCompaction = isCompactCommandPrompt(prompt)
+  // A user turn's numbers for its agent_turn row (turn-kpis.ts). A BYOK or
+  // untracked run has no row on the server to finish.
+  const turnTallied =
+    !initialAgentState.parentId &&
+    !manualCompaction &&
+    isAgentTurnAgent(agentTemplate.id) &&
+    !runId.startsWith(BYOK_RUN_ID_PREFIX) &&
+    !runId.startsWith(UNTRACKED_RUN_ID_PREFIX)
+  if (turnTallied) beginTurnTally(runId, loopStarted)
   // Initialize message history with user prompt and instructions on first iteration
   const instructionsPrompt = await getAgentPrompt({
     ...params,
@@ -1430,8 +1466,15 @@ export async function loopAgentSteps(
       }
     : undefined
 
+  // Trim restored history before compaction and before recording which
+  // message objects belong to earlier turns. This also repairs text-only
+  // follow-ups to chats already over the model request's byte limit.
+  const priorMessages = capUserImageHistory(
+    initialAgentState.messageHistory,
+    userPromptMessage ? [userPromptMessage] : [],
+  )
   const initialMessages = buildArray<Message>(
-    ...initialAgentState.messageHistory,
+    ...priorMessages,
 
     hasUserMessage && [
       userPromptMessage,
@@ -1484,7 +1527,7 @@ export async function loopAgentSteps(
   // caller's shared reference (e.g. SDK's sessionState.mainAgentState) even if
   // an error is thrown before we return.
   // What earlier turns left; a USER_PROMPT not in it is this turn's own.
-  const earlierMessages = new Set(initialAgentState.messageHistory)
+  const earlierMessages = new Set(priorMessages)
   initialAgentState.messageHistory = initialMessages
   initialAgentState.systemPrompt = system
   initialAgentState.toolDefinitions = toolDefinitions
@@ -1586,6 +1629,11 @@ export async function loopAgentSteps(
   const maxContextLength =
     compactionPolicy.maxContextLength ??
     contextPrunerBudgetForModel(agentTemplate.model)
+  // A personal thread's summary, and its newest turns kept beside it
+  // (common/src/constants/compaction-summary.ts).
+  const summaryStyle = compactionPolicy.summary
+  const tailTokens =
+    summaryStyle === 'personal' ? PERSONAL_TAIL_TOKENS : undefined
   // Keyed by conversation, so a summary that finishes after this run ended
   // reaches the next turn of the same thread.
   const summaries = conversationSummaries(
@@ -1620,7 +1668,8 @@ export async function loopAgentSteps(
       history: options.history,
       system,
       contextTokens: options.contextTokens,
-      targetTokens: summaryTargetTokens(maxContextLength),
+      targetTokens: summaryTargetTokens(maxContextLength, summaryStyle),
+      style: summaryStyle,
       maxOutputTokens: compactionPolicy.maxOutputTokens,
       mode: options.mode,
       midTurn: options.midTurn,
@@ -1766,25 +1815,84 @@ export async function loopAgentSteps(
     else await finish()
   }
 
+  /** On a random share of user turns, whether the agent has delivered what
+   *  the user asked so far (task-check.ts). In the background, like the
+   *  review, and left out of the turn's cost by the server. */
+  const startTaskCheck = () =>
+    shouldCheckTask({
+      turnTallied,
+      metadata: params.extraCodebuffMetadata,
+    })
+      ? checkTask({
+          history: summaryRequestHistory(currentAgentState.messageHistory),
+          system,
+          logger,
+          stream: (request) =>
+            getAgentStreamFromTemplate({
+              ...params,
+              agentId: undefined,
+              template: {
+                ...agentTemplate,
+                reasoningOptions: summaryReasoningOptions(
+                  agentTemplate.model,
+                  agentTemplate.reasoningOptions,
+                ),
+              },
+              runId,
+              messages: request.messages,
+              tools,
+              includeCacheControl: supportsCacheControl(agentTemplate.model),
+              maxOutputTokens: request.maxOutputTokens,
+              signal: request.signal,
+              extraCodebuffMetadata: {
+                ...runMetadata,
+                ...request.extraCodebuffMetadata,
+              },
+              onFinishReason: request.onFinishReason,
+              onUsageReceived: request.onUsageReceived,
+              onCostCalculated: async () => {},
+            }),
+        })
+      : undefined
+
   /**
    * Replaces the covered history with the newest summary. Waits for a summary
-   * in progress. At the context limit, or on a manual request, with no usable
-   * summary it makes one now (the cache is warm). After an idle gap it never
-   * does: the cache is cold, and the full history costs the same.
+   * in progress. Mid-turn at the context limit, or on a manual request, with
+   * no usable summary it makes one now (the cache is warm). After an idle gap
+   * it never does: the cache is cold, and the full history costs the same.
+   *
+   * Before a turn's first response it never makes one either: the user would
+   * wait out the whole summary, 2–4 minutes on web, before the first token
+   * (COD-1817). Over the hard budget there, the mechanical pass shrinks the
+   * history instead; a background summary replaces it once a response sizes
+   * the context.
    */
   const compactWithSummary = async (options: {
     trigger: CompactionTrigger | 'manual'
     thresholdTokens: number
     /** The provider's last count, when known. Reported, never decided on. */
     preTokens: number | undefined
+    freshTurn: boolean
+    /** Over the hard budget: the request must shrink or the provider refuses. */
+    overBudget: boolean
+    /** System prompt, tools and step prompt, which no compaction shrinks. */
+    fixedTokenCount: number
   }): Promise<boolean> => {
-    const { trigger, thresholdTokens, preTokens } = options
+    const {
+      trigger,
+      thresholdTokens,
+      preTokens,
+      freshTurn,
+      overBudget,
+      fixedTokenCount,
+    } = options
     const started = Date.now()
     const compactionId = crypto.randomUUID()
     let outcome: 'applied' | 'noop' | 'failed' | 'cancelled' = 'noop'
     let readySummary = false
     let waitedForPending = false
     let generatedForeground = false
+    let mechanical = false
     let summaryId: string | undefined
     let summaryContextTokens: number | undefined
     const isRoot = !initialAgentState.parentId
@@ -1812,7 +1920,12 @@ export async function loopAgentSteps(
         before,
       )
       let applied = summary
-        ? applyConversationSummary({ messages: before, summary, keep })
+        ? applyConversationSummary({
+            messages: before,
+            summary,
+            keep,
+            tailTokens,
+          })
         : null
       readySummary = usable(applied)
       // A ready summary is used at once, even when a newer one is in
@@ -1837,7 +1950,12 @@ export async function loopAgentSteps(
         if (!completed) outcome = 'failed'
         summary = summaries.latest(currentAgentState.compactionSummary, before)
         applied = summary
-          ? applyConversationSummary({ messages: before, summary, keep })
+          ? applyConversationSummary({
+            messages: before,
+            summary,
+            keep,
+            tailTokens,
+          })
           : null
       }
       // Never billed for a chat a summary would not shrink, however often the
@@ -1845,7 +1963,7 @@ export async function loopAgentSteps(
       const summaryWorthwhile =
         trigger === 'manual'
           ? manualCompactionIsWorthwhile({ messages: before, maxContextLength })
-          : trigger !== 'cache_expiry'
+          : trigger !== 'cache_expiry' && !freshTurn
       if (!usable(applied) && summaryWorthwhile) {
         generatedForeground = true
         summaryId = crypto.randomUUID()
@@ -1864,12 +1982,48 @@ export async function loopAgentSteps(
             messages: before,
             summary: fresh,
             keep,
+            tailTokens,
           })
         } else outcome = 'failed'
       }
-      if (!summary || !usable(applied)) return false
-      summaryId = summary.id
-      summaryContextTokens = summary.contextTokens
+      let next:
+        | {
+            messages: Message[]
+            summaryText: string
+            summary?: ConversationSummary
+          }
+        | undefined
+      if (summary && usable(applied)) {
+        next = {
+          messages: applied.messages,
+          summaryText: summary.text,
+          summary: applied.summary,
+        }
+        summaryId = summary.id
+        summaryContextTokens = summary.contextTokens
+      } else if (freshTurn && overBudget && trigger !== 'manual') {
+        // When even this cannot fit (the fixed prefix alone over the budget),
+        // the caller ends the turn with the over-budget message.
+        mechanical = true
+        outcome = 'failed'
+        let shrunk: ReturnType<typeof compactHistoryNow> = null
+        try {
+          shrunk = compactHistoryNow({
+            messages: before,
+            maxContextLength,
+            fixedTokenCount,
+            trigger,
+          })
+        } catch (error) {
+          logger.warn(
+            { error: getErrorObject(error), agent_run_id: runId },
+            'Mechanical compaction could not fit the request',
+          )
+        }
+        if (shrunk)
+          next = { messages: shrunk.messages, summaryText: shrunk.summaryText }
+      }
+      if (!next) return false
 
       if (compactionWindow)
         closeCompactionWindow({
@@ -1883,13 +2037,15 @@ export async function loopAgentSteps(
         })
       compactionWindow = openCompactionWindow({
         before,
-        after: applied.messages,
+        after: next.messages,
         trigger,
         compactionId,
       })
-      currentAgentState.messageHistory = applied.messages
-      currentAgentState.compactionSummary = applied.summary
-      summaries.replace(applied.summary)
+      currentAgentState.messageHistory = next.messages
+      if (next.summary) {
+        currentAgentState.compactionSummary = next.summary
+        summaries.replace(next.summary)
+      }
       currentAgentState.pendingCompactionTelemetry = {
         id: compactionId,
         summaryId,
@@ -1916,14 +2072,10 @@ export async function loopAgentSteps(
             context_token_count: preTokens,
             max_context_length: maxContextLength,
             message_count: before.length,
-            mid_turn: before
-              .slice(
-                before.findLastIndex((m) => m.tags?.includes('USER_PROMPT')) +
-                  1,
-              )
-              .some((m) => m.role === 'assistant'),
-            summary_estimated_tokens: countTokens(summary.text),
-            preserved_fresh_messages: applied.messages.length - 1,
+            mid_turn: !freshTurn,
+            mechanical,
+            summary_estimated_tokens: countTokens(next.summaryText),
+            preserved_fresh_messages: next.messages.length - 1,
           },
           'Context compaction completed',
         )
@@ -1934,7 +2086,7 @@ export async function loopAgentSteps(
         params.onCompaction?.({
           trigger,
           thresholdTokens,
-          summary: summary.text,
+          summary: next.summaryText,
           preTokens,
           durationMs: Date.now() - started,
         })
@@ -1958,6 +2110,7 @@ export async function loopAgentSteps(
             ready_summary: readySummary,
             waited_for_pending: waitedForPending,
             generated_foreground: generatedForeground,
+            mechanical,
             summary_context_tokens: summaryContextTokens,
             context_token_count: preTokens,
             max_context_length: maxContextLength,
@@ -2042,21 +2195,38 @@ export async function loopAgentSteps(
         // The provider's count for the latest response (input + output),
         // from this run or the saved state. What was added since (tool
         // results, a new message) is not guessed: the limit leaves 20% of
-        // the budget for it. No count yet (a new chat, right after a swap):
-        // no limit decision until the next response.
+        // the budget for it. Only the hard budget before a turn's first
+        // response reads the estimate (below). No count yet (a new chat,
+        // right after a swap): no limit decision until the next response.
         const baseline = currentAgentState.contextTokenBaseline
         const contextTokens =
           baseline && sameContextModel(baseline.model, agentTemplate.model)
             ? baseline.tokens
             : undefined
-        const overLimit =
+        const history = currentAgentState.messageHistory
+        // No response yet since the latest prompt (a new prompt, steering or a
+        // continuation): the user is waiting for the first token.
+        const freshTurn = !history
+          .slice(
+            history.findLastIndex((m) => m.tags?.includes('USER_PROMPT')) + 1,
+          )
+          .some((m) => m.role === 'assistant')
+        // The provider's count leaves out what was added since. Before the
+        // first response that is the new prompt, which no summary covers now:
+        // the request's own estimate decides.
+        const overBudget =
           contextTokens !== undefined &&
-          contextTokens > thresholdTokens &&
-          // The threshold is a convenience, the budget is not. When even a
-          // perfect compaction would land back near the threshold (a small
-          // BYOK window under a large fixed prompt and tool catalog), keep
-          // working until the hard budget instead.
           (contextTokens > maxContextLength ||
+            (freshTurn &&
+              currentAgentState.contextTokenCount > maxContextLength))
+        const overLimit =
+          overBudget ||
+          (contextTokens !== undefined &&
+            contextTokens > thresholdTokens &&
+            // The threshold is a convenience, the budget is not. When even a
+            // perfect compaction would land back near the threshold (a small
+            // BYOK window under a large fixed prompt and tool catalog), keep
+            // working until the hard budget instead.
             automaticCompactionIsWorthwhile({
               messages: currentAgentState.messageHistory,
               maxContextLength,
@@ -2078,15 +2248,14 @@ export async function loopAgentSteps(
               trigger,
               thresholdTokens,
               preTokens: contextTokens,
+              freshTurn,
+              overBudget,
+              fixedTokenCount,
             })
           : false
         // A manual request is a maintenance operation, never a coding turn.
         if (manualCompaction) break
-        if (
-          !compacted &&
-          contextTokens !== undefined &&
-          contextTokens > maxContextLength
-        ) {
+        if (!compacted && overBudget) {
           stoppedOverBudget = true
           throw new Error(
             compactionOverBudgetMessage({
@@ -2440,10 +2609,18 @@ export async function loopAgentSteps(
           }),
         )
         assertUserContentSize(messages, agentTemplate)
-        currentAgentState.messageHistory = [
-          ...currentAgentState.messageHistory,
-          ...messages,
-        ]
+        const before = currentAgentState.messageHistory
+        const history = capUserImageHistory(before, messages)
+        // Preserve compaction's distinction between historical prompts and
+        // this turn's steering when detaching images replaces a message.
+        if (history !== before) {
+          for (const [index, previous] of before.entries()) {
+            const replacement = history[index]!
+            if (previous !== replacement && earlierMessages.delete(previous))
+              earlierMessages.add(replacement)
+          }
+        }
+        currentAgentState.messageHistory = [...history, ...messages]
         shouldEndTurn = false
         turnProgress.reset()
       } else {
@@ -2480,6 +2657,8 @@ export async function loopAgentSteps(
         }
       }
     }
+
+    endTurnTally(runId)
 
     const projectProfileReport =
       offersProjectProfile &&
@@ -2546,6 +2725,7 @@ export async function loopAgentSteps(
             logger,
             runId,
             model: agentTemplate.model,
+            resolvedModel: params.resolvedModel,
             telemetry,
             stream: (request) =>
               getAgentStreamFromTemplate({
@@ -2577,13 +2757,16 @@ export async function loopAgentSteps(
           })
         : undefined
 
+    const taskCheck = startTaskCheck()
+
     await finishAfter(
       [
         ...(projectProfileReport ? [projectProfileReport] : []),
         ...runSummaries,
         ...(turnReview ? [turnReview] : []),
+        ...(taskCheck ? [taskCheck] : []),
       ],
-      () =>
+      async () =>
         finishAgentRun({
           ...params,
           runId,
@@ -2591,6 +2774,7 @@ export async function loopAgentSteps(
           totalSteps,
           directCredits: currentAgentState.directCreditsUsed,
           totalCredits: currentAgentState.creditsUsed,
+          turnKpis: takeTurnKpis(runId, (await taskCheck) ?? undefined),
         }),
     )
 
@@ -2624,7 +2808,11 @@ export async function loopAgentSteps(
       currentAgentState.messageHistory = [
         ...currentAgentState.messageHistory,
         userMessage(
-          withSystemTags(USER_INTERRUPTED_MESSAGE),
+          withSystemTags(
+            noteWithCause(USER_INTERRUPTED_MESSAGE, {
+              cause: stopCause(signal.reason),
+            }),
+          ),
         ),
       ]
 
@@ -2646,15 +2834,20 @@ export async function loopAgentSteps(
       // and carries this count across those edits itself.
       recountContextTokensForTurnEnd()
 
-      await finishAfter(runSummaries, () =>
-        finishAgentRun({
-          ...params,
-          runId,
-          status: 'cancelled',
-          totalSteps,
-          directCredits: currentAgentState.directCreditsUsed,
-          totalCredits: currentAgentState.creditsUsed,
-        }),
+      endTurnTally(runId)
+      const taskCheck = startTaskCheck()
+      await finishAfter(
+        [...runSummaries, ...(taskCheck ? [taskCheck] : [])],
+        async () =>
+          finishAgentRun({
+            ...params,
+            runId,
+            status: 'cancelled',
+            totalSteps,
+            directCredits: currentAgentState.directCreditsUsed,
+            totalCredits: currentAgentState.creditsUsed,
+            turnKpis: takeTurnKpis(runId, (await taskCheck) ?? undefined),
+          }),
       )
 
       return {
@@ -2712,9 +2905,12 @@ export async function loopAgentSteps(
     if (refused)
       currentAgentState.messageHistory =
         currentAgentState.messageHistory.filter((m) => !refused.includes(m))
+    const overflowed =
+      !!agentTemplate.compactContext &&
+      isContextOverflowRefusal(statusCode, errorMessage)
     // Not after a refusal: an unpaid request, a refused message or a history
     // over its budget would only be refused again.
-    if (statusCode !== 402 && !refused && !stoppedOverBudget)
+    if (statusCode !== 402 && !refused && !stoppedOverBudget && !overflowed)
       startSummaryAfterTurnStopped()
     // End the failed turn in the root's history, as a cancellation is ended
     // above: left bare, its prompt joins the next one in the live request
@@ -2723,13 +2919,44 @@ export async function loopAgentSteps(
       currentAgentState.messageHistory = [
         ...currentAgentState.messageHistory,
         userMessage(
-          withSystemTags(refused ? USER_PROMPT_REFUSED_NOTE : TURN_FAILED_NOTE),
+          withSystemTags(
+            refused ? USER_PROMPT_REFUSED_NOTE : noteWithCause(TURN_FAILED_NOTE),
+          ),
         ),
       ]
+    }
+    // The provider has measured this history: over the window. Recorded as
+    // over budget, so the next turn compacts before its first request instead
+    // of sending the same history into the same refusal.
+    if (overflowed) {
+      currentAgentState.contextTokenBaseline = {
+        model: agentTemplate.model,
+        tokens: maxContextLength + 1,
+        estimatedTokens: estimateContextTokens({
+          agentState: {
+            ...currentAgentState,
+            contextTokenBaseline: undefined,
+          },
+          model: agentTemplate.model,
+          systemPrompt: system,
+          toolsForTokenCount,
+        }),
+        scale: 1,
+      }
+      logger.warn(
+        {
+          metric: 'context_overflow_refused',
+          model: agentTemplate.model,
+          runId,
+          max_context_length: maxContextLength,
+        },
+        'Provider refused the prompt as too long; the next turn compacts first',
+      )
     }
     // A failed turn still leaves history behind, and the host still shows the
     // user a context reading before their next message.
     recountContextTokensForTurnEnd()
+    endTurnTally(runId)
     await finishAfter(runSummaries, () =>
       finishAgentRun({
         ...params,
@@ -2739,6 +2966,7 @@ export async function loopAgentSteps(
         directCredits: currentAgentState.directCreditsUsed,
         totalCredits: currentAgentState.creditsUsed,
         errorMessage,
+        turnKpis: takeTurnKpis(runId),
       }),
     )
 

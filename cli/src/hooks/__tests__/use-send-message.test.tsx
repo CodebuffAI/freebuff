@@ -8,10 +8,20 @@ import { createRoot, flushSync } from '@opentui/react'
 import React, { useEffect, useRef } from 'react'
 
 import { useSendMessage } from '../use-send-message'
-import { useAgentValidation } from '../use-agent-validation'
+import {
+  __resetAgentValidationCacheForTests,
+  useAgentValidation,
+} from '../use-agent-validation'
 import { setProjectRoot, tryGetProjectRoot } from '../../project-files'
 import { useChatStore } from '../../state/chat-store'
+import { freebuffChatModel } from '../../state/freebuff-chat-store'
+import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
+import { useByokSelectionStore } from '../../utils/byok'
 import { stopActiveRun } from '../../utils/active-run'
+import {
+  __resetLocalAgentRegistryForTests,
+  __setUserAgentsForTests,
+} from '../../utils/local-agent-registry'
 import { setChatDirOverrideForTesting } from '../../utils/run-state-storage'
 
 import {
@@ -86,7 +96,6 @@ const Host = () => {
       droppedCopies.push(content)
     },
     continueChat: false,
-    subscriptionData: null,
     getClient: async () => fakeClient as any,
   })
 
@@ -167,11 +176,21 @@ beforeEach(() => {
   setProjectRoot(process.cwd())
   setChatDirOverrideForTesting(testRoot)
   useChatStore.getState().reset()
+  // A live session on the chat's model, so a send runs instead of waiting on
+  // admission (freebuffChatNeedsAdmission).
+  // Freebuff's own source, whatever BYOK selection the settings file holds.
+  useByokSelectionStore.setState({ selected: undefined })
+  useFreebuffSessionStore.setState({
+    session: { status: 'active', model: freebuffChatModel() } as never,
+  })
 })
 
 afterEach(() => {
   globalThis.fetch = originalFetch
+  __resetLocalAgentRegistryForTests()
+  __resetAgentValidationCacheForTests()
   stopActiveRun('process-exit')
+  useFreebuffSessionStore.setState({ session: null })
   setChatDirOverrideForTesting(undefined)
   setProjectRoot(originalProjectRoot)
   fs.rmSync(testRoot, { recursive: true, force: true })
@@ -219,13 +238,20 @@ describe('useSendMessage continuation state', () => {
     'shows a $name before running the model and allows retry',
     async ({ respond, detail, reason }) => {
       useHostedValidation = true
+      __setUserAgentsForTests({
+        'my-agent': {
+          id: 'my-agent',
+          displayName: 'My agent',
+          model: 'openai/gpt-5',
+        } as any,
+      })
       globalThis.fetch = Object.assign(respond, {
         preconnect: originalFetch.preconnect,
       }) as typeof fetch
       const { setup, root } = await mountHost()
       let retry: Promise<void> | undefined
       try {
-        await sendMessageFromHost!({ content: 'hi', agentMode: 'DEFAULT' })
+        await sendMessageFromHost!({ content: 'hi', agentMode: 'LITE' })
         expect(runCalls).toHaveLength(0)
         const messages = useChatStore.getState().messages
         expect(
@@ -247,7 +273,7 @@ describe('useSendMessage continuation state', () => {
         ) as typeof fetch
         retry = sendMessageFromHost!({
           content: 'hi again',
-          agentMode: 'DEFAULT',
+          agentMode: 'LITE',
         })
         await waitFor('retry SDK run', () => runCalls.length === 1)
       } finally {
@@ -259,11 +285,35 @@ describe('useSendMessage continuation state', () => {
     },
   )
 
+  test('sends without a validation request when there are no user agents', async () => {
+    useHostedValidation = true
+    let fetches = 0
+    globalThis.fetch = Object.assign(
+      async (): Promise<Response> => {
+        fetches++
+        throw new Error('Connection reset')
+      },
+      { preconnect: originalFetch.preconnect },
+    ) as typeof fetch
+    const { setup, root } = await mountHost()
+    let send: Promise<void> | undefined
+    try {
+      send = sendMessageFromHost!({ content: 'hi', agentMode: 'LITE' })
+      await waitFor('SDK run', () => runCalls.length === 1)
+      expect(fetches).toBe(0)
+    } finally {
+      settlePendingRuns()
+      await send
+      flushSync(() => root.unmount())
+      setup.renderer.destroy()
+    }
+  })
+
   test('shows a fallback when validation refuses without error details', async () => {
     validateBeforeSend = async () => ({ success: false, errors: [] })
     const { setup, root } = await mountHost()
     try {
-      await sendMessageFromHost!({ content: 'hi', agentMode: 'DEFAULT' })
+      await sendMessageFromHost!({ content: 'hi', agentMode: 'LITE' })
       expect(runCalls).toHaveLength(0)
       const messages = useChatStore.getState().messages
       expect(messages.at(-1)?.variant).toBe('error')
@@ -279,7 +329,7 @@ describe('useSendMessage continuation state', () => {
     const { setup, root } = await mountHost()
     const run = sendMessageFromHost!({
       content: 'finish',
-      agentMode: 'DEFAULT',
+      agentMode: 'LITE',
     })
 
     try {
@@ -320,7 +370,7 @@ describe('useSendMessage continuation state', () => {
 
     try {
       runs.push(
-        sendMessageFromHost!({ content: 'first', agentMode: 'DEFAULT' }),
+        sendMessageFromHost!({ content: 'first', agentMode: 'LITE' }),
       )
       await waitFor('first SDK run', () => runCalls.length === 1)
 
@@ -330,7 +380,7 @@ describe('useSendMessage continuation state', () => {
       await runs[0]
 
       runs.push(
-        sendMessageFromHost!({ content: 'after error', agentMode: 'DEFAULT' }),
+        sendMessageFromHost!({ content: 'after error', agentMode: 'LITE' }),
       )
       await waitFor('second SDK run', () => runCalls.length === 2)
 
@@ -341,7 +391,7 @@ describe('useSendMessage continuation state', () => {
       stopActiveRun('user-interrupt')
 
       runs.push(
-        sendMessageFromHost!({ content: 'after abort', agentMode: 'DEFAULT' }),
+        sendMessageFromHost!({ content: 'after abort', agentMode: 'LITE' }),
       )
       await waitFor('third SDK run', () => runCalls.length === 3)
 
@@ -358,7 +408,7 @@ describe('useSendMessage continuation state', () => {
       await runs[1]
 
       runs.push(
-        sendMessageFromHost!({ content: 'after late', agentMode: 'DEFAULT' }),
+        sendMessageFromHost!({ content: 'after late', agentMode: 'LITE' }),
       )
       await waitFor('fourth SDK run', () => runCalls.length === 4)
 
@@ -381,7 +431,7 @@ describe('useSendMessage continuation state', () => {
     }
 
     try {
-      runs.push(sendMessageFromHost!({ content: 'fix it', agentMode: 'DEFAULT' }))
+      runs.push(sendMessageFromHost!({ content: 'fix it', agentMode: 'LITE' }))
       await waitFor('first SDK run', () => runCalls.length === 1)
       runCalls[0].runConfig.onStateSnapshot(
         makeCancelledRunState('snap', [prompt, step], STATE_SNAPSHOT_INTERRUPTION_MESSAGE),
@@ -390,7 +440,7 @@ describe('useSendMessage continuation state', () => {
       stopActiveRun('user-interrupt')
 
       // The next prompt can start before the aborted run returns.
-      runs.push(sendMessageFromHost!({ content: 'go on', agentMode: 'DEFAULT' }))
+      runs.push(sendMessageFromHost!({ content: 'go on', agentMode: 'LITE' }))
       await waitFor('second SDK run', () => runCalls.length === 2)
       // The snapshot is as old as the step it was taken at; the idle clock
       // starts at the stop.
@@ -413,7 +463,7 @@ describe('useSendMessage continuation state', () => {
         makeCancelledRunState('late', [prompt, step, laterStep], USER_INTERRUPTED_MESSAGE),
       )
       await runs[0]
-      runs.push(sendMessageFromHost!({ content: 'third', agentMode: 'DEFAULT' }))
+      runs.push(sendMessageFromHost!({ content: 'third', agentMode: 'LITE' }))
       await waitFor('third SDK run', () => runCalls.length === 3)
       expect(runCalls[2].runConfig.previousRun.traceSessionId).toBe('trace-second')
     } finally {
@@ -435,7 +485,7 @@ describe('useSendMessage continuation state', () => {
     }
 
     try {
-      runs.push(sendMessageFromHost!({ content: 'fix it', agentMode: 'DEFAULT' }))
+      runs.push(sendMessageFromHost!({ content: 'fix it', agentMode: 'LITE' }))
       await waitFor('first SDK run', () => runCalls.length === 1)
       runCalls[0].runConfig.onStateSnapshot(
         makeCancelledRunState('snap', [prompt, step], STATE_SNAPSHOT_INTERRUPTION_MESSAGE),
@@ -455,7 +505,7 @@ describe('useSendMessage continuation state', () => {
       ]
       expect(historyTexts(savedRunState())).toEqual(expected)
 
-      runs.push(sendMessageFromHost!({ content: 'go on', agentMode: 'DEFAULT' }))
+      runs.push(sendMessageFromHost!({ content: 'go on', agentMode: 'LITE' }))
       await waitFor('second SDK run', () => runCalls.length === 2)
       expect(historyTexts(runCalls[1].runConfig.previousRun)).toEqual(expected)
     } finally {
@@ -472,7 +522,7 @@ describe('useSendMessage continuation state', () => {
     const prompt = { role: 'user', content: [{ type: 'text', text: 'fix it' }] }
 
     try {
-      runs.push(sendMessageFromHost!({ content: 'fix it', agentMode: 'DEFAULT' }))
+      runs.push(sendMessageFromHost!({ content: 'fix it', agentMode: 'LITE' }))
       await waitFor('first SDK run', () => runCalls.length === 1)
       stopActiveRun('user-interrupt')
       // What the SDK returns on an abort before the runtime started.
@@ -481,7 +531,7 @@ describe('useSendMessage continuation state', () => {
       )
       await runs[0]
 
-      runs.push(sendMessageFromHost!({ content: 'go on', agentMode: 'DEFAULT' }))
+      runs.push(sendMessageFromHost!({ content: 'go on', agentMode: 'LITE' }))
       await waitFor('second SDK run', () => runCalls.length === 2)
       expect(historyTexts(runCalls[1].runConfig.previousRun)).toEqual([
         'fix it',
@@ -520,7 +570,7 @@ describe('useSendMessage continuation state', () => {
       const { setup, root } = await mountHost()
       const run = sendMessageFromHost!({
         content: 'same text',
-        agentMode: 'DEFAULT',
+        agentMode: 'LITE',
       })
       try {
         await waitFor('SDK run', () => runCalls.length === 1)
@@ -540,12 +590,12 @@ describe('useSendMessage continuation state', () => {
     const { setup, root } = await mountHost()
     const runs: Promise<void>[] = []
     try {
-      runs.push(sendMessageFromHost!({ content: 'one', agentMode: 'DEFAULT' }))
+      runs.push(sendMessageFromHost!({ content: 'one', agentMode: 'LITE' }))
       await waitFor('first SDK run', () => runCalls.length === 1)
       runCalls[0].resolve(makeRunState('failed'))
       await runs[0]
 
-      runs.push(sendMessageFromHost!({ content: 'two', agentMode: 'DEFAULT' }))
+      runs.push(sendMessageFromHost!({ content: 'two', agentMode: 'LITE' }))
       await waitFor('second SDK run', () => runCalls.length === 2)
       runCalls[1].reject({ statusCode: 403, error: 'free_mode_unavailable' })
       await runs[1]
@@ -567,7 +617,7 @@ describe('useSendMessage continuation state', () => {
       const prompt = { role: 'user', content: [{ type: 'text', text: 'old chat' }] }
 
       try {
-        runs.push(sendMessageFromHost!({ content: 'old chat', agentMode: 'DEFAULT' }))
+        runs.push(sendMessageFromHost!({ content: 'old chat', agentMode: 'LITE' }))
         await waitFor('first SDK run', () => runCalls.length === 1)
         runCalls[0].runConfig.onStateSnapshot(
           makeCancelledRunState('snap', [prompt], STATE_SNAPSHOT_INTERRUPTION_MESSAGE),

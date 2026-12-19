@@ -7,14 +7,16 @@
  */
 import { extractApiErrorDetails } from '@codebuff/common/util/error'
 import { APICallError, streamText } from 'ai'
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 
 import { getModelForRequest } from '../model-provider'
+import { onFakeRetryClock } from '../../../test/fake-retry-clock'
 
 const originalFetch = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = originalFetch
+  jest.useRealTimers()
 })
 
 const REFUNDED = {
@@ -95,24 +97,24 @@ describe('a refunded or superseded start (409 session_superseded)', () => {
       message: 'try again',
     })
 
-    await failureOf(1)
+    await onFakeRetryClock(() => failureOf(1))
 
     expect(server.calls()).toBe(2)
-  }, 15_000)
+  })
 
   test('a 409 whose body is not JSON is still retried', async () => {
     const server = serve(409, 'Conflict')
 
-    await failureOf(1)
+    await onFakeRetryClock(() => failureOf(1))
 
     expect(server.calls()).toBe(2)
-  }, 15_000)
+  })
 
   test('session_superseded under any other status is not treated as final', async () => {
     const server = serve(503, REFUNDED)
 
-    await failureOf(1)
+    await onFakeRetryClock(() => failureOf(1))
 
     expect(server.calls()).toBe(2)
-  }, 15_000)
+  })
 })

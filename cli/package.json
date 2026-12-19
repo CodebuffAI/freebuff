@@ -17,8 +17,6 @@
   "scripts": {
     "dev": "bun run prebuild:agents && bun run src/entry.ts --cwd ..",
     "prebuild:agents": "bun run scripts/prebuild-agents.ts",
-    "build:binary": "bun ./scripts/build-binary.ts codebuff $npm_package_version",
-    "release": "bun run scripts/release.ts",
     "test": "NODE_ENV=production bun test $(bun run --silent test:files)",
     "test:files": "find src \\( -name '*.test.ts' -o -name '*.test.tsx' \\) ! -name '*.integration.test.ts' ! -name '*.integration.test.tsx' 2>/dev/null | sort",
     "test:files:integration": "find src \\( -name '*.integration.test.ts' -o -name '*.integration.test.tsx' \\) 2>/dev/null | sort",
@@ -49,7 +47,7 @@
     "remark-parse": "^11.0.0",
     "string-width": "^7.2.0",
     "systeminformation": "^5.30.7",
-    "ts-pattern": "^5.9.0",
+    "ts-pattern": "^5.9.2",
     "unified": "^11.0.0",
     "wsl-utils": "^0.1.0",
     "zod": "^4.2.1",
@@ -57,7 +55,6 @@
   },
   "devDependencies": {
     "@types/react": "19.2.14",
-    "@types/react-reconciler": "^0.32.0",
     "react-dom": "^19.0.0",
     "strip-ansi": "^7.1.2"
   }

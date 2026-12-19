@@ -10,14 +10,16 @@
  */
 import { extractApiErrorDetails } from '@codebuff/common/util/error'
 import { APICallError, streamText } from 'ai'
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, jest, test } from 'bun:test'
 
 import { getModelForRequest } from '../model-provider'
+import { onFakeRetryClock } from '../../../test/fake-retry-clock'
 
 const originalFetch = globalThis.fetch
 
 afterEach(() => {
   globalThis.fetch = originalFetch
+  jest.useRealTimers()
 })
 
 const DAILY_LIMIT = {
@@ -125,10 +127,10 @@ describe('a free-mode rate-limit refusal (429 free_mode_rate_limited)', () => {
       retryAfter: '1',
     })
 
-    await failureOf(1)
+    await onFakeRetryClock(() => failureOf(1))
 
     expect(server.calls()).toBe(2)
-  }, 15_000)
+  })
 
   test('one without a Retry-After is still retried', async () => {
     const server = serve({
@@ -136,10 +138,10 @@ describe('a free-mode rate-limit refusal (429 free_mode_rate_limited)', () => {
       body: { error: 'free_mode_rate_limited', message: 'slow down' },
     })
 
-    await failureOf(1)
+    await onFakeRetryClock(() => failureOf(1))
 
     expect(server.calls()).toBe(2)
-  }, 15_000)
+  })
 })
 
 describe('a tab-ceiling refusal (409 session_limit_reached)', () => {

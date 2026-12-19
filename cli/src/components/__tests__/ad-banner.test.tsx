@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from 'bun:test'
+import { afterEach, beforeAll, describe, expect, jest, test } from 'bun:test'
 import { createTestRenderer } from '@opentui/core/testing'
 import { createRoot, flushSync } from '@opentui/react'
 import React from 'react'
@@ -6,7 +6,6 @@ import React from 'react'
 import {
   AD_CARD_HEIGHT,
   AdCard,
-  DOCK_BLANK_ROWS,
   DockBlankRows,
   SingleAdBanner,
   adLinkNotice,
@@ -14,6 +13,7 @@ import {
   type AdClickDeps,
   getAdDisplayLabel,
   getCardAdLayout,
+  getAdBannerHeight,
   getInlineAdLayout,
   orderedRequestedAds,
 } from '../ad-banner'
@@ -28,6 +28,24 @@ import {
 beforeAll(() => {
   initializeThemeStore()
 })
+
+afterEach(() => {
+  jest.useRealTimers()
+})
+
+/**
+ * The dwell, the release window and the polls that measure them are all
+ * timers on `performance.now()`, so the impression tests run them on a fake
+ * clock instead of sitting out real seconds. Turn it on after the renderer is
+ * created and before the card mounts, so the card's polls are fake too.
+ */
+async function advance(ms: number) {
+  for (let elapsed = 0; elapsed < ms; elapsed += 50) {
+    jest.advanceTimersByTime(Math.min(50, ms - elapsed))
+    // `setImmediate` is not faked: let React and the polls settle.
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
 
 describe('requested waiting-room ads', () => {
   test('mount order follows the canonical request and excludes duplicates/unrequested ads', () => {
@@ -101,8 +119,13 @@ describe('card ad layout', () => {
     expect(layout.labelText).toBe('drizz.dev')
   })
 
-  test('gives up a description line to make room for the headline', () => {
-    expect(getCardAdLayout(ad, 78).descriptionLines).toBe(1)
+  test('preserves the full description in the control card and narrow dock fallback', () => {
+    for (const width of [20, 40, 48, 64, 78]) {
+      const layout = getCardAdLayout(ad, width)
+      expect(layout.descriptionRows.join(' ').replace(/\s/g, '')).toBe(
+        ad.adText.replace(/\s/g, ''),
+      )
+    }
   })
 
   test('keeps both description lines when the ad has no headline', () => {
@@ -110,21 +133,6 @@ describe('card ad layout', () => {
 
     expect(layout.headline).toBe('')
     expect(layout.descriptionLines).toBe(2)
-  })
-
-  test('the interior always sums to the reserved card height', () => {
-    // The landing screen subtracts AD_CARD_HEIGHT from the model picker's
-    // budget, so a layout that needs a row it was not given clips silently.
-    for (const title of ['A headline', '']) {
-      const layout = getCardAdLayout({ ...ad, title }, 78)
-      const headlineRows = layout.headline ? 1 : 0
-      const borderRows = 2
-      const ctaRow = 1
-
-      expect(borderRows + headlineRows + layout.descriptionLines + ctaRow).toBe(
-        AD_CARD_HEIGHT,
-      )
-    }
   })
 
   test('falls back to Learn more rather than reprinting the headline', () => {
@@ -160,7 +168,6 @@ describe('card ad layout', () => {
     expect(layout.description).toBe('')
     expect(layout.ctaText).toBe('Learn more')
     expect(layout.labelText).toBe('Sponsored')
-    expect(layout.descriptionLines).toBe(2)
   })
 
   test('falls back to Learn more when only the CTA is missing', () => {
@@ -320,13 +327,10 @@ describe('inline ad layout', () => {
     const width = 60
     const layout = getInlineAdLayout(ad, width)
     const header = `${layout.title}  Ad`
-    const detail = `${layout.description}  ${layout.label} ↗`
 
     expect(header.length).toBeLessThanOrEqual(width - 4)
-    expect(detail.length).toBeLessThanOrEqual(width - 4)
     expect(layout.title).toBe('Vercel')
     expect(layout.label).toBe('vercel.com')
-    expect(layout.description.endsWith('…')).toBe(true)
   })
 
   test('truncates long labels without starving narrow cards', () => {
@@ -348,8 +352,6 @@ describe('inline ad layout', () => {
     const layout = getInlineAdLayout(ad, width)
 
     expect(layout.label).toBe('')
-    expect(layout.description.length).toBe(width - 4)
-    expect(layout.description.endsWith('…')).toBe(true)
   })
 
   test('uses the full detail row when no destination domain is available', () => {
@@ -365,7 +367,6 @@ describe('inline ad layout', () => {
 
     expect(layout.title).toBe('Example Sponsor')
     expect(layout.label).toBe('')
-    expect(layout.description.length).toBe(36)
   })
 })
 
@@ -462,6 +463,7 @@ describe('inline transcript card impression', () => {
     expect(getAdTerminalFocus()).toBeUndefined()
     const presented: string[] = []
     const setup = await createTestRenderer({ width: 60, height: 4 })
+    jest.useFakeTimers()
     const root = createRoot(setup.renderer)
     flushSync(() => {
       root.render(
@@ -475,9 +477,9 @@ describe('inline transcript card impression', () => {
     })
     await setup.renderOnce()
     expect(presented).toEqual([])
-    await new Promise((r) => setTimeout(r, 400))
+    await advance(400)
     expect(presented).toEqual([])
-    await new Promise((r) => setTimeout(r, 1_000))
+    await advance(1_000)
     expect(presented).toEqual(['imp-inline-1'])
     flushSync(() => root.unmount())
     setup.renderer.destroy()
@@ -490,6 +492,7 @@ describe('inline transcript card impression', () => {
     const unregister = registerAdTranscriptViewport(() => viewport)
     const presented: string[] = []
     const setup = await createTestRenderer({ width: 60, height: 4 })
+    jest.useFakeTimers()
     const root = createRoot(setup.renderer)
     try {
       flushSync(() => {
@@ -504,17 +507,17 @@ describe('inline transcript card impression', () => {
       })
       await setup.renderOnce()
       // In view for 500 ms, then scrolled away before the dwell elapsed.
-      await new Promise((r) => setTimeout(r, 500))
+      await advance(500)
       viewport = scrolledAway
-      await new Promise((r) => setTimeout(r, 1_100))
+      await advance(1_100)
       expect(presented).toEqual([])
       // Back in view: not before a full dwell, then exactly once.
       viewport = inView
-      await new Promise((r) => setTimeout(r, 600))
+      await advance(600)
       expect(presented).toEqual([])
-      await new Promise((r) => setTimeout(r, 900))
+      await advance(900)
       expect(presented).toEqual(['imp-inline-dwell'])
-      await new Promise((r) => setTimeout(r, 600))
+      await advance(600)
       expect(presented).toEqual(['imp-inline-dwell'])
     } finally {
       flushSync(() => root.unmount())
@@ -522,7 +525,7 @@ describe('inline transcript card impression', () => {
       unregister()
       resetAdSignalsForTests()
     }
-  }, 10_000)
+  })
 
   test('a click before the dwell fires the impression first', async () => {
     const presented: string[] = []
@@ -564,13 +567,14 @@ describe('one ad on screen at a time: the inline card reports where it is', () =
     let viewport = { top: 0, bottom: 4 }
     const unregister = registerAdTranscriptViewport(() => viewport)
     const setup = await createTestRenderer({ width: 60, height: 4 })
+    jest.useFakeTimers()
     const root = createRoot(setup.renderer)
     try {
       flushSync(() => {
         root.render(<AdCard ad={card} width={60} variant="inline" />)
       })
       await setup.renderOnce()
-      await new Promise((r) => setTimeout(r, 50))
+      await advance(50)
       expect(useAdScreenStore.getState().inlineCard).toEqual({
         impUrl: 'imp-screen-1',
         provider: 'gravity',
@@ -579,15 +583,15 @@ describe('one ad on screen at a time: the inline card reports where it is', () =
         'imp-screen-1',
       )
       viewport = { top: 100, bottom: 120 }
-      await new Promise((r) => setTimeout(r, 600))
+      await advance(600)
       // still within the release window
       expect(useAdScreenStore.getState().inlineCard?.impUrl).toBe(
         'imp-screen-1',
       )
-      await new Promise((r) => setTimeout(r, 1_100))
+      await advance(1_100)
       expect(useAdScreenStore.getState().inlineCard).toBeNull()
       viewport = { top: 0, bottom: 4 }
-      await new Promise((r) => setTimeout(r, 300))
+      await advance(300)
       expect(useAdScreenStore.getState().inlineCard?.impUrl).toBe(
         'imp-screen-1',
       )
@@ -600,18 +604,19 @@ describe('one ad on screen at a time: the inline card reports where it is', () =
       resetAdSignalsForTests()
       resetAdScreenForTests()
     }
-  }, 10_000)
+  })
 
   test('with no measurable viewport the card is drawn but never takes the screen', async () => {
     resetAdScreenForTests()
     const setup = await createTestRenderer({ width: 60, height: 4 })
+    jest.useFakeTimers()
     const root = createRoot(setup.renderer)
     try {
       flushSync(() => {
         root.render(<AdCard ad={card} width={60} variant="inline" />)
       })
       await setup.renderOnce()
-      await new Promise((r) => setTimeout(r, 1_300))
+      await advance(1_300)
       expect(useAdScreenStore.getState().inlineCard).toBeNull()
       expect(useAdScreenStore.getState().inlineCardDrawn?.impUrl).toBe(
         'imp-screen-1',
@@ -621,7 +626,7 @@ describe('one ad on screen at a time: the inline card reports where it is', () =
       setup.renderer.destroy()
       resetAdScreenForTests()
     }
-  }, 10_000)
+  })
 
   test('the dock card does not report itself as the inline card', async () => {
     resetAdScreenForTests()
@@ -662,7 +667,6 @@ describe('the dock blank while it gives way', () => {
     frame.split('\n').findIndex((line) => line.includes(needle))
 
   test('keeps exactly the collapsed dock height at every width and arm, expanded or not', async () => {
-    expect(DOCK_BLANK_ROWS).toBe(AD_CARD_HEIGHT)
     for (const width of [40, 80, 160]) {
       for (const arm of ['control', 'expandable'] as const) {
         const setup = await createTestRenderer({ width, height: 30 })
@@ -673,7 +677,9 @@ describe('the dock blank while it gives way', () => {
               <box style={{ flexDirection: 'column' }}>
                 <text>TOP</text>
                 {blank ? (
-                  <DockBlankRows />
+                  <DockBlankRows
+                    height={getAdBannerHeight(dockAd, width - 2, arm)}
+                  />
                 ) : (
                   <SingleAdBanner ad={dockAd} arm={arm} />
                 )}

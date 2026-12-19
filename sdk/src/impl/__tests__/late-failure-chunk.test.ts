@@ -18,7 +18,7 @@ import {
 // prove nothing about the client users are running.
 import { OpenAICompatibleChatLanguageModel } from '@codebuff/llm-providers/openai-compatible'
 import { APICallError, streamText } from 'ai'
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, jest } from 'bun:test'
 
 import { getModelForRequest } from '../model-provider'
 import {
@@ -26,6 +26,7 @@ import {
   classifyProviderErrorRecovery,
   classifyThrownStreamRecovery,
 } from '../stream-interruption'
+import { onFakeRetryClock } from '../../../test/fake-retry-clock'
 
 /** Serves SSE headers, then `body`, then ends — the post-grace-flush shape. */
 const serveSse = async (body: string) => {
@@ -266,6 +267,7 @@ describe('the same capacity refusal over HTTP', () => {
   const originalFetch = globalThis.fetch
   afterEach(() => {
     globalThis.fetch = originalFetch
+    jest.useRealTimers()
   })
 
   const AT_CAPACITY = {
@@ -342,8 +344,8 @@ describe('the same capacity refusal over HTTP', () => {
       message: 'try again',
     })
 
-    await failureOf(1)
+    await onFakeRetryClock(() => failureOf(1))
 
     expect(server.calls()).toBe(2)
-  }, 15_000)
+  })
 })

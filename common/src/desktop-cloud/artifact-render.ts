@@ -43,8 +43,13 @@ export const artifactRenderTargetSchema = z
     overview: z.boolean().optional(),
     /** Slides: one slide at its design size. */
     slideId: id.optional(),
+    /** Slides: crop the rendered slide to the selected elements and/or layout image. */
+    composition: z.literal(true).optional(),
+    region: z.literal('image').optional(),
     /** Design: one board. */
     boardId: id.optional(),
+    /** Design: the authored breakpoint on that board. Output width only scales the PNG. */
+    breakpoint: id.optional(),
     /** Data: one block (kpi, chart, table). Doc: start at this block (its outline id). */
     blockId: id.optional(),
     /** Sheet: the tab (its id or name); doc: the tab. */

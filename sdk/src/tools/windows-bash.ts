@@ -378,6 +378,9 @@ Or, from a terminal: winget install --id Git.Git --exact --source winget
 
 If you already have Git installed somewhere unusual and we did not find it, point
 us at it directly by setting CODEBUFF_GIT_BASH_PATH to its bash.exe. Example:
-   set CODEBUFF_GIT_BASH_PATH=C:\\path\\to\\Git\\bin\\bash.exe`,
+   set CODEBUFF_GIT_BASH_PATH=C:\\path\\to\\Git\\bin\\bash.exe
+
+Every command runs through that bash, so retrying fails the same way until Git
+is installed. Files can still be read and edited without it.`,
   )
 }

@@ -54,10 +54,3 @@ describe('parseOnboardingEnabled', () => {
     }
   })
 })
-
-describe('seen cookie', () => {
-  it('is a stable name with a months-long life', () => {
-    // The name is read by the `/web` layout and written by the welcome page;
-    // changing it re-asks everyone, so it is pinned here on purpose.
-  })
-})

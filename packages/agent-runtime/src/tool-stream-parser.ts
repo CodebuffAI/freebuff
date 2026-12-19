@@ -45,6 +45,10 @@ export async function* processStreamWithTools(params: {
     toolName: string
     input: Record<string, unknown>
   }) => Promise<void>
+  /** A native tool call arrived whole, before it runs. */
+  onToolCallChunk?: (
+    chunk: Extract<StreamChunk, { type: 'tool-call' }>,
+  ) => Promise<void>
 }): AsyncGenerator<StreamChunk, PromptResult<string | null>> {
   const {
     stream,
@@ -52,6 +56,7 @@ export async function* processStreamWithTools(params: {
     defaultProcessor,
     onResponseChunk,
     executeXmlToolCall,
+    onToolCallChunk,
   } = params
   let streamCompleted = false
   let buffer = ''
@@ -86,7 +91,8 @@ export async function* processStreamWithTools(params: {
   // the last flush, never new text: message history is built from it, and the
   // cloud agent skips persisting it once those chunks were written
   // (web/src/server/desktop-cloud/agent.ts; pinned by
-  // __tests__/tool-stream-parser-dup-text.test.ts).
+  // __tests__/tool-stream-parser-dup-text.test.ts). processStream forwards it
+  // only once its think split has released those chunks (tools/stream-parser.ts).
   async function flush() {
     if (buffer) {
       await onResponseChunk({
@@ -144,6 +150,7 @@ export async function* processStreamWithTools(params: {
     }
 
     if (chunk.type === 'tool-call') {
+      await onToolCallChunk?.(chunk)
       await processToolCallObject(chunk)
     }
 

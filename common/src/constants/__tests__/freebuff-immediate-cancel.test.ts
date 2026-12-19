@@ -23,19 +23,35 @@ describe('freebuffImmediateCancelPhraseMatches', () => {
     ).toBe(true)
   })
 
+  test('accepts a trailing full stop and surrounding quotation marks', () => {
+    for (const typed of [
+      'I understand my plan ends immediately.',
+      // A phone keyboard's double space.
+      'I understand my plan ends immediately. ',
+      'I understand my plan ends immediately!',
+      'I understand my plan ends immediately…',
+      '"I understand my plan ends immediately"',
+      "'I understand my plan ends immediately'",
+      '“I understand my plan ends immediately.”',
+      '“I understand my plan ends immediately”.',
+      '‘I understand my plan ends immediately’',
+      '« I understand my plan ends immediately »',
+    ])
+      expect(freebuffImmediateCancelPhraseMatches(typed)).toBe(true)
+  })
+
   test('rejects anything short of the full phrase', () => {
-    expect(freebuffImmediateCancelPhraseMatches('')).toBe(false)
-    expect(freebuffImmediateCancelPhraseMatches('I understand')).toBe(false)
-    expect(
-      freebuffImmediateCancelPhraseMatches(
-        'I understand my plan ends immediately.',
-      ),
-    ).toBe(false)
-    expect(
-      freebuffImmediateCancelPhraseMatches(
-        'I understand my plan ends at period end',
-      ),
-    ).toBe(false)
+    for (const typed of [
+      '',
+      '".”',
+      'I understand',
+      '"I understand my plan ends"',
+      'my plan ends immediately.',
+      'I understand my plan ends at period end',
+      '“I understand my plan ends at period end.”',
+      'I understand, my plan ends immediately',
+    ])
+      expect(freebuffImmediateCancelPhraseMatches(typed)).toBe(false)
   })
 })
 

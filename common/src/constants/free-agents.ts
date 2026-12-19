@@ -197,6 +197,16 @@ export const FREEBUFF_BASE3_FAST_WORKER_AGENT_ID =
 export const FREEBUFF_PROJECTS_SUBAGENT_ID = 'freebuff-projects-subagent'
 
 /**
+ * The auditor the Cloud root of an account allowed Ultra may spawn: on a turn
+ * at Ultra effort, one at a time, up to three times, or whenever the user asks
+ * for an audit (web/src/server/desktop-cloud/ultra.ts). It runs its root's
+ * model with the root's prompt and history, may read and run but not edit,
+ * and reports the four-dimension audit back to the root, which makes the
+ * fixes.
+ */
+export const FREEBUFF_AUDITOR_AGENT_ID = 'freebuff-auditor'
+
+/**
  * Most Projects subagents one root run may have running at once, nested ones
  * included (Owen, 2026-10-10: "a cap of like 10-15, not actually unlimited"; then "even for admin we should cap at like 20").
  * The agent runtime refuses a spawn past it (spawn-agents.ts); every
@@ -1066,6 +1076,8 @@ export const FREE_MODE_AGENT_MODELS: Record<string, Set<string>> = {
   // root's set. This entry only lets it bill as the session it belongs to;
   // who may run it at all is the completions route's Projects check.
   [FREEBUFF_PROJECTS_SUBAGENT_ID]: FREEBUFF_DESKTOP_MODELS,
+  // The auditor runs its root's model too, as the session it belongs to.
+  [FREEBUFF_AUDITOR_AGENT_ID]: FREEBUFF_DESKTOP_MODELS,
 
   // File exploration agents. file-picker and file-lister run GPT-6 Luna since
   // 2026-10-05; their Gemini models stay for released clients, which ship
@@ -1074,7 +1086,6 @@ export const FREE_MODE_AGENT_MODELS: Record<string, Set<string>> = {
     'google/gemini-2.5-flash-lite',
     FREEBUFF_GPT_6_LUNA_MODEL_ID,
   ]),
-  'file-picker-max': GEMINI_HELPER_MODELS,
   'file-lister': new Set([
     ...GEMINI_HELPER_MODELS,
     FREEBUFF_GPT_6_LUNA_MODEL_ID,
@@ -1131,18 +1142,17 @@ export const FREE_MODE_AGENT_MODELS: Record<string, Set<string>> = {
   'code-reviewer-muse-spark-1-3': new Set([
     FREEBUFF_MUSE_SPARK_13_CONTRIBUTOR_MODEL_ID,
   ]),
-  // Wire compatibility only — NOT a freebuff agent. `code-reviewer-lite` now
-  // belongs to Codebuff's paid lite mode and is spawned by no freebuff root and
+  // Wire compatibility only — NOT a freebuff agent. `code-reviewer-lite` was
+  // Codebuff's paid lite reviewer and is spawned by no freebuff root and
   // shipped in no freebuff bundle. Released clients from before the
   // provider-specific reviewer IDs existed still spawn the id with one of the
   // free models below pinned in their own definitions, and this entry is what
   // keeps those sessions working.
   //
-  // Never add lite's model (GPT-5.6 Luna) here. Freebuff now offers that model
-  // too, but it reaches it through its OWN agents — base2-free-luna and
-  // code-reviewer-luna — which carry Freebuff's pinned OpenAI routing and
-  // effort. This entry exists only for pre-provider-reviewer clients; widening
-  // it would let a free session run the PAID product's reviewer.
+  // Never add GPT-5.6 Luna here: Freebuff reaches it through its OWN agents —
+  // base2-free-luna and code-reviewer-luna — which carry Freebuff's pinned
+  // OpenAI routing and effort. This entry exists only for
+  // pre-provider-reviewer clients.
   'code-reviewer-lite': new Set([
     FREEBUFF_DEEPSEEK_V4_PRO_MODEL_ID,
     FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID,
@@ -1182,7 +1192,6 @@ export const FREE_TIER_AGENT_MODELS: Record<string, ReadonlySet<string>> = {
     ...LUNA_AND_GEMINI_HELPER_MODELS,
     'google/gemini-2.5-flash-lite',
   ]),
-  'file-picker-max': LUNA_AND_GEMINI_HELPER_MODELS,
   'file-lister': LUNA_AND_GEMINI_HELPER_MODELS,
   'researcher-web': GEMINI_HELPER_MODELS,
   'researcher-docs': GEMINI_HELPER_MODELS,
@@ -1216,6 +1225,25 @@ export function isFreebuffRootAgent(fullAgentId: string): boolean {
  * prompt edit breaks CI rather than 403ing every free user in prod. If that
  * test fails, update BOTH the prompt and this list in the same change.
  */
+/** base3's old first sentence. No root sends it now, but released clients
+ *  bundle it, so every gate still accepts it. */
+export const BASE3_CODEBUFF_OPENING =
+  'You are Buffy, the coding agent behind Codebuff.'
+/** base3's first sentence, on every root. */
+export const BASE3_FREEBUFF_OPENING =
+  'You are Buffy, the coding agent behind Freebuff.'
+/** Every base3 opening. Released clients still send the Codebuff one, so
+ *  every gate accepts both. */
+export const BASE3_OPENINGS = [
+  BASE3_FREEBUFF_OPENING,
+  BASE3_CODEBUFF_OPENING,
+] as const
+
+/** The base3 opening `text` starts with, if any. */
+export function base3OpeningOf(text: string): string | undefined {
+  return BASE3_OPENINGS.find((opening) => text.startsWith(opening))
+}
+
 export const FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS = [
   // agents/base2/base2.ts createBase2('free', …) — every `base2-free-*` CLI
   // root.
@@ -1223,7 +1251,10 @@ export const FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS = [
   // agents/base3.ts createBase3(…) — the desktop thread agents and the
   // `base3-free-*` Web/Cloud roots both compose their prompt onto it, so it
   // stays at position 0 for all of them.
-  'You are Buffy, the coding agent behind Codebuff.',
+  // Freebuff's roots open with the Freebuff wording; Codebuff's roots and
+  // released Freebuff clients still send the Codebuff one.
+  BASE3_FREEBUFF_OPENING,
+  BASE3_CODEBUFF_OPENING,
   // freebuff_bundled_agents.ts CLOUD_PLANNER_SYSTEM_PROMPT — planner roots.
   'You are Buffy, the Freebuff Cloud project planner.',
   // freebuff-desktop/.../services/mission.ts — the Desktop mission decider.
@@ -1284,6 +1315,17 @@ export function isFreebuffGeminiProAgent(fullAgentId: string): boolean {
  * 3. The agent is either internal or published by 'codebuff' (prevents spoofing)
  * 4. The model is in that agent's allowed model set
  */
+/** The agent's free-mode model set, or undefined. Own keys only: a plain
+ *  lookup turns `constructor` or `__proto__` into Object's own members, and
+ *  the allowlist then throws instead of refusing. */
+function freeModeAgentModels(
+  agentId: string,
+): ReadonlySet<string> | undefined {
+  return Object.hasOwn(FREE_MODE_AGENT_MODELS, agentId)
+    ? FREE_MODE_AGENT_MODELS[agentId]
+    : undefined
+}
+
 export function isFreeModeAllowedAgentModel(
   fullAgentId: string,
   model: string,
@@ -1297,7 +1339,7 @@ export function isFreeModeAllowedAgentModel(
   if (publisherId && publisherId !== 'codebuff') return false
 
   // Get the allowed models for this agent
-  const allowedModels = FREE_MODE_AGENT_MODELS[agentId]
+  const allowedModels = freeModeAgentModels(agentId)
   if (!allowedModels) return false
 
   // Empty set means programmatic agent (no LLM calls expected)
@@ -1373,7 +1415,7 @@ export function isLimitedTierSubstitutedModel(
 
   // Known free-mode agent, and not a programmatic one (empty set) — the same
   // two conditions isFreeModeAllowedAgentModel checks before the model itself.
-  const allowedModels = FREE_MODE_AGENT_MODELS[agentId]
+  const allowedModels = freeModeAgentModels(agentId)
   return !!allowedModels && allowedModels.size > 0
 }
 

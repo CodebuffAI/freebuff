@@ -8,9 +8,11 @@ import {
 import { canonicalPlacementId } from '../ads/placement-aliases'
 import { PLACEMENT_SLOTS } from '../constants/freebuff-placements'
 import {
+  FIRST_PARTY_VIEW_ACK_CLIENT_APPS,
   FIRST_PARTY_VIEW_ACK_CLIENT_FAMILIES,
   FIRST_PARTY_VIEW_ACK_MAX_DURATION_MS,
   FIRST_PARTY_VIEW_ACK_OUTCOMES,
+  type FirstPartyViewAckClientApp,
   type FirstPartyViewAckClientFamily,
   type FirstPartyViewAckObservation,
   type FirstPartyViewAckOutcome,
@@ -59,6 +61,16 @@ export const FILE_WRITE_GUARD_EVENT = 'file_write_guard' as const
  *  or an invented tool name run as the real tool (`tool_renamed`, with the alias). Names only,
  *  never the arguments. */
 export const TOOL_CALL_REPAIR_EVENT = 'tool_call_repair' as const
+/** A native tool call that followed the model's text, timed from its last text
+ *  delta to the finished call (packages/agent-runtime/src/tools/tool-input-stream.ts):
+ *  the stretch the transcript stood still before tool arguments were painted
+ *  as they streamed (COD-1820). Sizes and times only, never the arguments. */
+export const TOOL_CALL_WRITE_EVENT = 'tool_call_write' as const
+/** One `run_terminal_command` call, split into phases
+ *  (sdk/src/tools/run-terminal-command.ts): the SDK's own work before the
+ *  shell starts, the start call, and the whole call. Content-free: never the
+ *  command, its cwd or its output. */
+export const TERMINAL_COMMAND_TIMING_EVENT = 'terminal_command_timing' as const
 /** A compaction the mechanical pass did not apply: it threw (the live request
  *  alone over budget), could not shrink the history, or would have left the
  *  run back at the threshold that triggered it. Content-free: a fixed
@@ -82,12 +94,6 @@ export const TODO_PROGRESS_REMINDER_EVENT = 'todo_progress_reminder' as const
  *  `varied`/`interleaved`/`mixedStep` say which of its three preconditions the
  *  episode broke. Counts and labels only, never a path, an edit or a user id. */
 export const FILE_EDIT_LOOP_EVENT = 'file_edit_loop' as const
-/** The runtime reminded a model, as its turn was ending, to report a Gravity
- *  integration it had been recommended and then edited files for
- *  (packages/agent-runtime/src/util/gravity-report-nudge.ts). Counts and
- *  labels only, never a search id, slug or user id. Per-model, so the
- *  report_integration rate is measurable by model. */
-export const GRAVITY_REPORT_NUDGE_EVENT = 'gravity_report_nudge' as const
 /** One per compaction window, closed by the next compaction or the run's end:
  *  how much the run read after compacting, and how many of those reads were
  *  files whose contents the compaction dropped. Counts only, never a path. */
@@ -394,6 +400,7 @@ const FILE_WRITE_GUARD_FIELDS = {
   oldLines: 'number',
   newLines: 'number',
   openBrackets: 'number',
+  mixedLineEndings: 'boolean',
 } as const satisfies AxiomOnlyFieldSchema
 
 const TOOL_CALL_REPAIR_FIELDS = {
@@ -402,6 +409,41 @@ const TOOL_CALL_REPAIR_FIELDS = {
   repair: 'string',
   alias: 'string',
   model: 'string',
+} as const satisfies AxiomOnlyFieldSchema
+
+const TOOL_CALL_WRITE_FIELDS = {
+  model: 'string',
+  agent_id: 'string',
+  tool_name: 'string',
+  /** Last text delta to the finished tool call. */
+  gap_ms: 'number',
+  /** First streamed argument delta to the finished call; absent when the
+   *  provider sent the call whole. */
+  write_ms: 'number',
+  arg_chars: 'number',
+  /** Estimated (three characters a token), not the provider's count. */
+  arg_tokens: 'number',
+  /** Whether the arguments arrived as deltas the clients can paint. */
+  streamed: 'boolean',
+} as const satisfies AxiomOnlyFieldSchema
+
+const TERMINAL_COMMAND_TIMING_FIELDS = {
+  platform: 'string',
+  /** `bash`, `git_bash` (Windows) or `broker_shell` (a broker that picks its own). */
+  shell: 'string',
+  broker: 'boolean',
+  process_type: 'string',
+  /** `exit`, `started` (BACKGROUND), `timeout`, `abort`, `start_error` or `error`. */
+  outcome: 'string',
+  exit_code: 'number',
+  /** Entry to just before the shell is started: env merge, scrub, shell lookup. */
+  prep_ms: 'number',
+  /** The synchronous start call (spawn or broker.start). */
+  start_ms: 'number',
+  /** Shell started to its first stdout/stderr byte. Absent when it printed nothing. */
+  first_output_ms: 'number',
+  /** Entry to the result. */
+  total_ms: 'number',
 } as const satisfies AxiomOnlyFieldSchema
 
 const MECHANICAL_COMPACTION_SKIPPED_FIELDS = {
@@ -524,7 +566,11 @@ const COMPACTION_SUMMARY_FIELDS = {
 const TURN_REVIEW_FIELDS = {
   ...COMPACTION_CORRELATION_FIELDS,
   agent_run_id: 'string',
+  /** The agent's own model: `catalog` when it ran on a per-session catalog handle. */
   model: 'string',
+  /** The canonical model id a catalog handle resolved to (`fbc/...`), never
+   *  the handle; absent when `model` is already a plain id. */
+  resolved_model: 'string',
   /** `claude-code` or `codex` for a review of a turn on the user's computer; absent for Freebuff's agent. */
   harness: 'string',
   /** `completed`, `empty` (nothing to suggest), `unrecognized` (no review in the reply) or `failed`. */
@@ -598,14 +644,6 @@ const FILE_EDIT_LOOP_FIELDS = {
   varied: 'boolean',
   interleaved: 'boolean',
   mixedStep: 'boolean',
-} as const satisfies AxiomOnlyFieldSchema
-
-const GRAVITY_REPORT_NUDGE_FIELDS = {
-  model: 'string',
-  agentId: 'string',
-  runId: 'string',
-  pending: 'number',
-  editsSinceRecommendation: 'number',
 } as const satisfies AxiomOnlyFieldSchema
 
 const ADS_FETCH_COMPLETED_FIELDS = {
@@ -890,6 +928,12 @@ const ADS_FETCH_COMPLETED_FIELDS = {
   duration_ms: 'number',
   client_ua_product: 'string',
   client_ua_version: 'string',
+  /**
+   * COD-2257: the request's app (`AD_CLIENT_APPS`: desktop, web, cli, ios,
+   * android), from its first placement's targeting surface. Hybrid Desktop's
+   * Web slots read `desktop`. Absent on the CLI rail and older rows.
+   */
+  client_app: 'string',
   /** Each asked provider and its outcome, `gravity:no_fill>first_party:fill`. */
   yield_actual_attempt_chain: 'string',
   /**
@@ -930,6 +974,12 @@ const ADS_FETCH_COMPLETED_FIELDS = {
   new_user_ramp_keep_bps: 'number',
   new_user_signup_day: 'string',
   /**
+   * The zero-ads holdout (`zero_ads_holdout_2026_12`,
+   * `ad-serving/zero-ads-holdout.ts`): `control` or `no_ads`. Present only
+   * for an assigned account while the experiment is running.
+   */
+  zero_ads_arm: 'string',
+  /**
    * Why a response carried zero ads (COD-760; COD-453 introduced it for
    * `break_capped` alone). Set on EVERY response with zero ads, on both
    * rails, naming the PAID stage that decided it -- never the house floor.
@@ -939,7 +989,8 @@ const ADS_FETCH_COMPLETED_FIELDS = {
    *   drives `exclusion_reasons: 'break_capped:1'`), `setup_invitation`,
    *   `invitation_recheck`, `partner_slot_empty`, `billboard_slot_empty`,
    *   `no_visible_slot`, `global_load`, `no_placements`, `new_user_ramp`
-   *   (COD-904: the new-user ad ramp withheld this request);
+   *   (COD-904: the new-user ad ramp withheld this request),
+   *   `zero_ads_holdout` (COD-1680: the zero-ads holdout withheld it);
    * - Gravity, when it was the last paid stage asked:
    *   `gravity_passed_to_us` (a 205), `gravity_kept_slot_empty` (a 204),
    *   `gravity_timeout`, `gravity_error`, `gravity_no_api_key`,
@@ -1158,6 +1209,12 @@ const ADS_FIRST_PARTY_TRACKING_FIELDS = {
   client_family: 'string',
   sample_rate: 'number',
   /**
+   * COD-2257: copied off the impression row (`ad_impression.client_app`), so
+   * hybrid Desktop's Web-slot views and clicks count as Desktop. Absent on
+   * rows written before the column, or with no surface match.
+   */
+  client_app: 'string',
+  /**
    * COD-453. On a first-party CLICK only, and only from a sponsor break: how
    * long the break had been on screen. Absent means the client measured none,
    * which is every inline click. Here as well as on `ads.break_clicked` so the
@@ -1193,6 +1250,8 @@ const FIRST_PARTY_VIEW_ACK_FIELDS = [
 const FIRST_PARTY_VIEW_ACK_OPTIONAL_FIELDS = [
   'client_event_id',
   'sample_rate',
+  // COD-2257: `desktop` | `web`, the app the unit was shown in.
+  'client_app',
 ] as const
 const FIRST_PARTY_VIEW_ACK_CLIENT_EVENT_ID_RE = /^[A-Za-z0-9._:-]{1,128}$/
 
@@ -1224,6 +1283,15 @@ export function createFirstPartyViewAckTelemetry(
   }
   const clientEventId = record.client_event_id
   const sampleRate = record.sample_rate
+  const clientApp = record.client_app
+  if (
+    clientApp !== undefined &&
+    !FIRST_PARTY_VIEW_ACK_CLIENT_APPS.includes(
+      clientApp as FirstPartyViewAckClientApp,
+    )
+  ) {
+    return null
+  }
   if (
     (clientEventId !== undefined &&
       (typeof clientEventId !== 'string' ||
@@ -1277,6 +1345,9 @@ export function createFirstPartyViewAckTelemetry(
       ? { client_event_id: clientEventId as string }
       : {}),
     ...(sampleRate !== undefined ? { sample_rate: sampleRate as number } : {}),
+    ...(clientApp !== undefined
+      ? { client_app: clientApp as FirstPartyViewAckClientApp }
+      : {}),
   }
 }
 
@@ -1496,6 +1567,8 @@ export type AxiomOnlyLogEvent = {
     | typeof STREAM_RECOVERY_EVENT
     | typeof FILE_WRITE_GUARD_EVENT
     | typeof TOOL_CALL_REPAIR_EVENT
+    | typeof TOOL_CALL_WRITE_EVENT
+    | typeof TERMINAL_COMMAND_TIMING_EVENT
     | typeof MECHANICAL_COMPACTION_SKIPPED_EVENT
     | typeof CONTEXT_COMPACTION_COMPLETED_EVENT
     | typeof COMPACTION_FOLLOWUP_EVENT
@@ -1506,7 +1579,6 @@ export type AxiomOnlyLogEvent = {
     | typeof COMPACTION_FIRST_OUTPUT_EVENT
     | typeof TODO_PROGRESS_REMINDER_EVENT
     | typeof FILE_EDIT_LOOP_EVENT
-    | typeof GRAVITY_REPORT_NUDGE_EVENT
     | typeof ADS_FETCH_COMPLETED_EVENT
     | typeof ADS_FIRST_PARTY_DECISION_EVENT
     | typeof ADS_FIRST_PARTY_SETTLEMENT_EVENT
@@ -1592,6 +1664,18 @@ export function getAxiomOnlyLogEvent(
       data: sanitizeAllowlistedFields(record, TOOL_CALL_REPAIR_FIELDS),
     }
   }
+  if (eventName === TOOL_CALL_WRITE_EVENT) {
+    return {
+      event: eventName,
+      data: sanitizeAllowlistedFields(record, TOOL_CALL_WRITE_FIELDS),
+    }
+  }
+  if (eventName === TERMINAL_COMMAND_TIMING_EVENT) {
+    return {
+      event: eventName,
+      data: sanitizeAllowlistedFields(record, TERMINAL_COMMAND_TIMING_FIELDS),
+    }
+  }
   if (eventName === MECHANICAL_COMPACTION_SKIPPED_EVENT) {
     return {
       event: eventName,
@@ -1662,12 +1746,6 @@ export function getAxiomOnlyLogEvent(
     return {
       event: eventName,
       data: sanitizeAllowlistedFields(record, TODO_PROGRESS_REMINDER_FIELDS),
-    }
-  }
-  if (eventName === GRAVITY_REPORT_NUDGE_EVENT) {
-    return {
-      event: eventName,
-      data: sanitizeAllowlistedFields(record, GRAVITY_REPORT_NUDGE_FIELDS),
     }
   }
   if (eventName === ADS_FETCH_COMPLETED_EVENT) {

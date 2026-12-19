@@ -25,6 +25,11 @@ import {
   sponsoredMacSecretReadRules,
   sponsoredSecretFiles,
 } from '../tools/sponsored-sandbox'
+import {
+  sponsoredSeccompFilter,
+  sponsoredSeccompProgram,
+  type SeccompInstruction,
+} from '../tools/sponsored-linux-seccomp'
 import { parseCodeSearchFlags } from '@codebuff/common/util/code-search-flags'
 import { codeSearch } from '../tools/code-search'
 import { probeSponsoredRuntimes } from '../tools/sponsored-runtimes'
@@ -1002,6 +1007,231 @@ describe('sponsored network access', () => {
         expect(await stderr).toBe('')
         expect(await stdout).toBe(resolver)
       } finally {
+        fs.rmSync(parent, { recursive: true, force: true })
+      }
+    },
+  )
+})
+
+// ------------------------------------------------------ Linux seccomp filter
+
+/**
+ * Runs the filter on one syscall, so it is asserted by what it RETURNS on any
+ * host. Interprets only the opcodes the filter is built from; anything else
+ * fails the test rather than being guessed at.
+ */
+function runSeccomp(
+  program: readonly SeccompInstruction[],
+  call: { arch: number; nr: number; args?: bigint[] },
+): number {
+  const word = (offset: number): number => {
+    if (offset === 0) return call.nr >>> 0
+    if (offset === 4) return call.arch >>> 0
+    if (offset < 16 || offset >= 64 || offset % 4 !== 0)
+      throw new Error(`load from offset ${offset}`)
+    const arg = call.args?.[(offset - 16) >> 3] ?? 0n
+    return Number(offset % 8 === 0 ? arg & 0xffffffffn : arg >> 32n)
+  }
+  let a = 0
+  for (let pc = 0; pc < program.length; pc++) {
+    const { code, jt, jf, k } = program[pc]!
+    if (code === 0x20) a = word(k)
+    else if (code === 0x54) a = (a & k) >>> 0
+    else if (code === 0x15) pc += a === k >>> 0 ? jt : jf
+    else if (code === 0x35) pc += a >= k >>> 0 ? jt : jf
+    else if (code === 0x06) return k >>> 0
+    else throw new Error(`opcode ${code}`)
+  }
+  throw new Error('the filter fell off its end')
+}
+
+const EPERM_RESULT = 0x00050001
+const ALLOW_RESULT = 0x7fff0000
+const KILL_RESULT = 0x80000000
+
+describe('the Linux seccomp filter: no Unix sockets in a sponsored run', () => {
+  // The kernel's own numbers, written out here rather than read from the
+  // module, so a wrong table entry fails instead of agreeing with itself.
+  const ARCHES = [
+    {
+      arch: 'x64',
+      auditArch: 0xc000003e,
+      nr: { read: 0, socket: 41, connect: 42, socketpair: 53, ioUringSetup: 425 },
+    },
+    {
+      arch: 'arm64',
+      auditArch: 0xc00000b7,
+      nr: { read: 63, socket: 198, connect: 203, socketpair: 199, ioUringSetup: 425 },
+    },
+  ] as const
+  const AF_UNIX = 1n
+  const AF_INET = 2n
+  const AF_INET6 = 10n
+  const SOCK_STREAM = 1n
+  const SOCK_DGRAM = 2n
+  const SOCK_SEQPACKET = 5n
+  const SOCK_NONBLOCK = 0x800n
+  const SOCK_CLOEXEC = 0x80000n
+
+  for (const { arch, auditArch, nr } of ARCHES) {
+    it(`${arch}: refuses AF_UNIX sockets and datagram pairs, and allows the rest`, () => {
+      const program = sponsoredSeccompProgram(arch)!
+      const verdict = (number: number, ...args: bigint[]) =>
+        runSeccomp(program, { arch: auditArch, nr: number, args })
+
+      expect(verdict(nr.socket, AF_UNIX, SOCK_STREAM)).toBe(EPERM_RESULT)
+      expect(verdict(nr.socket, AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC)).toBe(EPERM_RESULT)
+      // `family` is an int: the kernel ignores the high half, so must this.
+      expect(verdict(nr.socket, (1n << 32n) | AF_UNIX, SOCK_STREAM)).toBe(EPERM_RESULT)
+      expect(verdict(nr.socket, AF_INET, SOCK_STREAM)).toBe(ALLOW_RESULT)
+      expect(verdict(nr.socket, AF_INET6, SOCK_DGRAM)).toBe(ALLOW_RESULT)
+
+      // Child stdio in Node, Bun and Python: connected pairs stay.
+      expect(verdict(nr.socketpair, AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC)).toBe(ALLOW_RESULT)
+      expect(verdict(nr.socketpair, AF_UNIX, SOCK_SEQPACKET)).toBe(ALLOW_RESULT)
+      expect(
+        verdict(nr.socketpair, AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC),
+      ).toBe(EPERM_RESULT)
+
+      expect(verdict(nr.ioUringSetup, 8n, 0n)).toBe(EPERM_RESULT)
+      expect(verdict(nr.read, 0n)).toBe(ALLOW_RESULT)
+      expect(verdict(nr.connect, 3n)).toBe(ALLOW_RESULT)
+    })
+  }
+
+  it('kills a syscall made through another ABI rather than reading its numbers', () => {
+    const x64 = sponsoredSeccompProgram('x64')!
+    const arm64 = sponsoredSeccompProgram('arm64')!
+    // i386 through int 0x80 on x86_64: its socket is 359.
+    expect(runSeccomp(x64, { arch: 0x40000003, nr: 359, args: [AF_UNIX] })).toBe(KILL_RESULT)
+    // x32: x86_64's numbers with bit 30 set.
+    expect(runSeccomp(x64, { arch: 0xc000003e, nr: 0x40000000 | 41, args: [AF_UNIX] })).toBe(KILL_RESULT)
+    expect(runSeccomp(x64, { arch: 0xc000003e, nr: 0x40000000 })).toBe(KILL_RESULT)
+    // AArch32 on arm64, and each filter on the other's machine.
+    expect(runSeccomp(arm64, { arch: 0x40000028, nr: 281, args: [AF_UNIX] })).toBe(KILL_RESULT)
+    expect(runSeccomp(arm64, { arch: 0xc000003e, nr: 0 })).toBe(KILL_RESULT)
+    expect(runSeccomp(x64, { arch: 0xc00000b7, nr: 63 })).toBe(KILL_RESULT)
+  })
+
+  it('encodes struct sock_filter as the kernel reads it', () => {
+    const program = sponsoredSeccompProgram('x64')!
+    const bytes = sponsoredSeccompFilter('x64')!
+    expect(bytes.length).toBe(program.length * 8)
+    // ld [4] (arch), then jeq AUDIT_ARCH_X86_64, little-endian.
+    expect([...bytes.slice(0, 16)]).toEqual([
+      0x20, 0, 0, 0, 4, 0, 0, 0,
+      0x15, 0, 0, program[1]!.jf, 0x3e, 0, 0, 0xc0,
+    ])
+    expect(program[1]!.jf).toBeGreaterThan(0)
+  })
+
+  it('has no filter for a processor it does not encode', () => {
+    for (const arch of ['ia32', 'arm', 'riscv64', 'ppc64', 's390x', 'loong64']) {
+      expect(sponsoredSeccompFilter(arch)).toBeNull()
+    }
+  })
+
+  it('refuses to start a Linux run it has no filter for, rather than run it unfiltered', () => {
+    const { root, runtime, parent } = workspace()
+    let spawned = 0
+    try {
+      const broker = createSponsoredTerminalBroker({
+        workspaceRoot: root,
+        runtimeDir: runtime,
+        platform: 'linux',
+        arch: 'ia32',
+        spawnProcess: () => {
+          spawned++
+          throw new Error('spawned')
+        },
+      })
+      expect(() =>
+        broker.start({
+          executable: '/bin/sh',
+          args: ['-c', 'exit 0'],
+          cwd: root,
+          env: { PATH: '/usr/bin:/bin' },
+        }),
+      ).toThrow('cannot be contained on ia32 Linux')
+      expect(spawned).toBe(0)
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true })
+    }
+  })
+
+  /**
+   * The property itself, through real bubblewrap: an abstract socket the host
+   * is listening on stays out of reach, and the socketpairs child stdio needs
+   * still work. Abstract sockets live in the network namespace the run
+   * shares, which is why the filter exists.
+   */
+  it.skipIf(
+    !CONTAINMENT_USABLE ||
+      process.platform !== 'linux' ||
+      !fs.existsSync('/usr/bin/python3'),
+  )(
+    "keeps the host's abstract Unix sockets out of reach and child-stdio socketpairs working",
+    async () => {
+      const { root, runtime, parent } = workspace()
+      const name = `freebuff-sponsored-test-${process.pid}-${Date.now()}`
+      const listener = spawn(
+        '/usr/bin/python3',
+        [
+          '-c',
+          [
+            'import socket, sys',
+            's = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)',
+            "s.bind('\\0' + sys.argv[1])",
+            's.listen(4)',
+            "print('ready', flush=True)",
+            'while True:',
+            '    c, _ = s.accept()',
+            "    c.sendall(b'REACHED')",
+            '    c.close()',
+          ].join('\n'),
+          name,
+        ],
+        { stdio: ['ignore', 'pipe', 'inherit'] },
+      )
+      try {
+        await new Promise<void>((resolve, reject) => {
+          listener.once('error', reject)
+          listener.stdout!.on('data', (chunk) => {
+            if (String(chunk).includes('ready')) resolve()
+          })
+        })
+        fs.writeFileSync(
+          path.join(root, 'probe.py'),
+          [
+            'import errno, socket, sys',
+            'def name(e): return errno.errorcode.get(e.errno, str(e.errno))',
+            'out = []',
+            'try:',
+            '    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)',
+            "    s.connect('\\0' + sys.argv[1])",
+            "    out.append('unix:' + s.recv(16).decode())",
+            'except OSError as e:',
+            "    out.append('unix:' + name(e))",
+            'a, b = socket.socketpair()',
+            "a.sendall(b'ok')",
+            "out.append('pair:' + b.recv(2).decode())",
+            'try:',
+            '    socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)',
+            "    out.append('dgram:created')",
+            'except OSError as e:',
+            "    out.append('dgram:' + name(e))",
+            "print(' '.join(out))",
+          ].join('\n'),
+        )
+        const result = await runInSandbox(
+          { workspaceRoot: root, runtimeDir: runtime },
+          root,
+          `/usr/bin/python3 probe.py ${name}`,
+        )
+        expect(result.err).toBe('')
+        expect(result.out.trim()).toBe('unix:EPERM pair:ok dgram:EPERM')
+      } finally {
+        listener.kill('SIGKILL')
         fs.rmSync(parent, { recursive: true, force: true })
       }
     },

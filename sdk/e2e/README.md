@@ -96,9 +96,9 @@ bun run test:e2e && bun run test:integration && bun run test
 
 ## Prerequisites
 
-- **API Key**: Set `CODEBUFF_API_KEY` for E2E and integration tests
-- **Opt-in**: Set `RUN_CODEBUFF_E2E=true` for local live API runs (CI runs automatically)
-- Tests skip gracefully if API key is not set
+- By default these tests run against mocks. `getApiKey()` installs a mock key, and `skipIfNoApiKey()` always returns false, so a missing `CODEBUFF_API_KEY` does not skip them.
+- A live API run needs both `RUN_CODEBUFF_E2E=true` and `CODEBUFF_API_KEY`. Live mode throws if the key is missing.
+- CI does not run these live suites. `bun run test` only includes `src` and `e2e/utils` (`test:files` in `sdk/package.json`), and no workflow sets `RUN_CODEBUFF_E2E`.
 
 ## Writing Tests
 

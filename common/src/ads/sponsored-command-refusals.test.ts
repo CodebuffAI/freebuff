@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test'
 
+import { sponsoredInstallInvocation } from './sponsored-command-refusals'
 import {
+  commandInstallsDependencies,
   sponsoredCommandRefusal,
   sponsoredRefusedCommand,
 } from './sponsored-local-execution'
@@ -354,6 +356,25 @@ describe('container lifecycle commands are refused', () => {
       'pnpm compose:restart',
       'make docker-build',
       'echo "Run `docker compose up` now" >> README.md',
+      'if docker compose up; then :; fi',
+      'while ! docker compose up; do :; done',
+      'ionice -c 3 docker compose up',
+      'ionice --class idle docker compose up',
+      'FOO="a b" docker compose up',
+      'nohup >/tmp/out.log 2>&1 docker compose up &',
+      '>"tmp out.log" docker compose up',
+      '<<< "docker compose up" bash',
+      'docker>log compose up',
+    ])
+    expectRefused('database', [
+      'npm -f run db:reset',
+      'bun --filter api run db:reset',
+      'bun -F api run db:reset',
+      'bun run --filter api db:reset',
+    ])
+    expectRefused('container', [
+      'bun --filter api docker compose up',
+      'echo "docker compose up" | bash >/tmp/out.log 2>&1',
     ])
   })
 
@@ -382,6 +403,8 @@ describe('container lifecycle commands are refused', () => {
       'docker image ls',
       'docker container ls',
       'docker compose ps',
+      'docker compose --file=compose.yml>/dev/null ps',
+      'docker compose ps&>/dev/null',
       'docker compose config',
       'docker compose logs --tail 100 web',
       'docker-compose -f prod.yml ps',
@@ -391,7 +414,79 @@ describe('container lifecycle commands are refused', () => {
       'grep -n "docker compose up" README.md',
       'which docker',
       'command -v docker',
+      'uv --directory db-reset tree',
     ])
+  })
+})
+
+describe('mobile toolchain commands', () => {
+  it('refuses native builds, package syncs and device commands', () => {
+    expectRefused('native_build', [
+      'gradle build',
+      './gradlew assembleDebug',
+      'flutter pub get',
+      'dart pub get',
+      'pod install',
+      'bundle exec pod install',
+      'xcodebuild -resolvePackageDependencies',
+      'swift package resolve',
+      'carthage update',
+      'npx install-expo-modules@latest',
+      'npx expo prebuild --clean',
+      'npx expo run:ios',
+      'pnpm dlx expo run:android',
+      'npx react-native run-ios',
+      'npx pod-install',
+      'xcrun xcodebuild -scheme App',
+      'arch -x86_64 pod install',
+      'fvm flutter pub get',
+      'npm run android',
+      'yarn ios',
+      'npm run expo:prebuild',
+      'npm run build:ios',
+      'yarn pod-install',
+      'arch -d FOO pod install',
+    ])
+    expectRefused('native_build', ['.\\gradlew.bat test'], 'win32')
+  })
+
+  it('tells the run to edit files and carry on, not to stop', () => {
+    const message = sponsoredCommandRefusal(
+      sponsoredRefusedCommand('pod install', 'darwin')!,
+    )
+    expect(message).toContain('carry on with the procedure')
+    expect(message).not.toContain('Stop here')
+  })
+
+  it('allows reading mobile files and Expo installs', () => {
+    expectAllowed([
+      'cat Podfile',
+      'grep -r swift .',
+      'node build.gradle.js',
+      'npx expo install pkg',
+      'npm run build',
+      'xcrun simctl list',
+      'fvm list',
+      'npm run lint:android',
+      'npm run test:ios',
+      'npm run prebuild',
+      'npm run k8s:pods',
+      'nx show project apps-ios',
+      'nx run apps-ios:lint',
+    ])
+  })
+
+  it('detects Expo installs and allows a version query', () => {
+    for (const command of [
+      'expo install pkg',
+      'npx expo install pkg',
+      'pnpm dlx expo install pkg',
+    ]) {
+      expect(sponsoredInstallInvocation(command)).toBe(true)
+      expect(commandInstallsDependencies(command)).toBe(true)
+    }
+    expectAllowed(['npx expo --version'])
+    expect(commandInstallsDependencies('npx expo --version')).toBe(false)
   })
 })
 

@@ -20,10 +20,12 @@ export type ParsedToolCall = {
 }
 
 export type StreamParserState = {
-  /** Buffer for holding partial content when inside a tool call tag or at boundaries */
+  /** Text held back at a chunk boundary because it may begin the next tag */
   buffer: string
   /** Whether we're currently inside a tool call tag */
   insideToolCall: boolean
+  /** Body of the open tool call, joined once its end tag arrives */
+  toolCallBody: string[]
 }
 
 export type ParseResult = {
@@ -40,6 +42,7 @@ export function createStreamParserState(): StreamParserState {
   return {
     buffer: '',
     insideToolCall: false,
+    toolCallBody: [],
   }
 }
 
@@ -72,17 +75,20 @@ export function parseStreamChunk(
 
       if (endIndex !== -1) {
         // Found end tag - extract the content and parse it
-        const toolCallContent = text.slice(0, endIndex)
-        const parsedToolCall = parseToolCallContent(toolCallContent)
+        state.toolCallBody.push(text.slice(0, endIndex))
+        const parsedToolCall = parseToolCallContent(state.toolCallBody.join(''))
         if (parsedToolCall) {
           toolCalls.push(parsedToolCall)
         }
 
+        state.toolCallBody = []
         text = text.slice(endIndex + endToolTag.length)
         state.insideToolCall = false
       } else {
-        // No end tag yet - buffer all content until we find the end tag
-        state.buffer = text
+        // No end tag yet - keep the body, buffer a possible partial end tag
+        const partialEnd = findPartialTagMatch(text, endToolTag)
+        state.toolCallBody.push(text.slice(0, text.length - partialEnd))
+        state.buffer = text.slice(text.length - partialEnd)
         text = ''
       }
     } else {

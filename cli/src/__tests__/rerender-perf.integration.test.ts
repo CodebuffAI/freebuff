@@ -41,9 +41,6 @@ const RERENDER_THRESHOLDS = {
   forbiddenChangedProps: [
     'onOpenFeedback',
     'onToggleCollapsed',
-    'onBuildFast',
-    'onBuildMax',
-    'onBuildLite',
     'onCloseFeedback',
   ],
 

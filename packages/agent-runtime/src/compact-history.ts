@@ -55,9 +55,6 @@ const SPAWN_AGENTS_OUTPUT_BLACKLIST = [
   'researcher-web',
   'researcher-docs',
   'basher',
-  'code-reviewer',
-  'code-reviewer-opus',
-  'code-reviewer-multi-prompt',
   'librarian',
   'tmux-cli',
   'browser-use',
@@ -91,15 +88,6 @@ const CARRIED_IMAGES_NOTE =
 
 const CONTINUATION_TEXT =
   'Continue the existing assistant turn from the historical memory above. The original user request and completed assistant/tool work are recorded there. Do not restart completed work; resume with the next necessary real tool call or final response.'
-
-/**
- * Where an automatic mechanical pass aims, as a share of the trigger
- * threshold. Its result must leave real room under the threshold: when a pass
- * kept 80-100% of the history, the same run compacted again within ten minutes
- * 22-51% of the time (prod, 2026-10-05), against 2.6% when it kept under 10%.
- * Fresh tool results are exempt; see `compactRequestHistory`.
- */
-export const MECHANICAL_TARGET_SHARE = 0.5
 
 /**
  * The most a mechanical pass rewrites history into: summary plus working set,

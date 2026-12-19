@@ -1,6 +1,7 @@
 import { z } from 'zod/v4'
 
-import { ARTIFACT_DOC_BLOCK_ID_PATTERN, ARTIFACT_KINDS, ARTIFACT_TITLE_MAX_CHARS } from './artifacts'
+import { VIDEO_SELECTION_INTENT, videoArtifactSelectionSchema, videoTimelineRangeSchema } from './artifact-kinds/video-targets'
+import { ARTIFACT_DOC_BLOCK_ID_PATTERN, ARTIFACT_KINDS, ARTIFACT_PDF_MAX_PAGES, ARTIFACT_TITLE_MAX_CHARS } from './artifacts'
 
 /**
  * What the user is looking at when they send a chat message: the artifact tab
@@ -17,6 +18,12 @@ import { ARTIFACT_DOC_BLOCK_ID_PATTERN, ARTIFACT_KINDS, ARTIFACT_TITLE_MAX_CHARS
 
 export const ARTIFACT_VIEW_MODES = ['editing', 'viewing', 'presenting'] as const
 export type ArtifactViewMode = (typeof ARTIFACT_VIEW_MODES)[number]
+export const SLIDES_SELECTION_INTENT = 'slides-selection-edit'
+const ARTIFACT_SELECTION_INTENTS = [VIDEO_SELECTION_INTENT, SLIDES_SELECTION_INTENT] as const
+
+export function isArtifactSelectionIntent(value: unknown): value is (typeof ARTIFACT_SELECTION_INTENTS)[number] {
+  return ARTIFACT_SELECTION_INTENTS.some((intent) => intent === value)
+}
 
 const id = z.string().min(1).max(200)
 /** A quote of selected text: short, the ids are what address it. */
@@ -40,6 +47,7 @@ export const ARTIFACT_VIEW_SHEET_GROUPS_MAX = 8
 export const ARTIFACT_VIEW_WHITEBOARD_IDS_MAX = 50
 /** Slides selected together (the grid or the filmstrip) listed at most. */
 export const ARTIFACT_VIEW_SLIDE_IDS_MAX = 50
+export const ARTIFACT_VIEW_PDF_PAGE_IDS_MAX = 50
 /** A board coordinate or extent the whiteboard viewport reports (board units). */
 const VIEWPORT_COORD_MAX = 10_000_000
 const viewportNumber = z.number().finite().min(-VIEWPORT_COORD_MAX).max(VIEWPORT_COORD_MAX)
@@ -127,6 +135,15 @@ export const artifactSelectionSchema = z.discriminatedUnion('kind', [
     viewport: whiteboardViewport.optional(),
   }),
   z.strictObject({
+    kind: z.literal('pdf'),
+    pageId: id.optional(),
+    /** Current 1-based display number, separate from the stable page id. */
+    pageNumber: z.number().int().min(1).max(ARTIFACT_PDF_MAX_PAGES).optional(),
+    markId: id.optional(),
+    pageIds: z.array(id).max(ARTIFACT_VIEW_PDF_PAGE_IDS_MAX).optional(),
+    quote: quote.optional(),
+  }),
+  z.strictObject({
     kind: z.literal('design'),
     pageId: id.optional(),
     boardId: id.optional(),
@@ -149,6 +166,7 @@ export const artifactSelectionSchema = z.discriminatedUnion('kind', [
       })
       .optional(),
   }),
+  videoArtifactSelectionSchema,
 ])
 export type ArtifactSelection = z.infer<typeof artifactSelectionSchema>
 
@@ -177,6 +195,8 @@ export const artifactViewContextSchema = z.strictObject({
   revision: z.number().int().min(1),
   mode: z.enum(ARTIFACT_VIEW_MODES),
   selection: artifactSelectionSchema.nullable().optional(),
+  /** A deliberate request to edit a captured selection, distinct from ambient pane state. */
+  selectionIntent: z.enum(ARTIFACT_SELECTION_INTENTS).optional(),
   /** Edits in the tab not yet saved: the stored revision lacks them. */
   dirty: z.boolean(),
   /** When this user last edited it in this tab (ISO), null when they have not. */
@@ -321,6 +341,18 @@ function normalizeSelection(raw: unknown, marks: Marks): ArtifactSelection | nul
       selection = { kind: 'whiteboard', elementIds, selectedCount, viewport: viewport.success ? viewport.data : undefined }
       break
     }
+    case 'pdf': {
+      const pageIds = Array.isArray(raw.pageIds) ? raw.pageIds.filter((value): value is string => !!idOf(value)) : undefined
+      selection = {
+        kind: 'pdf',
+        pageId: idOf(raw.pageId),
+        pageNumber: intIn(raw.pageNumber, 1, ARTIFACT_PDF_MAX_PAGES),
+        markId: idOf(raw.markId),
+        pageIds: pageIds && capped(pageIds, ARTIFACT_VIEW_PDF_PAGE_IDS_MAX, marks, 'selection.lists'),
+        quote: clipped(raw.quote, ARTIFACT_VIEW_QUOTE_MAX_CHARS, marks, 'selection.quote'),
+      }
+      break
+    }
     case 'design': {
       const path = Array.isArray(raw.nodePath) ? raw.nodePath.filter((value): value is string => !!idOf(value)) : undefined
       const breakpoint = isRecord(raw.breakpoint) && idOf(raw.breakpoint.id, 64)
@@ -336,6 +368,26 @@ function normalizeSelection(raw: unknown, marks: Marks): ArtifactSelection | nul
       // Root down to the selected node: a cut keeps the selected end.
       if (path && path.length > 40) marks.add('selection.lists')
       selection = { kind: 'design', pageId: idOf(raw.pageId), boardId: idOf(raw.boardId), nodePath: path?.slice(-40), breakpoint, namedStyle }
+      break
+    }
+    case 'video': {
+      const range = videoTimelineRangeSchema.safeParse(raw.range)
+      const playheadFrame = intIn(raw.playheadFrame, 0, Number.MAX_SAFE_INTEGER)
+      const clipId = idOf(raw.clipId)
+      const titleId = idOf(raw.titleId)
+      const captionId = idOf(raw.captionId)
+      const captionClipId = idOf(raw.captionClipId)
+      const audioId = idOf(raw.audioId)
+      // An invalid target is never rewritten as a request about the playhead or another target.
+      if ((raw.range !== undefined && !range.success) ||
+          (raw.playheadFrame !== undefined && playheadFrame === undefined) ||
+          (raw.clipId !== undefined && clipId === undefined) ||
+          (raw.titleId !== undefined && titleId === undefined) ||
+          (raw.captionId !== undefined && captionId === undefined) ||
+          (raw.captionClipId !== undefined && captionClipId === undefined) ||
+          (raw.audioId !== undefined && audioId === undefined)) return null
+      selection = { kind: 'video', playheadFrame, clipId, titleId, captionId, captionClipId, audioId,
+        range: range.success ? range.data : undefined }
       break
     }
   }
@@ -357,7 +409,7 @@ const SELECTION_CUTS: Array<[ArtifactViewTruncation, (selection: ArtifactSelecti
     const filters = Object.fromEntries(Object.entries(s.filters).slice(0, keys.length - 1))
     return defined({ ...s, filters: keys.length > 1 ? filters : undefined })
   }],
-  ['selection.quote', (s) => (s.kind === 'doc' && s.quote !== undefined ? defined({ ...s, quote: undefined })
+  ['selection.quote', (s) => ((s.kind === 'doc' || s.kind === 'pdf') && s.quote !== undefined ? defined({ ...s, quote: undefined })
     : s.kind === 'slides' && (s.quote !== undefined || s.freeElements?.some((e) => e.text !== undefined))
       ? defined({ ...s, quote: undefined, freeElements: s.freeElements?.map(({ id, type }) => ({ id, type })) })
       : null)],
@@ -368,6 +420,7 @@ const SELECTION_CUTS: Array<[ArtifactViewTruncation, (selection: ArtifactSelecti
   ['selection.lists', (s) => {
     if (s.kind === 'whiteboard' && (s.elementIds?.length ?? 0) > 10)
       return { ...s, elementIds: s.elementIds!.slice(0, 10), selectedCount: s.selectedCount ?? s.elementIds!.length }
+    if (s.kind === 'pdf' && (s.pageIds?.length ?? 0) > 10) return { ...s, pageIds: s.pageIds!.slice(0, 10) }
     if (s.kind === 'design' && (s.nodePath?.length ?? 0) > 8) return { ...s, nodePath: s.nodePath!.slice(-8) }
     if (s.kind === 'sheet' && s.groups?.length) return defined({ ...s, groups: undefined })
     if (s.kind === 'slides' && (s.freeElements?.length ?? 0) > 3) return { ...s, freeElements: s.freeElements!.slice(0, 3) }
@@ -437,6 +490,7 @@ export function normalizeArtifactViewContext(value: unknown, maxChars = ARTIFACT
     revision,
     mode: ARTIFACT_VIEW_MODES.find((mode) => mode === value.mode) ?? 'viewing',
     selection,
+    selectionIntent: isArtifactSelectionIntent(value.selectionIntent) ? value.selectionIntent : undefined,
     dirty: value.dirty === true,
     lastEditedByUserAt: typeof value.lastEditedByUserAt === 'string' && value.lastEditedByUserAt.length <= 40 ? value.lastEditedByUserAt : null,
     linkToken: typeof value.linkToken === 'string' && LINK_TOKEN.test(value.linkToken) ? value.linkToken : undefined,

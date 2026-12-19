@@ -16,6 +16,7 @@ import { useWhyDidYouUpdateById } from '../hooks/use-why-did-you-update'
 import { getCliEnv } from '../utils/env'
 import { type MarkdownPalette } from '../utils/markdown-renderer'
 import { formatCwd } from '../utils/path-helpers'
+import { useQuickStatusLine } from '../utils/quick-status'
 
 import type { FeedbackCategory } from '@codebuff/common/constants/feedback'
 
@@ -38,7 +39,6 @@ interface MessageBlockProps {
   timestamp: string
   isComplete?: boolean
   completionTime?: string
-  credits?: number
   timerStartTime: number | null
   textColor?: ThemeColor
   timestampColor: string
@@ -46,9 +46,6 @@ interface MessageBlockProps {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   onFeedback?: (messageId: string) => void
   onCloseFeedback?: () => void
   validationErrors?: Array<{ id: string; message: string }>
@@ -112,6 +109,24 @@ const MessageAttachments = memo(({
   )
 })
 
+/**
+ * The reply's quick status line (utils/quick-status.ts) while its turn works:
+ * drawn in the reply's own type, ahead of its words and steps.
+ */
+const QuickStatusLine = ({
+  messageId,
+  isComplete,
+  textColor,
+}: {
+  messageId: string
+  isComplete?: boolean
+  textColor: string
+}) => {
+  const line = useQuickStatusLine(messageId, isComplete)
+  if (!line) return null
+  return <text style={{ wrapMode: 'word', fg: textColor }}>{line}</text>
+}
+
 export const MessageBlock = memo(({
   messageId,
   blocks,
@@ -122,7 +137,6 @@ export const MessageBlock = memo(({
   timestamp,
   isComplete,
   completionTime,
-  credits,
   timerStartTime,
   textColor,
   timestampColor,
@@ -130,9 +144,6 @@ export const MessageBlock = memo(({
   availableWidth,
   markdownPalette,
   onToggleCollapsed,
-  onBuildFast,
-  onBuildMax,
-  onBuildLite,
   onFeedback,
   onCloseFeedback,
   validationErrors,
@@ -167,7 +178,6 @@ export const MessageBlock = memo(({
       timestamp,
       isComplete,
       completionTime,
-      credits,
       timerStartTime,
       textColor,
       timestampColor,
@@ -175,9 +185,6 @@ export const MessageBlock = memo(({
       availableWidth,
       markdownPalette,
       onToggleCollapsed,
-      onBuildFast,
-      onBuildMax,
-      onBuildLite,
       onFeedback,
       onCloseFeedback,
       validationErrors,
@@ -280,6 +287,13 @@ export const MessageBlock = memo(({
         )}
 
       <box style={{ flexDirection: 'column', gap: 1, width: '100%' }}>
+        {isAi && !isComplete && (
+          <QuickStatusLine
+            messageId={messageId}
+            isComplete={isComplete}
+            textColor={resolvedTextColor}
+          />
+        )}
         {blocks ? (
           <box
             ref={blocksBoxRef}
@@ -299,9 +313,6 @@ export const MessageBlock = memo(({
               availableWidth={availableWidth}
               markdownPalette={markdownPalette}
               onToggleCollapsed={onToggleCollapsed}
-              onBuildFast={onBuildFast}
-              onBuildMax={onBuildMax}
-              onBuildLite={onBuildLite}
               isLastMessage={isLastMessage}
               contentToCopy={isUser ? content : undefined}
               measureEnd={measureBlocksEnd}
@@ -344,7 +355,6 @@ export const MessageBlock = memo(({
           isLoading={isLoading}
           isComplete={isComplete}
           completionTime={completionTime}
-          credits={credits}
           timerStartTime={timerStartTime}
           onFeedback={onFeedback}
           onCloseFeedback={onCloseFeedback}

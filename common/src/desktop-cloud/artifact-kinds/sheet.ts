@@ -70,7 +70,8 @@
  * Charts: `spec.range` is a block whose first row is headers and first column is
  * the x-axis labels; every other column is a numeric series (at most 8 series and
  * 500 data rows). `type` is bar | line | area | pie | scatter | combo (`stacked`
- * stacks bars or areas). The range may name another tab.
+ * stacks bars or areas). The range may name another tab. `spec.series` adds series from
+ * blocks outside the range (non-adjacent columns), lined up with it row by row.
  *
  * `revision` is owned by the store (it counts writes); never set it yourself.
  * ==============================================================================
@@ -324,8 +325,8 @@ export const sheetTableSchema = z.strictObject({
 })
 
 const ruleStyle = z.strictObject({
-  bg: z.enum(CELL_FILLS).optional(),
-  color: z.enum(CELL_COLORS).optional(),
+  bg: sheetColorSchema.optional(),
+  color: sheetColorSchema.optional(),
   bold: z.boolean().optional(),
 })
 
@@ -418,6 +419,11 @@ export const sheetChartSchema = z.strictObject({
     stacked: z.boolean().optional(),
     title: z.string().max(200).optional(),
     range: z.string().refine((r) => parseSheetRange(r) !== null, 'range is like A1:C7 or Tab!A1:C7'),
+    /**
+     * More series from blocks outside `range` (non-adjacent columns, or rows in rows mode), each
+     * read like `range`'s series lanes and lined up with it row by row; `range` may then be the x column alone.
+     */
+    series: z.array(z.string().refine((r) => parseSheetRange(r) !== null, 'series ranges are like C1:C7 or Tab!C1:C7')).min(1).max(8).optional(),
     /** The first row (columns mode) or column (rows mode) names the series (default true). */
     header: z.boolean().optional(),
     /** Each column is a series (default), or each row is. */
@@ -690,7 +696,7 @@ Tab: { "id": "budget" (unique, [A-Za-z0-9_-], never shown), "name": "Budget" (un
   "rows"?: row count (default ${DEFAULT_ROWS}, max ${SHEET_LIMITS.rows}), "cols"?: column count (default ${DEFAULT_COLS}, max ${SHEET_LIMITS.cols}),
   "columns"?: [{ "width": 180 }, {}] (index 0 = column A; px ${MIN_COL_WIDTH}-${MAX_COL_WIDTH}), "frozenRows"?: 0-${SHEET_LIMITS.frozenRows}, "frozenCols"?: 0-${SHEET_LIMITS.frozenCols},
   "cells": { "A1": Cell, ... } (SPARSE: only cells that hold something; at most ${SHEET_LIMITS.cells} filled cells in all),
-  "charts"?: [{ "id": "spend", "anchor": "H2", "width"?: 160-1600, "height"?: 120-1200, "spec": { "type": "bar" | "line" | "area" | "pie" | "scatter" | "combo", "stacked"?: true, "title"?: "...", "range": "A1:C7" } }] (max ${SHEET_LIMITS.chartsPerTab} per tab) }
+  "charts"?: [{ "id": "spend", "anchor": "H2", "width"?: 160-1600, "height"?: 120-1200, "spec": { "type": "bar" | "line" | "area" | "pie" | "scatter" | "combo", "stacked"?: true, "title"?: "...", "range": "A1:C7", "series"?: ["E1:E7"] } }] (max ${SHEET_LIMITS.chartsPerTab} per tab) }
 
 Cell (keys are upper-case A1 addresses inside the tab's rows/cols):
 - "v": a literal (string <= ${SHEET_LIMITS.textLength} chars, finite number or boolean) OR "f": a formula starting with "=" (<= ${SHEET_LIMITS.formulaLength} chars). Never both. A cell with only formatting is fine.
@@ -701,9 +707,9 @@ Cell (keys are upper-case A1 addresses inside the tab's rows/cols):
 - Never write computed values: the app recalculates every formula.
 
 Tab extras (all optional): "rowMeta": {"12": {"height": 40, "hidden": true}} (1-based row keys, px ${MIN_ROW_HEIGHT}-${MAX_ROW_HEIGHT}); "columns": [{"width": 120, "hidden": true}];
-"merges": ["A1:D1"] (top-left cell holds the content; no overlaps); "tables": [{"id": "t1", "range": "A1:E40", "header"?: true, "banded"?: true, "color"?: fill}] (header band, banded rows, a filter button per column);
+"merges": ["A1:D1"] (top-left cell holds the content; no overlaps); "tables": [{"id": "t1", "range": "A1:E40", "header"?: true, "banded"?: true, "color"?: fill}] (header band, "banded": zebra-striped rows, a filter button per column);
 "filter": {"range": "A1:E40", "columns"?: {"C": {"values": ["Open"]}}} (a filter row on that block; "columns" is a filter saved for everyone, see setFilter); "validations": [{"kind": "checkbox", "range": "F2:F40"}, {"kind": "list", "range": "C2:C40", "options": [{"value": "Done", "color": "green"}, {"value": "Todo"}]}] (checkbox cells hold TRUE/FALSE; list cells hold one option's text);
-"rules" (conditional formatting, first match wins): [{"id": "r1", "range": "D2:D40", "type": "gt" | "lt" | "between" | "eq" | "contains" | "empty" | "duplicate" | "top" | "bottom" | "scale", "value"?: 100 (or text; N for top/bottom), "value2"?: 200 (between), "style"?: {"bg"?, "color"?, "bold"?}, "scale"?: ["red", "yellow", "green"] (low, mid, high)}].
+"rules" (conditional formatting, first match wins): [{"id": "r1", "range": "D2:D40", "type": "gt" | "lt" | "between" | "eq" | "contains" | "empty" | "duplicate" | "top" | "bottom" | "scale", "value"?: 100 (or text; N for top/bottom), "value2"?: 200 (between), "style"?: {"bg"?, "color"? (palette or #RRGGBB, same as a cell), "bold"?}, "scale"?: ["red", "yellow", "green"] (low, mid, high)}].
 Ranges inside a tab never carry a "Tab!" prefix.
 
 Formulas (Excel-style): references A1, $A$1, ranges A1:B5, whole columns A:A, other tabs Budget!B2 or 'Q4 plan'!B2:B9 (by tab NAME). Operators: = <> < > <= >=, & (join), + -, * /, ^, unary -, postfix %.
@@ -712,7 +718,7 @@ Arrays SPILL from the formula's cell down and right: =UNIQUE(A2:A50), =SORT(A2:C
 Defined names: workbook "names": [{"name": "Revenue", "tab": "<tab id>", "range": "B2:B40"}] then =SUM(Revenue). A name starts with a letter or _, holds letters, digits, _ and ., and must not look like a cell (Q1, AB12) or column (AB).
 SUMIF/COUNTIF(S) criteria: ">10", "<>done", "Done", "Do*". VLOOKUP(key, range, column, FALSE) or XLOOKUP(key, lookup, return, [if_not_found]) for an exact match. Dates in formulas are serial day numbers; a date cell reads as its day number, so =D2-TODAY() is days left.
 Errors: #DIV/0! #REF! #NAME? #VALUE! #N/A #NUM! #CYCLE! #ERROR! #SPILL! #CALC!.
-Chart spec.range: a block whose first row is headers and first column the x labels; every other column is a numeric series (<= 8 series, <= 500 rows). It may name another tab. Optional spec fields: "seriesIn": "rows" (each row a series, the first row the x labels), "header": false (no series-name row; series are "Series 1"...), "xLabel"/"yLabel" axis titles, "legend": false. Charts follow their range when rows or columns are inserted or deleted.
+Chart spec.range: a block whose first row is headers and first column the x labels; every other column is a numeric series (<= 8 series, <= 500 rows). It may name another tab. Optional spec fields: "seriesIn": "rows" (each row a series, the first row the x labels), "header": false (no series-name row; series are "Series 1"...), "xLabel"/"yLabel" axis titles, "legend": false, "series": ["C1:C25", ...] more series from columns outside the range (each block's first row names it; lined up row by row with range). For columns that are not side by side, never copy data into a helper block: on Month | Revenue | Costs, cost by month is "range":"A1:A25","series":["C1:C25"]. Charts follow their range and series when rows or columns are inserted or deleted.
 Put headers in row 1 (bold, gray), freeze it with "frozenRows": 1, and use formulas for totals so they stay right when values change.
 
 Example: {"version":1,"title":"Budget","tabs":[{"id":"main","name":"Budget","frozenRows":1,"cells":{"A1":{"v":"Item","bold":true},"B1":{"v":"Cost","bold":true},"A2":{"v":"Hosting"},"B2":{"v":420,"fmt":"currency"},"A3":{"v":"Total","bold":true},"B3":{"f":"=SUM(B2:B2)","fmt":"currency"}}}]}
@@ -730,8 +736,9 @@ Editing a stored workbook: edit_artifact with patch, ops applied in order then v
   {"op":"insertColumns","tab":"Budget","at":"C","count"?:1} / {"op":"deleteColumns","tab":"Budget","from":"C","count"?:1}. Every formula, chart, merge, rule and table that points there follows (as in Excel: deleted references become #REF!, ranges shrink or grow). Prefer these over rewriting cells by hand.
 - {"op":"sortRange","tab":"Budget","range":"A1:E40","by":"C","desc"?:true,"header"?:true} sorts rows by one column (blanks last; with header the first row stays).
 - {"op":"formatRange","tab":"Budget","range":"B2:B40","format":{"fmt":"currency","decimals":0,"bold":true,"bg":"gray","color":"red","italic":true,"size":14,"wrap":true,"align":"right","valign":"middle","border":{"preset":${BORDER_PRESETS.join(' | ')},"style"?:"thin"|"thick"|"dashed","color"?:"#008877"},"clear"?:true}} (null removes a property; keeps values).
-- {"op":"mergeCells","tab":"Budget","range":"A1:D1","unmerge"?:true}
-- {"op":"addChart","tab":"Budget","anchor":"H2","range":"A1:C7","type"?:"bar"|"line"|"area","title"?:"...","width"?:480,"height"?:300,"seriesIn"?:"rows","header"?:false,"xLabel"?:"Month","yLabel"?:"USD","legend"?:false}
+- {"op":"mergeCells","tab":"Budget","range":"A1:D1","unmerge"?:true,"clear"?:true} keeps only the top-left cell. It is refused when other cells in the range hold values (it names them): ask the user whether to clear them or insert a row above for the new text instead (do neither unasked); send "clear": true only after they choose clearing.
+- {"op":"addChart","tab":"Budget","anchor":"H2","range":"A1:C7","type"?:"bar"|"line"|"area","title"?:"...","width"?:480,"height"?:300,"seriesIn"?:"rows","header"?:false,"xLabel"?:"Month","yLabel"?:"USD","legend"?:false,"series"?:["E1:E7"]}
+  Non-adjacent columns: "range":"A1:A25","series":["C1:C25"] charts column C against the labels in A, skipping B (no helper copy of the data).
 - {"op":"setValidation","tab":"Budget","range":"F2:F40","kind":"checkbox"|"list"|"number"|"date"|"custom"|"none","options"?:["Todo","Done"] or [{"value":"Done","color":"green"}],"min"?:0,"max"?:100,"integer"?:true,"from"?:"2026-01-01","to"?:"2026-12-31","formula"?:"=LEN(F2)<=10" (custom: TRUE for a good entry, written for the first cell),"mode"?:"reject"|"warn","message"?:"..."}. reject (the default for number/date/custom) refuses a bad typed value, in the page and in your setCells; warn keeps it and marks the cell. A list with a mode also refuses text that is not an option.
 - Protected ranges ("protected": [{"id","range","note"?}] on a tab) are the owner's: every op that would change a cell inside one, or add, remove or resize a protection, is refused, and so is adding, changing or removing a conditional-format rule or a table where it covers protected cells (their look is the owner's too). Row heights, hidden rows and columns and column widths stay yours to change. Ask the user to unprotect it instead.
 - {"op":"addRule","tab":"Budget","rule":{"range":"D2:D40","type":"gt","value":1000,"style":{"bg":"red"}}}
@@ -745,14 +752,14 @@ Editing a stored workbook: edit_artifact with patch, ops applied in order then v
 - {"op":"setFreeze","tab":"Budget","rows"?:1,"cols"?:0}; {"op":"setColumnWidth","tab":"Budget","columns":"B:D","width":140}; {"op":"fitColumns","tab":"Budget","columns":"A:F"} sizes columns to their text.
 - {"op":"groupRows","tab":"Budget","from":3,"to":8,"collapsed"?:true} / {"op":"groupColumns","tab":"Budget","from":"B","to":"D","collapsed"?:false} group lines (a collapsed group hides them; calling it on an existing group folds or unfolds it); {"op":"ungroup","tab":"Budget","axis":"rows"|"columns","from":3,"to"?:8}. Stored as tab "rowGroups": [{"from":3,"to":8,"collapsed"?:true}] and "colGroups": [{"from":"B","to":"D"}]; groups never overlap.
 - {"op":"setGridlines","tab":"Budget","show":false} (tab "gridlines": false); {"op":"setLocale","locale":"en-GB"|null} (workbook "locale": ${SHEET_LOCALES.join(' | ')}; formats numbers and dates and reads typed input); {"op":"setTimeZone","timeZone":"Europe/London"|null} (workbook "timeZone": the IANA zone TODAY() and NOW() use).
-- {"op":"removeRule","tab":"Budget","id":"r1"}; {"op":"setChart","tab":"Budget","id":"chart-1","type"?:"line","range"?:"A1:C9","anchor"?:"H2","title"?:"..."|null,"width"?,"height"?,"seriesIn"?,"header"?,"xLabel"?,"yLabel"?,"legend"?,"stacked"?} (null removes a field); {"op":"removeChart","tab":"Budget","id":"chart-1"}.
+- {"op":"removeRule","tab":"Budget","id":"r1"}; {"op":"setChart","tab":"Budget","id":"chart-1","type"?:"line","range"?:"A1:C9","anchor"?:"H2","title"?:"..."|null,"width"?,"height"?,"seriesIn"?,"header"?,"xLabel"?,"yLabel"?,"legend"?,"stacked"?,"series"?:["D1:D9"]} (null removes a field); {"op":"removeChart","tab":"Budget","id":"chart-1"}.
 - Charts may also be "pie" (one series; the first column labels the slices), "scatter" (x numbers in the first column) or "combo" (the first series as bars, the rest as lines), and "stacked": true stacks bar and area series. addChart makes bar/line/area; switch with setChart's "type": "pie"|"scatter"|"combo" (and "stacked"?: true).
 - Round-5 cell fields: "font": ${FONT_FAMILIES.join(' | ')}; "indent": 1-10; "rotate": ${TEXT_ROTATIONS.join(' | ')}; "list": "bullet" | "number" (each line of the text is an item; typing "- a⏎- b" makes one); "pattern": an Excel-style number format ("#,##0.00", "0.0%", "\"$\"#,##0;[Red]-\"$\"#,##0", "#,##0,\"k\"", "yyyy-mm-dd", "h:mm AM/PM"); "people": [{"name": "Maya Lee"}] a person cell (display names only, never emails; "v" is the names joined by ", "). Fills/colours also take orange | purple | pink | teal. "++text++" is underline markup. =SPARKLINE(B2:M2, "line"|"bar"|"column") draws a tiny chart in its cell. Rule types "bars" (data bars, colour from style.bg) and "icons" ("icons": arrows | traffic | stars; thirds of the range's spread).
 - setCells value objects besides v/f: {"formula":"=SUM(B2:B9)","value"?:..} (the value is ignored: the page computes it), {"date":"2026-11-20"}, {"time":"13:45"}, {"dateTime":"2026-11-20 13:45"}, {"markdown":"**Total** due"}, {"number":1234.5,"shown":"$1,234.50"} (formats it as shown), {"people":["Maya","Li"]}; give only one of them per cell.
 - {"op":"importCsv","text":"name,amount\nMaya,12","tab"?:"Q2","at"?:"B2","name"?:"Raw data","delimiter"?:"comma"|"tab"} writes CSV (or TSV) with typed values: numbers, percents, currency, dates and booleans get their types, "=" fields stay text. With "tab" it fills that tab from "at" (default A1, growing it if needed); without, it adds a tab (header row frozen). To import a file from the workspace, read it with your normal file tools first, then pass its text here (split anything over 50,000 cells into several imports).
 - {"op":"formatCells","tab":"Budget","range":"B2:B40","format":{"font"?:"Georgia","indent"?:2,"rotate"?:45,"list"?:"bullet","pattern"?:"#,##0.0"}} (null, or 0 for indent/rotate, removes).
 - {"op":"setRowHeight","tab":"Budget","rows":"2:5","height":40|null}; {"op":"hideRows","tab":"Budget","rows":"7:9","hidden"?:false}; {"op":"hideColumns","tab":"Budget","columns":"C:D","hidden"?:false}.
-- {"op":"addTable","tab":"Budget","range":"A1:E40","header"?:true,"banded"?:true,"color"?:"teal"}; {"op":"removeTable","tab":"Budget","id":"table-1"}; {"op":"updateRule","tab":"Budget","id":"r1","rule":{"value"?:25,"style"?:{...},"range"?:..}} changes a rule in place.
+- {"op":"addTable","tab":"Budget","range":"A1:E40","header"?:true,"banded"?:true,"color"?:"teal"} ("banded": zebra stripes, alternate rows shaded); {"op":"removeTable","tab":"Budget","id":"table-1"}; {"op":"updateRule","tab":"Budget","id":"r1","rule":{"value"?:25,"style"?:{...},"range"?:..}} changes a rule in place.
 - Cleanup: {"op":"trimWhitespace","tab":"Budget","range":"A2:A40"}; {"op":"removeDuplicates","tab":"Budget","range":"A1:D40","columns"?:["A"],"header"?:true} (keeps the first of each, rows shift up inside the block); {"op":"splitColumn","tab":"Budget","range":"C2:C40","delimiter"?:"auto"|"comma"|"semicolon"|"tab"|"space"|"pipe"} (into the empty cells to the right); {"op":"convertText","tab":"Budget","range":"D2:D40","to":"number"|"date"}.
 - {"op":"pasteSpecial","tab":"Budget","range":"A1:C9","to":"Q2!E1","mode":"values"|"formats"|"transpose"} (values: what the cells compute; formats: formatting only; transpose: rows become columns, formulas shift with each cell).
 - generic {"op":"set"|"insert"|"remove","path":"/tabs/0/frozenRows","value":1} on a JSON pointer.

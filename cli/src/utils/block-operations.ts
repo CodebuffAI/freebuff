@@ -9,6 +9,7 @@ import {
 import type {
   ContentBlock,
   ToolContentBlock,
+  ToolInputContentBlock,
   TextContentBlock,
 } from '../types/chat'
 
@@ -431,7 +432,7 @@ export const appendTextToAgentBlock = (
 export const appendToolToAgentBlock = (
   blocks: ContentBlock[],
   agentId: string,
-  toolBlock: ToolContentBlock,
+  toolBlock: ToolContentBlock | ToolInputContentBlock,
 ) =>
   updateBlocksRecursively(blocks, agentId, (block) => {
     if (block.type !== 'agent') {
@@ -456,6 +457,35 @@ export const markAgentComplete = (blocks: ContentBlock[], agentId: string) =>
     }
   })
 
+/** Remove the previews of calls still being written (one by input id, or
+ *  all), wherever they sit. */
+export const removeToolInputPreviews = (
+  blocks: ContentBlock[],
+  inputId?: string,
+): ContentBlock[] => {
+  let changed = false
+  const next: ContentBlock[] = []
+  for (const block of blocks) {
+    if (
+      block.type === 'tool-input' &&
+      (inputId === undefined || block.inputId === inputId)
+    ) {
+      changed = true
+      continue
+    }
+    if (block.type === 'agent' && block.blocks) {
+      const inner = removeToolInputPreviews(block.blocks, inputId)
+      if (inner !== block.blocks) {
+        changed = true
+        next.push({ ...block, blocks: inner })
+        continue
+      }
+    }
+    next.push(block)
+  }
+  return changed ? next : blocks
+}
+
 /**
  * Recursively marks all agent blocks with status 'running' as 'cancelled'.
  * Used when the user interrupts a response to indicate subagents were stopped.
@@ -464,7 +494,8 @@ export const markAgentComplete = (blocks: ContentBlock[], agentId: string) =>
 export const markRunningAgentsAsCancelled = (
   blocks: ContentBlock[],
 ): ContentBlock[] => {
-  return blocks.map((block) => {
+  // A call still being written when the user stopped will never finish.
+  return removeToolInputPreviews(blocks).map((block) => {
     if (block.type !== 'agent') {
       return block
     }

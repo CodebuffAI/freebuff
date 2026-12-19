@@ -2,13 +2,13 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "types": ["bun", "node"],
-    "baseUrl": ".",
     "skipLibCheck": true,
     "paths": {
+      "@/*": ["../web/src/*"],
       "@codebuff/sdk": ["../sdk/src/index.ts"],
       "@codebuff/sdk/*": ["../sdk/src/*"]
     }
   },
   "include": ["**/*.ts"],
-  "exclude": ["node_modules", "test-repos"]
+  "exclude": ["node_modules", "test-repos", "gamebench/out", "gamebench/fgi/starter"]
 }

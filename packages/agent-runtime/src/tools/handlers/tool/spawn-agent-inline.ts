@@ -8,6 +8,7 @@ import {
   executeSubagent,
   createAgentState,
   extractSubagentContextParams,
+  rootOnlySpawnRefusal,
 } from './spawn-agent-utils'
 
 import type { CodebuffToolHandlerFunction } from '../handler-function-type'
@@ -80,6 +81,16 @@ export const handleSpawnAgentInline = (async (
   } = toolCall.input
 
   await previousToolCallFinished
+
+  const refusal = rootOnlySpawnRefusal({
+    rootOnlySpawning: params.rootOnlySpawning,
+    agentState: parentAgentState,
+    toolName: toolCall.toolName,
+    inlineAgentType: agentTypeStr,
+  })
+  if (refusal) {
+    return { output: [{ type: 'json', value: { message: refusal } }] }
+  }
 
   const { agentTemplate, agentType } = await validateAndGetAgentTemplate({
     agentTypeStr,

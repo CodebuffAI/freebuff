@@ -57,6 +57,11 @@ renderer.setFrameCallback(async () => {
       return
     }
     if (mode === 'launcher-disconnect') {
+      // A real CLI's terminal holds the event loop open. Without this the
+      // fixture drained and exited by itself ~5 s after the launcher kill,
+      // inside the survival window, so a launcher monitor that never fired
+      // still passed. Now only the monitor's exit can end it in time.
+      setInterval(() => {}, 60_000)
       if (rendererReadyMarkerPath) {
         writeFileSync(rendererReadyMarkerPath, 'renderer-ready')
       }

@@ -16,6 +16,7 @@ import {
 import { validateApiKey } from '../../hooks/use-auth-query'
 import * as AuthModule from '../../utils/auth'
 import { getAuthTokenDetails, saveUserCredentials } from '../../utils/auth'
+import { setSecretStoreForTests } from '../../utils/auth-token-store'
 
 import type { GetUserInfoFromApiKeyFn } from '@codebuff/common/types/contracts/database'
 import type { Logger } from '@codebuff/common/types/contracts/logger'
@@ -43,6 +44,8 @@ describe('Returning User Authentication helpers', () => {
   let tempConfigDir: string
 
   beforeEach(() => {
+    // Never the real keychain: NODE_ENV=production runs skip its test guard.
+    setSecretStoreForTests(null)
     tempConfigDir = fs.mkdtempSync(
       path.join(os.tmpdir(), 'manicode-returning-'),
     )
@@ -50,6 +53,7 @@ describe('Returning User Authentication helpers', () => {
   })
 
   afterEach(() => {
+    setSecretStoreForTests(undefined)
     if (fs.existsSync(tempConfigDir)) {
       fs.rmSync(tempConfigDir, { recursive: true, force: true })
     }

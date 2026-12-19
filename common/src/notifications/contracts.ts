@@ -132,6 +132,12 @@ export type NotificationDeviceView = {
 export type NotificationPushData = {
   notificationId: string
   trigger: string
+  /**
+   * What the phone collapses this push under: one notification per chat, so
+   * the chat's next push replaces it. A client that posts its own notification
+   * (Android in the foreground) tags it with this too, or the two would stack.
+   */
+  collapseId: string
   target: NotificationTarget | null
 }
 
@@ -155,3 +161,35 @@ export type NotificationPushData = {
 export type NotificationStreamEvent =
   | { type: 'notification'; notification: NotificationView; replay?: boolean }
   | { type: 'read'; ids: string[]; all?: boolean }
+
+/**
+ * How a person opened a notification itself, for the notifications project's
+ * KPIs (docs/project-kpis.md): `POST /:id/read?via=<channel>`. A read with no
+ * `via` (opening the chat, read-all) is not an open.
+ */
+export const NOTIFICATION_OPEN_CHANNELS = [
+  'ios_push',
+  'android_push',
+  'desktop_alert',
+  'inbox_web',
+  'inbox_desktop',
+] as const
+export type NotificationOpenChannel =
+  (typeof NOTIFICATION_OPEN_CHANNELS)[number]
+
+/** The channels a notification is SHOWN on, interrupting the person: a phone
+ *  push sent, or a desktop alert Electron actually displayed. The inbox is not
+ *  one: it shows what these already did. */
+export const NOTIFICATION_SHOWN_CHANNELS = [
+  'ios_push',
+  'android_push',
+  'desktop_alert',
+] as const
+export type NotificationShownChannel =
+  (typeof NOTIFICATION_SHOWN_CHANNELS)[number]
+
+export function isNotificationOpenChannel(
+  value: unknown,
+): value is NotificationOpenChannel {
+  return (NOTIFICATION_OPEN_CHANNELS as readonly unknown[]).includes(value)
+}

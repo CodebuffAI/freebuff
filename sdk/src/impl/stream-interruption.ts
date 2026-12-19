@@ -265,8 +265,15 @@ const UPSTREAM_ERROR_TYPE = 'upstream_error'
 const UPSTREAM_STATUS_IN_MESSAGE = /^Upstream provider error \((\d{3})\)/
 
 /** String codes an in-band error carries instead of an HTTP status (the
- *  server's OpenAI Responses adapter forwards the event's own `code`). */
-const RETRYABLE_ERROR_CODES = new Set(['server_error', 'rate_limit_exceeded'])
+ *  server's OpenAI Responses adapter forwards the event's own `code`).
+ *  `upstream_error` is RouterPlus's mid-stream gateway failure, passed through
+ *  as `{code: 'upstream_error', type: 'gateway_error', message: 'upstream
+ *  failure'}`: about 170 turns a day ended on it before it was retried. */
+const RETRYABLE_ERROR_CODES = new Set([
+  'server_error',
+  'rate_limit_exceeded',
+  'upstream_error',
+])
 
 const isRetryableStatus = (status: number) =>
   status === 408 || status === 429 || (status >= 500 && status <= 599)

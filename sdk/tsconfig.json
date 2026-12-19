@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "stableTypeOrdering": true,
     "target": "ES2023",
     "lib": ["ES2023", "DOM"],
     "module": "ESNext",
@@ -11,9 +12,9 @@
     "forceConsistentCasingInFileNames": true,
     "declaration": true,
     "outDir": "./dist",
+    "rootDir": "..",
     "allowImportingTsExtensions": false,
     "types": ["node", "bun-types"],
-    "baseUrl": ".",
     "paths": {
       "@codebuff/common/*": ["../common/src/*"],
       "@codebuff/agent-runtime/*": ["../packages/agent-runtime/src/*"],

@@ -269,16 +269,14 @@ Runs a Codebuff agent with the specified options.
 
 #### Returns
 
-Returns a Promise that resolves to either a "success" or a "failure" object.
+Returns a Promise that resolves to a `RunState`. Pass that object to a later `run()` as `previousRun` to continue the conversation. Agent and API errors during the run resolve rather than reject, with `output.type` set to `'error'`, so check `output.type`. The promise can still reject on setup errors, such as a failed API key lookup.
 
-- The "success" object contains a `RunState` object which can be passed into subsequent runs via the `previousRun` parameter to resume the conversation.
-- The "failure" object contains an `Error` object with a `name`, `message`, and `stack` properties.
+`RunState` contains:
 
-The `RunState` object contains:
-
-- `sessionState`: Internal state to be passed to the next run
-- `output`: The agent's output (text, error, or other types)
+- `sessionState`: Internal state to pass to the next run
+- `output`: The agent's output. `type` is `lastMessage`, `allMessages`, `structuredOutput`, or `error` (an error carries `message`)
+- `traceSessionId`: Trace session id. A run that continues `previousRun` keeps that run's id
 
 ## License
 
-MIT
+Apache-2.0

@@ -4,12 +4,10 @@
  * stopgap, which skips any prompt that already contains this exact text.
  */
 export const TURN_ENDING_RULE =
-  'A message without a tool call ends your turn: nothing runs after it, and ' +
-  'nothing you write is queued for later. When you say what you will do next ' +
-  '("let me check the config", "running the tests now"), make that tool call ' +
-  'in the same message rather than ending on the plan. End your turn only ' +
-  'when the task is done, the question is answered, or you need the user’s ' +
-  'input.'
+  'A message without a tool call ends your turn: nothing runs after it. So ' +
+  'when you say what you will do next ("running the tests now"), make that ' +
+  'tool call in the same message. End the turn only when the task is done, ' +
+  'the question is answered, or you need the user’s input.'
 
 /**
  * base3's `instructionsPrompt` on Muse Spark 1.3: the rule again, right after

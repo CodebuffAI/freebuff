@@ -29,6 +29,17 @@ test('a failed write or read on the closed terminal is the terminal going away',
   expect(isTerminalGoneError(errno('EPIPE: broken pipe, write'))).toBe(true)
 })
 
+test('raw mode failing with EIO at startup is the terminal going away', () => {
+  // Bun's shape, thrown from OpenTUI's setupInput when the tty is gone.
+  expect(
+    isTerminalGoneError(new Error('setRawMode failed with errno: 5')),
+  ).toBe(true)
+  // Any other raw-mode errno is still a crash.
+  expect(
+    isTerminalGoneError(new Error('setRawMode failed with errno: 22')),
+  ).toBe(false)
+})
+
 test('a file error, another syscall or any other error is still a crash', () => {
   expect(
     isTerminalGoneError(

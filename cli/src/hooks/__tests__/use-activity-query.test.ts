@@ -1,5 +1,12 @@
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
+import { createTestRenderer } from '@opentui/core/testing'
+import { createRoot, flushSync } from '@opentui/react'
+import { describe, test, expect, beforeEach, afterEach, jest, mock } from 'bun:test'
+import React from 'react'
 
+import {
+  reportActivity,
+  resetActivityTracker,
+} from '../../utils/activity-tracker'
 import {
   invalidateActivityQuery,
   removeActivityQuery,
@@ -8,7 +15,12 @@ import {
   resetActivityQueryCache,
   isEntryStale,
   setErrorOnlyCacheEntry,
-  _retryTestHelpers,
+  useActivityQuery,
+} from '../use-activity-query'
+
+import type {
+  UseActivityQueryOptions,
+  UseActivityQueryResult,
 } from '../use-activity-query'
 
 describe('use-activity-query utilities', () => {
@@ -147,10 +159,6 @@ describe('use-activity-query utilities', () => {
 })
 
 describe('useActivityQuery hook behavior', () => {
-  // These tests verify the hook's expected behavior patterns
-  // We can't easily test the actual hook without a React renderer,
-  // but we can test the underlying cache behavior
-
   describe('cache entry structure', () => {
     test('setActivityQueryData creates proper cache entry', () => {
       const testData = { users: [1, 2, 3] }
@@ -246,155 +254,6 @@ describe('useActivityQuery hook behavior', () => {
       setActivityQueryData(['test'], 'new')
       expect(getActivityQueryData<string>(['test'])).toBe('new')
     })
-  })
-})
-
-describe('staleness calculation', () => {
-  beforeEach(() => {
-    resetActivityQueryCache()
-  })
-
-  test('data is considered stale after staleTime has passed', () => {
-    const staleTime = 100 // 100ms
-    const testKey = ['stale-test']
-    
-    // Set data with a timestamp in the past
-    setActivityQueryData(testKey, 'test-value')
-    
-    // Immediately after setting, data should be fresh
-    const dataImmediately = getActivityQueryData<string>(testKey)
-    expect(dataImmediately).toBe('test-value')
-  })
-
-  test('invalidated data should be refetchable', () => {
-    const testKey = ['invalidate-test']
-    
-    // Set initial data
-    setActivityQueryData(testKey, 'initial')
-    expect(getActivityQueryData<string>(testKey)).toBe('initial')
-    
-    // Invalidate - should mark as stale (dataUpdatedAt = 0)
-    invalidateActivityQuery(testKey)
-    
-    // Data should still exist but be stale
-    expect(getActivityQueryData<string>(testKey)).toBe('initial')
-  })
-})
-
-describe('refetch interval staleness bug fix', () => {
-  // This test verifies the fix for the bug where refetch intervals stopped working
-  // because isStale was captured in a closure and never updated.
-  // The fix ensures staleness is computed dynamically by reading from cache.
-  
-  beforeEach(() => {
-    resetActivityQueryCache()
-  })
-
-  test('setActivityQueryData sets dataUpdatedAt to current time', () => {
-    const before = Date.now()
-    setActivityQueryData(['timing-test'], 'value')
-    const after = Date.now()
-    
-    // The data should exist
-    expect(getActivityQueryData<string>(['timing-test'])).toBe('value')
-    
-    // We can't directly access dataUpdatedAt, but we can verify the data was set
-    // and invalidation resets it to 0
-    invalidateActivityQuery(['timing-test'])
-    
-    // Data should still exist after invalidation
-    expect(getActivityQueryData<string>(['timing-test'])).toBe('value')
-  })
-
-  test('fresh data followed by stale time passage should allow refetch', () => {
-    // This simulates the scenario where:
-    // 1. Data is fetched (fresh)
-    // 2. staleTime passes
-    // 3. Interval should refetch (was broken before fix)
-    
-    const testKey = ['refetch-bug-test']
-    
-    // Step 1: Set "fresh" data
-    setActivityQueryData(testKey, 'fresh-data')
-    expect(getActivityQueryData<string>(testKey)).toBe('fresh-data')
-    
-    // Step 2: Invalidate to simulate staleness (sets dataUpdatedAt to 0)
-    invalidateActivityQuery(testKey)
-    
-    // The data should still exist but be considered stale
-    // (dataUpdatedAt is 0, so any staleTime > 0 would make it stale)
-    expect(getActivityQueryData<string>(testKey)).toBe('fresh-data')
-    
-    // In the old buggy code, the interval tick would check closure-captured isStale
-    // which was false (computed when effect ran right after fetch).
-    // In the fixed code, staleness is computed dynamically from cache.
-    
-    // We can't easily test the hook behavior without React, but we verify
-    // the cache manipulation works correctly for the staleness check
-  })
-
-  test('multiple data updates preserve latest data', () => {
-    const testKey = ['multi-update-test']
-    
-    setActivityQueryData(testKey, 'first')
-    expect(getActivityQueryData<string>(testKey)).toBe('first')
-    
-    setActivityQueryData(testKey, 'second')
-    expect(getActivityQueryData<string>(testKey)).toBe('second')
-    
-    setActivityQueryData(testKey, 'third')
-    expect(getActivityQueryData<string>(testKey)).toBe('third')
-    
-    // Invalidate and verify data is preserved
-    invalidateActivityQuery(testKey)
-    expect(getActivityQueryData<string>(testKey)).toBe('third')
-  })
-})
-
-/**
- * Tests for cache listener notification behavior.
- * These tests verify that cache updates properly notify subscribers,
- * which is critical for React components to re-render when data changes.
- */
-describe('cache listener notifications', () => {
-  beforeEach(() => {
-    resetActivityQueryCache()
-  })
-
-  test('setActivityQueryData notifies listeners', () => {
-    const testKey = ['listener-test']
-    let notificationCount = 0
-    
-    // First set up some data so the cache entry exists
-    setActivityQueryData(testKey, 'initial')
-    
-    // Now update the data - we can't directly subscribe but we can verify
-    // the data is updated properly
-    setActivityQueryData(testKey, 'updated')
-    expect(getActivityQueryData<string>(testKey)).toBe('updated')
-  })
-
-  test('invalidateActivityQuery notifies listeners', () => {
-    const testKey = ['invalidate-listener-test']
-    
-    // Set initial data
-    setActivityQueryData(testKey, 'data')
-    
-    // Invalidate should trigger listeners
-    invalidateActivityQuery(testKey)
-    
-    // Data should still be there but marked stale
-    expect(getActivityQueryData<string>(testKey)).toBe('data')
-  })
-
-  test('removeActivityQuery clears data and notifies listeners', () => {
-    const testKey = ['remove-listener-test']
-    
-    setActivityQueryData(testKey, 'data')
-    expect(getActivityQueryData<string>(testKey)).toBe('data')
-    
-    removeActivityQuery(testKey)
-    expect(getActivityQueryData<string>(testKey)).toBeUndefined()
   })
 })
 
@@ -501,63 +360,6 @@ describe('polling and staleness simulation', () => {
   test('non-existent key is always stale', () => {
     const serializedKey = JSON.stringify(['non-existent'])
     expect(isEntryStale(serializedKey, 30000)).toBe(true)
-  })
-})
-
-/**
- * Tests for the refetch on activity feature.
- * Verifies that data is refetched when user becomes active after being idle.
- */
-describe('refetch on activity behavior', () => {
-  let originalDateNow: typeof Date.now
-  let mockNow: number
-
-  beforeEach(() => {
-    resetActivityQueryCache()
-    originalDateNow = Date.now
-    mockNow = 1000000
-    Date.now = () => mockNow
-  })
-
-  afterEach(() => {
-    Date.now = originalDateNow
-  })
-
-  test('data should be refetchable when user becomes active after idle', () => {
-    const testKey = ['activity-refetch-test']
-    const staleTime = 30000
-    const idleThreshold = 30000
-    
-    // Set initial data
-    setActivityQueryData(testKey, 'initial')
-    
-    // Simulate time passing beyond staleTime
-    mockNow += 35000
-    
-    // At this point, if user was idle and becomes active,
-    // and data is stale, a refetch should occur
-    
-    // Data should still be accessible
-    expect(getActivityQueryData<string>(testKey)).toBe('initial')
-    
-    // Update with new data (simulating what refetch would do)
-    setActivityQueryData(testKey, 'refetched')
-    expect(getActivityQueryData<string>(testKey)).toBe('refetched')
-  })
-
-  test('pause when idle should prevent polling updates', () => {
-    const testKey = ['pause-idle-test']
-    
-    // Set data
-    setActivityQueryData(testKey, 'before-idle')
-    
-    // When pauseWhenIdle is true and user is idle:
-    // - Polling interval fires
-    // - But isUserActive returns false
-    // - So no refetch happens
-    
-    // Data remains unchanged
-    expect(getActivityQueryData<string>(testKey)).toBe('before-idle')
   })
 })
 
@@ -783,21 +585,6 @@ describe('error-only entries and persistent error handling', () => {
     expect(isEntryStale(serializedKey, 0)).toBe(true)
   })
 
-  test('error-only entry with null errorUpdatedAt is stale', () => {
-    // Edge case: if somehow errorUpdatedAt is null, entry should be stale
-    // This shouldn't happen in practice but tests defensive coding
-    const testKey = ['null-error-time-test']
-    const serializedKey = JSON.stringify(testKey)
-    const staleTime = 30000
-    
-    // Create entry without errorUpdatedAt (using undefined which gets stored as null)
-    // Note: setErrorOnlyCacheEntry always sets errorUpdatedAt, so we test via regular data
-    // and then invalidate it
-    
-    // Non-existent key is stale
-    expect(isEntryStale(serializedKey, staleTime)).toBe(true)
-  })
-
   test('successful data takes precedence over errorUpdatedAt for staleness', () => {
     const testKey = ['data-precedence-test']
     const serializedKey = JSON.stringify(testKey)
@@ -819,182 +606,219 @@ describe('error-only entries and persistent error handling', () => {
   })
 })
 
-/**
- * Tests for the retry infinite loop bug.
- *
- * BUG: When useSubscriptionQuery fetched /api/user/subscription and got a 401,
- * it would retry every ~1 second infinitely instead of respecting retry:1.
- *
- * ROOT CAUSE: In doFetch's catch block, when scheduling a retry:
- *   1. retryCounts.set(key, next)   // Sets count to 1
- *   2. clearRetryState(key)          // Deletes retryCounts → count back to 0!
- *   3. setTimeout to retry in 1s
- * When the retry fires, currentRetries reads as 0 again → thinks it still has
- * retries left → schedules another retry → infinite loop.
- *
- * FIX: Split clearRetryState into clearRetryTimeout (only clears timeout)
- * and clearRetryState (clears both). The retry scheduling block now uses
- * clearRetryTimeout so the retry count is preserved.
- */
-describe('retry infinite loop bug fix (subscription 401 scenario)', () => {
+const flushMicrotasks = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+}
+
+async function advance(ms: number) {
+  for (let elapsed = 0; elapsed < ms; elapsed += 100) {
+    jest.advanceTimersByTime(100)
+    await flushMicrotasks()
+  }
+}
+
+describe('useActivityQuery rendered', () => {
+  const cleanups: Array<() => void> = []
+
+  async function renderActivityQuery<T>(options: UseActivityQueryOptions<T>) {
+    const setup = await createTestRenderer({ width: 20, height: 2 })
+    jest.useFakeTimers()
+    resetActivityTracker()
+    const result: { current?: UseActivityQueryResult<T> } = {}
+    const Harness = () => {
+      result.current = useActivityQuery(options)
+      return React.createElement('text', null, 'q')
+    }
+    const root = createRoot(setup.renderer)
+    flushSync(() => root.render(React.createElement(Harness)))
+    let mounted = true
+    const unmount = () => {
+      if (!mounted) return
+      mounted = false
+      flushSync(() => root.unmount())
+    }
+    cleanups.push(() => {
+      unmount()
+      setup.renderer.destroy()
+    })
+    return { result, unmount }
+  }
+
   beforeEach(() => {
     resetActivityQueryCache()
   })
 
-  test('retry count is preserved after scheduling a retry', () => {
-    const queryKey = ['subscription', 'current']
-    const maxRetries = 1
-
-    // Simulate a mounted component (refCount > 0)
-    _retryTestHelpers.setRefCount(queryKey, 1)
-
-    // Initially, no retries have been attempted
-    expect(_retryTestHelpers.getRetryCount(queryKey)).toBe(0)
-
-    // First fetch fails → should schedule a retry
-    const result1 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    expect(result1.retryScheduled).toBe(true)
-    expect(result1.retryCount).toBe(1)
-
-    // CRITICAL: Retry count must be preserved (not reset to 0)
-    expect(_retryTestHelpers.getRetryCount(queryKey)).toBe(1)
+  afterEach(() => {
+    jest.useRealTimers()
+    for (const cleanup of cleanups.splice(0)) cleanup()
+    resetActivityQueryCache()
+    resetActivityTracker()
   })
 
-  test('retries are exhausted after maxRetries attempts', () => {
-    const queryKey = ['subscription', 'current']
-    const maxRetries = 1
+  test('mounted query rerenders on setActivityQueryData and removeActivityQuery', async () => {
+    const queryKey = ['listener']
+    const queryFn = mock(async () => 'fetched')
+    const { result } = await renderActivityQuery({ queryKey, queryFn })
+    await flushMicrotasks()
+    expect(queryFn).toHaveBeenCalledTimes(1)
+    expect(result.current?.data).toBe('fetched')
+    expect(result.current?.isSuccess).toBe(true)
 
-    _retryTestHelpers.setRefCount(queryKey, 1)
+    setActivityQueryData(queryKey, 'optimistic')
+    await flushMicrotasks()
+    expect(result.current?.data).toBe('optimistic')
 
-    // First fetch fails → retry scheduled (count becomes 1)
-    const result1 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    expect(result1.retryScheduled).toBe(true)
-    expect(result1.retryCount).toBe(1)
-
-    // Retry fires, also fails → retries exhausted (count = 1, not < maxRetries=1)
-    const result2 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    expect(result2.retryScheduled).toBe(false)
-    expect(result2.retryCount).toBe(0) // Reset after exhaustion
+    removeActivityQuery(queryKey)
+    await flushMicrotasks()
+    expect(result.current?.data).toBeUndefined()
+    expect(result.current?.isSuccess).toBe(false)
   })
 
-  test('simulates full subscription 401 scenario: fetch + 1 retry + stop', () => {
-    // This reproduces the exact bug scenario:
-    // useSubscriptionQuery with retry:1 hitting a 401 on /api/user/subscription
-    const queryKey = ['subscription', 'current']
-    const maxRetries = 1
+  test('retry defaults to 0: one call, error surfaced, error-only entry stays fresh', async () => {
+    const queryKey = ['no-retry']
+    const queryFn = mock(() => Promise.reject(new Error('boom')))
+    const { result } = await renderActivityQuery({ queryKey, queryFn })
+    await advance(5000)
 
-    // Component is mounted
-    _retryTestHelpers.setRefCount(queryKey, 1)
-
-    // === Fetch #1: Initial fetch fails with 401 ===
-    const fetch1 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    expect(fetch1.retryScheduled).toBe(true)
-    expect(fetch1.retryCount).toBe(1)
-
-    // === Fetch #2: Retry fires after 1s, also fails with 401 ===
-    const fetch2 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    expect(fetch2.retryScheduled).toBe(false) // Retries exhausted!
-    expect(fetch2.retryCount).toBe(0)
-
-    // === Fetch #3: If the bug existed, this would schedule ANOTHER retry ===
-    // With the fix, the error is stored and no more retries are scheduled.
-    // A third call should also exhaust immediately since count was reset to 0
-    // BUT there's no retry scheduled, so this would only happen from polling.
-    const fetch3 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    // Even if polling triggers another fetch, retry:1 means ONE retry per fetch cycle
-    expect(fetch3.retryScheduled).toBe(true) // New fetch cycle starts fresh
-    expect(fetch3.retryCount).toBe(1)
-
-    // The retry for fetch3 fires and fails
-    const fetch4 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    expect(fetch4.retryScheduled).toBe(false) // Exhausted again
+    expect(queryFn).toHaveBeenCalledTimes(1)
+    expect(result.current?.error?.message).toBe('boom')
+    expect(result.current?.data).toBeUndefined()
+    expect(result.current?.isSuccess).toBe(false)
+    expect(isEntryStale(JSON.stringify(queryKey), 30_000)).toBe(false)
   })
 
-  test('demonstrates the old bug: clearRetryState would reset count causing infinite loop', () => {
-    // This test documents the OLD buggy behavior.
-    // The old code called clearRetryState (which deletes retryCounts) right after
-    // setting the retry count, effectively resetting it to 0 every time.
-    const queryKey = ['subscription', 'current']
+  test('retry: 1 retries once after 1s, then stops (subscription 401 regression)', async () => {
+    const queryFn = mock(() => Promise.reject(new Error('401 Unauthorized')))
+    const { result } = await renderActivityQuery({
+      queryKey: ['subscription', 'current'],
+      queryFn,
+      retry: 1,
+    })
+    expect(queryFn).toHaveBeenCalledTimes(1)
 
-    _retryTestHelpers.setRefCount(queryKey, 1)
+    await advance(900)
+    expect(queryFn).toHaveBeenCalledTimes(1)
+    await advance(200)
+    expect(queryFn).toHaveBeenCalledTimes(2)
 
-    // Step 1: Simulate first fetch failure setting retry count to 1
-    _retryTestHelpers.setRetryCount(queryKey, 1)
-    expect(_retryTestHelpers.getRetryCount(queryKey)).toBe(1)
-
-    // Step 2: OLD CODE would call clearRetryState here, which resets count to 0:
-    // clearRetryState(key) → retryCounts.delete(key) → count = 0
-    // Simulate the old bug by manually resetting:
-    _retryTestHelpers.setRetryCount(queryKey, 0)
-    expect(_retryTestHelpers.getRetryCount(queryKey)).toBe(0)
-
-    // Step 3: When the retry fires after 1s, it reads count as 0
-    // 0 < maxRetries(1) → true → schedules ANOTHER retry (should have been exhausted!)
-    const result = _retryTestHelpers.simulateFailedFetch(queryKey, 1)
-    expect(result.retryScheduled).toBe(true) // BUG: should have been false!
-    expect(result.retryCount).toBe(1) // Count set to 1 again...
-
-    // And the cycle repeats: count gets reset → retry fires → count is 0 → retry...
-    // With the fix (clearRetryTimeout instead of clearRetryState), count stays at 1
-    // so the next attempt correctly sees 1 >= maxRetries(1) → exhausted.
+    await advance(10_000)
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    expect(result.current?.error?.message).toBe('401 Unauthorized')
   })
 
-  test('retry count resets to 0 when retries are exhausted', () => {
-    const queryKey = ['retry-reset-test']
-    const maxRetries = 2
+  test('retry: 2 retries after 1s and then 2s, then stops', async () => {
+    const queryFn = mock(() => Promise.reject(new Error('down')))
+    await renderActivityQuery({ queryKey: ['retry-2'], queryFn, retry: 2 })
 
-    _retryTestHelpers.setRefCount(queryKey, 1)
-
-    // First fail → retry scheduled, count=1
-    const r1 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    expect(r1).toEqual({ retryScheduled: true, retryCount: 1 })
-
-    // Second fail → retry scheduled, count=2
-    const r2 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    expect(r2).toEqual({ retryScheduled: true, retryCount: 2 })
-
-    // Third fail → retries exhausted, count reset to 0
-    const r3 = _retryTestHelpers.simulateFailedFetch(queryKey, maxRetries)
-    expect(r3).toEqual({ retryScheduled: false, retryCount: 0 })
+    await advance(1100)
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    await advance(1000)
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    await advance(1000)
+    expect(queryFn).toHaveBeenCalledTimes(3)
+    await advance(10_000)
+    expect(queryFn).toHaveBeenCalledTimes(3)
   })
 
-  test('no retries when retry is 0 or false', () => {
-    const queryKey = ['no-retry-test']
-    _retryTestHelpers.setRefCount(queryKey, 1)
+  test('a polling refetch after exhausted retries gets a fresh retry budget', async () => {
+    const queryFn = mock(() => Promise.reject(new Error('500')))
+    await renderActivityQuery({
+      queryKey: ['subscription', 'polling'],
+      queryFn,
+      retry: 1,
+      staleTime: 30_000,
+      refetchInterval: 60_000,
+    })
 
-    // retry: 0 (equivalent to retry: false)
-    const result = _retryTestHelpers.simulateFailedFetch(queryKey, 0)
-    expect(result.retryScheduled).toBe(false)
-    expect(result.retryCount).toBe(0)
+    await advance(59_000)
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    await advance(1100)
+    expect(queryFn).toHaveBeenCalledTimes(3)
+    await advance(1100)
+    expect(queryFn).toHaveBeenCalledTimes(4)
+    await advance(5000)
+    expect(queryFn).toHaveBeenCalledTimes(4)
   })
 
-  test('no retries when component is unmounted (refCount=0)', () => {
-    const queryKey = ['unmounted-test']
-    // Don't set refCount (defaults to 0 = no mounted components)
+  test('no retry is scheduled once the last observer has unmounted', async () => {
+    let reject: (error: Error) => void = () => {}
+    const queryFn = mock(
+      () =>
+        new Promise<string>((_, rejectFn) => {
+          reject = rejectFn
+        }),
+    )
+    const { unmount } = await renderActivityQuery({
+      queryKey: ['unmounted'],
+      queryFn,
+      retry: 1,
+    })
+    expect(queryFn).toHaveBeenCalledTimes(1)
 
-    const result = _retryTestHelpers.simulateFailedFetch(queryKey, 1)
-    expect(result.retryScheduled).toBe(false)
+    unmount()
+    reject(new Error('gone'))
+    await advance(5000)
+    expect(queryFn).toHaveBeenCalledTimes(1)
   })
 
-  test('error-only entry is created after retries exhausted', () => {
-    const queryKey = ['error-entry-after-retry']
-    _retryTestHelpers.setRefCount(queryKey, 1)
+  test('polling re-reads staleness each tick: fresh data is skipped, invalidated data refetches', async () => {
+    const queryKey = ['poll-invalidate']
+    let fetches = 0
+    const queryFn = mock(async () => `v${++fetches}`)
+    const { result } = await renderActivityQuery({
+      queryKey,
+      queryFn,
+      staleTime: 60_000,
+      refetchInterval: 1000,
+    })
+    await flushMicrotasks()
+    expect(result.current?.data).toBe('v1')
 
-    // First fail → retry
-    _retryTestHelpers.simulateFailedFetch(queryKey, 1)
+    await advance(5000)
+    expect(queryFn).toHaveBeenCalledTimes(1)
 
-    // No cache entry yet during retry phase
-    expect(getActivityQueryData(queryKey)).toBeUndefined()
+    invalidateActivityQuery(queryKey)
+    await advance(1000)
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    expect(result.current?.data).toBe('v2')
 
-    // Second fail → exhausted, error entry created
-    _retryTestHelpers.simulateFailedFetch(queryKey, 1)
+    await advance(59_000)
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    await advance(3000)
+    expect(queryFn).toHaveBeenCalledTimes(3)
+    expect(result.current?.data).toBe('v3')
+  })
 
-    // Error entry should exist (data is undefined but entry exists)
-    // The entry has error set, which we can verify via isEntryStale behavior
-    const serializedKey = JSON.stringify(queryKey)
-    // Entry exists (not stale due to "no entry" - stale due to other reasons)
-    // Since we just set errorUpdatedAt = Date.now(), it should not be stale
-    // for a reasonable staleTime
-    expect(isEntryStale(serializedKey, 30000)).toBe(false)
+  test('pauseWhenIdle keeps polling while the user is active', async () => {
+    const queryFn = mock(async () => 'x')
+    await renderActivityQuery({
+      queryKey: ['active-poll'],
+      queryFn,
+      refetchInterval: 1000,
+      pauseWhenIdle: true,
+      idleThreshold: 10_000,
+    })
+
+    await advance(3000)
+    expect(queryFn).toHaveBeenCalledTimes(4)
+  })
+
+  test('pauseWhenIdle skips idle ticks and refetchOnActivity refetches on return', async () => {
+    const queryFn = mock(async () => 'x')
+    await renderActivityQuery({
+      queryKey: ['idle-poll'],
+      queryFn,
+      refetchInterval: 1000,
+      pauseWhenIdle: true,
+      idleThreshold: 500,
+      refetchOnActivity: true,
+    })
+
+    await advance(5000)
+    expect(queryFn).toHaveBeenCalledTimes(1)
+
+    reportActivity()
+    await flushMicrotasks()
+    expect(queryFn).toHaveBeenCalledTimes(2)
   })
 })

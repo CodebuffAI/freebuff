@@ -12,13 +12,11 @@ import {
   closeNativeReasoningInAgent,
   markAgentComplete,
 } from './block-operations'
-import { shouldHideAgent } from './constants'
+import { canAgentHideToolCall, shouldHideAgent } from './constants'
 import {
   createAgentBlock,
-  extractPlanFromBuffer,
   extractSpawnAgentResultContent,
   findAgentTypeById,
-  insertPlanBlock,
   nestBlockUnderParent,
   transformAskUserBlocks,
   updateToolBlockWithOutput,
@@ -31,8 +29,8 @@ import {
   destinationFromChunkEvent,
   processTextChunk,
 } from './stream-chunk-processor'
+import { applyToolInput } from './tool-input-blocks'
 
-import type { AgentMode } from './constants'
 import type { MessageUpdater } from './message-updater'
 import type { StreamController } from '../hooks/stream-state'
 import type { StreamStatus } from '../hooks/use-message-queue'
@@ -45,6 +43,7 @@ import type {
   PrintModeSubagentFinish,
   PrintModeSubagentStart,
   PrintModeToolCall,
+  PrintModeToolInput,
   PrintModeToolResult,
 } from '@codebuff/common/types/print-mode'
 import type { ToolName } from '@codebuff/sdk'
@@ -88,18 +87,12 @@ export type SubagentState = {
   removeActiveSubagent: (id: string) => void
 }
 
-export type ModeState = {
-  agentMode: AgentMode
-  setHasReceivedPlanResponse: (value: boolean) => void
-}
-
 export type EventHandlerState = {
   /** Reject late SDK callbacks after this run loses chat ownership. */
   isActive?: () => boolean
   streaming: StreamingState
   message: MessageState
   subagents: SubagentState
-  mode: ModeState
   logger: Logger
   setIsRetrying: (retrying: boolean) => void
   onTotalCost?: (cost: number) => void
@@ -118,6 +111,14 @@ const isHiddenToolName = (
 ): toolName is ToolName | 'spawn_agent_inline' =>
   hiddenToolNames.has(toolName as ToolName | 'spawn_agent_inline')
 
+// Calls drawn as no card (hidden, asked of the user, or agent bookkeeping) or
+// as their own card get no preview either.
+const previewsToolInput = (toolName: string): boolean =>
+  !isHiddenToolName(toolName) &&
+  toolName !== 'ask_user' &&
+  toolName !== 'suggest_followups' &&
+  !canAgentHideToolCall(toolName)
+
 const ensureStreaming = (state: EventHandlerState) => {
   if (!state.message.hasReceivedContentRef.current) {
     state.message.hasReceivedContentRef.current = true
@@ -131,24 +132,6 @@ const appendRootChunk = (state: EventHandlerState, delta: TextDelta) => {
   }
 
   state.message.updater.appendRootText(delta)
-
-  if (
-    state.mode.agentMode === 'PLAN' &&
-    delta.type === 'text' &&
-    !state.streaming.streamRefs.state.planExtracted &&
-    state.streaming.streamRefs.state.rootStreamBuffer.includes('</PLAN>')
-  ) {
-    const rawPlan = extractPlanFromBuffer(
-      state.streaming.streamRefs.state.rootStreamBuffer,
-    )
-    if (rawPlan !== null) {
-      state.streaming.streamRefs.setters.setPlanExtracted(true)
-      state.mode.setHasReceivedPlanResponse(true)
-      state.message.updater.updateAiMessageBlocks((blocks) =>
-        insertPlanBlock(blocks, rawPlan),
-      )
-    }
-  }
 }
 
 const updateStreamingAgents = (
@@ -626,6 +609,23 @@ const handleStreamChunk = (
     processTextChunk(blocks, destination, text),
   )
 }
+
+/** Paints a tool call's arguments while the model writes them; the call's
+ *  tool_call event replaces the preview with its card. */
+export const createToolInputHandler = (state: EventHandlerState) =>
+  isolateUiHandler<PrintModeToolInput>(
+    state,
+    'tool_input',
+    (event) => event.type,
+    (event) => {
+      if (state.isActive?.() === false) return
+      if (!previewsToolInput(event.toolName)) return
+      if (!event.done) ensureStreaming(state)
+      state.message.updater.updateAiMessageBlocks((blocks) =>
+        applyToolInput(blocks, event),
+      )
+    },
+  )
 
 export const createEventHandler = (state: EventHandlerState) =>
   isolateUiHandler<SDKEvent>(

@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 
 import { getAuthTokenDetails } from '../utils/auth'
-import { IS_FREEBUFF } from '../utils/constants'
 import { startFreebuffModelCatalog } from '../utils/freebuff-model-catalog'
 
 /**
@@ -14,7 +13,7 @@ export function useFreebuffModelCatalog({
   enabled = true,
 }: { enabled?: boolean } = {}): void {
   useEffect(() => {
-    if (!IS_FREEBUFF || !enabled) return
+    if (!enabled) return
     const { token } = getAuthTokenDetails()
     if (!token) return
     return startFreebuffModelCatalog(token)

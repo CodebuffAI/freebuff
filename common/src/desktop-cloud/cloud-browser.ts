@@ -47,6 +47,8 @@ export type CloudBrowserTab = {
   /** The Chromium target id. Stable for the tab's life, never reused. */
   id: string
   url: string
+  /** The destination is remembered but the page hasn't been requested yet. */
+  deferred?: true
   title: string
   /** The page's own icon, omitted for blank pages or unsupported URLs. */
   faviconUrl?: string
@@ -83,7 +85,57 @@ export type CloudBrowserAction =
   | { action: 'close'; tabId: string }
   | { action: 'navigate'; tabId: string; to: string }
   | { action: 'stop'; tabId: string }
+  | { action: 'pause' }
+  | { action: 'reset' }
   | { action: 'end' }
+
+/** A domain the user signed into in Buffy's persistent cloud browser. Never holds cookie values. */
+export type CloudBrowserSignedInDomain = {
+  domain: string
+  method: 'manual'
+  updatedAt: string
+}
+
+/** Domains that never use Buffy's third-party browser sign-in card. */
+const BLOCKED_AUTH_DOMAINS = new Set([
+  'freebuff.com',
+  'codebuff.com',
+  'freebuffweb.site',
+  'localhost',
+  '127.0.0.1',
+  '::1',
+])
+
+/** Normalize a URL or host into a bare lowercase domain (e.g. `https://www.amazon.com/dp/1` -> `amazon.com`). */
+export function normalizeBrowserDomain(raw: string): string | null {
+  const trimmed = raw.trim().toLowerCase()
+  if (!trimmed || trimmed.length > 2048) return null
+  let host = trimmed
+  if (host.includes('://')) {
+    try {
+      host = new URL(host).hostname.toLowerCase()
+    } catch {
+      return null
+    }
+  } else {
+    host = host.replace(/^\.+/, '').split('/')[0]!.split(':')[0]!
+  }
+  host = host.replace(/^www\./, '').replace(/\.+$/, '')
+  if (!host || host.length > 253 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(host)) {
+    return null
+  }
+  return host
+}
+
+/** True when `domain` (or a subdomain of it) must not use a third-party browser sign-in card. */
+export function isBlockedBrowserAuthDomain(raw: string): boolean {
+  const host = normalizeBrowserDomain(raw)
+  if (!host) return true
+  for (const blocked of BLOCKED_AUTH_DOMAINS) {
+    if (host === blocked || host.endsWith(`.${blocked}`)) return true
+  }
+  return false
+}
 
 /** The stream is 1:1 with the panel in CSS pixels; a retina user sees a
  * soft-but-sharp-enough page and the encoder works half as hard. */
@@ -95,18 +147,27 @@ export const CLOUD_BROWSER_MAX_HEIGHT = 1600
  * 900→896, 436→432). Asking for that width keeps the stream pixel-exact. */
 export const CLOUD_BROWSER_WIDTH_STEP = 8
 
-/** The display size to ask for given the panel's content box. */
+/** The display size to ask for given the panel's content box. A box under the
+ * minimum is scaled up whole, keeping its shape: raising only the short side
+ * gave a display of another shape, which the panel shrinks to fit and leaves
+ * empty below (a panel under 320 CSS pixels wide, common at a large interface
+ * size, showed the page in its top two thirds). */
 export function cloudBrowserViewport(
   width: number,
   height: number,
 ): CloudBrowserViewport | null {
   if (!(width > 0 && height > 0)) return null
+  const scale = Math.max(
+    1,
+    CLOUD_BROWSER_MIN_WIDTH / width,
+    CLOUD_BROWSER_MIN_HEIGHT / height,
+  )
   const w = Math.floor(
-    Math.min(CLOUD_BROWSER_MAX_WIDTH, Math.max(CLOUD_BROWSER_MIN_WIDTH, width)) /
+    Math.min(CLOUD_BROWSER_MAX_WIDTH, Math.max(CLOUD_BROWSER_MIN_WIDTH, width * scale)) /
       CLOUD_BROWSER_WIDTH_STEP,
   ) * CLOUD_BROWSER_WIDTH_STEP
   const h = Math.floor(
-    Math.min(CLOUD_BROWSER_MAX_HEIGHT, Math.max(CLOUD_BROWSER_MIN_HEIGHT, height)),
+    Math.min(CLOUD_BROWSER_MAX_HEIGHT, Math.max(CLOUD_BROWSER_MIN_HEIGHT, height * scale)),
   )
   return { width: w, height: h }
 }
@@ -173,6 +234,7 @@ export function isCloudBrowserTab(value: unknown): value is CloudBrowserTab {
   if (!value || typeof value !== 'object') return false
   const t = value as Record<string, unknown>
   return typeof t.id === 'string' && typeof t.url === 'string' && typeof t.title === 'string' &&
+    (t.deferred === undefined || t.deferred === true) &&
     (t.faviconUrl === undefined || isCloudBrowserFaviconUrl(t.faviconUrl))
 }
 

@@ -19,6 +19,7 @@ import {
   spyOn,
 } from 'bun:test'
 import { cloneDeep } from 'lodash'
+import { z } from 'zod/v4'
 
 import {
   clearAgentGeneratorCache,
@@ -924,19 +925,14 @@ describe('runProgrammaticStep', () => {
 
   describe('output schema validation', () => {
     it('should validate output against outputSchema when using setOutput', async () => {
-      // Create template with outputSchema
-      const schemaTemplate = {
+      const schemaTemplate: AgentTemplate = {
         ...mockTemplate,
         outputMode: 'structured_output' as const,
-        outputSchema: {
-          type: 'object',
-          properties: {
-            message: { type: 'string' },
-            status: { type: 'string', enum: ['success', 'error'] },
-            count: { type: 'number' },
-          },
-          required: ['message', 'status'],
-        },
+        outputSchema: z.object({
+          message: z.string(),
+          status: z.enum(['success', 'error']),
+          count: z.number().optional(),
+        }),
         toolNames: ['set_output', 'end_turn'],
       }
 
@@ -959,10 +955,9 @@ describe('runProgrammaticStep', () => {
 
       const result = await runProgrammaticStep({
         ...mockParams,
-        template: schemaTemplate as unknown as AgentTemplate,
-        localAgentTemplates: {
-          'test-agent': schemaTemplate as unknown as AgentTemplate,
-        },
+        agentState: { ...mockAgentState, agentType: 'test-agent' },
+        template: schemaTemplate,
+        localAgentTemplates: { 'test-agent': schemaTemplate },
       })
 
       expect(result.endTurn).toBe(true)
@@ -974,18 +969,13 @@ describe('runProgrammaticStep', () => {
     })
 
     it('should handle invalid output that fails schema validation', async () => {
-      // Create template with strict outputSchema
-      const schemaTemplate = {
+      const schemaTemplate: AgentTemplate = {
         ...mockTemplate,
         outputMode: 'structured_output' as const,
-        outputSchema: {
-          type: 'object',
-          properties: {
-            message: { type: 'string' },
-            status: { type: 'string', enum: ['success', 'error'] },
-          },
-          required: ['message', 'status'],
-        },
+        outputSchema: z.object({
+          message: z.string(),
+          status: z.enum(['success', 'error']),
+        }),
         toolNames: ['set_output', 'end_turn'],
       }
 
@@ -1011,16 +1001,19 @@ describe('runProgrammaticStep', () => {
 
       const result = await runProgrammaticStep({
         ...mockParams,
-        template: schemaTemplate as unknown as AgentTemplate,
-        localAgentTemplates: {
-          'test-agent': schemaTemplate as unknown as AgentTemplate,
-        },
+        agentState: { ...mockAgentState, agentType: 'test-agent' },
+        template: schemaTemplate,
+        localAgentTemplates: { 'test-agent': schemaTemplate },
       })
 
-      // Should end turn (validation may fail but execution continues)
       expect(result.endTurn).toBe(true)
-      // Test passes if no exception is thrown during execution
-      expect(result.agentState).toBeDefined()
+      expect(result.agentState.output).toBeUndefined()
+      const setOutputResult = result.agentState.messageHistory.find(
+        (msg) => msg.role === 'tool' && msg.toolName === 'set_output',
+      )
+      expect(JSON.stringify(setOutputResult?.content)).toContain(
+        'Output validation error',
+      )
     })
 
     it('should work with agents that have no outputSchema', async () => {
@@ -1759,19 +1752,6 @@ describe('runProgrammaticStep', () => {
   })
 
   describe('logging and context', () => {
-    it('should log agent execution start', async () => {
-      const mockGenerator = (function* () {
-        yield { toolName: 'end_turn', input: {} }
-      })() as StepGenerator
-
-      mockTemplate.handleSteps = () => mockGenerator
-
-      await runProgrammaticStep(mockParams)
-
-      // Logger is mocked, but we can verify the function completes without error
-      expect(true).toBe(true)
-    })
-
     it('should generate unique agent step ID', async () => {
       const mockGenerator = (function* () {
         yield { toolName: 'read_files', input: { paths: ['test.txt'] } }

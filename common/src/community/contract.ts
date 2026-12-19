@@ -12,17 +12,18 @@
 import type { FreebuffSubscriptionTierId } from '../constants/freebuff-subscriptions'
 
 /**
- * Who Community is on for. `members` for now (Victor, 2026-11-20): it went
- * out to every limited-access account for a day, and was pulled back to the
- * people who had already posted a site on it. Everyone else has Sites, as
- * before. An admin sees it by switching it on in Settings → Admin.
+ * Who Community is on for. `everyone` since 2026-11-24 (Victor: "community
+ * is ready. flip it on and change the sites section to be the new one for
+ * all users"): every account's Sites page is the shared one, with the
+ * listing tick box in the Publish menu. It was `members` from 2026-11-20
+ * (the people who had posted a site, and admins who switched it on in
+ * Settings → Admin); setting it back is the way to close it again.
  *
  * This is the workspace's rule alone (`communityShownFor`): the API answers
- * any signed-in account. Opening it to everyone is this constant, after the
- * launch steps in docs/freebuff-community.md.
+ * any signed-in account.
  */
 export type CommunityAudience = 'members' | 'everyone'
-export const COMMUNITY_AUDIENCE: CommunityAudience = 'members'
+export const COMMUNITY_AUDIENCE: CommunityAudience = 'everyone'
 
 /** Read through a function so a caller's comparison is not narrowed away. */
 export function communityAudience(): CommunityAudience {
@@ -84,7 +85,8 @@ export type CommunityGroup = (typeof COMMUNITY_GROUPS)[number]
 
 export const COMMUNITY_GROUP_LABELS: Record<CommunityGroup, string> = {
   games: 'Games',
-  projects: 'Projects',
+  // The group's id is on the wire and stays; its name is Tools (Sam, 2026-11-24).
+  projects: 'Tools',
   creative: 'Creative',
 }
 
@@ -147,11 +149,12 @@ export function communityLeagueFloor(
   return plan ? 'silver' : 'bronze'
 }
 
-/** The verified mark, and the profile's company and contact fields: Plus ($25 a month) and up. */
+/** The verified mark, and the profile's company and contact fields: Plus ($25 a month) and up,
+ *  and the cost ladder's Ultra, also $25 with Plus's pools. */
 export function communityVerifiedPlan(
   plan: FreebuffSubscriptionTierId | null,
 ): boolean {
-  return plan === 'plus' || plan === 'pro'
+  return plan === 'plus' || plan === 'pro' || plan === 'ultra'
 }
 
 const DAY_MS = 86_400_000
@@ -176,6 +179,21 @@ export function formatCommunityCount(value: number): string {
         ? [value / 1_000_000, 'M']
         : [value / 1_000_000_000, 'B']
   return `${scaled < 100 ? scaled.toFixed(1).replace(/\.0$/, '') : Math.round(scaled)}${unit}`
+}
+
+/** A captured screenshot's card copy: `…/community/thumbs/<post>/<ms>.webp`. */
+const CARD_THUMBNAIL = /(\/community\/thumbs\/[^/]+\/\d{13})\.webp$/
+
+/**
+ * The picture a post's own page and a shared link show. A site's screenshot
+ * is stored twice, side by side: the page at 1280 by 800 as the browser took
+ * it (`<ms>.jpg`), and a 640 by 400 copy for cards (`<ms>.webp`, a fifth of
+ * the bytes), which is what `thumbnailUrl` holds. Any other address (an
+ * owner's picture, a capture from before the card copies) is already the
+ * picture at full size.
+ */
+export function fullSizeCommunityThumbnail(url: string): string {
+  return url.replace(CARD_THUMBNAIL, '$1.jpg')
 }
 
 /** Everything a card needs to show who made something. */
@@ -210,7 +228,10 @@ export type CommunityPost = {
   tags: string[]
   /** The live address: a Freebuff site, or any address for a manual listing. */
   url: string
-  /** 16:10 landing screenshot; null until the first capture lands. */
+  /**
+   * 16:10 landing screenshot, sized for a card; null until the first capture
+   * lands. A post's own page shows `fullSizeCommunityThumbnail` of it.
+   */
   thumbnailUrl: string | null
   /** `site` is a published Freebuff site and can be embedded; `listing` was added by hand. */
   kind: 'site' | 'listing'
@@ -233,6 +254,13 @@ export type CommunityPost = {
    * site's screenshot no longer replaces it.
    */
   ownPicture?: true
+  /**
+   * One of Freebuff's own games: the starter template it is built from, as
+   * the published catalogue names it. Remix opens Freebuff with it
+   * (`freebuff.com/?template=<id>`). Absent for anything else, and while the
+   * template is not in the catalogue.
+   */
+  template?: string
   /**
    * Sent on a post's own page, and only as `false`: the site refuses to be
    * shown inside another page, so it is opened and not framed.
@@ -279,6 +307,8 @@ export type CommunityShelf = {
   title: string
   /** The group its posts are from, where it has one: what "See all" opens. */
   group?: CommunityGroup
+  /** A row chosen by hand (`daily`, `originals`): Home shows it right under its Top 10. */
+  picked?: true
   posts: CommunityPost[]
 }
 
@@ -294,6 +324,64 @@ export type CommunityPostPage = {
   post: CommunityPost
   comments: CommunityComment[]
   related: CommunityPost[]
+  /** Who played it longest, and the viewer's own time. Absent from an older server. */
+  playtime?: CommunityPostPlaytime
+  /** Where it stands among the live posts of its group. Absent from an older server. */
+  stats?: CommunityPostStats
+}
+
+/** A member's time played on a board: everyone's, or one game's. */
+export type CommunityPlaytimeEntry = {
+  rank: number
+  user: CommunityUser
+  seconds: number
+}
+
+/** A game's own time-played board. */
+export type CommunityPostPlaytime = {
+  /** Everyone's time on it, in seconds. */
+  total: number
+  leaders: CommunityPlaytimeEntry[]
+  /** The viewer's own time on it; null for a visitor or before they have played. */
+  mine: number | null
+}
+
+/**
+ * Where a post stands among the live posts of its group, 1 being first:
+ * by likes, by plays (opens) and by time played. `playtime` is null while
+ * nobody has played it.
+ */
+export type CommunityPostStats = {
+  group: CommunityGroup
+  of: number
+  likes: number
+  plays: number
+  playtime: number | null
+}
+
+/** A maker on the makers board: the likes their games earned. */
+export type CommunityMakerEntry = {
+  rank: number
+  user: CommunityUser
+  likes: number
+  games: number
+}
+
+/**
+ * The play page's heartbeat: every beat reports the seconds played since the
+ * last, never more than `max`; the server credits no more than has passed.
+ */
+export const COMMUNITY_PLAY_BEAT = { every: 30, max: 60 } as const
+
+/** 45 → "45s", 754 → "12m", 7_260 → "2h 1m", 360_000 → "100h". */
+export function formatCommunityDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  if (total < 60) return `${total}s`
+  const minutes = Math.floor(total / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return hours >= 100 || !rest ? `${hours}h` : `${hours}h ${rest}m`
 }
 
 export type CommunityProfileLinks = {
@@ -352,6 +440,18 @@ export type CommunityProfileSettings = {
   private: boolean
   /** Off: a published site stays out of the community until its owner posts it. */
   autoPost: boolean
+}
+
+/**
+ * One of the viewer's sites and its listing: `GET /community/sites`, and what
+ * listing one from the Sites page answers (`POST /community/sites/:id`).
+ * `live` is shown; `pending` waits for its review; `held` did not pass it;
+ * `hidden` is a site not published now. A site with none is not listed.
+ */
+export type CommunitySiteListing = {
+  siteId: string
+  postId: string
+  status: 'live' | 'pending' | 'held' | 'hidden'
 }
 
 export type CommunityMe = {

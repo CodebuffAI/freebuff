@@ -12,6 +12,8 @@ interface ToolCallItemProps {
   content: ReactNode
   isCollapsed: boolean
   isStreaming: boolean
+  /** Shown after the name while streaming. */
+  streamingLabel?: string
   streamingPreview: string
   finishedPreview: string
   onToggle?: () => void
@@ -160,6 +162,7 @@ export const ToolCallItem = ({
   content,
   isCollapsed,
   isStreaming,
+  streamingLabel = ' running',
   streamingPreview,
   finishedPreview,
   onToggle,
@@ -226,7 +229,7 @@ export const ToolCallItem = ({
             ) : null}
             {isStreaming ? (
               <span fg={theme.primary} attributes={TextAttributes.DIM}>
-                {' running'}
+                {streamingLabel}
               </span>
             ) : null}
           </text>

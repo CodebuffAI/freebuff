@@ -371,6 +371,27 @@ describe('layout report', () => {
     const compact = slidesTextRegions({ ...deck, tokens: { spacing: 'compact' } }).find((region) => region.region === 'body')!
     expect(roomy.capacity).toBeLessThan(compact.capacity)
   })
+
+  // DA-014: the editor flagged "Text does not fit: body" on this pricing slide (Q3 Review slide 4),
+  // its last row in the footer, while the agent's read said no overflow: every row counted as one
+  // line, and the 15% prose slack hid the rest.
+  const pricing = (rows: string[]) =>
+    ['| What you get | Starter | Team | Business |', '|---|---|---|---|', ...rows].join('\n')
+  test('a pipe table whose cells wrap past the footer is flagged; one-line rows still fit', () => {
+    const wrapped = pricing([
+      '| Monthly price per seat | $9 | $19 | $39 |',
+      '| Connected data sources | 1 | 5 | Unlimited |',
+      '| Guided onboarding | Self-serve docs | Group session | Dedicated specialist |',
+      '| Admin and permissions | Basic | Roles | Roles + audit log |',
+      '| Support commitment | Community | Email, next business day | Priority, four hours |',
+      '| Support | Docs and community forum | Email and in-app chat | Named support engineer |',
+    ])
+    const deck = deckOf([{ id: 's4', layout: 'title-body', title: 'Pricing', body: wrapped }])
+    expect(slidesOverflowIssues(deck).map((issue) => issue.region)).toEqual(['body'])
+    expect(slidesTextRegions(deck).find((region) => region.region === 'body')!.fill).toBeGreaterThan(1)
+    const short = pricing(['| Price | $9 | $19 | $39 |', '| Sources | 1 | 5 | Unlimited |', '| Onboarding | Docs | Group | Specialist |', '| Admin | Basic | Roles | Audit log |', '| SLA | Community | Next day | Four hours |', '| Support | Forum | Chat | Engineer |'])
+    expect(slidesOverflowIssues(deckOf([{ id: 's', layout: 'title-body', title: 'Pricing', body: short }]))).toEqual([])
+  })
 })
 
 describe('reading order and element builds', () => {

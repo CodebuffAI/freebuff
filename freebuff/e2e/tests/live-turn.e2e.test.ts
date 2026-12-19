@@ -44,17 +44,18 @@ const ADMISSION_TAKEOVER = 'Enter: take over'
 const ADMISSION_OPEN = 'Esc: back to draft'
 // The `/model` picker's key hint, shown while it holds the composer's place.
 const MODEL_PICKER_OPEN = 'Enter select · Esc cancel'
-// Catalog labels can include a release date, e.g. "Flash 10/17". Keep the name
+// Catalog labels can include a release date, e.g. "Flash 12/14". Keep the name
 // boundary so "Flash Fast" cannot satisfy the selected-model assertion.
 const FLASH_FOOTER = new RegExp(
   `${FLASH_DISPLAY_NAME}(?: \\d{1,2}/\\d{1,2})?(?: • \\w+)? · `,
 )
 
-test('the Flash row is found past the Slow and Fast rows that share its name', () => {
+test('the Flash row is found past the Efficient, Slow and Fast rows that share its name', () => {
   const flash = focusedModelRow(FLASH_DISPLAY_NAME)
   expect('  › DeepSeek V4.1 Flash  10 Freebucks').toMatch(flash)
-  expect('  › DeepSeek V4.1 Flash 10/17 • Recommended').toMatch(flash)
+  expect('  › DeepSeek V4.1 Flash 12/14 • Recommended').toMatch(flash)
   for (const row of [
+    '  › DeepSeek V4.1 Flash Efficient  1 hr',
     '  › DeepSeek V4.1 Flash Slow  10 Freebucks',
     '  › DeepSeek V4.1 Flash Fast',
     '  › DeepSeek V4.1 Flash Fastest',
@@ -66,8 +67,8 @@ test('Flash footer accepts release dates without accepting Flash Fast', () => {
   for (const label of [
     'DeepSeek V4.1 Flash',
     'DeepSeek V4.1 Flash • high',
-    'DeepSeek V4.1 Flash 10/17',
-    'DeepSeek V4.1 Flash 10/17 • high',
+    'DeepSeek V4.1 Flash 12/14',
+    'DeepSeek V4.1 Flash 12/14 • high',
     'DeepSeek V4.1 Flash 1/7 • low',
   ]) {
     expect(`${label} · /tmp/freebuff-smoke · /model to change`).toMatch(
@@ -76,9 +77,10 @@ test('Flash footer accepts release dates without accepting Flash Fast', () => {
   }
   for (const label of [
     'DeepSeek V4.1 Flash Fast',
-    'DeepSeek V4.1 Flash Fast 10/17 • high',
+    'DeepSeek V4.1 Flash Fast 12/14 • high',
     'DeepSeek V4.1 Flash Fastest • high',
     'DeepSeek V4.1 Flash Slow • high',
+    'DeepSeek V4.1 Flash Efficient',
   ]) {
     expect(`${label} · /tmp/freebuff-smoke · /model to change`).not.toMatch(
       FLASH_FOOTER,
@@ -104,12 +106,12 @@ async function backendSessionStatus(): Promise<'active' | 'none'> {
  */
 /**
  * The picker's cursor on `name` itself. "DeepSeek V4.1 Flash Fast" and "DeepSeek
- * V4.1 Flash Slow" share the prefix (and the picker lists cheapest first, so
- * Slow comes before Flash); badges may follow the name.
+ * V4.1 Flash Efficient" (Slow until 2026-11-24) share the prefix (and the picker
+ * lists cheapest first, so Efficient comes before Flash); badges may follow the name.
  */
 function focusedModelRow(name: string): RegExp {
   return new RegExp(
-    `› ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\s*(?:Fast|Slow))`,
+    `› ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\s*(?:Fast|Slow|Efficient))`,
   )
 }
 
@@ -265,9 +267,10 @@ describe('Freebuff: live turn against the backend', () => {
         env: { CODEBUFF_API_KEY: apiKey!, FREEBUFF_CONFIG_DIR: configDir },
       })
 
-      // Nothing is admitted until the first send, and the chat header says so.
+      // Nothing is admitted until the first send: the chat header shows no session.
       const chat = await session.waitForText(FREEBUFF_CHAT_READY_TEXT, 90_000)
       expect(chat).not.toContain('Press ENTER to login')
+      expect(chat).not.toContain('Session active')
 
       // Picking a model is a preference for the next send.
       await session.send('/model')

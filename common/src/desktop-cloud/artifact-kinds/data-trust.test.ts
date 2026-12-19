@@ -147,6 +147,35 @@ describe('provenance cannot be forged by hand', () => {
   })
 })
 
+describe('restoring an earlier version (DA-104)', () => {
+  test('brings the version back byte for byte, stamps and all, however often it is restored', () => {
+    const rev1 = JSON.stringify(dashboard())
+    const handEdit = dashboard()
+    handEdit.datasets[0].rows = [{ region: 'West', amount: 11 }, { region: 'East', amount: 20 }]
+    const rev2 = normaliseDataBody(rev1, JSON.stringify(handEdit), editor)
+    if (!rev2.ok) throw new Error(rev2.refusal)
+    expect(JSON.parse(rev2.body).datasets[0].edited).toEqual({ by: 'Maya', at: NOW })
+    for (const writer of [editor, owner]) {
+      const restored = normaliseDataBody(rev2.body, rev1, { ...writer, restore: true })
+      if (!restored.ok) throw new Error(restored.refusal)
+      expect(restored.body).toBe(rev1)
+      // Restoring it again over itself changes nothing either.
+      expect(normaliseDataBody(restored.body, rev1, { ...writer, restore: true })).toEqual({ ok: true, body: rev1 })
+    }
+    // A plain save of the same rows is still a hand edit.
+    const saved = normaliseDataBody(rev2.body, rev1, editor)
+    if (!saved.ok) throw new Error(saved.refusal)
+    expect(JSON.parse(saved.body).datasets[0].edited).toEqual({ by: 'Maya', at: NOW })
+  })
+
+  test('the owner-only rules still hold: an editor cannot restore a version with another recipe', () => {
+    const before = dashboard()
+    before.datasets[0].refresh = { recipe: 'An older recipe' }
+    const result = normaliseDataWrite(dashboard(), before, { ...editor, restore: true })
+    expect(result.ok).toBe(false)
+  })
+})
+
 describe('laundering through an editor’s agent or a removed dataset', () => {
   const handEdited = () => {
     const edited = normaliseDataWrite(dashboard(), { ...dashboard(), datasets: [{ ...dashboard().datasets[0], rows: [] }] }, editor)

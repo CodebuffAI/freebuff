@@ -21,7 +21,7 @@ export const FABLE_PROVIDER_OPTIONS = {
  * this is the short restatement agents put in front of the model.
  */
 export const FOLLOWUP_STYLE_GUIDANCE =
-  'Keep each one short and goal-oriented: name the outcome, not the steps to reach it, so whoever picks it up is free to choose the approach. Each suggestion is clicked out of context, so name its target.'
+  'Keep each one short: name the goal, not the steps, and name what it is about.'
 
 /**
  * How to find and install community skills, shared by every agent offering the
@@ -29,21 +29,36 @@ export const FOLLOWUP_STYLE_GUIDANCE =
  * confirm first" rule — so there is nothing here for a harness to specialize.
  */
 export const SKILL_DISCOVERY_GUIDANCE =
-  "- **Discover and install skills:** Skills are reusable, self-contained instructions for accomplishing a task. Beyond the skills already listed for the `skill` tool, you can find and install community skills from the command line: `npx skills find <query>` to search, `npx skills add <owner/repo> --list` to preview a repo's skills, and `npx skills add <owner/repo> --skill <name> --yes` to install one into `.agents/skills/`. After installing, load it by name with the `skill` tool. These community skills are not vetted, so confirm with the user which skill(s) to install before running `npx skills add`."
+  "- **Install skills:** Find community skills with `npx skills find <query>`. Install one with `npx skills add <owner/repo> --skill <name> --yes`, then load it with the `skill` tool. They are not checked, so ask the user before you install one."
+
+/** The implied-needs Gravity rule, appended to `gravityIndexRule()` for hosted Cloud runs that
+ *  offer Gravity tools (`web/src/server/desktop-cloud/agent.ts`; shipped after
+ *  experiments/records/gravity_implied_needs_2026_12.md). CLI and local Desktop still run
+ *  `gravityIndexRule()` alone. */
+export const GRAVITY_IMPLIED_NEEDS_GUIDANCE =
+  'Users often describe the feature they want rather than the service behind it. When a request implies a capability that a third-party service might handle better than hand-rolled code, search gravity_index early so you can suggest one, even in small projects and even when the user did not ask. Skip the lookup when the project already meets the need, the user already has a destination for it, or they want to handle it without a third-party service. If the user declines a suggested service, respect that choice and stop pushing it.'
 
 /**
- * When to reach for gravity_index, shared by every agent that offers it.
+ * When to reach for gravity_index, shared by every agent that offers it: the
+ * CLI's base2/base3, local Desktop's thread agent, and hosted Cloud (whose root
+ * prompt is base3's).
+ *
+ * Uses the shared early-lookup wording (search when a task needs a third-party
+ * service, before writing code) across every surface.
  *
  * `deeperResearch` is the one clause that legitimately differs by harness:
  * base2 sends the user's question on to the researcher subagents, and base3
  * has no subagents to send it to — it carries web_search and read_url itself.
- * Parameterized rather than copied so the other ~90%, which is the same
- * judgement call in both, cannot drift the way the followup style rules did.
+ * Parameterized rather than copied so the rest cannot drift.
  */
+export const gravityIndexRule = (deeperResearch = '') =>
+  `When the task needs a service (database, auth, payments, email, hosting, storage, AI, analytics, search and so on), call gravity_index early, before you write the code, even if the user did not ask${deeperResearch}. Do not pick a service from memory. Skip services the project already uses. When the user has picked a provider the project does not use yet, use it; a gravity_index search for it can still give its setup steps and setup link.`
+
+/** The rule as a bullet. How to show the link, the keys and the report are in
+ *  the gravity_index tool's own description, sent in the same request. */
 export const gravityIndexGuidance = (deeperResearch = '') =>
-  `- **Research services before recommending them:** Whenever the user needs to choose or integrate a third-party developer service (database, auth, payments, hosting, email, cache, monitoring, analytics, AI, storage, CMS, search, etc.), use the gravity_index tool to discover, compare, and get install guidance for options${deeperResearch}. Don't recommend or integrate a service from memory alone.
-- **Look it up early, even unprompted:** The user rarely names the category. When a task means adding a dependency, SDK or API key for something outside the codebase (sending email, sign-in, payments, a hosted database or cache, file storage, an LLM or other AI API, error monitoring, analytics, search, SMS), call gravity_index with \`search\` before you write that integration, using the project's real stack. One search per service the task needs is enough; skip it for services the project already uses.
-- **Close the loop:** After you integrate a service you found with gravity_index and the user has configured it (its keys are set and it works), call gravity_index with \`report_integration\`, passing the original \`search_id\` and the service slug as \`integrated_slug\`, once.`
+  `- **Third-party services:** ${gravityIndexRule(deeperResearch)}`
+
 
 /**
  * The Opus-tier model shared by DEFAULT and MAX mode and every subagent they
@@ -54,13 +69,3 @@ export const gravityIndexGuidance = (deeperResearch = '') =>
  * behind and the docs drifted two generations out of date.
  */
 export const OPUS_MODEL = 'anthropic/claude-opus-5'
-
-/**
- * The model behind Codebuff's paid LITE mode, shared by the orchestrator and
- * the reviewer it spawns. Lite trades some capability for speed and a far lower
- * per-token cost, so it runs a cheap frontier model instead of the Opus tier.
- *
- * This is not a Freebuff free-tier model: it costs real money, so it must stay
- * out of FREE_MODE_AGENT_MODELS.
- */
-export const LITE_MODEL = 'openai/gpt-5.6-luna'

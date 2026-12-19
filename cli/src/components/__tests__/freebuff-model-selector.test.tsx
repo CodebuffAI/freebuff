@@ -222,7 +222,7 @@ test('a row reads its price as a multiplier, 1x included; a free row carries non
   expect(detailsOf('DeepSeek V4.1 Flash')).toContain('1x')
   expect(frame).not.toContain('0x')
   expect(frame).not.toContain('Freebucks')
-  expect(frame).toContain('FREE · 5/5 hours daily')
+  expect(frame).toContain('FREE · 5:00/5:00 hours daily')
 })
 
 test('a solo-session discount shows the price the row charges, Free when it covers it', async () => {
@@ -247,6 +247,31 @@ test('a solo-session discount shows the price the row charges, Free when it cove
   expect(detailsOf(getFreebuffModel(FREEBUFF_MIMO_V25_MODEL_ID).displayName)).not.toContain('6x')
   expect(detailsOf('DeepSeek V4.1 Flash')).toContain('Free')
   expect(detailsOf('DeepSeek V4.1 Flash')).not.toContain('3x')
+})
+
+// Admission charges a Powerful row in full (product, 2026-11-09, Victor). The
+// CLI drew GPT-6 Luna at "1x" (20 less the 15 discount) while it charged "4x".
+test('a Powerful row takes no solo-session discount, even when the server lists none', async () => {
+  useFreebuffSessionStore.getState().setSession({
+    status: 'none',
+    accessTier: 'full',
+    freebucks: {
+      ...freebucksFixture(25, {
+        [FREEBUFF_GPT_6_LUNA_MODEL_ID]: 20,
+        [FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID]: 15,
+      }),
+      planRequiredModelIds: [],
+      soloDiscount: 15,
+    },
+  })
+  useFreebuffModelStore.getState().setSelectedModel(FREEBUFF_GLM_V53_FLASH_MODEL_ID)
+  const frame = (await renderSelector(60)).captureCharFrame()
+  const lines = frame.split('\n')
+  const detailsOf = (name: string) =>
+    lines[lines.findIndex((line) => line.includes(name)) + 1] ?? ''
+  expect(detailsOf('GPT-6 Luna')).toContain('4x')
+  expect(detailsOf('GPT-6 Luna')).not.toContain('1x')
+  expect(detailsOf('DeepSeek V4.1 Flash')).toContain('Free')
 })
 
 /**
@@ -280,16 +305,16 @@ test('the Freebucks picker waits after an expired reset and displays a confirmed
   }
   publish(0, FIXED_NOW_MS + 60_000)
   const setup = await renderSelector(48)
-  expect(setup.captureCharFrame()).toContain('0/20 hours daily · resets in 1m')
+  expect(setup.captureCharFrame()).toContain('0:00/20:00 hours daily · resets in 1m')
   for (const resetAt of [FIXED_NOW_MS, FIXED_NOW_MS - 60_000]) {
     publish(0, resetAt)
     await setup.renderOnce()
-    expect(setup.captureCharFrame()).toContain('0/20 hours daily · Updating balance…')
+    expect(setup.captureCharFrame()).toContain('0:00/20:00 hours daily · Updating balance…')
     expect(setup.captureCharFrame()).not.toContain('resets in now')
   }
   publish(100, FIXED_NOW_MS + 86_400_000)
   await setup.renderOnce()
-  expect(setup.captureCharFrame()).toContain('20/20 hours daily · resets in 1d 0h')
+  expect(setup.captureCharFrame()).toContain('20:00/20:00 hours daily · resets in 1d 0h')
   expect(setup.captureCharFrame()).not.toContain('Updating balance')
 })
 
@@ -371,7 +396,7 @@ describe('FreebuffModelSelector tier layout', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain('› Solar Mini 4')
+    expect(frame).toContain('› Solar Mini 4.5')
     expect(frame).not.toContain('› MiMo v2.6 Flash Fast')
   })
 
@@ -761,10 +786,10 @@ describe('FreebuffModelSelector tier layout', () => {
       frame.split('\n').find((line) => line.includes(tagline)) ?? ''
     const frame = (await renderSelector()).captureCharFrame()
 
-    expect(rowOf(frame, 'Smart & Fast')).toContain('• high')
+    expect(rowOf(frame, 'Smart & Fast')).toContain('• Balanced')
     const lunaRow = rowOf(frame, 'GPT-6 Luna')
     expect(lunaRow).toContain('Strong all-around')
-    expect(lunaRow).toContain('• high')
+    expect(lunaRow).toContain('• High')
     expect(rowOf(frame, 'MiniMax M3')).not.toContain('Reasoning')
   })
 
@@ -1680,15 +1705,15 @@ test.each([
     await setup.renderOnce()
     // Every priced row reads as its multiplier, a 1x row (5) included.
     expect(setup.captureCharFrame()).toMatch(
-      new RegExp(`Solar Mini 4[^\\n]*\\n[^\\n]*${price / 5}x`),
+      new RegExp(`Solar Mini 4\\.5[^\\n]*\\n[^\\n]*${price / 5}x`),
     )
     // Return to Solar if the price increase moved focus to a cheaper model.
     for (let i = 0; i < 12; i++) {
-      if (setup.captureCharFrame().includes('› Solar Mini 4')) break
+      if (setup.captureCharFrame().includes('› Solar Mini 4.5')) break
       flushSync(() => setup.mockInput.pressKey('ARROW_DOWN'))
       await setup.renderOnce()
     }
-    expect(setup.captureCharFrame()).toContain('› Solar Mini 4')
+    expect(setup.captureCharFrame()).toContain('› Solar Mini 4.5')
     flushSync(() => setup.mockInput.pressEnter())
     await setup.renderOnce()
     if (balance < price) {
@@ -1822,7 +1847,7 @@ describe('unavailable balances in the mounted CLI picker', () => {
         .setSession({ ...pending, freebucks: freebucksFixture(5) })
       await setup.renderOnce()
       expect(setup.captureCharFrame()).not.toContain('unavailable')
-      expect(setup.captureCharFrame()).toContain('1/5 hours daily')
+      expect(setup.captureCharFrame()).toContain('1:00/5:00 hours daily')
       flushSync(() => setup.mockInput.pressEnter())
       await setup.renderOnce()
       expect(requests).toEqual([id, id])

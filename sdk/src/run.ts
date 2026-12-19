@@ -1,3 +1,4 @@
+import { promises as diskFs } from 'fs'
 import path from 'path'
 
 import { callWebFetchAPI } from '@codebuff/agent-runtime/llm-api/codebuff-web-api'
@@ -11,6 +12,7 @@ import {
 import { MAX_AGENT_STEPS_DEFAULT } from '@codebuff/common/constants/agents'
 import { BYOK_LOCAL_USER_ID } from '@codebuff/common/constants/byok'
 import { toRepoSnapshot } from '@codebuff/common/util/file'
+import { SEND_GIT_IDENTITY } from '@codebuff/common/util/git-identity'
 import { dropUnansweredToolCalls } from '@codebuff/common/util/messages'
 import {
   FILE_READ_STATUS,
@@ -45,7 +47,11 @@ import {
   resolveProjectKey,
 } from './project-profile'
 import { getUserInfoFromApiKey } from './impl/database'
-import { initialSessionState, applyOverridesToSessionState } from './run-state'
+import {
+  initialSessionState,
+  applyOverridesToSessionState,
+  getGitIdentity,
+} from './run-state'
 import type { ComputedProjectIndex } from './run-state'
 import { changeFile } from './tools/change-file'
 import { applyPatchTool } from './tools/apply-patch'
@@ -60,8 +66,14 @@ import {
 import { createProjectFence } from './tools/project-confinement'
 import { getFiles, getImageFile } from './tools/read-files'
 import { readUrl } from './tools/read-url'
-import { runTerminalCommand } from './tools/run-terminal-command'
-import type { TerminalCommandBroker } from './tools/run-terminal-command'
+import {
+  logTerminalCommandTiming,
+  runTerminalCommand,
+} from './tools/run-terminal-command'
+import type {
+  BackgroundCommandExit,
+  TerminalCommandBroker,
+} from './tools/run-terminal-command'
 
 import type { CustomToolDefinition } from './custom-tool'
 import type { CodebuffRequestHeadersProvider } from './impl/model-provider'
@@ -81,13 +93,17 @@ import type {
 import type { TurnReview } from '@codebuff/common/constants/turn-review'
 import type { TraceWriter } from '@codebuff/common/types/contracts/trace'
 import type { DrainSteeringMessages } from '@codebuff/common/types/contracts/steering'
+import type { AcquireSubagentSlots } from '@codebuff/common/types/contracts/subagent-slots'
 import type { CodebuffFileSystem } from '@codebuff/common/types/filesystem'
 import type {
   Message,
   ToolMessage,
 } from '@codebuff/common/types/messages/codebuff-message'
 import type { ToolResultOutput } from '@codebuff/common/types/messages/content-part'
-import type { PrintModeEvent } from '@codebuff/common/types/print-mode'
+import type {
+  PrintModeEvent,
+  PrintModeToolInput,
+} from '@codebuff/common/types/print-mode'
 import type {
   ConversationSummary,
   SessionState,
@@ -187,6 +203,15 @@ export type CodebuffClientOptions = {
    * unchanged. See `CodebuffRequestHeadersProvider`.
    */
   requestHeaders?: CodebuffRequestHeadersProvider
+  /**
+   * Gzip the body of every request this client makes to the Codebuff
+   * backend's completions endpoint (`Content-Encoding: gzip`). For a host
+   * whose backend decodes it (web's request-body-encoding.ts); an older one
+   * refuses it as invalid JSON, and the request is resent plain
+   * (`withGzipRequestBody`). Not used by BYOK runs, which go to the user's
+   * own provider. Omitted: bodies go plain.
+   */
+  compressRequestBodies?: boolean
 
   cwd?: string
   /** Optional directory path to load skills from. Skills found here will be available to the `skill` tool. */
@@ -226,7 +251,12 @@ export type CodebuffClientOptions = {
    * interactive console. Headless consumers can omit it. */
   terminalCommandBroker?: TerminalCommandBroker
 
+  /** Every event but `tool_input`, which goes to `handleToolInput` alone. */
   handleEvent?: (event: PrintModeEvent) => void | Promise<void>
+  /** A tool call's arguments while the model writes them, to paint before the
+   *  call's `tool_call` event. Display only: never run or store them. Every
+   *  call that starts ends with a `done` event. Leave unset to receive none. */
+  handleToolInput?: (event: PrintModeToolInput) => void | Promise<void>
   handleStreamChunk?: (
     chunk:
       | string
@@ -285,6 +315,9 @@ export type RunOptions = {
   apiKeyUserId?: string
   /** Content array for multimodal messages (text + images) */
   content?: MessageContent[]
+  /** User messages sent before the prompt, each its own message (a chat's project instructions,
+   *  the Ultra note). The prompt classifier reads them with the prompt as one turn. */
+  leadMessages?: string[]
   params?: Record<string, any>
   previousRun?: RunState
   /** Explicitly resume this history on the selected inference source. Hosts must
@@ -308,6 +341,24 @@ export type RunOptions = {
    * message. It never counts as the user returning after an idle gap, so it
    * never swaps the history for its summary on that ground. */
   promptIsContinuation?: boolean
+  /** Called once when a BACKGROUND command this run started with the SDK's own
+   * `run_terminal_command` ends by itself with its whole process group, which
+   * is usually after the run. Never for a command killed by the run's abort,
+   * or handed over with `releaseBackgroundTerminalCommands`. The command text
+   * is untrusted. Passing this promises the agent a new message with the exit
+   * code and log paths (the tool result says so), so the host must start that
+   * turn. Unset: nothing is watched and the tool result is unchanged. */
+  onBackgroundCommandExit?: (exit: BackgroundCommandExit) => void
+  /** Only the agent this run starts may spawn subagents. A subagent that
+   * tries (spawn_agents, spawn_agent_inline, an agent called by name, a
+   * `handleSteps` yield) gets a tool error telling it to hand the work back
+   * instead; the inline context pruner, which is how an agent compacts its
+   * own history, still runs. Unset, subagents may spawn their own as before. */
+  rootOnlySpawning?: boolean
+  /** The host's own limit on running subagents, asked before each
+   * `spawn_agents` batch the run's agent starts. Unset, only the runtime's
+   * caps apply. */
+  acquireSubagentSlots?: AcquireSubagentSlots
   costMode?: string
   /** Extra key/values merged into each LLM request's `codebuff_metadata`.
    *  Used by hosts (e.g. the CLI) to forward client-scoped identifiers like
@@ -346,6 +397,12 @@ export type RunOptions = {
   onTurnReview?: (review: TurnReview | null) => void
   /** The review's instruction, e.g. `turnReviewPrompt(recentPrompts)`; TURN_REVIEW_PROMPT when absent. */
   turnReviewPrompt?: string
+  /**
+   * The plain model id the agent's `model` stands for when that is a Freebuff
+   * catalog handle, which the logs rewrite to "catalog". The review's log
+   * (`turn_review`) names it as `resolved_model`. Never pass the handle itself.
+   */
+  resolvedModel?: string
   /**
    * The shell this run's terminal commands actually execute in, when the host's
    * broker picks one other than the default (the sponsored Windows floor runs
@@ -574,8 +631,11 @@ export function toUserInterruptedRunState(runState: RunState): RunState | undefi
   if (!sessionState) return undefined
   const previousHistory = sessionState.mainAgentState.messageHistory
   const interrupted = withSystemTags(USER_INTERRUPTED_MESSAGE)
+  // The runtime's own note also says when (and maybe why) the turn stopped.
+  const isInterrupted = (text: string | undefined) =>
+    !!text?.startsWith(`<system>${USER_INTERRUPTED_MESSAGE}`)
   const last = userMessageText(previousHistory.at(-1))
-  if (last === interrupted) return runState
+  if (isInterrupted(last)) return runState
 
   const appended =
     runState.output?.type === 'error' && runState.output.message
@@ -584,7 +644,7 @@ export function toUserInterruptedRunState(runState: RunState): RunState | undefi
   if (!appended || last !== appended) return runState
 
   const nextHistory = previousHistory.slice(0, -1)
-  if (userMessageText(nextHistory.at(-1)) !== interrupted) {
+  if (!isInterrupted(userMessageText(nextHistory.at(-1)))) {
     nextHistory.push({
       role: 'user' as const,
       content: [{ type: 'text' as const, text: interrupted }],
@@ -700,6 +760,7 @@ async function runOnce({
   trustedAgentPublishers,
   disableAgentRegistry,
   requestHeaders,
+  compressRequestBodies,
 
   cwd,
   skillsDir,
@@ -716,6 +777,7 @@ async function runOnce({
   terminalCommandBroker,
 
   handleEvent,
+  handleToolInput,
   handleStreamChunk,
 
   fileFilter,
@@ -732,6 +794,7 @@ async function runOnce({
   userId: requestedUserId,
   apiKeyUserId,
   content,
+  leadMessages,
   params,
   previousRun,
   extraToolResults,
@@ -739,6 +802,9 @@ async function runOnce({
   deadlineAt,
   drainSteeringMessages,
   promptIsContinuation,
+  onBackgroundCommandExit,
+  rootOnlySpawning,
+  acquireSubagentSlots,
   costMode,
   extraCodebuffMetadata,
   onStateSnapshot,
@@ -750,6 +816,7 @@ async function runOnce({
   onCompactionSummary,
   onTurnReview,
   turnReviewPrompt,
+  resolvedModel,
   terminalShell,
   hostPlatform,
   projectKey,
@@ -766,6 +833,12 @@ async function runOnce({
   } else {
     spawn = require('child_process').spawn as CodebuffSpawn
   }
+  // Started early so the reads are done when the metadata is built (what is
+  // sent: getGitIdentity). Never for BYOK, which reports nothing to Freebuff.
+  const gitIdentityPromise =
+    byok || !cwd || !SEND_GIT_IDENTITY
+      ? undefined
+      : getGitIdentity({ cwd, spawn })
   let activeCustomToolDefinitions = customToolDefinitions ?? []
   // Never hand a provider credential to an agent subprocess. The credential is
   // only closed over by the model implementation below.
@@ -820,6 +893,18 @@ async function runOnce({
     previousRun?.traceSessionId ?? traceSessionIdOption ?? crypto.randomUUID()
   applyHostPlatform(sessionState, hostPlatform)
   applyTerminalShell(sessionState, terminalShell)
+  // Each its own user message, before the prompt's. The prompt classifier reads them with the
+  // prompt as one text (prompt-classifier/turn.ts `isTurnLeadText`).
+  if (leadMessages?.length) {
+    sessionState.mainAgentState.messageHistory = [
+      ...sessionState.mainAgentState.messageHistory,
+      ...leadMessages.map((text, index) => ({
+        role: 'user' as const,
+        content: [{ type: 'text' as const, text }],
+        tags: [`LEAD_MESSAGE_${index}`],
+      })),
+    ]
+  }
 
   if (byok) {
     // The selected connection is a run snapshot. Apply its model to every
@@ -918,10 +1003,15 @@ async function runOnce({
   const onResponseChunk = async (
     action: ServerAction<'response-chunk'>,
   ): Promise<void> => {
+    const { chunk } = action
     if (signal?.aborted) {
+      // Children unwind after their parent is stopped. Their terminal event
+      // must still settle the durable transcript; no other late output runs.
+      if (typeof chunk !== 'string' && chunk.type === 'subagent_finish') {
+        await handleEvent?.({ ...chunk, status: chunk.status ?? 'interrupted' })
+      }
       return
     }
-    const { chunk } = action
 
     if (typeof chunk !== 'string') {
       if (chunk.type === 'reasoning_delta') {
@@ -934,6 +1024,8 @@ async function runOnce({
           agentId: chunk.agentId,
           ancestorRunIds: chunk.ancestorRunIds,
         })
+      } else if (chunk.type === 'tool_input') {
+        await handleToolInput?.(chunk)
       } else {
         await handleEvent?.(chunk)
       }
@@ -978,6 +1070,7 @@ async function runOnce({
     trustedAgentPublishers,
     disableAgentRegistry,
     requestHeaders,
+    compressRequestBodies,
     handleStepsLogChunk: () => {
       // Does nothing for now
     },
@@ -1023,7 +1116,9 @@ async function runOnce({
         terminalCommandBroker,
         byok,
         signal,
+        logger,
         projectFence,
+        onBackgroundCommandExit,
       })
     },
     requestMcpToolData: async ({ mcpConfig, toolNames }) => {
@@ -1266,6 +1361,8 @@ async function runOnce({
       : undefined
 
   const repoSnapshot = toRepoSnapshot(sessionState.fileContext?.gitChanges)
+  // Never waited on: a read still in flight goes out with the next run.
+  const gitIdentity = await Promise.race([gitIdentityPromise, undefined])
 
   const resolvedProjectKey = byok
     ? undefined
@@ -1300,6 +1397,8 @@ async function runOnce({
     },
     drainSteeringMessages,
     promptIsContinuation,
+    rootOnlySpawning,
+    acquireSubagentSlots,
     deadlineAt,
     repoUrl: undefined,
     repoId: undefined,
@@ -1312,6 +1411,7 @@ async function runOnce({
       // (#2138) and reused on later turns. Sent as the allowlisted projection
       // so the legacy patch-content fields can never ride along.
       ...(repoSnapshot && { repo_snapshot: JSON.stringify(repoSnapshot) }),
+      ...(gitIdentity && { git_identity: JSON.stringify(gitIdentity) }),
     },
     signal: signal ?? new AbortController().signal,
     onAgentUsageReceived: report(onUsage),
@@ -1322,6 +1422,7 @@ async function runOnce({
     onCompactionSummary: report(onCompactionSummary),
     onTurnReview: report(onTurnReview),
     turnReviewPrompt,
+    resolvedModel,
   }).catch((error) => {
     // A caller's own deadline (`AbortSignal.timeout`) rejects with a
     // `TimeoutError`, the same name Bun's 5-minute fetch idle timeout uses, so
@@ -1500,7 +1601,9 @@ async function handleToolCall({
   terminalCommandBroker,
   byok,
   signal,
+  logger,
   projectFence,
+  onBackgroundCommandExit,
 }: {
   action: ServerAction<'tool-call-request'>
   overrides: NonNullable<CodebuffClientOptions['overrideTools']>
@@ -1512,8 +1615,10 @@ async function handleToolCall({
   terminalCommandBroker?: TerminalCommandBroker
   byok?: ResolvedByokConnection
   signal?: AbortSignal
+  logger?: Logger
   /** RunOptions.confineFileToolsToProject: unset for every other run. */
   projectFence?: ProjectFence
+  onBackgroundCommandExit?: (exit: BackgroundCommandExit) => void
 }): Promise<{ output: ToolResultOutput[] }> {
   const toolName = action.toolName
   const input = action.input
@@ -1631,6 +1736,8 @@ async function handleToolCall({
         scrubEnvironmentValues: byok ? [byok.apiKey] : undefined,
         signal,
         terminalCommandBroker,
+        onTiming: logTerminalCommandTiming(logger),
+        onBackgroundCommandExit,
       } as Parameters<typeof runTerminalCommand>[0])
     } else if (toolName === 'read_url') {
       result = await readPage(input as CodebuffToolCall<'read_url'>['input'])
@@ -1688,6 +1795,8 @@ async function handleToolCall({
           cwd: globInput.cwd,
           maxResults: globInput.max_results,
           fs,
+          useRipgrep: !projectFence && fs === diskFs,
+          signal,
         })
         if (projectFence) {
           result = await dropMatchesOutsideProject(result, projectFence)

@@ -1,3 +1,4 @@
+import { anySignal } from '../util/abort-signal'
 import { validCloudPreview, type CloudPreview } from './live-preview'
 /** Wire contract shared by the server, native Desktop and hybrid Web UI. */
 export type CloudStreamEvent = { id: string; kind: string; payload: unknown }
@@ -7,6 +8,8 @@ export type CloudStreamPage = {
   events: CloudStreamEvent[]
   questions?: unknown[]
   preview?: CloudPreview
+  /** The server is about to close this connection at its cap; see CLOUD_STREAM_ROTATE_MIN_AGE_MS. */
+  rotate?: boolean
 }
 export const CLOUD_RUN_STREAM_VERSION = 1
 export const CLOUD_STREAM_MAX_FRAME_BYTES = 8 * 1024 * 1024
@@ -92,6 +95,15 @@ export const CLOUD_STREAM_ID_HEADER = 'x-freebuff-stream-id'
  */
 export const CLOUD_STREAM_IDLE_MS = 30_000
 
+/**
+ * The server closes every connection at a fixed cap (web/src/server/desktop-cloud/run-stream.ts
+ * MAX_CONNECTION_MS, 120 s), first sending a frame marked `rotate` that carries the preview shown.
+ * A reader whose connection is at least this old reopens at once on that close, keeping its
+ * preview; any other end of a stream falls back to polling with a cooldown, so a server that
+ * closes at once cannot make its readers reconnect in a loop.
+ */
+export const CLOUD_STREAM_ROTATE_MIN_AGE_MS = 100_000
+
 /** A connection the reader abandoned because it went silent. */
 export type CloudStreamStall = {
   /** `open`: no response headers yet; `stream`: headers arrived, then the bytes stopped. */
@@ -100,6 +112,22 @@ export type CloudStreamStall = {
   connectedMs: number
   frames: number
   bytes: number
+  streamId: string | null
+}
+
+/**
+ * A watchdog tick this many intervals late means the page itself was frozen or suspended (a
+ * phone app in the background, a sleeping laptop, a discarded tab): its timers and its stream
+ * reads stopped together, so the silence it measured is the page's, not the connection's.
+ */
+export const CLOUD_STREAM_FROZEN_TICK_FACTOR = 3
+
+/** A connection the reader reopened because the page had been frozen, not because it stalled. */
+export type CloudStreamWake = {
+  /** How long the watchdog went without a tick. */
+  frozenMs: number
+  silentMs: number
+  connectedMs: number
   streamId: string | null
 }
 
@@ -115,6 +143,9 @@ export class CloudRunReader {
   private frames = 0
   private bytes = 0
   private streamId: string | null = null
+  private rotating = false
+  /** The watchdog abandoned the connection after a freeze: reopen it at once, with no cooldown. */
+  private reopening = false
   streaming = false
   constructor(
     private options: {
@@ -125,6 +156,8 @@ export class CloudRunReader {
       /** Silence after which a connection is abandoned for polling (default CLOUD_STREAM_IDLE_MS). */
       idleMs?: number
       onStall?: (stall: CloudStreamStall) => void
+      /** The page woke from a freeze and the connection was reopened (not a stall). */
+      onWake?: (wake: CloudStreamWake) => void
     },
   ) {}
 
@@ -136,9 +169,29 @@ export class CloudRunReader {
     this.openedAt = this.lastByteAt = Date.now()
     this.frames = this.bytes = 0
     this.streamId = null
+    const tickMs = Math.max(250, Math.min(5000, idleMs / 6))
+    let lastTickAt = this.openedAt
     this.watchdog = setInterval(() => {
       const now = Date.now()
+      const sinceTick = now - lastTickAt
+      lastTickAt = now
       if (!this.connection || now - this.lastByteAt < idleMs) return
+      // A frozen page woke: its reads stopped with its timers, so the silence says nothing about
+      // the connection. Reopen at once (it resumes from the last frame read) rather than report
+      // a stall and poll for 30 s. Before 2026-12-10 this was ~5.5 of the ~14 stalls per 1k runs.
+      if (sinceTick > tickMs * CLOUD_STREAM_FROZEN_TICK_FACTOR) {
+        const wake: CloudStreamWake = {
+          frozenMs: sinceTick,
+          silentMs: now - this.lastByteAt,
+          connectedMs: now - this.openedAt,
+          streamId: this.streamId,
+        }
+        this.unwatch()
+        this.reopening = true
+        this.connection.abort()
+        try { this.options.onWake?.(wake) } catch { /* Diagnostics cannot alter the transport. */ }
+        return
+      }
       const stall: CloudStreamStall = {
         phase: this.iterator ? 'stream' : 'open',
         silentMs: now - this.lastByteAt,
@@ -166,7 +219,7 @@ export class CloudRunReader {
       try {
         const response = await this.options.open(
           after,
-          AbortSignal.any([
+          anySignal([
             this.options.signal,
             this.connection.signal,
             AbortSignal.timeout(150_000),
@@ -195,6 +248,7 @@ export class CloudRunReader {
       } catch (error) {
         if (error instanceof CloudStreamHttpError) throw error
         this.options.signal.throwIfAborted()
+        if (this.takeReopen()) return this.next(after)
         this.cooldown()
       }
     }
@@ -203,12 +257,21 @@ export class CloudRunReader {
         const result = await this.iterator.next()
         if (!result.done) {
           this.frames++
+          this.rotating =
+            result.value.rotate === true &&
+            Date.now() - this.openedAt >= CLOUD_STREAM_ROTATE_MIN_AGE_MS
           return result.value
+        }
+        if (this.rotating) {
+          // The server's planned close: reopen now, and leave the preview for the new stream.
+          await this.close()
+          return this.next(after)
         }
       } catch {
         this.options.signal.throwIfAborted()
       }
       await this.close()
+      if (this.takeReopen()) return this.next(after)
       this.cooldown()
     }
     const page = await this.options.poll(after)
@@ -221,6 +284,12 @@ export class CloudRunReader {
       Math.min(5000, 1000 * 2 ** this.emptyPolls) * (1 + Math.random() * 0.2)
     )
   }
+  /** Whether the watchdog asked for a reopen after a freeze; clears the request. */
+  private takeReopen() {
+    if (!this.reopening) return false
+    this.reopening = false
+    return true
+  }
   private cooldown() {
     this.unwatch()
     this.options.onDisconnect?.()
@@ -232,6 +301,7 @@ export class CloudRunReader {
     this.connection?.abort()
     await this.iterator?.return(undefined).catch(() => {})
     this.iterator = undefined
+    this.rotating = false
     this.streaming = false
   }
 }

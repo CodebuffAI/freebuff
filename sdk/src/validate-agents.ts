@@ -39,6 +39,13 @@ export interface ValidateAgentsOptions {
    * budget. Defaults to the CODEBUFF_API_KEY environment variable.
    */
   apiKey?: string
+
+  /**
+   * Ids of every agent available locally, including ones not in
+   * `definitions`. Remote validation resolves `spawnableAgents` that name
+   * these without requiring their definitions in the request.
+   */
+  allLocalAgentIds?: string[]
 }
 
 /**
@@ -108,7 +115,12 @@ export async function validateAgents(
       fetch(`${websiteUrl}/api/agents/validate`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ agentDefinitions: definitions }),
+        body: JSON.stringify({
+          agentDefinitions: definitions,
+          ...(options.allLocalAgentIds
+            ? { allLocalAgentIds: options.allLocalAgentIds }
+            : {}),
+        }),
       })
 
     try {

@@ -1,4 +1,3 @@
-import { IS_FREEBUFF } from '../../utils/constants'
 import { useByokSelectionStore } from '../../utils/byok'
 import { afterEach, beforeAll, expect, test } from 'bun:test'
 import { createTestRenderer } from '@opentui/core/testing'
@@ -32,7 +31,6 @@ if (process.env.FREEBUFF_CHAT_CONTROLS_TEST !== '1') {
     const child = Bun.spawn([process.execPath, 'test', import.meta.path], {
       env: {
         ...process.env,
-        FREEBUFF_MODE: 'true',
         FREEBUFF_CHAT_CONTROLS_TEST: '1',
       },
       stdout: 'pipe',
@@ -107,7 +105,6 @@ if (process.env.FREEBUFF_CHAT_CONTROLS_TEST !== '1') {
   /** `turnRunning` leaves pricing to the runtime's own gate, which waits on
    *  the turn. */
   async function mount(opts: { turnRunning?: boolean; height?: number } = {}) {
-    expect(IS_FREEBUFF).toBe(true)
     useByokSelectionStore.setState({ selected: undefined, setupOpen: false })
     const setup = await createTestRenderer({
       width: 90,
@@ -168,7 +165,7 @@ if (process.env.FREEBUFF_CHAT_CONTROLS_TEST !== '1') {
     try {
       const setup = await mount()
       expect(setup.captureCharFrame()).toContain('GLM 5.3 Flash • Reasoning')
-      expect(setup.captureCharFrame()).toContain('› low')
+      expect(setup.captureCharFrame()).toContain('› Low')
       flushSync(() => setup.mockInput.pressKey('ESCAPE'))
       await setup.renderOnce()
       expect(setup.captureCharFrame()).not.toContain('Enter save')

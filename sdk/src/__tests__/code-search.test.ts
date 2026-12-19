@@ -873,6 +873,7 @@ describe('codeSearch', () => {
       const searchPromise = codeSearch({
         projectPath: '/test/project',
         pattern: 'test',
+        cwd: 'sub',
         timeoutSeconds: 1,
       })
 
@@ -883,6 +884,10 @@ describe('codeSearch', () => {
       // Should have timed out with an error message
       expect(value.errorMessage).toBeDefined()
       expect(value.errorMessage).toContain('timed out')
+      // The message names what was searched and the fix; an agent whose root
+      // was a home directory answered a bare timeout with `grep -r` (2026-11-25).
+      expect(value.errorMessage).toContain('/test/project/sub')
+      expect(value.errorMessage).toContain('pass cwd')
     })
   })
 

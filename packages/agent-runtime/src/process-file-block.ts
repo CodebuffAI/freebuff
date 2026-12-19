@@ -4,6 +4,7 @@ import {
 } from '@codebuff/common/util/error'
 import { cleanMarkdownCodeBlock } from '@codebuff/common/util/file'
 import { FILE_WRITE_GUARD_EVENT } from '@codebuff/common/util/axiom-only-log'
+import { applyPatch } from 'diff'
 
 import { createBoundedPatch } from './util/bounded-patch'
 import {
@@ -149,11 +150,36 @@ export async function processFileBlock(
     `processFileBlock: Updated file ${path}`,
   )
 
-  const patchOriginalLineEndings = patch.replaceAll('\n', lineEnding)
+  const patchOriginalLineEndings = withPatchLineEndings(patch, lineEnding)
   const updatedContentOriginalLineEndings = normalizedNewContent.replaceAll(
     '\n',
     lineEnding,
   )
+
+  // The client applies this patch to the file it just sent us. A file that
+  // mixes CRLF and LF lines gets CRLF context lines its LF lines never match,
+  // and the client answered a bare "Failed to apply patch." to a write that
+  // replaces the whole file anyway: send the whole file instead.
+  if (applyPatch(initialContent, patchOriginalLineEndings) === false) {
+    logger.warn(
+      {
+        axiomEvent: FILE_WRITE_GUARD_EVENT,
+        metric: 'patch_replaced_by_full_write',
+        toolName: 'write_file',
+        mixedLineEndings:
+          initialContent.includes('\r\n') && /(^|[^\r])\n/.test(initialContent),
+        noFinalNewline: !initialContent.endsWith('\n'),
+      },
+      'write_file sent the whole file because its patch did not apply to the current content',
+    )
+    return promptSuccess({
+      tool: 'write_file' as const,
+      path,
+      content: updatedContentOriginalLineEndings,
+      patch: undefined,
+      messages: [],
+    })
+  }
 
   return promptSuccess({
     tool: 'write_file' as const,
@@ -162,4 +188,24 @@ export async function processFileBlock(
     patch: patchOriginalLineEndings,
     messages: [],
   })
+}
+
+/**
+ * The patch in the file's own line ending. jsdiff's "\ No newline at end of
+ * file" marker, and the line just before it, keep a bare `\n`: given CRLF
+ * there, every patch for a CRLF file without a final newline failed to apply.
+ */
+function withPatchLineEndings(patch: string, lineEnding: string) {
+  if (lineEnding === '\n') return patch
+  const lines = patch.split('\n')
+  return lines
+    .map((line, i) => {
+      if (i === lines.length - 1) return line
+      const ending =
+        line.startsWith('\\') || lines[i + 1].startsWith('\\')
+          ? '\n'
+          : lineEnding
+      return line + ending
+    })
+    .join('')
 }

@@ -47,7 +47,7 @@ export const PROJECT_UNDERSTANDING_TIMEOUT_MS = 180_000
 
 const dueResponseSchema = z.object({
   due: z.boolean(),
-  template: z.unknown().nullable(),
+  template: z.unknown().nullish(),
 })
 
 /** What the due check found. `check_failed` (a non-OK answer, a network

@@ -104,6 +104,11 @@ export async function getCodebuffClient(
               }),
             }
           : {}),
+        // Each model step resends the whole conversation (p50 ~420 KB, p90
+        // ~1.5 MB on 2026-12-10), and the backend waited for it to arrive:
+        // 178 ms at the median for 100 KB-1 MB plain, 6 ms gzipped. BYOK
+        // requests go to the user's provider and stay plain.
+        compressRequestBodies: true,
         cwd: projectRoot,
         // Keeps the model's skill list identical to the one the registry shows
         // (utils/skill-registry.ts). The SDK default is project-only so that a

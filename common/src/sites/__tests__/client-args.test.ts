@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { z } from 'zod/v4'
 
 import { SitesClient } from '../client'
+import { shouldRetrySitesGet } from '../errors'
 import { SITE_ARGS, SITE_RESERVED_BINDINGS, SITE_TOOL_SPECS } from '../tools'
 
 /**
@@ -286,6 +287,7 @@ describe('a rejected argument says which one', () => {
       },
       files: {
         bundle: async () => z.object({}).parse(undefined) as never,
+        read: async () => [],
         secret: async () => z.string().max(1).parse('too long'),
       },
     })
@@ -331,4 +333,468 @@ describe('a rejected argument says which one', () => {
     })
     expect(unknown.message).toBe('Unknown Sites tool.')
   })
+
+  test('server conflict and limit codes keep their actionable guidance instead of generic 409/429 copy', async () => {
+    for (const [status, error, expected] of [
+      [409, 'opennext_manifest_required', 'sites_prepare_next'],
+      [409, 'opennext_binding_conflict', 'reserved Next.js binding'],
+      [409, 'realtime_binding_conflict', 'reserved realtime binding'],
+      [409, 'auth_binding_conflict', 'reserved auth variable'],
+      [429, 'operation_limit', 'daily Sites mutation limit'],
+      [400, 'asset_config_too_large', '128 KiB'],
+      [503, 'realtime_dispatcher_not_ready', 'Realtime routing'],
+    ] as const) {
+      const serverClient = new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'web',
+        fetcher: async () =>
+          Response.json({ error, message: 'server text' }, { status }),
+      })
+      const result = (await serverClient.runToolWithContext(
+        'sites_list',
+        {},
+        '/workspace',
+        'build',
+      )) as { error?: string; message?: string }
+      expect(result.error).toBe('sites_request_failed')
+      expect(result.message).toContain(expected)
+      expect(result.message).not.toContain('environment is busy')
+    }
+  })
+
+  test('a page over the read cap says so, instead of the generic 502 retry copy', async () => {
+    // The server answers 502 for every provider-read failure, so the status
+    // alone says "temporarily unavailable, try again shortly". For this one
+    // the page is simply too big: the same size on every retry.
+    const client = (body: Record<string, unknown>) =>
+      new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'web',
+        getRetryDelayMs: 0,
+        fetcher: async () => Response.json(body, { status: 502 }),
+      })
+    const read = async (c: SitesClient) =>
+      (await c.runToolWithContext('sites_list', {}, '/workspace', 'build')) as {
+        message?: string
+      }
+
+    const capped = await read(client({ error: 'sites_data_too_large' }))
+    expect(capped.message).toContain('2 MB')
+    expect(capped.message).not.toContain('Try again shortly')
+
+    // The server's own sentence wins when it sends one.
+    const named = await read(
+      client({ error: 'sites_data_too_large', message: 'server text' }),
+    )
+    expect(named.message).toContain('server text')
+
+    // Every other provider-read failure keeps the generic 502 copy.
+    const other = await read(client({ error: 'sites_data_unavailable' }))
+    expect(other.message).toContain('Try again shortly')
+  })
+
+  test('idempotent GET retries once on transient 502/503/504 or transport drop, never on mutations or timeouts', async () => {
+    for (const failure of [
+      () => new Response('<html>502 Bad Gateway</html>', { status: 502 }),
+      () => Response.json({ error: 'sites_busy' }, { status: 503 }),
+      () => new Response('', { status: 504 }),
+      () => Promise.reject(new TypeError('ECONNRESET')),
+    ]) {
+      let calls = 0
+      const retryClient = new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'desktop',
+        getRetryDelayMs: 0,
+        fetcher: async () => {
+          calls++
+          if (calls === 1) return failure()
+          return Response.json({ sites: [] })
+        },
+      })
+      expect(await retryClient.read([])).toEqual({ sites: [] })
+      expect(calls).toBe(2)
+    }
+
+    // Non-JSON gateway errors preserve their HTTP status after retries exhaust.
+    let exhaustedCalls = 0
+    const exhaustedClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => {
+        exhaustedCalls++
+        return new Response('<html>504 Gateway Timeout</html>', { status: 504 })
+      },
+    })
+    await expect(exhaustedClient.read([])).rejects.toMatchObject({
+      status: 504,
+      code: 'sites_request_failed',
+      message: 'Sites timed out. Try again shortly.',
+    })
+    expect(exhaustedCalls).toBe(2)
+
+    // Mutations and per-request timeouts must not retry.
+    let postCalls = 0
+    const postClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => {
+        postCalls++
+        return new Response('<html>502</html>', { status: 502 })
+      },
+    })
+    await expect(
+      postClient.request('/11111111-1111-4111-8111-111111111111', 'DELETE'),
+    ).rejects.toMatchObject({ status: 502, code: 'sites_request_failed' })
+    expect(postCalls).toBe(1)
+
+    let timeoutCalls = 0
+    const timeoutClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => {
+        timeoutCalls++
+        throw new DOMException('timed out', 'TimeoutError')
+      },
+    })
+    await expect(timeoutClient.read([])).rejects.toMatchObject({
+      status: 502,
+      code: 'sites_connection_failed',
+    })
+    expect(timeoutCalls).toBe(1)
+
+    // Caller aborts cancel in-flight reads immediately without retrying or
+    // misreporting the cancellation as a 502 connection error.
+    let abortCalls = 0
+    const controller = new AbortController()
+    const abortClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async (_url, init) => {
+        abortCalls++
+        return await new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener(
+            'abort',
+            () => reject(init.signal?.reason ?? new DOMException('aborted', 'AbortError')),
+            { once: true },
+          )
+        })
+      },
+    })
+    const pendingRead = abortClient.read([], undefined, controller.signal)
+    controller.abort(new DOMException('caller timed out', 'AbortError'))
+    await expect(pendingRead).rejects.toMatchObject({ name: 'AbortError' })
+    expect(abortCalls).toBe(1)
+
+    const abortedToolController = new AbortController()
+    abortedToolController.abort(new DOMException('cancelled', 'AbortError'))
+    const toolResult = await abortClient.runToolWithContext(
+      'sites_list',
+      {},
+      '/workspace',
+      'build',
+      abortedToolController.signal,
+    )
+    expect(toolResult).toEqual({
+      error: 'sites_cancelled',
+      message: 'The Sites operation was cancelled.',
+    })
+  })
+
+  test('a request id reused for a different change runs under a new one, once; a reused site id is refused', async () => {
+    const used = 'deploy-preview-001'
+    const keys: (string | null)[] = []
+    let conflictsLeft = 1
+    const client = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      fetcher: async (_url, init) => {
+        keys.push(new Headers(init.headers).get('Idempotency-Key'))
+        if (conflictsLeft-- > 0)
+          return Response.json({ error: 'idempotency_conflict' }, { status: 409 })
+        return Response.json({ operation: { id: 'op-2', state: 'succeeded' } })
+      },
+    })
+    const publish = () =>
+      client.runToolWithContext(
+        'sites_set_published',
+        { siteId: '11111111-1111-4111-8111-111111111111', environment: 'preview', published: true, requestId: used },
+        '/workspace',
+        'build',
+      )
+    expect(await publish()).toEqual({ operation: { id: 'op-2', state: 'succeeded' } })
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toBe(used)
+    expect(keys[1]).toMatch(/^[0-9a-f-]{36}$/)
+
+    // Never a loop: a second conflict is reported.
+    keys.length = 0
+    conflictsLeft = 5
+    expect(await publish()).toMatchObject({ serverCode: 'idempotency_conflict' })
+    expect(keys).toHaveLength(2)
+
+    // Creating a site sends no key: its conflict is the site id, which a retry cannot change.
+    keys.length = 0
+    await expect(client.request('', 'POST', { id: 's', name: 'A' })).rejects.toMatchObject({
+      serverCode: 'idempotency_conflict',
+    })
+    expect(keys).toEqual([null])
+  })
+
+  test('only deploys and publication retry a reused request id; writes that create or replace something stay refused', async () => {
+    const site = '11111111-1111-4111-8111-111111111111'
+    const env = `/${site}/environments/preview`
+    const calls: { path: string; key: string | null }[] = []
+    const client = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      fetcher: async (url, init) => {
+        const key = new Headers(init.headers).get('Idempotency-Key')
+        calls.push({ path: new URL(url).pathname, key })
+        if (key === 'reused-request-1')
+          return Response.json({ error: 'idempotency_conflict' }, { status: 409 })
+        return Response.json({ operation: { id: 'op-2', state: 'succeeded' } })
+      },
+    })
+    const attempts = async (path: string, method: string, body?: unknown) => {
+      calls.length = 0
+      await client.request(path, method, body, 'reused-request-1').catch((error) => {
+        expect(error).toMatchObject({ serverCode: 'idempotency_conflict' })
+      })
+      return calls.length
+    }
+    expect(await attempts(env + '/deployments', 'POST', {})).toBe(2)
+    expect(await attempts(env + '/publication', 'PUT')).toBe(2)
+    expect(await attempts(env + '/publication', 'DELETE')).toBe(2)
+    for (const [path, method, body] of [
+      [env + '/d1', 'POST', { name: 'DB' }],
+      [env + '/r2', 'POST', { name: 'FILES' }],
+      [env + '/kv', 'POST', { name: 'CACHE' }],
+      [env + '/secrets/API_KEY', 'PUT', { value: 'v' }],
+      [env + '/secrets/API_KEY', 'DELETE', undefined],
+      [env + '/subdomain', 'POST', { subdomain: 'a' }],
+      [env + '/domains', 'POST', { action: 'connect', hostname: 'a.example' }],
+      [env + '/auth', 'POST', {}],
+    ] as const)
+      expect({ path, method, attempts: await attempts(path, method, body) }).toEqual({ path, method, attempts: 1 })
+  })
+
+  test('a renewed usage cooldown can use only the time left from the first wait', async () => {
+    const publish = (seconds: number[], signal?: AbortSignal) => {
+      const key = crypto.randomUUID()
+      const client = new SitesClient({
+        getToken: () => crypto.randomUUID(),
+        host: 'https://example.invalid',
+        originApp: 'web',
+        preMutationRetryDelayMs: 0,
+        fetcher: async (_url, init) => {
+          if (new Headers(init.headers).get('Idempotency-Key') !== key)
+            return Response.json({ error: 'unexpected_key' }, { status: 409 })
+          const delay = seconds.shift()
+          return delay === undefined
+            ? Response.json({ operation: { state: 'succeeded' } })
+            : Response.json(
+                { error: 'sites_usage_unavailable' },
+                { status: 503, headers: { 'Retry-After': String(delay) } },
+              )
+        },
+      })
+      return client.request(
+        '/site/environments/production/deployments',
+        'POST',
+        {},
+        key,
+        signal,
+      )
+    }
+    const { signal } = new AbortController()
+    const refused = { status: 503, serverCode: 'sites_usage_unavailable' }
+    expect(await publish([43, 77], signal)).toEqual({
+      operation: { state: 'succeeded' },
+    })
+    await expect(publish([43, 78], signal)).rejects.toMatchObject(refused)
+    await expect(publish([0, 10], signal)).rejects.toMatchObject(refused)
+    await expect(publish([10, 0], signal)).rejects.toMatchObject(refused)
+    await expect(publish([10, 10, 10], signal)).rejects.toMatchObject(refused)
+    await expect(publish([10, 10])).rejects.toMatchObject(refused)
+  })
+
+  test('mutations retry explicit pre-mutation 503s (sites_usage_unavailable, sites_busy) while never retrying bare 503s or other errors', async () => {
+    const idempotencyKey = 'request-pre-mutation-1'
+    const seenKeys: (string | null)[] = []
+    let usageCalls = 0
+    const usageClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      preMutationRetryDelayMs: 0,
+      fetcher: async (_url, init) => {
+        usageCalls++
+        seenKeys.push(new Headers(init.headers).get('Idempotency-Key'))
+        if (usageCalls === 1)
+          return Response.json(
+            {
+              error: 'sites_usage_unavailable',
+              message: 'Hosting usage is being checked. Try again shortly.',
+            },
+            // The shared minute of backoff plus the owner's restart spread.
+            { status: 503, headers: { 'Retry-After': '120' } },
+          )
+        return Response.json({ operation: { id: 'op-1', state: 'succeeded' } })
+      },
+    })
+    expect(
+      await usageClient.request(
+        '/11111111-1111-4111-8111-111111111111/environments/preview/deployments',
+        'POST',
+        {},
+        idempotencyKey,
+        new AbortController().signal,
+      ),
+    ).toEqual({ operation: { id: 'op-1', state: 'succeeded' } })
+    expect(usageCalls).toBe(2)
+    expect(seenKeys).toEqual([idempotencyKey, idempotencyKey])
+
+    // sites_busy retries up to twice (3 total attempts).
+    let busyCalls = 0
+    const busyClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      preMutationRetryDelayMs: 0,
+      fetcher: async () => {
+        busyCalls++
+        if (busyCalls < 3)
+          return Response.json(
+            { error: 'sites_busy', message: 'Sites is busy. Retry shortly.' },
+            { status: 503 },
+          )
+        return Response.json({ id: 'site-1' }, { status: 201 })
+      },
+    })
+    expect(await busyClient.request('', 'POST', { id: 's', name: 'A' })).toEqual(
+      { id: 'site-1' },
+    )
+    expect(busyCalls).toBe(3)
+
+    // Exhausting sites_usage_unavailable preserves the 503 SitesClientError.
+    let exhaustedUsageCalls = 0
+    const exhaustedClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      preMutationRetryDelayMs: 0,
+      fetcher: async () => {
+        exhaustedUsageCalls++
+        return Response.json(
+          { error: 'sites_usage_unavailable' },
+          { status: 503 },
+        )
+      },
+    })
+    await expect(
+      exhaustedClient.request('', 'POST', { id: 's', name: 'A' }),
+    ).rejects.toMatchObject({
+      status: 503,
+      code: 'sites_request_failed',
+      serverCode: 'sites_usage_unavailable',
+    })
+    expect(exhaustedUsageCalls).toBe(2)
+
+    // Bare gateway 503, non-retryable 503 codes, and long Retry-After never retry mutations.
+    for (const makeResponse of [
+      () => new Response('<html>503 Service Unavailable</html>', { status: 503 }),
+      () =>
+        Response.json({ error: 'sites_not_configured' }, { status: 503 }),
+      () =>
+        Response.json(
+          { error: 'sites_busy' },
+          { status: 503, headers: { 'Retry-After': '120' } },
+        ),
+      () =>
+        Response.json(
+          { error: 'sites_usage_unavailable' },
+          { status: 503, headers: { 'Retry-After': '121' } },
+        ),
+    ]) {
+      let calls = 0
+      const noRetryClient = new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'web',
+        preMutationRetryDelayMs: 0,
+        fetcher: async () => {
+          calls++
+          return makeResponse()
+        },
+      })
+      await expect(
+        noRetryClient.request(
+          '',
+          'POST',
+          { id: 's', name: 'A' },
+          undefined,
+          new AbortController().signal,
+        ),
+      ).rejects.toMatchObject({ status: 503, code: 'sites_request_failed' })
+      expect(calls).toBe(1)
+    }
+
+    // Caller abort during retry backoff cancels immediately.
+    const abortController = new AbortController()
+    let abortRetryCalls = 0
+    const abortRetryClient = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      fetcher: async () => {
+        abortRetryCalls++
+        setTimeout(() => abortController.abort(new DOMException('stop', 'AbortError')), 5)
+        return Response.json(
+          { error: 'sites_usage_unavailable' },
+          { status: 503, headers: { 'Retry-After': '90' } },
+        )
+      },
+    })
+    await expect(
+      abortRetryClient.request(
+        '',
+        'POST',
+        { id: 's', name: 'A' },
+        undefined,
+        abortController.signal,
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(abortRetryCalls).toBe(1)
+  })
+})
+
+test('metered storage reads respect the usage check delay before retrying', () => {
+  const deferred = Response.json(
+    { error: 'sites_usage_unavailable' },
+    { status: 503, headers: { 'Retry-After': '28' } },
+  )
+  const transient = new Response(null, { status: 503 })
+  for (const path of [
+    '/site/environments/preview/storage/DB/tables',
+    '/site/environments/production/storage/DB/rows?table=orders&offset=50',
+    '/site/environments/production/storage/FILES/objects?cursor=next',
+  ]) {
+    expect(shouldRetrySitesGet(path, deferred, 250)).toBe(false)
+    expect(shouldRetrySitesGet(path, deferred, 300)).toBe(false)
+    expect(shouldRetrySitesGet(path, deferred, 28_000)).toBe(true)
+    expect(shouldRetrySitesGet(path, transient, 300)).toBe(true)
+  }
 })

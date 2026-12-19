@@ -11,7 +11,7 @@ import {
   installMethodOf,
   installMethodOfPath,
   invokedLauncherPath,
-  launcherBinNames,
+  LAUNCHER_BIN_NAMES,
   localeLanguagesOf,
   median,
   osMajorOf,
@@ -772,7 +772,7 @@ describe('wave 2: pure derivations', () => {
   })
 
   test('invokedLauncherPath trusts `_` only when it names the wrapper', () => {
-    const names = launcherBinNames(true)
+    const names = LAUNCHER_BIN_NAMES
     const realpath = (path: string) =>
       path === '/opt/homebrew/bin/freebuff'
         ? '/opt/homebrew/lib/node_modules/freebuff/index.js'
@@ -791,14 +791,13 @@ describe('wave 2: pure derivations', () => {
         throw new Error('ENOENT')
       }),
     ).toBe('/home/a/.bun/bin/freebuff')
-    expect(launcherBinNames(false)).toEqual(['codebuff', 'cb'])
     expect(
       invokedLauncherPath(
-        { _: 'C:\\Users\\a\\AppData\\Roaming\\npm\\CB.CMD' },
-        launcherBinNames(false),
+        { _: 'C:\\Users\\a\\AppData\\Roaming\\npm\\FREEBUFF.CMD' },
+        names,
         (p) => p,
       ),
-    ).toBe('C:\\Users\\a\\AppData\\Roaming\\npm\\CB.CMD')
+    ).toBe('C:\\Users\\a\\AppData\\Roaming\\npm\\FREEBUFF.CMD')
   })
 
   test('findLauncherOnPath finds the first wrapper on PATH, as `which` does', async () => {
