@@ -5,6 +5,7 @@ import { MAX_PENDING_WAKES, recentKills } from '../utils/background-wake'
 import { logger } from '../utils/logger'
 
 import type { BackgroundWake } from '../utils/background-wake'
+import type { HerdrQueueSnapshot } from '../utils/herdr-state'
 import type { PendingAttachment } from '../types/store'
 
 export type StreamStatus = 'idle' | 'waiting' | 'streaming'
@@ -47,12 +48,17 @@ export const useMessageQueue = (
     }
     /** Test seam for the stuck-lock watchdog. */
     watchdogTimeoutMs?: number
+    /** Synchronous queue snapshot on every queue write (enqueue,
+     * dequeue, cancel, pause/resume, processing release, stream
+     * status). Herdr reporting bridges on this: prompt_accepted must
+     * fire at enqueue, before the dequeue effect runs. */
+    onQueueChange?: (snapshot: HerdrQueueSnapshot) => void
   } = {},
 ) => {
   const sendBlocked = opts.sendBlocked ?? false
   const watchdogTimeoutMs = opts.watchdogTimeoutMs ?? QUEUE_WATCHDOG_TIMEOUT_MS
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([])
-  const [streamStatus, setStreamStatus] = useState<StreamStatus>('idle')
+  const [streamStatus, setStreamStatusState] = useState<StreamStatus>('idle')
   const [canProcessQueue, setCanProcessQueue] = useState<boolean>(true)
   // Separate state for user-initiated pause to ensure re-renders when pause status changes
   const [queuePausedState, setQueuePausedState] = useState<boolean>(false)
@@ -92,7 +98,30 @@ export const useMessageQueue = (
     // COD-757: the queue length rides the ad client context as a bucket.
     noteAdQueuedCount(next.length)
     setQueuedMessages(next)
+    notifyQueueRef.current()
   }, [])
+
+  const notifyQueueRef = useRef<() => void>(() => {})
+  const onQueueChangeRef = useRef(opts.onQueueChange)
+  onQueueChangeRef.current = opts.onQueueChange
+  const streamStatusRef = useRef<StreamStatus>('idle')
+  const notifyQueue = useCallback(() => {
+    onQueueChangeRef.current?.({
+      queuedIds: queuedMessagesRef.current.map((m) => m.id),
+      queuePaused: isQueuePausedRef.current,
+      processing: isProcessingQueueRef.current,
+      streamStatus: streamStatusRef.current,
+    })
+  }, [])
+  notifyQueueRef.current = notifyQueue
+  const setStreamStatus = useCallback(
+    (status: StreamStatus) => {
+      streamStatusRef.current = status
+      setStreamStatusState(status)
+      notifyQueue()
+    },
+    [notifyQueue],
+  )
 
   const writeWakes = useCallback((next: PendingWake[]) => {
     pendingWakesRef.current = next
@@ -111,7 +140,7 @@ export const useMessageQueue = (
     streamMessageIdRef.current = null
     activeAgentStreamsRef.current = 0
     setStreamStatus('idle')
-  }, [activeAgentStreamsRef])
+  }, [activeAgentStreamsRef, setStreamStatus])
 
   useEffect(() => {
     return () => {
@@ -260,6 +289,7 @@ export const useMessageQueue = (
         }
         queueProcessingOwnerRef.current = null
         isProcessingQueueRef.current = false
+        notifyQueue()
         watchdogTimeoutRef.current = null
       }, watchdogTimeoutMs)
     }
@@ -298,6 +328,7 @@ export const useMessageQueue = (
         if (queueProcessingOwnerRef.current !== processingOwner) return
         queueProcessingOwnerRef.current = null
         isProcessingQueueRef.current = false
+        notifyQueue()
         // Clear watchdog timer when processing completes normally
         if (watchdogTimeoutRef.current) {
           clearTimeout(watchdogTimeoutRef.current)
@@ -314,6 +345,7 @@ export const useMessageQueue = (
     activeAgentStreamsRef,
     writeQueue,
     writeWakes,
+    notifyQueue,
     watchdogTimeoutMs,
   ])
 
@@ -452,7 +484,8 @@ export const useMessageQueue = (
     isQueuePausedRef.current = true
     setQueuePausedState(true)
     setCanProcessQueue(false)
-  }, [])
+    notifyQueue()
+  }, [notifyQueue])
 
   const pauseQueueIfPending = useCallback(() => {
     interruptHoldRef.current = true
@@ -464,7 +497,8 @@ export const useMessageQueue = (
     isQueuePausedRef.current = false
     setQueuePausedState(false)
     setCanProcessQueue(true)
-  }, [])
+    notifyQueue()
+  }, [notifyQueue])
 
   const clearQueue = useCallback(() => {
     const current = queuedMessagesRef.current
@@ -488,7 +522,8 @@ export const useMessageQueue = (
       watchdogTimeoutRef.current = null
     }
     setCanProcessQueue(false)
-  }, [writeQueue, writeWakes])
+    notifyQueue()
+  }, [writeQueue, writeWakes, notifyQueue])
 
   const startStreaming = useCallback(() => {
     setStreamStatus('streaming')

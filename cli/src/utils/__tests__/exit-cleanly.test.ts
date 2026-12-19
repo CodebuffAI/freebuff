@@ -145,4 +145,60 @@ describe('createExitCliCleanly', () => {
 
     expect(exitCodes).toEqual([0])
   })
+  test('starts the herdr release before local teardown and awaits it in the bounded cleanup', async () => {
+    const events: string[] = []
+    const exitCleanly = createExitCliCleanly({
+      cleanupLocal: () => events.push('local-cleanup'),
+      stopEngagementTracking: () => {},
+      flushAnalytics: async () => {},
+      drainClientLogs: async () => {},
+      flushAdEngagement: async () => {},
+      endFreebuffSession: async () => {},
+      releaseHerdrAgent: async () => {
+        events.push('herdr-release')
+      },
+      settleSponsoredRun: async () => null,
+      writeNotice: () => {},
+      waitForRemoteCleanup: async (tasks) => {
+        events.push('wait-start')
+        await Promise.allSettled(tasks)
+        events.push('wait-finish')
+      },
+      exit: (code) => events.push(`exit-${code}`),
+    })
+
+    await exitCleanly(0)
+
+    expect(events.indexOf('herdr-release')).toBeLessThan(
+      events.indexOf('local-cleanup'),
+    )
+    expect(events.indexOf('herdr-release')).toBeLessThan(
+      events.indexOf('wait-finish'),
+    )
+    expect(events.at(-1)).toBe('exit-0')
+  })
+
+  test('a failing herdr release never blocks exit', async () => {
+    const exitCodes: number[] = []
+    const exitCleanly = createExitCliCleanly({
+      cleanupLocal: () => {},
+      stopEngagementTracking: () => {},
+      flushAnalytics: async () => {},
+      drainClientLogs: async () => {},
+      flushAdEngagement: async () => {},
+      endFreebuffSession: async () => {},
+      releaseHerdrAgent: () => {
+        throw new Error('herdr CLI missing')
+      },
+      settleSponsoredRun: async () => null,
+      writeNotice: () => {},
+      waitForRemoteCleanup: async (tasks) => {
+        await Promise.allSettled(tasks)
+      },
+      exit: (code) => exitCodes.push(code),
+    })
+
+    await exitCleanly(0)
+    expect(exitCodes).toEqual([0])
+  })
 })
