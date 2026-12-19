@@ -164,12 +164,12 @@ describe('processStrReplace', () => {
     }
   })
 
-  it('says why when the old and new strings are identical', async () => {
+  it('does not rewrite CRLF when the old and new strings are identical', async () => {
     const line = 'import kotlinx.coroutines.flow.Flow'
     const result = await processStrReplace({
       path: 'test.kt',
       replacements: [{ oldString: line, newString: line, allowMultiple: false }],
-      initialContentPromise: Promise.resolve(`${line}\n`),
+      initialContentPromise: Promise.resolve(`${line}\r\n`),
       logger,
     })
 
