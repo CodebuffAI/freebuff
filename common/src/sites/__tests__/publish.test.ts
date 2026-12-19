@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -7,6 +8,7 @@ import { pathToFileURL } from 'node:url'
 import { SITE_MAX_ASSET_BYTES, SITE_MAX_INLINE_BYTES } from '../assets'
 import { SitesClientError } from '../errors'
 import { bundleSite } from '../local-files'
+import { nextInstallInvocation } from '../next-prepare'
 import {
   operationFailureCode,
   operationFailureMessage,
@@ -856,18 +858,47 @@ test('a Vite app runs its build script and publishes dist as a single-page app',
   expect(bundle.spa).toBe(true)
 })
 
+// npm can report success after saving a dev dependency it never installed.
+// Keep each command's install options and supply a local package offline.
+test.skipIf(process.platform === 'win32')(
+  'npm installs the pinned build tools even when the project omits dev dependencies',
+  async () => {
+    for (const { command, args } of [
+      nextInstallInvocation('npm', process.platform),
+      packageInvocation('npm', 'wrangler', process.platform),
+    ]) {
+      const root = await project({
+        'package.json': JSON.stringify({ name: 'build-tools', private: true }),
+        '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
+        'tool/package.json': JSON.stringify({ name: 'wrangler', version: '1.0.0' }),
+      })
+      const options = args.filter((arg) => !arg.includes('@'))
+      execFileSync(command, [...options, 'file:./tool'], { cwd: root, timeout: 10_000 })
+      expect(existsSync(join(root, 'node_modules/wrangler/package.json'))).toBe(true)
+    }
+  },
+  30_000,
+)
+
 // Run npm and a local build executable offline to exercise its dev dependency
 // selection and executable linking on a production-only checkout.
-test('Publish restores the declared Vite build tool when npm omitted dev dependencies', async () => {
+test.each(['vite build', 'tsc -b && vite build'])('Publish restores missing npm dev dependencies for %s', async (build) => {
+  const vite = 'file:./vendor/vite'
   const root = await project({
     'index.html': '<main>Source</main>',
     '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
     'node_modules/.package-lock.json': '{}',
     'package.json': JSON.stringify({
       name: 'partial-install',
-      devDependencies: { vite: 'file:./vendor/vite' },
-      scripts: { build: 'vite build' },
+      ...(build.startsWith('tsc')
+        ? { dependencies: { vite }, devDependencies: { typescript: 'file:./vendor/typescript' } }
+        : { devDependencies: { vite } }),
+      scripts: { build },
     }),
+    'vendor/typescript/package.json': JSON.stringify({
+      name: 'typescript', version: '5.9.3', bin: { tsc: 'tsc.cjs' },
+    }),
+    'vendor/typescript/tsc.cjs': '#!/usr/bin/env node\n',
     'vendor/vite/package.json': JSON.stringify({
       name: 'vite',
       version: '6.0.0',

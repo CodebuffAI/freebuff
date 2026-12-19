@@ -30,9 +30,11 @@ export function nextInstallInvocation(manager: string, platform: string) {
     `@opennextjs/cloudflare@${NEXT_ADAPTER_VERSION}`,
     `wrangler@${NEXT_WRANGLER_VERSION}`,
   ]
+  // With omit=dev, --save-dev alone records the pins but leaves the
+  // adapter missing when the very next step starts the build.
   const args =
     manager === 'npm'
-      ? ['install', '--save-dev', '--save-exact', ...packages]
+      ? ['install', '--include', 'dev', '--save-dev', '--save-exact', ...packages]
       : ['yarn', 'bun'].includes(manager)
         ? ['add', '--dev', '--exact', ...packages]
         : ['add', '--save-dev', '--save-exact', ...packages]

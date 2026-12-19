@@ -67,7 +67,7 @@ export function packageInvocation(
       : action === 'build'
         ? ['run', 'build']
         : manager === 'npm'
-          ? ['install', '--save-dev', '--save-exact', `wrangler@${NEXT_WRANGLER_VERSION}`]
+          ? ['install', '--include', 'dev', '--save-dev', '--save-exact', `wrangler@${NEXT_WRANGLER_VERSION}`]
           : manager === 'pnpm'
             ? ['add', '--save-dev', '--save-exact', `wrangler@${NEXT_WRANGLER_VERSION}`]
             : ['add', '--dev', '--exact', `wrangler@${NEXT_WRANGLER_VERSION}`]
@@ -852,18 +852,21 @@ ${SITE_BUILD_DIRECTORY}
     }
   };
   const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
-  // npm install --omit=dev leaves node_modules but no Vite executable.
-  // Restore the declared tool before the build, never rerun a failed script.
+  // A production-only npm install can omit either tool in a TypeScript
+  // Vite build. Restore missing tools before running the script once.
   if (pkg) {
     const modules = join(project, 'node_modules');
     const hasModules = await exists(modules);
-    const needsVite = manager === 'npm' && typeof pkg.devDependencies?.vite === 'string' &&
-      /^\s*vite\s+build(?:\s|$)/.test(build) && !installed('vite') &&
+    const missing = async (name, bin) =>
+      typeof pkg.devDependencies?.[name] === 'string' && !installed(name) &&
       (!hasModules || ((await lstat(modules)).isDirectory() &&
-        !await exists(join(modules, '.bin', process.platform === 'win32' ? 'vite.cmd' : 'vite'))));
-    if (!hasModules || needsVite) {
+        !await exists(join(modules, '.bin', process.platform === 'win32' ? bin + '.cmd' : bin))));
+    const vite = /^\s*(tsc(?:\s+(?:-b|--build|--noEmit))?\s*&&\s*)?vite\s+build(?:\s|$)/.exec(build);
+    const needsDev = manager === 'npm' && vite &&
+      (await missing('vite', 'vite') || (vite[1] && await missing('typescript', 'tsc')));
+    if (!hasModules || needsDev) {
       stage = 'installing dependencies';
-      await packageManager(needsVite ? 'installDev' : 'install');
+      await packageManager(needsDev ? 'installDev' : 'install');
     }
   }
   if (build) { stage = 'running the build script'; await packageManager('build'); }
