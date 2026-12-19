@@ -15,6 +15,7 @@ import {
 import { setProjectRoot, tryGetProjectRoot } from '../../project-files'
 import { useChatStore } from '../../state/chat-store'
 import { freebuffChatModel } from '../../state/freebuff-chat-store'
+import { getSelectedFreebuffModel } from '../../state/freebuff-model-store'
 import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import { useByokSelectionStore } from '../../utils/byok'
 import { stopActiveRun } from '../../utils/active-run'
@@ -356,6 +357,58 @@ describe('useSendMessage continuation state', () => {
       expect(saved.isComplete).toBe(true)
       // The run state is saved to run-state.json only, never into a message.
       expect(saved.metadata ?? {}).not.toHaveProperty('runState')
+    } finally {
+      settlePendingRuns()
+      await run
+      flushSync(() => root.unmount())
+      setup.renderer.destroy()
+    }
+  })
+
+  test('records the turn usage and the model on the saved reply', async () => {
+    const { setup, root } = await mountHost()
+    const run = sendMessageFromHost!({
+      content: 'count my tokens',
+      agentMode: 'LITE',
+    })
+
+    try {
+      await waitFor('SDK run', () => runCalls.length === 1)
+      // The SDK reports one receipt per root model request; a turn can have
+      // several, and the chat file gets their sum.
+      const reportUsage = runCalls[0].runConfig.onUsage
+      expect(typeof reportUsage).toBe('function')
+      reportUsage({
+        inputTokens: 1200,
+        outputTokens: 80,
+        cachedInputTokens: 1000,
+        totalTokens: 1280,
+        isRoot: true,
+      })
+      reportUsage({
+        inputTokens: 30,
+        outputTokens: 20,
+        cachedInputTokens: 0,
+        totalTokens: 50,
+        isRoot: true,
+      })
+      runCalls[0].resolve({
+        ...makeRunState('usage'),
+        output: { type: 'lastMessage', value: [] },
+      } as RunState)
+      await run
+
+      const saved = JSON.parse(
+        fs.readFileSync(path.join(testRoot, 'chat-messages.json'), 'utf8'),
+      ).at(-1)
+      // ccusage reads `metadata.model` and these exact token keys.
+      expect(saved.metadata.model).toBe(getSelectedFreebuffModel())
+      expect(saved.metadata.usage).toEqual({
+        inputTokens: 1230,
+        outputTokens: 100,
+        cacheReadInputTokens: 1000,
+        totalTokens: 1330,
+      })
     } finally {
       settlePendingRuns()
       await run
