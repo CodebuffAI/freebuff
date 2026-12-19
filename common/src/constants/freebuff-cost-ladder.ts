@@ -154,9 +154,31 @@ export function costLadderAdminArmOnLadder(
   return arm === 'ladder' || arm === 'triple'
 }
 
+/**
+ * The plan an admin's view shows the paywall as held (`plan`): `none`, a
+ * classic plan (an early-user plan once the new lineup shows), or Premium or
+ * Ultra. Null keeps the account's own. Only the plans page and Billing read
+ * it (web's subscriptions route): it grants nothing, and buying is off while
+ * it stands, since checkout acts on the real account.
+ */
+export const COST_LADDER_ADMIN_PLANS = [
+  'none',
+  'starter',
+  'plus',
+  'pro',
+  'premium',
+  'ultra',
+] as const
+export type CostLadderAdminPlan = (typeof COST_LADDER_ADMIN_PLANS)[number]
+
+export function isCostLadderAdminPlan(value: unknown): value is CostLadderAdminPlan {
+  return (COST_LADDER_ADMIN_PLANS as readonly unknown[]).includes(value)
+}
+
 export interface CostLadderAdminView {
   arm: CostLadderAdminArm
   group: CostLadderGroup | null
+  plan: CostLadderAdminPlan | null
   startUsd: number | null
   dayEndsAt: string | null
   setAt: string
