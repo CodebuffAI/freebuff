@@ -330,7 +330,7 @@ class ResponsesEvents {
 
 /** Calls `onEvent` for each JSON `data:` line of an SSE body. */
 async function readServerSentEvents(
-  body: ReadableStream<Uint8Array>,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
   onEvent: (event: Json) => void,
 ): Promise<void> {
   const decoder = new TextDecoder()
@@ -345,21 +345,16 @@ async function readServerSentEvents(
       // A malformed line is skipped, as a Chat Completions client would.
     }
   }
-  const reader = body.getReader()
-  try {
-    while (true) {
-      const next = await reader.read()
-      if (next.done) break
-      buffer += decoder.decode(next.value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() ?? ''
-      for (const raw of lines) line(raw.trimEnd())
-    }
-    buffer += decoder.decode()
-    if (buffer) line(buffer.trim())
-  } finally {
-    reader.releaseLock()
+  while (true) {
+    const next = await reader.read()
+    if (next.done) break
+    buffer += decoder.decode(next.value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const raw of lines) line(raw.trimEnd())
   }
+  buffer += decoder.decode()
+  if (buffer) line(buffer.trim())
 }
 
 /** A Responses event stream as a Chat Completions SSE stream. */
@@ -367,6 +362,9 @@ export function chatCompletionsStream(
   body: ReadableStream<Uint8Array>,
 ): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder()
+  const reader = body.getReader()
+  let cancelled = false
+  let reading = true
   return new ReadableStream<Uint8Array>({
     async start(controller) {
       let finished = false
@@ -394,14 +392,22 @@ export function chatCompletionsStream(
         },
       )
       try {
-        await readServerSentEvents(body, (event) => {
-          if (!finished) events.read(event)
+        await readServerSentEvents(reader, (event) => {
+          if (!cancelled && !finished) events.read(event)
         })
+        if (cancelled) return
         controller.enqueue(encoder.encode('data: [DONE]\n\n'))
         controller.close()
       } catch (error) {
-        controller.error(error)
+        if (!cancelled) controller.error(error)
+      } finally {
+        reading = false
+        reader.releaseLock()
       }
+    },
+    cancel(reason) {
+      cancelled = true
+      return reading ? reader.cancel(reason) : undefined
     },
   })
 }
@@ -442,9 +448,14 @@ export async function chatCompletionsJson(
       failure = { message, type }
     },
   )
-  await readServerSentEvents(body, (event) => {
-    if (!finishReason && !failure) events.read(event)
-  })
+  const reader = body.getReader()
+  try {
+    await readServerSentEvents(reader, (event) => {
+      if (!finishReason && !failure) events.read(event)
+    })
+  } finally {
+    reader.releaseLock()
+  }
   if (failure) return { status: 500, json: { error: failure } }
   return {
     status: 200,
