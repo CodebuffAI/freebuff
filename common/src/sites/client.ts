@@ -5,6 +5,8 @@ import {
   isSiteAssetConfig,
   sha256Hex,
   SITE_FILE_CHANGED_MESSAGE,
+  SITE_INLINE_TOO_LARGE_MESSAGE,
+  SITE_MAX_INLINE_BYTES,
   siteUploadChunks,
   type SiteAssetEntry,
 } from './assets'
@@ -94,9 +96,8 @@ async function preparing<T>(
   }
 }
 /**
- * A deploy whose static files total at most this is sent whole, in one body,
- * as before uploads existed: one Cloudflare upload session, none extra.
- * Larger sites check which files hosting lacks and upload only those.
+ * Send up to this much static content whole when the complete deploy fits
+ * inline. Otherwise check which files hosting lacks and upload only those.
  */
 export const SITE_WHOLE_DEPLOY_BYTES = 8 * 1024 * 1024
 /** Upload attempts per request, for a busy, rate-limited or dropped one. */
@@ -739,7 +740,26 @@ export class SitesClient {
     )
     if (!hashed.length || bundle.assetsDirectory === undefined)
       return deployment
+    // The server counts all decoded bytes in the deployment together. Worker
+    // modules, private cache and asset rules already occupy part of the body.
+    const fixedBytes = [
+      ...deployment.modules,
+      ...(deployment.cache ?? []),
+      ...deployment.assets!,
+    ].reduce(
+      (sum, file) =>
+        sum +
+        (file.contentBase64 === undefined
+          ? 0
+          : Buffer.byteLength(file.contentBase64, 'base64')),
+      0,
+    )
+    const remaining = SITE_MAX_INLINE_BYTES - fixedBytes
+    const assetBytes = (files: SiteAssetEntry[]) =>
+      files.reduce((sum, file) => sum + file.size, 0)
+    const total = assetBytes(hashed)
     const inlineAll = async () => {
+      if (total > remaining) throw invalid(SITE_INLINE_TOO_LARGE_MESSAGE)
       const read = new Map(
         (await this.readAssets(cwd, bundle, hashed))
           .flat()
@@ -755,10 +775,7 @@ export class SitesClient {
         }),
       }
     }
-    if (
-      hashed.reduce((sum, asset) => sum + asset.size, 0) <=
-      SITE_WHOLE_DEPLOY_BYTES
-    )
+    if (total <= SITE_WHOLE_DEPLOY_BYTES && total <= remaining)
       return inlineAll()
     let plan: z.infer<typeof planSchema>
     try {
@@ -788,12 +805,16 @@ export class SitesClient {
           throw invalid('Sites asked for a file this deployment does not have.')
         return asset ? [asset] : []
       })
+    // Content review needs these bytes even if hosting already has the files.
+    const required = listed(plan.inline)
+    if (assetBytes(required) > remaining)
+      throw invalid(SITE_INLINE_TOO_LARGE_MESSAGE)
     for (const chunk of siteUploadChunks(listed(plan.missing))) {
       const [files] = await this.readAssets(cwd, bundle, chunk)
       await this.uploadChunk(path, files, signal)
     }
     const inline = new Map(
-      (await this.readAssets(cwd, bundle, listed(plan.inline)))
+      (await this.readAssets(cwd, bundle, required))
         .flat()
         .map((file) => [file.path, file.contentBase64]),
     )
