@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { z } from 'zod/v4'
 
 import { SitesClient } from '../client'
+import { shouldRetrySitesGet } from '../errors'
 import { SITE_ARGS, SITE_RESERVED_BINDINGS, SITE_TOOL_SPECS } from '../tools'
 
 /**
@@ -778,4 +779,22 @@ describe('a rejected argument says which one', () => {
     ).rejects.toMatchObject({ name: 'AbortError' })
     expect(abortRetryCalls).toBe(1)
   })
+})
+
+test('metered storage reads respect the usage check delay before retrying', () => {
+  const deferred = Response.json(
+    { error: 'sites_usage_unavailable' },
+    { status: 503, headers: { 'Retry-After': '28' } },
+  )
+  const transient = new Response(null, { status: 503 })
+  for (const path of [
+    '/site/environments/preview/storage/DB/tables',
+    '/site/environments/production/storage/DB/rows?table=orders&offset=50',
+    '/site/environments/production/storage/FILES/objects?cursor=next',
+  ]) {
+    expect(shouldRetrySitesGet(path, deferred, 250)).toBe(false)
+    expect(shouldRetrySitesGet(path, deferred, 300)).toBe(false)
+    expect(shouldRetrySitesGet(path, deferred, 28_000)).toBe(true)
+    expect(shouldRetrySitesGet(path, transient, 300)).toBe(true)
+  }
 })
