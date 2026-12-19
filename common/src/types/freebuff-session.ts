@@ -1,6 +1,7 @@
 import type { FreebuffAccessTier } from '../constants/freebuff-models'
 import type { FreebuffDesktopConcurrency } from '../constants/freebuff-model-entitlements'
 import type { FreebuffStandingInfo } from '../constants/freebuff-standing'
+import type { FreebuffEarlyUserPlan } from '../constants/freebuff-subscriptions'
 import { applyFreebucksPriceChanges } from '../util/freebuff-price-changes'
 
 /** Confirmed Freebucks returned to each original funding source. */
@@ -520,8 +521,16 @@ export interface FreebuffSubscriptionInfo {
   /** Tier this drops to at the next renewal, when a downgrade is scheduled.
    *  Absent in the ordinary case — every subscription not mid-downgrade. */
   pendingTierId?: string
-  /** The full catalog, current tier flagged. Drives every upgrade CTA. */
+  /** The full catalog, current tier flagged. Drives every upgrade CTA. A
+   *  Starter, Plus or Pro plan held by an account sold Premium and Ultra is
+   *  listed too, under its new name, current and not purchasable. */
   tiers: FreebuffSubscriptionTierOffer[]
+  /** That plan as an early-user plan (`freebuffEarlyUserPlan`): its price,
+   *  perks and the notice. Subscriptions route only; absent otherwise. */
+  earlyUserPlan?: FreebuffEarlyUserPlan
+  /** No plan, and on the cost ladder's slider, which has no hours: Billing
+   *  hides the daily pool. Subscriptions route only. */
+  onCostLadder?: boolean
   /**
    * Which limit the caller is currently up against, if any. What turns the
    * dropdown into a paywall rather than a usage display.
