@@ -850,10 +850,14 @@ export class SitesClient {
           .strict()
           .parse(raw)
         const prepare = this.options.prepareNext ?? prepareNextSite
+        // The local Publish button selects this mode. Tool arguments cannot
+        // opt out of preparing the cache for an explicit local preview.
+        const forPublish = mode === 'publish'
         return await preparing(() =>
-          args.realtime
+          args.realtime || forPublish
             ? prepare(cwd, args.projectDirectory ?? '.', signal, {
-                realtime: true,
+                realtime: args.realtime,
+                ...(forPublish ? { forPublish: true } : {}),
               })
             : prepare(cwd, args.projectDirectory ?? '.', signal),
         )

@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { SitesClient } from '../client'
 import { bundleSite } from '../local-files'
 import { withNodeStdinProbe } from './node-transport-fixture'
 import {
@@ -57,7 +58,7 @@ test('Windows package shims use only fixed install words while native builds rem
   )
 })
 
-async function fixture() {
+async function fixture({ previewSeedExit = 0 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'next-prepare-'))
   roots.push(root)
   await writeFile(
@@ -101,7 +102,7 @@ async function fixture() {
     join(adapter, 'index.js'),
     `
     import {mkdir,writeFile} from 'node:fs/promises';
-    if(process.argv.includes('populateCache')) process.exit(0);
+    if(process.argv.includes('populateCache')) process.exit(${previewSeedExit});
     for(const path of ['.next','.open-next/assets/_next/static','.open-next/cache/build-123','.open-next/cache/__fetch/build-123']) await mkdir(path,{recursive:true});
     await writeFile('.next/BUILD_ID','build-123');
     await writeFile('.next/prerender-manifest.json',JSON.stringify({preview:{previewModeId:'a'.repeat(32)}}));
@@ -634,6 +635,37 @@ test.skipIf(process.platform === 'win32')(
     }
   },
 )
+
+test('a broken local preview cache does not block Publish or drop its private cache records', async () => {
+  const root = await fixture({ previewSeedExit: 42 })
+  await expect(prepareNextSite(root)).rejects.toThrow(
+    'seeding the local preview cache',
+  )
+  const client = new SitesClient({
+    host: 'https://example.invalid',
+    originApp: 'desktop',
+    getToken: () => undefined,
+  })
+  const result = await client.runToolWithContext(
+    'sites_prepare_next',
+    {},
+    root,
+    'publish',
+  )
+  if (
+    !result ||
+    typeof result !== 'object' ||
+    !('manifestPath' in result) ||
+    typeof result.manifestPath !== 'string'
+  )
+    throw new Error('Missing Next.js manifest')
+  const bundle = await bundleSite(root, result.manifestPath)
+  expect(bundle.cache).toHaveLength(2)
+  expect(bundle.assets?.map((asset) => asset.path)).toEqual([
+    '/_headers',
+    '/_next/static/app.js',
+  ])
+})
 
 test('a Next.js build without an .open-next/cache directory succeeds with an empty cache manifest', async () => {
   const root = await fixture()

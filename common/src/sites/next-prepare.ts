@@ -92,7 +92,7 @@ export function parseNextPreparationError(output: string): string | undefined {
  * the tool response. No Cloudflare API or account credentials are used here.
  */
 export function nextPreparationScript(
-  options: { projectDirectory?: string; realtime?: true } = {},
+  options: { projectDirectory?: string; realtime?: true; forPublish?: true } = {},
 ): string {
   const installCommands = Object.fromEntries(
     ['win32', 'posix'].map((platform) => [
@@ -106,7 +106,7 @@ export function nextPreparationScript(
     ]),
   )
   return (
-    `const input = ${JSON.stringify({ projectDirectory: options.projectDirectory ?? '.', realtime: options.realtime, realtimeFiles: realtimePreparationFiles(), realtimeBinding: REALTIME_LOCAL_BINDING, adapterVersion: NEXT_ADAPTER_VERSION, wranglerVersion: NEXT_WRANGLER_VERSION, installCommands })};\n` +
+    `const input = ${JSON.stringify({ projectDirectory: options.projectDirectory ?? '.', realtime: options.realtime, forPublish: options.forPublish, realtimeFiles: realtimePreparationFiles(), realtimeBinding: REALTIME_LOCAL_BINDING, adapterVersion: NEXT_ADAPTER_VERSION, wranglerVersion: NEXT_WRANGLER_VERSION, installCommands })};\n` +
     NEXT_PREPARATION_PROGRAM
   )
 }
@@ -155,7 +155,7 @@ export async function prepareNextSite(
   cwd: string,
   projectDirectory = '.',
   signal?: AbortSignal,
-  options: { realtime?: true } = {},
+  options: { realtime?: true; forPublish?: true } = {},
 ): Promise<NextPreparationResult> {
   // This program comes from stdin, not a file to bundle. Keep the native
   // import at runtime so Turbopack does not trace Node's flags as file paths.
@@ -593,9 +593,9 @@ ${SITE_BUILD_DIRECTORY}
   }
   const manifest={runtime:'opennext',...(realtime?{realtime:true}:{}),entrypoint:'deploy-entry.js',compatibilityDate:localConfig.compatibility_date,compatibilityFlags:hostedFlags,modules,assetsDirectory:'assets',cache,spa:false};
   await writeFile(join(out,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');
-  // Only the local Wrangler preview reads this cache, never the publish. On Bun, Miniflare's R2 writes
-  // time out and retry until the 15-minute limit, so the preview renders those pages on demand instead.
-  if (cache.length && !process.versions.bun) {
+  // Publish already has the private cache in the manifest. Only wrangler dev
+  // reads this second copy. On Bun, Miniflare's local R2 writes time out.
+  if (cache.length && !input.forPublish && !process.versions.bun) {
     stage = 'seeding the local preview cache';
     await runSelf([adapterCli,'populateCache','local','--config','freebuff.wrangler.jsonc']);
   }
