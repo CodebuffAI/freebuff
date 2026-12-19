@@ -87,4 +87,65 @@ describe('loadAncestorKnowledgeFiles', () => {
     const result = await load({})
     expect(Object.keys(result)).toHaveLength(0)
   })
+
+  it('should stop at a VCS root (.git directory) and not walk above it', async () => {
+    const result = await loadAncestorKnowledgeFiles({
+      fs: createMockFs({
+        files: {
+          '/project/sub/AGENTS.md': '# sub',
+          '/project/AGENTS.md': '# project',
+          '/AGENTS.md': '# outside repo',
+        },
+        directories: { '/project/.git': [] },
+      }),
+      logger: createMockLogger(),
+      cwd: '/project/sub',
+      homeDir: '/home/user',
+    })
+    expect(result['AGENTS.md']).toBe('# sub')
+    expect(result['../AGENTS.md']).toBe('# project')
+    expect(result['../../AGENTS.md']).toBeUndefined()
+  })
+
+  it('should stop at cwd when cwd itself is a VCS root', async () => {
+    const result = await loadAncestorKnowledgeFiles({
+      fs: createMockFs({
+        files: { '/project/sub/AGENTS.md': '# sub' },
+        directories: { '/project/sub/.git': [] },
+      }),
+      logger: createMockLogger(),
+      cwd: '/project/sub',
+      homeDir: '/home/user',
+    })
+    expect(result['AGENTS.md']).toBe('# sub')
+    expect(Object.keys(result)).toHaveLength(1)
+  })
+
+  it('should treat a .git file (worktree) as a VCS root', async () => {
+    const result = await loadAncestorKnowledgeFiles({
+      fs: createMockFs({
+        files: {
+          '/project/sub/AGENTS.md': '# sub',
+          '/project/AGENTS.md': '# project',
+          '/AGENTS.md': '# outside',
+          '/project/.git': 'gitdir: /elsewhere',
+        },
+      }),
+      logger: createMockLogger(),
+      cwd: '/project/sub',
+      homeDir: '/home/user',
+    })
+    expect(result['../AGENTS.md']).toBe('# project')
+    expect(result['../../AGENTS.md']).toBeUndefined()
+  })
+
+  it('should load nothing when cwd equals homeDir', async () => {
+    const result = await loadAncestorKnowledgeFiles({
+      fs: createMockFs({ files: { '/home/user/AGENTS.md': '# home' } }),
+      logger: createMockLogger(),
+      cwd: '/home/user',
+      homeDir: '/home/user',
+    })
+    expect(Object.keys(result)).toHaveLength(0)
+  })
 })

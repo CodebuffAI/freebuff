@@ -913,7 +913,9 @@ export async function loadUserKnowledgeFiles(params: {
  * Per directory, AGENTS.md takes priority over CLAUDE.md. Each found file is
  * keyed by its path relative to `cwd` (e.g. "AGENTS.md", "../AGENTS.md",
  * "../.claude/CLAUDE.md"). The home directory is never treated as a project
- * directory; it is handled separately by `loadUserKnowledgeFiles`.
+ * directory; it is handled separately by `loadUserKnowledgeFiles`. The walk
+ * stops at the nearest VCS root (a directory containing `.git`) when one
+ * exists, and otherwise at the home directory or filesystem root.
  * @internal Exported for testing
  */
 export async function loadAncestorKnowledgeFiles(params: {
@@ -930,47 +932,72 @@ export async function loadAncestorKnowledgeFiles(params: {
 
   let dir = cwd
   while (true) {
+    // The home directory is never treated as a project directory; it is
+    // handled separately by `loadUserKnowledgeFiles`.
     if (dir === homeDir) break
 
     const relativeDir = path.relative(cwd, dir)
     const prefix =
       relativeDir === '' ? '' : relativeDir.replace(/\\/g, '/') + '/'
 
+    const agentsPath = path.join(dir, 'AGENTS.md')
+    const claudePath = path.join(dir, 'CLAUDE.md')
+    const claudeDirPath = path.join(dir, '.claude', 'CLAUDE.md')
+    const gitPath = path.join(dir, '.git')
+
+    // Read all candidates (and the VCS marker) for this directory in parallel.
+    const [agentsRes, claudeRes, claudeDirRes, gitRes] =
+      await Promise.allSettled([
+        fs.readFile(agentsPath, 'utf8'),
+        fs.readFile(claudePath, 'utf8'),
+        fs.readFile(claudeDirPath, 'utf8'),
+        fs.stat(gitPath),
+      ])
+
     // AGENTS.md takes priority over CLAUDE.md within the same directory.
-    for (const name of KNOWLEDGE_FILE_NAMES) {
-      const filePath = path.join(dir, name)
-      try {
-        const content = await fs.readFile(filePath, 'utf8')
-        const key = prefix + name
+    if (agentsRes.status === 'fulfilled') {
+      const key = prefix + 'AGENTS.md'
+      if (!(key in result)) {
+        result[key] = agentsRes.value
+      }
+    } else {
+      logger.debug?.(
+        { filePath: agentsPath, error: getErrorObject(agentsRes.reason) },
+        'No ancestor knowledge file at this path',
+      )
+      if (claudeRes.status === 'fulfilled') {
+        const key = prefix + 'CLAUDE.md'
         if (!(key in result)) {
-          result[key] = content
+          result[key] = claudeRes.value
         }
-        break
-      } catch (error) {
+      } else {
         logger.debug?.(
-          { filePath, error: getErrorObject(error) },
+          { filePath: claudePath, error: getErrorObject(claudeRes.reason) },
           'No ancestor knowledge file at this path',
         )
       }
     }
 
     // .claude/CLAUDE.md is collected in addition to the top-level file.
-    const claudeDirFile = path.join(dir, '.claude', 'CLAUDE.md')
-    try {
-      const content = await fs.readFile(claudeDirFile, 'utf8')
+    if (claudeDirRes.status === 'fulfilled') {
       const key = prefix + '.claude/CLAUDE.md'
       if (!(key in result)) {
-        result[key] = content
+        result[key] = claudeDirRes.value
       }
-    } catch (error) {
+    } else {
       logger.debug?.(
-        { filePath: claudeDirFile, error: getErrorObject(error) },
+        { filePath: claudeDirPath, error: getErrorObject(claudeDirRes.reason) },
         'No .claude/CLAUDE.md at this ancestor',
       )
     }
 
+    // Stop at the nearest VCS root (.git) so we never walk above the
+    // project's repository boundary into unrelated/shared directories.
+    const isVcsRoot = gitRes.status === 'fulfilled'
+
     const parent = path.dirname(dir)
     if (parent === dir) break
+    if (isVcsRoot) break
     dir = parent
   }
 
