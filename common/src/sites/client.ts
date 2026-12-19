@@ -20,7 +20,7 @@ import { prepareNextSite } from './next-prepare'
 import { prepareRealtimeSite } from './realtime-prepare'
 import { SITE_ARGS } from './tools'
 
-import { SitesClientError } from './errors'
+import { shouldRetrySitesGet, SitesClientError } from './errors'
 export { SitesClientError } from './errors'
 // The SAME objects the tools publish as their input schemas, so a constraint
 // cannot be enforced here without the model being shown it. See `SITE_ARGS`.
@@ -113,8 +113,6 @@ function maxRetryWaitMs(status: number, code?: string, signal?: AbortSignal) {
     ? 120_000
     : MAX_UPLOAD_WAIT_MS
 }
-/** Transient upstream statuses safe to retry once on idempotent GET reads. */
-const TRANSIENT_GET_STATUSES = new Set([502, 503, 504])
 const DEFAULT_GET_RETRY_DELAY_MS = 300
 /**
  * Server 503 error codes rejected before any route or provider write starts.
@@ -266,7 +264,7 @@ export class SitesClient {
         canRetryGet &&
         attempt === 0 &&
         !signal?.aborted &&
-        TRANSIENT_GET_STATUSES.has(response.status)
+        shouldRetrySitesGet(path, response, retryDelayMs)
       ) {
         await response.body?.cancel().catch(() => {})
         try {
