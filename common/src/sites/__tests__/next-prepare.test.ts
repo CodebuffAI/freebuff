@@ -360,6 +360,15 @@ test('refuses to overwrite an existing deployment config or unrelated output dir
   const second = await fixture()
   await mkdir(join(second, 'freebuff-sites-build'))
   await writeFile(join(second, 'freebuff-sites-build/notes.txt'), 'user notes')
+  const result = await prepareNextSite(second)
+  const config = JSON.parse((await readFile(join(second, result.localWranglerConfigPath), 'utf8')).split('\n').slice(1).join('\n'))
+  const local = await import(pathToFileURL(join(second, config.main)).href)
+  expect(local.DOQueueHandler).toBeDefined()
+  expect(await readFile(join(second, config.assets.directory, '_next/static/app.js'), 'utf8')).toContain('public')
+  expect((await bundleSite(second, result.manifestPath)).cache?.length).toBe(2)
+  expect(await readFile(join(second, 'freebuff-sites-build/notes.txt'), 'utf8')).toBe('user notes')
+  // An unmarked fallback also belongs to the person. Never take it over.
+  await rm(join(second, 'freebuff-publish/freebuff-sites-build/.freebuff-generated'))
   await expect(prepareNextSite(second)).rejects.toThrow(
     'not created by Freebuff',
   )

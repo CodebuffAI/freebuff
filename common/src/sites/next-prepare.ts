@@ -1,3 +1,4 @@
+import { SITE_BUILD_DIRECTORY } from './build-directory'
 import { SitesClientError } from './errors'
 import {
   REALTIME_LOCAL_BINDING,
@@ -343,13 +344,8 @@ try {
   const pkgPath = join(project, 'package.json');
   const pkg = await json(pkgPath);
   if (!pkg.dependencies?.next && !pkg.devDependencies?.next) throw safeError('The selected directory is not a Next.js project.');
-  const out = join(project, 'freebuff-sites-build');
-  if (await exists(out)) {
-    if ((await lstat(out)).isSymbolicLink() || !await exists(join(out, '.freebuff-generated'))) throw safeError('freebuff-sites-build already contains files not created by Freebuff. Rename that directory before preparing this project.');
-  } else {
-    await mkdir(out);
-    await writeFile(join(out, '.freebuff-generated'), 'Freebuff Sites build output\n', { flag: 'wx' });
-  }
+  const buildConflict = () => safeError('freebuff-sites-build already contains files not created by Freebuff. Rename that directory before preparing this project.');
+${SITE_BUILD_DIRECTORY}
   logPath = slash(relative(root, join(out, 'build.log')));
   log = await open(join(out, 'build.log'), 'w', 0o600);
   const childEnv = Object.fromEntries(['PATH','HOME','USERPROFILE','USER','LOGNAME','SHELL','TMPDIR','TMP','TEMP','SystemRoot','ComSpec','PATHEXT','PNPM_HOME','BUN_INSTALL'].filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
@@ -489,7 +485,7 @@ try {
   const buckets = (previous.r2_buckets || []).filter((binding) => bindingName(binding.binding) && binding.binding !== 'NEXT_INC_CACHE_R2_BUCKET');
   if (databases.length > 1 || buckets.length > 1) throw safeError('Freebuff Sites supports one application database and one file bucket per environment. Consolidate the Wrangler application bindings before publishing.');
   const localConfig = {
-    name: 'freebuff-next-local', main: 'freebuff-sites-build/entry.js', compatibility_date: '2026-10-01', compatibility_flags: flags,
+    name: 'freebuff-next-local', main: buildDirectory + '/entry.js', compatibility_date: '2026-10-01', compatibility_flags: flags,
     assets: { directory: '.open-next/assets', binding: 'ASSETS', run_worker_first: true },
     vars: previous.vars || {},
     d1_databases: (databases.length ? databases : [{binding:'DB'}]).map((binding) => ({binding:binding.binding,database_name:'freebuff-next-db-local',database_id:'00000000-0000-0000-0000-000000000001',...(typeof binding.migrations_dir === 'string' ? {migrations_dir:binding.migrations_dir} : {})})),
@@ -502,7 +498,7 @@ try {
   const ignorePath = join(project, '.gitignore');
   if (await exists(ignorePath) && (await lstat(ignorePath)).isSymbolicLink()) throw safeError('The project .gitignore must be a regular file.');
   const ignore = await exists(ignorePath) ? await readFile(ignorePath, 'utf8') : '';
-  const missingIgnores = ['/freebuff-sites-build/','/.open-next/','/.wrangler/'].filter((line) => !ignore.split(/\r?\n/).includes(line));
+  const missingIgnores = ['/' + buildDirectory + '/','/.open-next/','/.wrangler/'].filter((line) => !ignore.split(/\r?\n/).includes(line));
   if (missingIgnores.length) await writeFile(ignorePath, ignore + (ignore.endsWith('\n') || !ignore ? '' : '\n') + missingIgnores.join('\n') + '\n');
   stage = 'building Next.js for Workers';
   const adapterCli = join(packageRoot('@opennextjs/cloudflare'), 'dist/cli/index.js');
@@ -541,8 +537,9 @@ try {
   // Worker-first routing must preserve OpenNext's ordinary asset-first semantics.
   // Ask ASSETS first so native redirects, headers and HTML normalization work.
   // Only an unmatched asset 404 falls through to Next; no SPA fallback is set.
+  const nextWorker = JSON.stringify(slash(relative(out, join(project, '.open-next', 'worker.js'))));
   const entry = (local) => [
-    'import next from "../.open-next/worker.js";',
+    'import next from ' + nextWorker + ';',
     'const assets = new Set(' + JSON.stringify(assets.filter((path) => !['/_headers','/_redirects'].includes(path))) + ');',
     'const nextMetadata='+JSON.stringify({buildId,previewModeId})+';',
     'const environments=new WeakMap();',
@@ -553,10 +550,10 @@ try {
     'if(request.method==="GET"||request.method==="HEAD"){const asset=await env.ASSETS.fetch(request);if(asset.status!==404||assets.has(pathname))return asset;await asset.body?.cancel()}',
     'return next.fetch(request,runtimeEnv(env,ctx),ctx);}};',
   ].join('\n');
-  await writeFile(join(out,'entry.js'),entry(true)+'\nexport {DOQueueHandler,DOShardedTagCache} from "../.open-next/worker.js";\n');
+  await writeFile(join(out,'entry.js'),entry(true)+'\nexport {DOQueueHandler,DOShardedTagCache} from ' + nextWorker + ';\n');
   await writeFile(join(out,'deploy-entry.js'),entry(false));
   // Point the final local preview at the exact staged assets sent to Sites.
-  localConfig.assets.directory = 'freebuff-sites-build/assets';
+  localConfig.assets.directory = buildDirectory + '/assets';
   await generated('freebuff.wrangler.jsonc',JSON.stringify(localConfig,null,2)+'\n');
   const workerDir = join(out,'worker');
   await rm(workerDir,{recursive:true,force:true});

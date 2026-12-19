@@ -794,6 +794,35 @@ test('a static site is prepared from public files only and passes the upload che
   expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('/freebuff-sites-build/')
 })
 
+test('Publish works beside an unrelated build folder without writing or serving its files', async () => {
+  const root = await project({
+    'index.html': 'public',
+    'freebuff-sites-build/build.log': 'private notes',
+    'freebuff-sites-build/assets/internal.txt': 'private data',
+  })
+  for (let i = 0; i < 2; i++) {
+    const result = await prepareSiteLocally(root)
+    const bundle = await bundleSite(root, result.manifestPath!)
+    expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
+    expect(await readFile(join(root, 'freebuff-sites-build/build.log'), 'utf8')).toBe('private notes')
+    expect(await readFile(join(root, 'freebuff-sites-build/assets/internal.txt'), 'utf8')).toBe('private data')
+    expect(existsSync(join(root, 'freebuff-sites-build/.freebuff-generated'))).toBe(false)
+  }
+  const ignore = await readFile(join(root, '.gitignore'), 'utf8')
+  expect(ignore.trim()).toBe('/freebuff-publish/freebuff-sites-build/')
+})
+
+test.skipIf(process.platform === 'win32')('Publish never follows a link to a fallback build folder', async () => {
+  const root = await project({ 'index.html': 'public', 'freebuff-sites-build/notes': 'keep' })
+  const elsewhere = await project({
+    'freebuff-sites-build/.freebuff-generated': 'Freebuff Sites build output\n',
+    'freebuff-sites-build/build.log': 'keep',
+  })
+  await symlink(elsewhere, join(root, 'freebuff-publish'))
+  await expect(prepareSiteLocally(root)).rejects.toThrow('not created by Freebuff')
+  expect(await readFile(join(elsewhere, 'freebuff-sites-build/build.log'), 'utf8')).toBe('keep')
+})
+
 test('a Vite app runs its build script and publishes dist as a single-page app', async () => {
   const root = await project({
     'index.html': '<div id="app"></div>',
