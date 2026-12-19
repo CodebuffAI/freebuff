@@ -193,7 +193,11 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Invalid JSON body', 'sites_invalid_request'],
   ['A JSON body is required', 'sites_invalid_request'],
   ['Worker code may be at most', 'sites_site_too_large'],
-  ['Worker code and Next.js cache files may total', 'sites_site_too_large'],
+  // File readers can reject a build before the Sites API sees it. The asset
+  // reader appends a path after the colon. Match only its fixed prefix, ahead
+  // of the server's more general sentence. Inline size has no path.
+  ['Worker code and Next.js cache files may total', 'files_inline_bytes'],
+  ['Each site file may be at most 25 MiB:', 'files_asset_bytes'],
   ['Each site file may be at most', 'sites_site_too_large'],
   ['Each site environment includes one database', 'sites_binding_limit'],
   ['This project has reached its limit of 25 environment variables', 'sites_variable_limit'],

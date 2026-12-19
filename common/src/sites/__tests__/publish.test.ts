@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from 'bun:test'
 import { existsSync, statSync } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { SITE_MAX_ASSET_BYTES, SITE_MAX_INLINE_BYTES } from '../assets'
 import { SitesClientError } from '../errors'
 import { bundleSite } from '../local-files'
 import {
@@ -321,6 +322,18 @@ test('a refused read of the build’s own files names the check that refused it'
   expect(await read({ 'manifest.json': '{' })).toBe('manifest_invalid')
   expect(await read({ 'manifest.json': '{}' })).toBe('manifest_invalid')
   expect(await read({ 'manifest.json': manifest }, '../manifest.json')).toBe('files_outside_workspace')
+
+  // Desktop can send just the sentence. Keep the limit and discard the file name.
+  const root = await project({ 'manifest.json': manifest, 'worker.js': worker, 'public/private-name.bin': '' })
+  const sizeReason = () => bundleSite(root, 'manifest.json').then(
+    () => 'bundled',
+    (error: Error) => sitePublishFailureReason(error.message),
+  )
+  await truncate(join(root, 'public/private-name.bin'), SITE_MAX_ASSET_BYTES + 1)
+  expect(await sizeReason()).toBe('files_asset_bytes')
+  await truncate(join(root, 'public/private-name.bin'), 0)
+  await truncate(join(root, 'worker.js'), SITE_MAX_INLINE_BYTES + 1)
+  expect(await sizeReason()).toBe('files_inline_bytes')
 
   // Cloud sends `reason` itself: the same check, where the code alone says only invalid_site_request.
   const cloud = await publishSite({
