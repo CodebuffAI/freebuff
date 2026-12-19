@@ -249,14 +249,16 @@ Thinking about the task...
       }
     })
 
-    it('keeps start tags and partial end tags that appear inside a tool call body', () => {
-      const body = 'see <codebuff_tool_call> and </codebuff_tool_cal and </'
-      const fullText = `<codebuff_tool_call>${JSON.stringify({ cb_tool_name: 'x', body })}</codebuff_tool_call>`
+    it('keeps tool tags inside JSON strings across chunk boundaries', () => {
+      const body =
+        'see <codebuff_tool_call> and </codebuff_tool_cal and </ plus "</codebuff_tool_call>" at C:\\tmp\\'
+      const fullText = `before<codebuff_tool_call>${JSON.stringify({ cb_tool_name: 'x', body })}</codebuff_tool_call>after`
 
       for (let size = 1; size <= 24; size++) {
-        expect(streamInChunks(fullText, size).toolCalls).toEqual([
-          { toolName: 'x', input: { body } },
-        ])
+        expect(streamInChunks(fullText, size)).toEqual({
+          text: 'beforeafter',
+          toolCalls: [{ toolName: 'x', input: { body } }],
+        })
       }
     })
 

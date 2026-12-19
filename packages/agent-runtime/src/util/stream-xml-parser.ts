@@ -26,6 +26,9 @@ export type StreamParserState = {
   insideToolCall: boolean
   /** Body of the open tool call, joined once its end tag arrives */
   toolCallBody: string[]
+  /** JSON lexical state carried between body chunks */
+  inJsonString: boolean
+  jsonEscapeNext: boolean
 }
 
 export type ParseResult = {
@@ -43,6 +46,8 @@ export function createStreamParserState(): StreamParserState {
     buffer: '',
     insideToolCall: false,
     toolCallBody: [],
+    inJsonString: false,
+    jsonEscapeNext: false,
   }
 }
 
@@ -70,8 +75,8 @@ export function parseStreamChunk(
 
   while (text.length > 0) {
     if (state.insideToolCall) {
-      // We're inside a tool call, look for the end tag
-      const endIndex = text.indexOf(endToolTag)
+      // A tag inside a JSON string is tool input, not the end of the call.
+      const endIndex = findToolCallEnd(text, state)
 
       if (endIndex !== -1) {
         // Found end tag - extract the content and parse it
@@ -118,6 +123,26 @@ export function parseStreamChunk(
   }
 
   return { filteredText, toolCalls }
+}
+
+function findToolCallEnd(text: string, state: StreamParserState): number {
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (state.inJsonString) {
+      if (state.jsonEscapeNext) {
+        state.jsonEscapeNext = false
+      } else if (char === '\\') {
+        state.jsonEscapeNext = true
+      } else if (char === '"') {
+        state.inJsonString = false
+      }
+    } else if (char === '"') {
+      state.inJsonString = true
+    } else if (text.startsWith(endToolTag, i)) {
+      return i
+    }
+  }
+  return -1
 }
 
 /**
