@@ -4,8 +4,7 @@ import { describe, test, expect } from 'bun:test'
 import { FREEBUFF_GPT_6_LUNA_MODEL_ID } from '@codebuff/common/constants/freebuff-models'
 
 import fileLister from '../file-explorer/file-lister'
-import fileListerMax from '../file-explorer/file-lister-max'
-import filePicker, { createFilePicker } from '../file-explorer/file-picker'
+import filePicker from '../file-explorer/file-picker'
 
 import type { AgentState, ToolCall, StepText } from '../types/agent-definition'
 import type { ToolResultOutput } from '../types/util-types'
@@ -41,7 +40,6 @@ describe('file-picker agent', () => {
 
     test('offers its report step no tools', () => {
       expect(filePicker.toolNames).toEqual([])
-      expect(createFilePicker('max').toolNames).toEqual([])
     })
 
     test('can spawn file-lister agent', () => {
@@ -54,16 +52,13 @@ describe('file-picker agent', () => {
     })
   })
 
-  describe('createFilePicker - default mode', () => {
+  describe('model and lister', () => {
     test('uses GPT-6 Luna, as its lister does', () => {
-      expect(createFilePicker('default').model).toBe(
-        FREEBUFF_GPT_6_LUNA_MODEL_ID,
-      )
+      expect(filePicker.model).toBe(FREEBUFF_GPT_6_LUNA_MODEL_ID)
       expect(fileLister.model).toBe(FREEBUFF_GPT_6_LUNA_MODEL_ID)
     })
 
     test('spawns single file-lister', () => {
-      const defaultPicker = createFilePicker('default')
       const mockAgentState = createMockAgentState()
       const mockLogger = {
         debug: () => {},
@@ -72,7 +67,7 @@ describe('file-picker agent', () => {
         error: () => {},
       }
 
-      const generator = defaultPicker.handleSteps!({
+      const generator = filePicker.handleSteps!({
         agentState: mockAgentState,
         logger: mockLogger as any,
         params: {},
@@ -84,42 +79,6 @@ describe('file-picker agent', () => {
       expect(toolCall.toolName).toBe('spawn_agents')
       expect(toolCall.input.agents).toHaveLength(1)
       expect(toolCall.input.agents[0].agent_type).toBe('file-lister')
-    })
-  })
-
-  describe('createFilePicker - max mode', () => {
-    test('uses GPT-6 Luna, as its lister does', () => {
-      expect(createFilePicker('max').model).toBe(FREEBUFF_GPT_6_LUNA_MODEL_ID)
-      expect(fileListerMax.model).toBe(FREEBUFF_GPT_6_LUNA_MODEL_ID)
-    })
-
-    test('spawns single file-lister-max', () => {
-      const maxPicker = createFilePicker('max')
-      const mockAgentState = createMockAgentState()
-      const mockLogger = {
-        debug: () => {},
-        info: () => {},
-        warn: () => {},
-        error: () => {},
-      }
-
-      const generator = maxPicker.handleSteps!({
-        agentState: mockAgentState,
-        logger: mockLogger as any,
-        params: {},
-      })
-
-      const result = generator.next()
-
-      const toolCall = result.value as ToolCall<'spawn_agents'>
-      expect(toolCall.toolName).toBe('spawn_agents')
-      expect(toolCall.input.agents).toHaveLength(1)
-      expect(toolCall.input.agents[0].agent_type).toBe('file-lister-max')
-    })
-
-    test('includes file-lister-max in spawnableAgents', () => {
-      const maxPicker = createFilePicker('max')
-      expect(maxPicker.spawnableAgents).toContain('file-lister-max')
     })
   })
 
@@ -144,9 +103,8 @@ describe('file-picker agent', () => {
     })
   })
 
-  describe('handleStepsDefault', () => {
+  describe('handleSteps', () => {
     test('yields spawn_agents with file-lister', () => {
-      const defaultPicker = createFilePicker('default')
       const mockAgentState = createMockAgentState()
       const mockLogger = {
         debug: () => {},
@@ -155,7 +113,7 @@ describe('file-picker agent', () => {
         error: () => {},
       }
 
-      const generator = defaultPicker.handleSteps!({
+      const generator = filePicker.handleSteps!({
         agentState: mockAgentState,
         logger: mockLogger as any,
         prompt: 'Find auth files',
@@ -170,7 +128,6 @@ describe('file-picker agent', () => {
     })
 
     test('passes params to file-lister', () => {
-      const defaultPicker = createFilePicker('default')
       const mockAgentState = createMockAgentState()
       const mockLogger = {
         debug: () => {},
@@ -179,7 +136,7 @@ describe('file-picker agent', () => {
         error: () => {},
       }
 
-      const generator = defaultPicker.handleSteps!({
+      const generator = filePicker.handleSteps!({
         agentState: mockAgentState,
         logger: mockLogger as any,
         prompt: 'Find files',
@@ -195,7 +152,6 @@ describe('file-picker agent', () => {
     })
 
     test('handles empty tool result gracefully', () => {
-      const defaultPicker = createFilePicker('default')
       const mockAgentState = createMockAgentState()
       const mockLogger = {
         debug: () => {},
@@ -204,7 +160,7 @@ describe('file-picker agent', () => {
         error: () => {},
       }
 
-      const generator = defaultPicker.handleSteps!({
+      const generator = filePicker.handleSteps!({
         agentState: mockAgentState,
         logger: mockLogger as any,
         params: {},
@@ -226,7 +182,6 @@ describe('file-picker agent', () => {
     })
 
     test('yields read_files with extracted paths', () => {
-      const defaultPicker = createFilePicker('default')
       const mockAgentState = createMockAgentState()
       const mockLogger = {
         debug: () => {},
@@ -235,7 +190,7 @@ describe('file-picker agent', () => {
         error: () => {},
       }
 
-      const generator = defaultPicker.handleSteps!({
+      const generator = filePicker.handleSteps!({
         agentState: mockAgentState,
         logger: mockLogger as any,
         params: {},
@@ -271,7 +226,6 @@ describe('file-picker agent', () => {
     })
 
     test('deduplicates paths from results', () => {
-      const defaultPicker = createFilePicker('default')
       const mockAgentState = createMockAgentState()
       const mockLogger = {
         debug: () => {},
@@ -280,7 +234,7 @@ describe('file-picker agent', () => {
         error: () => {},
       }
 
-      const generator = defaultPicker.handleSteps!({
+      const generator = filePicker.handleSteps!({
         agentState: mockAgentState,
         logger: mockLogger as any,
         params: {},
@@ -317,7 +271,6 @@ describe('file-picker agent', () => {
     })
 
     test('yields STEP after read_files', () => {
-      const defaultPicker = createFilePicker('default')
       const mockAgentState = createMockAgentState()
       const mockLogger = {
         debug: () => {},
@@ -326,7 +279,7 @@ describe('file-picker agent', () => {
         error: () => {},
       }
 
-      const generator = defaultPicker.handleSteps!({
+      const generator = filePicker.handleSteps!({
         agentState: mockAgentState,
         logger: mockLogger as any,
         params: {},
@@ -360,7 +313,6 @@ describe('file-picker agent', () => {
     })
 
     test('handles error results from spawned agents', () => {
-      const defaultPicker = createFilePicker('default')
       const mockAgentState = createMockAgentState()
       const mockLogger = {
         debug: () => {},
@@ -369,7 +321,7 @@ describe('file-picker agent', () => {
         error: () => {},
       }
 
-      const generator = defaultPicker.handleSteps!({
+      const generator = filePicker.handleSteps!({
         agentState: mockAgentState,
         logger: mockLogger as any,
         params: {},
@@ -407,140 +359,9 @@ describe('file-picker agent', () => {
     })
   })
 
-  describe('handleStepsMax', () => {
-    test('spawns single file-lister-max with prompt and params', () => {
-      const maxPicker = createFilePicker('max')
-      const mockAgentState = createMockAgentState()
-      const mockLogger = {
-        debug: () => {},
-        info: () => {},
-        warn: () => {},
-        error: () => {},
-      }
-
-      const generator = maxPicker.handleSteps!({
-        agentState: mockAgentState,
-        logger: mockLogger as any,
-        prompt: 'Find auth files',
-        params: { directories: ['src'] },
-      })
-
-      const result = generator.next()
-
-      const toolCall = result.value as ToolCall<'spawn_agents'>
-      expect(toolCall.toolName).toBe('spawn_agents')
-      expect(toolCall.input.agents).toHaveLength(1)
-      expect(toolCall.input.agents[0].agent_type).toBe('file-lister-max')
-      expect(toolCall.input.agents[0].prompt).toBe('Find auth files')
-      expect(toolCall.input.agents[0].params).toEqual({ directories: ['src'] })
-    })
-
-    test('extracts results from file-lister-max', () => {
-      const maxPicker = createFilePicker('max')
-      const mockAgentState = createMockAgentState()
-      const mockLogger = {
-        debug: () => {},
-        info: () => {},
-        warn: () => {},
-        error: () => {},
-      }
-
-      const generator = maxPicker.handleSteps!({
-        agentState: mockAgentState,
-        logger: mockLogger as any,
-        params: {},
-      })
-
-      generator.next()
-
-      const mockToolResult = {
-        agentState: createMockAgentState(),
-        toolResult: [
-          {
-            type: 'json' as const,
-            value: [
-              {
-                agentName: 'File Lister',
-                agentType: 'file-lister-max',
-                value: 'src/auth.ts\nsrc/login.ts\nsrc/user.ts',
-              },
-            ],
-          },
-        ],
-        stepsComplete: true,
-      }
-
-      const result = generator.next(mockToolResult)
-
-      const toolCall = result.value as ToolCall<'read_files'>
-      const paths = toolCall.input.paths
-      expect(paths).toHaveLength(3)
-      expect(paths).toContain('src/auth.ts')
-      expect(paths).toContain('src/login.ts')
-      expect(paths).toContain('src/user.ts')
-    })
-
-    test('handles error from file-lister-max', () => {
-      const maxPicker = createFilePicker('max')
-      const mockAgentState = createMockAgentState()
-      const mockLogger = {
-        debug: () => {},
-        info: () => {},
-        warn: () => {},
-        error: () => {},
-      }
-
-      const generator = maxPicker.handleSteps!({
-        agentState: mockAgentState,
-        logger: mockLogger as any,
-        params: {},
-      })
-
-      generator.next()
-
-      const mockToolResult = {
-        agentState: createMockAgentState(),
-        toolResult: [
-          {
-            type: 'json' as const,
-            value: [
-              {
-                agentName: 'File Lister',
-                agentType: 'file-lister-max',
-                value: {
-                  type: 'error',
-                  message: 'File lister max failed',
-                },
-              },
-            ],
-          },
-        ] as ToolResultOutput[],
-        stepsComplete: true,
-      }
-
-      const result = generator.next(mockToolResult)
-
-      const stepText = result.value as StepText
-      expect(stepText.type).toBe('STEP_TEXT')
-      expect(stepText.text).toContain('Error from file-lister')
-      expect(stepText.text).toContain('File lister max failed')
-    })
-  })
-
   describe('serialization', () => {
-    test('handleSteps can be serialized for default mode', () => {
-      const defaultPicker = createFilePicker('default')
-      const handleStepsString = defaultPicker.handleSteps!.toString()
-
-      expect(handleStepsString).toMatch(/^function\*\s*\(/)
-
-      const isolatedFunction = new Function(`return (${handleStepsString})`)()
-      expect(typeof isolatedFunction).toBe('function')
-    })
-
-    test('handleSteps can be serialized for max mode', () => {
-      const maxPicker = createFilePicker('max')
-      const handleStepsString = maxPicker.handleSteps!.toString()
+    test('handleSteps can be serialized', () => {
+      const handleStepsString = filePicker.handleSteps!.toString()
 
       expect(handleStepsString).toMatch(/^function\*\s*\(/)
 

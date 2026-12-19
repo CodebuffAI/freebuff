@@ -6,13 +6,12 @@ import {
   INLINE_AD_DISCLOSURE,
   INLINE_AD_GAP,
   INLINE_AD_LINK_SUFFIX,
-  MAX_DESC_LINES,
   getAdDisplayLabel,
   getDockAdLayout,
   getDockPanelLayout,
   getInlineAdLayout,
-  truncateToLines,
   truncateToWidth,
+  wrapToLines,
 } from '@codebuff/common/ads/inline-ad-layout'
 import type { DockClickOrigin } from '@codebuff/common/ads/ad-event-hygiene'
 import type { CliDockArm } from '@codebuff/common/util/ad-experiment'
@@ -45,10 +44,8 @@ interface ChoiceAdBannerProps {
   onImpression?: (ad: AdResponse) => void
 }
 
-// border-top + 2 copy rows + cta row + border-bottom. The two copy rows are
-// headline + 1 description line, or 2 description lines when the ad has no
-// headline — see getCardAdLayout. Fixed either way, because the landing screen
-// subtracts this from the model picker's height budget.
+// Minimum collapsed height. Wrapped descriptions grow the card; callers that
+// reserve space use getAdBannerHeight rather than this empty-state default.
 export const AD_CARD_HEIGHT = 5
 export const INLINE_AD_CARD_HEIGHT = 4 // border-top + header row + detail row + border-bottom
 /** The disclosure after the inline link ad's copy. */
@@ -71,7 +68,10 @@ export function getCardAdLayout(
 ): {
   headline: string
   description: string
+  descriptionRows: string[]
   descriptionLines: number
+  descriptionWidth: number
+  height: number
   ctaText: string
   labelText: string
   labelVariant: 'domain' | 'title'
@@ -88,11 +88,13 @@ export function getCardAdLayout(
   const adText = ad.adText ?? ''
   const url = ad.url ?? ''
 
-  // Interior width less the padding and the ' Ad' disclosure, matching what
-  // the description has always been given.
-  const copyWidth = Math.max(0, width - 8)
-  const headline = truncateToWidth(title, copyWidth)
-  const descriptionLines = headline ? 1 : MAX_DESC_LINES
+  const contentWidth = Math.max(0, width - 4)
+  const headline = truncateToWidth(title, Math.max(0, contentWidth - 4))
+  // When there is a headline, its row carries the disclosure and the body
+  // can use the whole interior. Bare bodies reserve the disclosure beside it.
+  const descriptionWidth = Math.max(1, contentWidth - (headline ? 0 : 4))
+  const descriptionRows = wrapToLines(adText, descriptionWidth)
+  const descriptionLines = Math.max(1, descriptionRows.length)
   // The title is no longer a CTA fallback: it has a row of its own, and using
   // it here too printed the same string twice on a five-row card.
   const ctaText = cta || 'Learn more'
@@ -105,14 +107,30 @@ export function getCardAdLayout(
 
   return {
     headline,
-    description: truncateToLines(adText, copyWidth, descriptionLines),
+    description: adText.trim(),
+    descriptionRows,
     descriptionLines,
+    descriptionWidth,
+    height: Math.max(AD_CARD_HEIGHT, 3 + (headline ? 1 : 0) + descriptionLines),
     ctaText,
     labelText: showLabel
       ? truncateToWidth(label.text, Math.max(0, width - ctaText.length - 5))
       : '',
     labelVariant: label.variant,
   }
+}
+
+/** The real collapsed height, shared with the composer's expansion budget. */
+export function getAdBannerHeight(
+  ad: Pick<AdResponse, 'adText' | 'title' | 'cta' | 'url'>,
+  width: number,
+  arm: CliDockArm = 'control',
+): number {
+  if (arm === 'expandable') {
+    const layout = getDockAdLayout(ad, width)
+    if (layout.mode === 'dock') return layout.height
+  }
+  return getCardAdLayout(ad, width).height
 }
 
 /** How long the "copy this link" line stays up after an ad click cannot open. */
@@ -343,7 +361,8 @@ export const AdCard: React.FC<{
         {...buttonProps}
         style={{
           width,
-          height: INLINE_AD_CARD_HEIGHT,
+          height: inlineLayout.height,
+          flexShrink: 0,
           backgroundColor: brand?.background,
           borderStyle: 'single',
           borderColor: accentColor,
@@ -380,15 +399,23 @@ export const AdCard: React.FC<{
         <box
           style={{
             width: '100%',
-            height: 1,
+            height: inlineLayout.descriptionLines,
             flexDirection: 'row',
             justifyContent: 'space-between',
+            alignItems: 'flex-end',
             columnGap: INLINE_AD_GAP,
             overflow: 'hidden',
           }}
         >
-          <text style={{ fg: theme.muted, flexShrink: 1, wrapMode: 'none' }}>
-            {inlineLayout.description}
+          <text
+            style={{
+              fg: theme.muted,
+              width: inlineLayout.descriptionWidth,
+              flexShrink: 0,
+              wrapMode: 'none',
+            }}
+          >
+            {inlineLayout.descriptionRows.join('\n')}
           </text>
           {inlineLayout.label && (
             <text
@@ -414,7 +441,8 @@ export const AdCard: React.FC<{
       {...buttonProps}
       style={{
         width,
-        height: AD_CARD_HEIGHT,
+        height: card.height,
+        flexShrink: 0,
         backgroundColor: brand?.background,
         borderStyle: 'single',
         borderColor: isHovered ? theme.primary : theme.muted,
@@ -458,8 +486,15 @@ export const AdCard: React.FC<{
           overflow: 'hidden',
         }}
       >
-        <text style={{ fg: theme.muted, flexShrink: 1 }}>
-          {card.description}
+        <text
+          style={{
+            fg: theme.muted,
+            width: card.descriptionWidth,
+            flexShrink: 0,
+            wrapMode: 'none',
+          }}
+        >
+          {card.descriptionRows.join('\n')}
         </text>
         {card.headline ? null : (
           <text style={{ fg: theme.muted, flexShrink: 0 }}>{' Ad'}</text>
@@ -505,14 +540,12 @@ export const AdCard: React.FC<{
 }
 
 /**
- * The V2 resting dock (COD-457): `Sponsored · Brand` on the label row, headline
- * and description on the left, a bordered CTA box on the right.
+ * The V2 resting dock (COD-457): `Ad · Brand` on the label row, headline
+ * and full wrapped description on the left, a compact CTA on the right.
  *
- * Still exactly {@link AD_CARD_HEIGHT} rows, because the landing screen
- * subtracts that from the model picker's budget. Below
- * `MIN_INLINE_WIDTH_WITH_DESTINATION` this delegates to {@link AdCard}
- * verbatim — narrow terminals keep the layout the house-ad width budget was
- * measured against, and expansion still works there.
+ * The height follows the wrapped copy. Below
+ * `MIN_INLINE_WIDTH_WITH_DESTINATION` this delegates to {@link AdCard},
+ * keeping the full description at narrow widths too.
  *
  * Nothing here depends on hover. Hover tints the border and inverts the CTA
  * box, exactly as the card always did; expansion is a click or the chord.
@@ -603,7 +636,8 @@ export const DockAdCard: React.FC<{
       onMouseOut={() => setIsHovered(false)}
       style={{
         width,
-        height: AD_CARD_HEIGHT,
+        height: layout.height,
+        flexShrink: 0,
         backgroundColor: brand?.background,
         borderStyle: 'single',
         borderColor: accentColor,
@@ -667,9 +701,13 @@ export const DockAdCard: React.FC<{
           </text>
         ) : null}
         <text
-          style={{ fg: theme.muted, height: layout.descriptionLines }}
+          style={{
+            fg: theme.muted,
+            height: layout.descriptionLines,
+            wrapMode: 'none',
+          }}
         >
-          {layout.description}
+          {layout.descriptionRows.join('\n')}
         </text>
       </Button>
       <box style={{ flexGrow: 1 }} />
@@ -685,10 +723,9 @@ export const DockAdCard: React.FC<{
         onMouseOut={() => setIsCtaHovered(false)}
         style={{
           width: layout.ctaBoxWidth,
-          height: 3,
-          borderStyle: 'single',
-          borderColor: theme.primary,
-          customBorderChars: BORDER_CHARS,
+          height: 1,
+          alignSelf: 'center',
+          backgroundColor: isCtaHovered ? theme.primary : theme.muted,
           paddingLeft: 1,
           paddingRight: 1,
           flexShrink: 0,
@@ -696,8 +733,7 @@ export const DockAdCard: React.FC<{
       >
         <text
           style={{
-            fg: isCtaHovered ? brand?.background ?? INVERTED_CTA_FG : theme.primary,
-            bg: isCtaHovered ? theme.primary : undefined,
+            fg: brand?.background ?? INVERTED_CTA_FG,
             wrapMode: 'none',
           }}
           attributes={TextAttributes.BOLD}
@@ -885,7 +921,7 @@ export const DOCK_CLOSE_LABEL = '[ Close ]'
 /**
  * Rows the composer and its surrounding chrome are never allowed to lose.
  *
- * The dock itself is {@link AD_CARD_HEIGHT}; the rest is the bordered input
+ * The default dock is {@link AD_CARD_HEIGHT}; the rest is the bordered input
  * box plus the hint row beneath it. Deliberately generous: overestimating
  * costs a bullet row, and underestimating covers the input box, which is the
  * one outcome the spec forbids outright.
@@ -894,16 +930,15 @@ export const DOCK_COMPOSER_RESERVED_ROWS = AD_CARD_HEIGHT + 6
 
 /**
  * Rows the dock keeps, blank, while it gives way to an end-of-answer card:
- * the collapsed dock's own height at every width and arm (the detail panel
- * collapses when the dock goes blank), so nothing above or below it moves
- * and a resize cannot leave it stale.
+ * the caller supplies the current collapsed height so wrapping and resizing
+ * cannot shift the composer when the detail panel collapses.
  */
 export const DOCK_BLANK_ROWS = AD_CARD_HEIGHT
 
 /** The dock's rows while it gives way: blank, its collapsed height. */
-export const DockBlankRows: React.FC = () => (
-  <box style={{ height: DOCK_BLANK_ROWS, flexShrink: 0 }} />
-)
+export const DockBlankRows: React.FC<{ height?: number }> = ({
+  height = DOCK_BLANK_ROWS,
+}) => <box style={{ height, flexShrink: 0 }} />
 
 /**
  * How many rows the panel may occupy above the dock at this terminal height.
@@ -912,8 +947,11 @@ export const DockBlankRows: React.FC = () => (
  * covers the composer at 24 rows" cannot be seen in a snapshot of a tall
  * terminal.
  */
-export function dockPanelRowBudget(terminalHeight: number): number {
-  return Math.max(0, Math.floor(terminalHeight) - DOCK_COMPOSER_RESERVED_ROWS)
+export function dockPanelRowBudget(
+  terminalHeight: number,
+  dockHeight = AD_CARD_HEIGHT,
+): number {
+  return Math.max(0, Math.floor(terminalHeight) - dockHeight - 6)
 }
 
 /**
@@ -921,9 +959,7 @@ export function dockPanelRowBudget(terminalHeight: number): number {
  * impression) each time the hook rotates `ads[0]`.
  *
  * `arm` is the sticky CLI dock arm (COD-457). `control` renders the card
- * exactly as it did before this issue — same component, same props, same five
- * rows — so the control arm is byte-identical to today by construction rather
- * than by a test that could drift.
+ * with the same full-copy card used by the narrow-width fallback.
  */
 export const SingleAdBanner: React.FC<{
   ad: AdResponse
@@ -954,7 +990,7 @@ export const SingleAdBanner: React.FC<{
 
   if (arm !== 'expandable') {
     return (
-      <box style={{ marginLeft: 1, marginRight: 1 }}>
+      <box style={{ marginLeft: 1, marginRight: 1, flexShrink: 0 }}>
         <AdCard
           ad={ad}
           width={width}

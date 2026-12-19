@@ -14,6 +14,7 @@ import {
 
 import { setProjectRoot } from '../../project-files'
 import * as authModule from '../auth'
+import { setSecretStoreForTests } from '../auth-token-store'
 import {
   clearUserCredentials,
   getUserCredentials,
@@ -47,6 +48,8 @@ describe('credentials file permissions', () => {
   let originalUmask: number
 
   beforeEach(() => {
+    // Never the real keychain: NODE_ENV=production runs skip its test guard.
+    setSecretStoreForTests(null)
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'freebuff-cred-mode-'))
     // A nested, not-yet-existing dir so saveUserCredentials creates it.
     configDir = path.join(tempRoot, 'config')
@@ -60,6 +63,7 @@ describe('credentials file permissions', () => {
   })
 
   afterEach(() => {
+    setSecretStoreForTests(undefined)
     process.umask(originalUmask)
     fs.rmSync(tempRoot, { recursive: true, force: true })
     mock.restore()

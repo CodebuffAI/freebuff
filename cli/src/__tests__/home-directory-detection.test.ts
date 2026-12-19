@@ -155,17 +155,13 @@ describe('Home Directory Detection', () => {
 
       expect(config.icon).toBeNull()
       expect(config.color).toBe('warning')
-      expect(config.showAgentModeToggle).toBe(true)
       expect(config.disableSlashSuggestions).toBe(false)
     })
 
     test('homeDir mode should allow normal input behavior', () => {
       const config = getInputModeConfig('homeDir')
 
-      // Users should still be able to:
-      // - Type normal prompts (showAgentModeToggle: true)
-      // - Use slash commands (disableSlashSuggestions: false)
-      expect(config.showAgentModeToggle).toBe(true)
+      // Users should still be able to use slash commands
       expect(config.disableSlashSuggestions).toBe(false)
     })
 

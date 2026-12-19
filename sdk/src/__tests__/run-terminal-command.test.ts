@@ -1,5 +1,5 @@
 import { describe, expect, jest, test } from 'bun:test'
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, join } from 'path'
@@ -16,6 +16,8 @@ import {
   logTerminalCommandTiming,
   rewriteWindowsNulRedirects,
   runTerminalCommand,
+  WINDOWS_COMMAND_TAG,
+  WINDOWS_SWEEP_SCRIPT,
 } from '../tools/run-terminal-command'
 
 import type { TerminalCommandTiming } from '../tools/run-terminal-command'
@@ -872,5 +874,40 @@ describe('terminal command timing', () => {
     })
     expect(event?.event).toBe(TERMINAL_COMMAND_TIMING_EVENT)
     expect(event?.data).toEqual(timing)
+  })
+})
+
+describe('Windows command cleanup', () => {
+  // The sweep is the script Git Bash runs over MSYS's /proc on Windows. Linux
+  // has the same /proc layout, so it runs here for real; macOS has no /proc.
+  test('the tag sweep ends only the processes carrying one of its tags', async () => {
+    if (!existsSync('/proc/self/environ')) return
+    const start = (tag?: string) =>
+      spawn('sleep', ['30'], {
+        env: { ...process.env, ...(tag ? { [WINDOWS_COMMAND_TAG]: tag } : {}) },
+        stdio: 'ignore',
+      })
+    const ended = (child: ReturnType<typeof start>) =>
+      new Promise<boolean>((resolve) => {
+        if (child.exitCode !== null || child.signalCode !== null) return resolve(true)
+        child.once('exit', () => resolve(true))
+        setTimeout(() => resolve(false), 2_000)
+      })
+    const tagged = [start('a'), start('c')]
+    const kept = [start('b'), start()]
+    try {
+      // Until each has exec'd, its /proc environ is the parent's.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const swept = spawnSync(
+        'bash',
+        ['-c', WINDOWS_SWEEP_SCRIPT, 'sweep', `${WINDOWS_COMMAND_TAG}=a`, `${WINDOWS_COMMAND_TAG}=c`],
+        { env: { PATH: process.env.PATH }, timeout: 5_000 },
+      )
+      expect(swept.status).toBe(0)
+      for (const child of tagged) expect(await ended(child)).toBe(true)
+      for (const child of kept) expect(child.exitCode ?? child.signalCode).toBeNull()
+    } finally {
+      for (const child of [...tagged, ...kept]) child.kill('SIGKILL')
+    }
   })
 })

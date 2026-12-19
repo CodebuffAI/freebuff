@@ -7,7 +7,8 @@
  * `&&` retried several times. A hint next to the error is where the model looks.
  *
  * Conservative: only on a non-zero exit and only for exact signatures, so a
- * genuinely missing program (`pnpm: command not found`) never gets a hint.
+ * genuinely missing program (`pnpm: command not found`) never gets a hint. A
+ * Unix tool Git Bash never ships (`lsof`) is a mismatch, not a missing install.
  */
 
 /** cmd.exe commands and their bash replacements. */
@@ -19,6 +20,15 @@ const CMD_TO_POSIX: Record<string, string> = {
   findstr: 'grep',
   type: 'cat',
   where: 'command -v',
+}
+
+/** Unix tools Git Bash lacks, and the Windows way (`//F`: Git Bash rewrites `/F` to a path). */
+const UNIX_TO_WINDOWS: Record<string, string> = {
+  lsof: 'netstat -ano | grep :PORT (the last column is the PID)',
+  fuser: 'netstat -ano | grep :PORT (the last column is the PID)',
+  pkill: 'taskkill //F //IM name.exe, or taskkill //F //PID n',
+  killall: 'taskkill //F //IM name.exe',
+  python3: 'py -3, or python',
 }
 
 /** POSIX tools PowerShell 5.1 lacks (it aliases ls, cat, rm, cp, mv). */
@@ -67,7 +77,15 @@ function bashHeredoc(command: string, output: string): string | undefined {
   return `Hint: the heredoc never reached its closing ${delimiter} line, so bash ran a cut-off script (the command was probably truncated). Write the script to a file, then run that file.`
 }
 
-function bashOnWindows(command: string, output: string): string | undefined {
+// The Microsoft Store's `python`/`python3` placeholder: it prints this and
+// exits 9009, which bash reports as 49 (the low byte). About 9% of Windows
+// users hit it on a given day (Axiom `desktop.terminal_command_timing`, 2026-12).
+const PYTHON_STORE_STUB = /Python was not found; run without arguments to install from the Microsoft Store/
+const RUNS_PYTHON = /(?:^|[\s;&|(])python3?(?:\.exe)?(?=\s|$)/m
+
+function bashOnWindows(command: string, output: string, exitCode: number): string | undefined {
+  if (PYTHON_STORE_STUB.test(output) || ((exitCode === 49 || exitCode === 9009) && RUNS_PYTHON.test(command)))
+    return 'Hint: python here is the Microsoft Store placeholder, not an installed Python. Try py -3; if that is missing too, Python is not installed: use node or bun, or ask the user before installing it.'
   // Single quotes keep it from bash: `powershell -Command '$env:PATH'` is fine.
   if (POWERSHELL_ENV.test(command.replace(/'[^']*'/g, '')))
     return 'Hint: this terminal is bash, not PowerShell, so $env:NAME expands to :NAME. Use $NAME, or put the PowerShell in a .ps1 file and run it.'
@@ -77,6 +95,8 @@ function bashOnWindows(command: string, output: string): string | undefined {
       return `Hint: this terminal is bash on Windows, not cmd.exe; use ${replacement} instead of ${name}, and forward slashes in paths.`
     if (/^(?:Get|Set|New|Remove)-[A-Za-z]+$/.test(name!))
       return 'Hint: this terminal is bash on Windows, not PowerShell; use POSIX commands (ls, cat, rm -rf, mkdir -p) instead of cmdlets.'
+    const windows = UNIX_TO_WINDOWS[name!]
+    if (windows) return `Hint: Git Bash on Windows has no ${name}; use ${windows}.`
   }
   for (const [, path] of command.matchAll(DRIVE_PATH)) {
     const eaten = path!.replace(/\\(.)/g, '$1')
@@ -131,6 +151,30 @@ export function shellMismatchHint({
   // A cut-off heredoc is bash on every platform: Termux and macOS hit it too.
   const heredoc = bashHeredoc(command, output)
   if (heredoc) return heredoc
-  if (platform === 'win32') return bashOnWindows(command, output)
+  if (platform === 'win32') return bashOnWindows(command, output, exitCode)
   return undefined
+}
+
+/**
+ * A computer's run_terminal_command result (`[{ type: 'json', value }]`) with
+ * the hint today's rules give it. Released Desktops hint with the rules they
+ * shipped with, so Cloud adds a newer rule's hint (the Store python
+ * placeholder) without a Desktop release. A result with a hint keeps it.
+ */
+export function withBashOnWindowsHint(result: unknown): unknown {
+  if (!Array.isArray(result) || result.length !== 1) return result
+  const entry = result[0] as { type?: unknown; value?: unknown } | null
+  const value = entry?.type === 'json' ? entry.value : undefined
+  if (!value || typeof value !== 'object' || 'hint' in value) return result
+  const { command, stdout, stderr, exitCode } = value as Record<string, unknown>
+  if (typeof command !== 'string') return result
+  const hint = shellMismatchHint({
+    platform: 'win32',
+    shell: 'bash',
+    command,
+    stdout: typeof stdout === 'string' ? stdout : undefined,
+    stderr: typeof stderr === 'string' ? stderr : undefined,
+    exitCode: typeof exitCode === 'number' ? exitCode : undefined,
+  })
+  return hint ? [{ ...entry, value: { ...value, hint } }] : result
 }

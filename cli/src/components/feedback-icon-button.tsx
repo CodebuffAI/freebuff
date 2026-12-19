@@ -2,8 +2,8 @@ import { AnalyticsEvent } from '@codebuff/common/constants/analytics-events'
 import { TextAttributes } from '@opentui/core'
 import React, { useRef } from 'react'
 
-import { useHoverToggle } from './agent-mode-toggle'
 import { Button } from './button'
+import { useHoverToggle } from '../hooks/use-hover-toggle'
 import { useTheme } from '../hooks/use-theme'
 import { logger } from '../utils/logger'
 

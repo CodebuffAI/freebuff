@@ -1,5 +1,4 @@
 import type { TrackEventFn } from './analytics'
-import type { ConsumeCreditsWithFallbackFn } from './billing'
 import type {
   HandleStepsLogChunkFn,
   RequestFilesFn,
@@ -43,9 +42,6 @@ export type AgentRuntimeDeps = {
   addAgentStep: AddAgentStepFn
   getProjectProfile?: GetProjectProfileFn
   reportProjectProfile?: ReportProjectProfileFn
-
-  // Billing
-  consumeCreditsWithFallback: ConsumeCreditsWithFallbackFn
 
   // LLM
   promptAiSdkStream: PromptAiSdkStreamFn

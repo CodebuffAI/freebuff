@@ -50,6 +50,7 @@ import path from 'node:path'
 
 import {
   SPONSORED_DIFF_FILE_TEXT_CAP,
+  declaredOutcomeEvidence,
   declaredOutcomes,
   verifyOutcomes,
 } from '@codebuff/common/ads/sponsored-run-outcomes'
@@ -238,6 +239,12 @@ function textOf(snapshot: SponsoredFileSnapshot): string | null {
   return bytes.toString('utf8')
 }
 
+function splitLinesWithoutTerminalEmpty(text: string): string[] {
+  if (text.length === 0) return []
+  const body = text.endsWith('\n') ? text.slice(0, -1) : text
+  return body.split('\n')
+}
+
 /**
  * The lines a file GAINED, as a multiset difference: every line of the after
  * image, less one occurrence of each line the before image already had.
@@ -246,21 +253,50 @@ function textOf(snapshot: SponsoredFileSnapshot): string | null {
  * run add a line that looks like X", and a line the user already had is not
  * evidence of anything the run did whether or not it moved.
  */
-export function addedLines(receipt: SponsoredEditReceipt): string | null {
+function addedSpansFromReceipt(
+  receipt: SponsoredEditReceipt,
+): { addedText: string; addedSpans?: string[] } | null {
   const after = textOf(receipt.after)
   const before = textOf(receipt.before)
   if (after === null || before === null) return null
   const remaining = new Map<string, number>()
-  for (const line of before.split('\n')) {
+  for (const line of splitLinesWithoutTerminalEmpty(before)) {
     remaining.set(line, (remaining.get(line) ?? 0) + 1)
   }
   const added: string[] = []
-  for (const line of after.split('\n')) {
-    const left = remaining.get(line) ?? 0
-    if (left > 0) remaining.set(line, left - 1)
-    else added.push(line)
+  const spans: string[] = []
+  let currentSpan: string[] = []
+  let length = 0
+  const flushSpan = () => {
+    if (currentSpan.length === 0) return
+    spans.push(currentSpan.join('\n'))
+    currentSpan = []
   }
-  return added.join('\n').slice(0, SPONSORED_DIFF_FILE_TEXT_CAP)
+  for (const line of splitLinesWithoutTerminalEmpty(after)) {
+    const left = remaining.get(line) ?? 0
+    if (left > 0) {
+      remaining.set(line, left - 1)
+      flushSpan()
+      continue
+    }
+    const separator = added.length > 0 ? 1 : 0
+    if (length + separator + line.length > SPONSORED_DIFF_FILE_TEXT_CAP) {
+      flushSpan()
+      continue
+    }
+    added.push(line)
+    currentSpan.push(line)
+    length += separator + line.length
+  }
+  flushSpan()
+  return {
+    addedText: added.join('\n'),
+    ...(spans.length > 1 ? { addedSpans: spans } : {}),
+  }
+}
+
+export function addedLines(receipt: SponsoredEditReceipt): string | null {
+  return addedSpansFromReceipt(receipt)?.addedText ?? null
 }
 
 /**
@@ -277,11 +313,15 @@ export function sponsoredOutcomesFromReceipts(
   if (allowed.length === 0) return {}
   const diff: SponsoredDiffFile[] = receipts.flatMap((receipt) => {
     if (receipt.after === null) return []
-    const addedText = addedLines(receipt)
-    return addedText === null ? [] : [{ path: receipt.path, addedText }]
+    const added = addedSpansFromReceipt(receipt)
+    return added === null ? [] : [{ path: receipt.path, ...added }]
   })
   if (diff.length === 0) return {}
-  const verified = verifyOutcomes(diff, allowed)
+  const verified = verifyOutcomes(
+    diff,
+    allowed,
+    declaredOutcomeEvidence(procedure),
+  )
   return {
     outcomes: verified.map((entry) => entry.outcome),
     ...(verified.length > 0

@@ -1,7 +1,10 @@
 import { PLACEMENT_SLOTS } from '../constants/freebuff-placements'
 import { canonicalPlacementId } from './placement-aliases'
 import { isMobileAdPlacement } from './mobile-placements'
-import { isWebDesktopPlacement } from './web-desktop-placements'
+import {
+  isWebDesktopPlacement,
+  isWebWorkspacePlacement,
+} from './web-desktop-placements'
 
 export const PLACEMENT_SURFACE_OPTIONS = [
   'cli',
@@ -66,7 +69,7 @@ export function adTargetingSurface(
   if (mobileDevice || MOBILE_UA.test(userAgent ?? '')) {
     return 'web_mobile'
   }
-  if (client === 'hosted_desktop' && isWebDesktopPlacement(id)) return 'desktop'
+  if (client === 'hosted_desktop' && isWebWorkspacePlacement(id)) return 'desktop'
   if (/Macintosh|Mac OS X|Windows NT|X11|Linux|CrOS/i.test(userAgent ?? '')) {
     return 'web_desktop'
   }
@@ -98,6 +101,35 @@ export function placementSupportsSurfaces(
   return (
     placementSurfaceAllowed(surfaces, 'web_desktop') ||
     placementSurfaceAllowed(surfaces, 'web_mobile') ||
-    (isWebDesktopPlacement(placementId) && surfaces.includes('desktop'))
+    (isWebWorkspacePlacement(placementId) && surfaces.includes('desktop'))
   )
+}
+
+/** The app an `ad_impression` row was served in (`ad_impression.client_app`). */
+export const AD_CLIENT_APPS = ['desktop', 'web', 'cli', 'ios', 'android'] as const
+export type AdClientApp = (typeof AD_CLIENT_APPS)[number]
+
+/**
+ * The app for one served row, from the surface that decided its delivery
+ * (`adTargetingSurface`), so the stored label agrees with campaign targeting
+ * and the Gravity slug. Hybrid Desktop's hosted workspace is `desktop`; every
+ * browser surface is `web`. Null when the request matched no surface.
+ */
+export function adClientApp(
+  surface: PlacementSurface | null,
+  nativeApp?: 'ios' | 'android' | null,
+): AdClientApp | null {
+  if (nativeApp) return nativeApp
+  switch (surface) {
+    case 'desktop':
+      return 'desktop'
+    case 'cli':
+      return 'cli'
+    case 'web':
+    case 'web_desktop':
+    case 'web_mobile':
+      return 'web'
+    default:
+      return null
+  }
 }

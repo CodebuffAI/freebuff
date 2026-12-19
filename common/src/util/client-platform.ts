@@ -34,6 +34,32 @@ export function phoneUserAgent(userAgent: string | null | undefined): boolean {
   )
 }
 
+/**
+ * Which app a native sign-in came from, by the device id the app minted
+ * (`freebuff-ios-…`, `freebuff-android-…`); undefined for anything else.
+ * Analytics only.
+ */
+export function nativeAppPlatform(
+  fingerprintId: string | null | undefined,
+): MobileClientPlatform | undefined {
+  return mobileClientPlatform(/^freebuff-(ios|android)-/.exec(fingerprintId ?? '')?.[1])
+}
+
+/**
+ * Which phone app a User-Agent is: the Android app's OkHttp default
+ * (`okhttp/…`) or the iOS app's URLSession default (`Freebuff/<build>
+ * CFNetwork/…`, {@link URLSESSION_AGENT}). Browsers (phone ones included),
+ * Electron, Bun and Node never match. Analytics only.
+ */
+export function nativeAppUserAgentPlatform(
+  userAgent: string | null | undefined,
+): MobileClientPlatform | undefined {
+  const agent = userAgent?.trim() ?? ''
+  if (/^okhttp\//.test(agent)) return 'android'
+  if (URLSESSION_AGENT.test(agent)) return 'ios'
+  return undefined
+}
+
 /** `message_sent`'s surface: a native app's platform, else the send's own. */
 export function messageSentSurface<Surface extends string>(
   surface: Surface,

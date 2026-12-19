@@ -2,6 +2,7 @@ import {
   FREEBUFF_PROJECTS_MAX_LIVE_SUBAGENTS,
   FREEBUFF_PROJECTS_SUBAGENT_ID,
 } from '@codebuff/common/constants/free-agents'
+import { MAX_SPAWN_AGENTS_PER_CALL } from '@codebuff/common/tools/params/tool/spawn-agents'
 
 import { base3ProviderOptions } from './base3'
 import { publisher } from './constants'
@@ -40,8 +41,10 @@ export function createProjectsSubagent(options: {
     model: options.model,
     providerOptions: base3ProviderOptions(options.model),
     displayName: 'Buffy Subagent',
+    // The one place the root reads how to use it: the agents list and this
+    // agent's tool both show it.
     spawnerPrompt:
-      `A full coding agent that takes one piece of the current task and works it to the end in parallel with any siblings: it reads, edits, runs commands and tests. It cannot start subagents of its own. It sees this whole conversation and inherits your system prompt, so brief it rather than re-explaining. At most ${FREEBUFF_PROJECTS_MAX_LIVE_SUBAGENTS} may run at once in a session. Its last message is its report.`,
+      `A full coding agent in this workspace for one independent part of the task: it reads, edits, runs commands and tests, in parallel with other agents. It sees this whole conversation and has your system prompt, so brief it: say what it owns. It cannot spawn agents. At most ${MAX_SPAWN_AGENTS_PER_CALL} per call and ${FREEBUFF_PROJECTS_MAX_LIVE_SUBAGENTS} running at once. Do small or linked work yourself. Give each a one- or two-word name. Never give two agents the same file. Read all reports before you say the work is done. Its last message is its report.`,
     inputSchema: {
       prompt: {
         type: 'string',

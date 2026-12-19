@@ -25,12 +25,11 @@ import {
   QueryClientProvider,
   focusManager,
 } from '@tanstack/react-query'
-import { cyan, green, red, yellow } from 'picocolors'
+import { yellow } from 'picocolors'
 import React from 'react'
 
 import { App } from './app'
 import { loadPackageVersion, parseArgs } from './cli-args'
-import { handlePublish } from './commands/publish'
 import { runPlainLogin } from './login/plain-login'
 import { initializeApp } from './init/init-app'
 import { getProjectRoot, setProjectRoot } from './project-files'
@@ -50,7 +49,6 @@ import {
 } from './utils/auth'
 import { resetCodebuffClient } from './utils/codebuff-client'
 import { setApiClientAuthToken } from './utils/codebuff-api'
-import { IS_FREEBUFF } from './utils/constants'
 import {
   describeForeignPreload,
   foreignPreloadFrom,
@@ -68,7 +66,7 @@ import {
 } from './utils/opentui-native-library'
 import { initializeAgentRegistry } from './utils/local-agent-registry'
 import { trimOversizedChatLogs } from './utils/chat-history'
-import { clearLogFile, logger } from './utils/logger'
+import { logger } from './utils/logger'
 import { drainClientLogs } from './utils/log-shipper'
 import { takePreviousFatalCrash } from './utils/fatal-crash-report'
 import { shouldShowProjectPicker } from './utils/project-picker'
@@ -293,7 +291,7 @@ async function main(): Promise<void> {
     process.exit(
       await runDoctorCommand({
         argv: process.argv,
-        packageName: IS_FREEBUFF ? 'freebuff' : 'codebuff',
+        packageName: 'freebuff',
         version: loadPackageVersion(),
         configDir: getConfigDir(),
         apiUrl: getWebsiteUrl(),
@@ -369,7 +367,7 @@ async function main(): Promise<void> {
   // (React effects fire after the first frame is requested) or wait on the
   // user, so the keychain answer is in the credentials cache by then. The
   // awaits listed below close the remaining pre-paint windows:
-  //   - commands that exit instead of rendering (login / publish),
+  //   - commands that exit instead of rendering (login),
   //   - the analytics rows (token must be classified before they ship;
   //     shipped rows leave the process, so post-settle rows must not flip),
   //   - the fallback before the renderer when we could not get far enough
@@ -379,14 +377,10 @@ async function main(): Promise<void> {
   const storedAuthTokenPromise = loadStoredAuthToken()
 
   const {
-    initialPrompt,
     command,
-    agent,
-    clearLogs,
     continue: continueChat,
     continueId,
     cwd,
-    initialMode,
     trustAgents,
   } = parseArgs()
 
@@ -395,8 +389,6 @@ async function main(): Promise<void> {
   void settleOscDetection()
 
   const isLoginCommand = command === 'login'
-  const isPublishCommand = command === 'publish'
-  const hasAgentOverride = Boolean(agent?.trim())
 
   await initializeApp({ cwd })
 
@@ -442,11 +434,11 @@ async function main(): Promise<void> {
     version: loadPackageVersion(),
     platform: process.platform,
     arch: process.arch,
-    hasInitialPrompt: Boolean(initialPrompt),
-    hasAgentOverride: hasAgentOverride,
+    hasInitialPrompt: false,
+    hasAgentOverride: false,
     continueChat,
-    initialMode: initialMode ?? 'DEFAULT',
-    isFreeBuff: IS_FREEBUFF,
+    initialMode: 'LITE',
+    isFreeBuff: true,
     // The npm wrapper's version, null when not started by one. Wrappers never
     // update themselves, and only newer ones adopt an update the terminal
     // closed on, so this splits "pinned build" by install path.
@@ -468,70 +460,36 @@ async function main(): Promise<void> {
   // armed. If endpoint security terminates this process during that spawn, the
   // next --continue launch still has a prior row for the health dashboard's
   // rapid-resume and interruption joins.
-  if (IS_FREEBUFF && process.platform === 'win32') {
+  if (process.platform === 'win32') {
     void drainClientLogs()
   }
 
   // Initialize agent registry (loads user agents via SDK).
-  // When --agent is provided, skip local .agents to avoid overrides.
   // Repository-scoped .agents directories (cwd and its parent) execute code
   // on import and spawn mcp.json servers, so they pass the trust gate first;
   // ~/.agents is the user's own and is always loaded.
-  if (isPublishCommand || !hasAgentOverride) {
-    const { agentDirs, skippedDirs } = await resolveTrustedAgentDirs({
-      candidateDirs: getDefaultAgentDirs(),
-      homeAgentsDir: path.join(os.homedir(), '.agents'),
-      interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
-      trustAll:
-        trustAgents || isTruthyOptIn(getCliEnv().CODEBUFF_TRUST_AGENT_DIRS),
-      storePath: getTrustStorePath(),
-      prompt: promptForAgentDirTrust,
-      notify: (message) => {
-        console.log(yellow(message))
-      },
-    })
-    if (skippedDirs.length > 0) {
-      logger.warn(
-        { skippedDirs },
-        '[agents] Untrusted repository .agents directories were not loaded',
-      )
-    }
-    await initializeAgentRegistry({ agentDirs })
+  const { agentDirs, skippedDirs } = await resolveTrustedAgentDirs({
+    candidateDirs: getDefaultAgentDirs(),
+    homeAgentsDir: path.join(os.homedir(), '.agents'),
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    trustAll:
+      trustAgents || isTruthyOptIn(getCliEnv().CODEBUFF_TRUST_AGENT_DIRS),
+    storePath: getTrustStorePath(),
+    prompt: promptForAgentDirTrust,
+    notify: (message) => {
+      console.log(yellow(message))
+    },
+  })
+  if (skippedDirs.length > 0) {
+    logger.warn(
+      { skippedDirs },
+      '[agents] Untrusted repository .agents directories were not loaded',
+    )
   }
+  await initializeAgentRegistry({ agentDirs })
 
   // Initialize skill registry (loads skills from .agents/skills)
   await initializeSkillRegistry()
-
-  // Handle publish command before rendering the app. Publishing signs the
-  // request with the stored token, so the keychain read must have settled.
-  if (isPublishCommand) {
-    await storedAuthTokenPromise
-    const publishIndex = process.argv.indexOf('publish')
-    const agentIds = process.argv.slice(publishIndex + 1)
-    const result = await handlePublish(agentIds)
-
-    if (result.success && result.publisherId && result.agents) {
-      logger.info(green('✅ Successfully published:'))
-      for (const agent of result.agents) {
-        logger.info(
-          cyan(
-            `  - ${agent.displayName} (${result.publisherId}/${agent.id}@${agent.version})`,
-          ),
-        )
-      }
-      process.exit(0)
-    } else {
-      logger.error(red('❌ Publish failed'))
-      if (result.error) logger.error(red(`Error: ${result.error}`))
-      if (result.details) logger.error(red(result.details))
-      if (result.hint) logger.warn(yellow(`Hint: ${result.hint}`))
-      process.exit(1)
-    }
-  }
-
-  if (clearLogs) {
-    clearLogFile()
-  }
 
   // Reclaim disk from oversized debug logs left by older versions that logged
   // the full conversation to log.jsonl. Deferred to keep the stat sweep over
@@ -614,14 +572,11 @@ async function main(): Promise<void> {
 
     return (
       <App
-        initialPrompt={initialPrompt}
-        agentId={agent}
         requireAuth={requireAuth}
         hasInvalidCredentials={hasInvalidCredentials}
         fileTree={fileTree}
         continueChat={continueChat}
         continueChatId={continueId ?? undefined}
-        initialMode={initialMode}
         showProjectPicker={showProjectPickerScreen}
         onProjectChange={handleProjectChange}
       />
@@ -651,7 +606,7 @@ async function main(): Promise<void> {
   // see in Task Manager, which nothing server-side can observe.
   startWindowsMachineProcessCensus()
   // Background, one-time; the descriptor reads `unknown` until it resolves.
-  if (IS_FREEBUFF) void startClientEnvironmentProbe()
+  void startClientEnvironmentProbe()
 
   // The SDK defaults to process.emitWarning(), which bypasses OpenTUI's
   // console capture and overwrites whichever terminal rows were last drawn.
@@ -735,11 +690,9 @@ async function main(): Promise<void> {
 
   // Start the engaged-time heartbeat only once the interactive TUI is actually
   // live — reaching renderer creation means this is a real session (the
-  // login/publish/smoke-test commands all exit earlier). Freebuff-only, matching
-  // the MESSAGE_SENT DAU signal. Stopped in exitCliCleanly().
-  if (IS_FREEBUFF) {
-    startEngagementTracking()
-  }
+  // login/smoke-test commands all exit earlier), matching the MESSAGE_SENT DAU
+  // signal. Stopped in exitCliCleanly().
+  startEngagementTracking()
 
   createRoot(renderer).render(
     <QueryClientProvider client={queryClient}>

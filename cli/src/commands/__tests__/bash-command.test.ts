@@ -24,7 +24,7 @@ describe('bash command', () => {
     const createMockParams = (
       overrides: Partial<RouterParams> = {},
     ): RouterParams => ({
-      agentMode: 'DEFAULT',
+      agentMode: 'LITE',
       inputRef: { current: null },
       inputValue: '/bash',
       isChainInProgressRef: { current: false },
@@ -290,7 +290,7 @@ describe('bash command', () => {
     const createMockParams = (
       overrides: Partial<RouterParams> = {},
     ): RouterParams => ({
-      agentMode: 'DEFAULT',
+      agentMode: 'LITE',
       inputRef: { current: null },
       inputValue: '/bash',
       isChainInProgressRef: { current: false },
@@ -426,11 +426,6 @@ describe('bash command', () => {
     test('bash mode has width adjustment of 4', () => {
       const config = getInputModeConfig('bash')
       expect(config.widthAdjustment).toBe(4)
-    })
-
-    test('bash mode hides agent mode toggle', () => {
-      const config = getInputModeConfig('bash')
-      expect(config.showAgentModeToggle).toBe(false)
     })
 
     test('bash mode disables slash command suggestions', () => {

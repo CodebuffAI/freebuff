@@ -1,6 +1,7 @@
 import { z } from 'zod/v4'
 
 import { videoCommentAnchorSchema } from './artifact-kinds/video-targets'
+import { artifactSaveMergeRequestSchema } from './artifact-save-merge'
 
 /**
  * Freebuff artifacts: hosted, agent-authored things a user keeps, edits and
@@ -202,9 +203,33 @@ export const artifactSaveRequestSchema = z
     expectedRevision: z.number().int().min(1),
     body: artifactEncodedBodySchema,
     linkToken,
+    /**
+     * Opt-in to the server merge of a stale save (artifact-save-merge.ts). Sent only while the
+     * server advertises it (`saveMerge`); without it a stale save is a 409, as it always was.
+     */
+    merge: artifactSaveMergeRequestSchema.optional(),
   })
   .strict()
 export type ArtifactSaveRequest = z.infer<typeof artifactSaveRequestSchema>
+
+/**
+ * Which logical save a body save belongs to, for the save log only (COD-2069): `<saveId>.<attempt>`,
+ * where `saveId` is the editor's random id for one set of edits and `attempt` counts its sends
+ * (a 409, a merge, then the same edits again is attempt 2). A header, not a body field: the save
+ * body is strict, and an API from before this would refuse the save. Never authorization.
+ */
+export const ARTIFACT_SAVE_ATTEMPT_HEADER = 'x-freebuff-artifact-save'
+const SAVE_ATTEMPT = /^([A-Za-z0-9_-]{8,40})\.([1-9][0-9]?)$/
+
+export function formatArtifactSaveAttempt(saveId: string, attempt: number): string {
+  return `${saveId}.${Math.min(99, Math.max(1, Math.round(attempt)))}`
+}
+
+/** The header's save id and attempt, or null when it is absent or malformed. */
+export function parseArtifactSaveAttempt(value: string | null | undefined): { saveId: string; attempt: number } | null {
+  const match = value ? SAVE_ATTEMPT.exec(value) : null
+  return match ? { saveId: match[1]!, attempt: Number(match[2]) } : null
+}
 
 export const artifactRenameRequestSchema = z
   .object({ title, linkToken })
@@ -260,12 +285,16 @@ export type ArtifactTemplateResponse = { template: boolean; templateDescription:
  * `GET artifacts/:id/head?linkToken=`: the cheap poll an open tab makes every few seconds
  * (the body is read only when `revision` moved). `lastAuthorKind`/`lastSavedAt` describe the
  * newest revision, so a tab can show "Buffy is editing…" while an agent's writes arrive.
+ * `role` is the reader's own role right now: a tab whose role changed with no body change
+ * (an editor made a viewer, or back) turns its editing off or on from it. Additive: a server
+ * before it omits it (keep the role you have), and a client before it ignores it.
  */
 export type ArtifactHeadResponse = {
   revision: number
   updatedAt: string
   lastAuthorKind: ArtifactAuthorKind | null
   lastSavedAt: string | null
+  role?: ArtifactRole
 }
 
 export const artifactListQuerySchema = z
@@ -925,4 +954,21 @@ export function isArtifactAudioAssetContentType(value: string): value is Artifac
 /** These asset types support a single authorized byte-range read. */
 export function isArtifactSeekableAssetContentType(value: string): boolean {
   return value === 'application/pdf' || isArtifactVideoAssetContentType(value) || isArtifactAudioAssetContentType(value)
+}
+
+/**
+ * A doc's body without a first heading that only says its title again. A doc's title is drawn
+ * above its body (DocBody's title block), and a body an agent wrote often opened with
+ * `# <title>` too, so the shared page showed the title twice (2026-12-18). Only a heading that
+ * is the body's very first line and matches the title (case, spacing and inline marks aside)
+ * goes; any other heading is the body's own.
+ */
+export function withoutTitleHeading(body: string, title: string): string {
+  const first = /^[ \t]*#{1,6}[ \t]+(.*?)[ \t]*#*[ \t]*(?:\r?\n|$)/.exec(body)
+  if (!first || !plainTitle(title) || plainTitle(first[1]!) !== plainTitle(title)) return body
+  return body.slice(first[0].length).replace(/^(?:[ \t]*\r?\n)+/, '')
+}
+
+function plainTitle(text: string): string {
+  return text.normalize('NFKC').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
 }

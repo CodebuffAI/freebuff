@@ -19,8 +19,8 @@
 #   -w, --width WIDTH   Terminal width (default: 120)
 #   -h, --height HEIGHT Terminal height (default: 30)
 #   --wait SECONDS      Seconds to wait for app to initialize (default: 4)
-#   -b, --binary [PATH] Use compiled binary (Codebuff-specific shortcut)
-#                       If PATH omitted, uses ./cli/bin/codebuff
+#   -b, --binary [PATH] Use compiled binary (Freebuff CLI shortcut)
+#                       If PATH omitted, uses ./cli/bin/freebuff
 #                       Can also set CODEBUFF_BINARY env var
 #   --help              Show this help message
 #
@@ -74,7 +74,7 @@ SESSION_NAME=""
 WIDTH=120
 HEIGHT=30  # Reasonable default that matches typical terminal heights
 WAIT_SECONDS=4
-DEFAULT_BINARY="$PROJECT_ROOT/cli/bin/codebuff"
+DEFAULT_BINARY="$PROJECT_ROOT/cli/bin/freebuff"
 BINARY_PATH="${CODEBUFF_BINARY:-}"  # Environment variable takes precedence
 CUSTOM_COMMAND=""  # Custom command to run (takes priority over binary/default)
 OUTPUT_FORMAT="json"  # json (default) or plain
@@ -200,7 +200,7 @@ if [[ -n "$CUSTOM_COMMAND" ]]; then
 elif [[ -n "$BINARY_PATH" ]]; then
     # Binary mode - validate the binary exists and is executable
     if [[ ! -f "$BINARY_PATH" ]]; then
-        output_error "Binary not found: $BINARY_PATH. Build with: cd cli && bun run build:binary"
+        output_error "Binary not found: $BINARY_PATH. Build with: cd freebuff && bun run build:binary"
         exit 1
     fi
     if [[ ! -x "$BINARY_PATH" ]]; then

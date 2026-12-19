@@ -36,7 +36,6 @@ import { isAdExpired, noteAdDrawn, useAdExpired } from './ad-expiry-clock'
 import { buildAdAuctionRequest } from './ad-request'
 import { timedAdFetch } from './ad-signals'
 import { recordPartnerClick, recordPartnerImpression } from './partner-ads'
-import { getAdsEnabled } from '../commands/ads'
 import {
   getSessionDisplayPlacementIds,
   resolveAdPolicy,
@@ -72,7 +71,6 @@ export const DISPLAY_AD_TTL_MS = 30 * 60_000
 type AuctionBody = { ads?: unknown[]; provider?: unknown }
 
 export interface DisplayAdDeps {
-  adsEnabled: () => boolean
   authToken: () => string | null
   /** The display ids the policy announced, or `[]`. */
   announcedPlacements: () => Promise<readonly string[]>
@@ -149,7 +147,6 @@ async function requestDisplayAuction(
 }
 
 const productionDeps: DisplayAdDeps = {
-  adsEnabled: getAdsEnabled,
   authToken: () => getAuthToken() ?? null,
   announcedPlacements: announcedDisplayPlacements,
   fetchAuction: requestDisplayAuction,
@@ -157,7 +154,7 @@ const productionDeps: DisplayAdDeps = {
 }
 
 /**
- * One display placement's served ad, or null: ads off, signed out, the policy
+ * One display placement's served ad, or null: signed out, the policy
  * did not announce the id (no request is made), no fill, or a fill that does
  * not parse as a first-party display ad for this id.
  */
@@ -166,7 +163,6 @@ export async function getDisplayAd(
   deps: DisplayAdDeps = productionDeps,
 ): Promise<CliServedSponsor | null> {
   if (!isDisplayAdPlacementId(placementId)) return null
-  if (!deps.adsEnabled()) return null
   const authToken = deps.authToken()
   if (!authToken) return null
   syncCacheOwner(authToken)

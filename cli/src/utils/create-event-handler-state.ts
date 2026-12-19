@@ -1,4 +1,3 @@
-import type { AgentMode } from './constants'
 import type { MessageUpdater } from './message-updater'
 import type {
   EventHandlerState,
@@ -19,8 +18,6 @@ export type CreateEventHandlerStateParams = {
   hasReceivedContentRef: MutableRefObject<boolean>
   addActiveSubagent: (id: string) => void
   removeActiveSubagent: (id: string) => void
-  agentMode: AgentMode
-  setHasReceivedPlanResponse: (value: boolean) => void
   logger: Logger
   setIsRetrying: (retrying: boolean) => void
   onTotalCost?: (cost: number) => void
@@ -39,8 +36,6 @@ export const createEventHandlerState = (
     hasReceivedContentRef,
     addActiveSubagent,
     removeActiveSubagent,
-    agentMode,
-    setHasReceivedPlanResponse,
     logger,
     setIsRetrying,
     onTotalCost,
@@ -61,10 +56,6 @@ export const createEventHandlerState = (
     subagents: {
       addActiveSubagent,
       removeActiveSubagent,
-    },
-    mode: {
-      agentMode,
-      setHasReceivedPlanResponse,
     },
     logger,
     setIsRetrying,

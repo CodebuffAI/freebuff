@@ -82,9 +82,6 @@ const mountComposerWithSlashMenu = async () => {
         inputRef={inputRef}
         inputPlaceholder="Enter a coding task or / for commands"
         lastEditDueToNav={lastEditDueToNav}
-        agentMode="DEFAULT"
-        toggleAgentMode={() => {}}
-        setAgentMode={() => {}}
         hasSlashSuggestions={menuOpen}
         hasMentionSuggestions={false}
         hasSuggestionMenu={menuOpen}
@@ -99,12 +96,8 @@ const mountComposerWithSlashMenu = async () => {
         shouldCenterInputVertically={false}
         inputBoxTitle={undefined}
         isCompactHeight
-        isNarrowWidth={false}
         feedbackMode={false}
         handleExitFeedback={() => {}}
-        publishMode={false}
-        handleExitPublish={() => {}}
-        handlePublish={async () => {}}
         handleSubmit={async () => {}}
         onPaste={() => {}}
         onInterruptStream={() => {}}

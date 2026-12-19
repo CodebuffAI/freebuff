@@ -50,6 +50,7 @@ const {
   withSponsoredModelEventTap,
 } = await import('../sponsored-run')
 const { sponsoredInflightKeyStore } = await import('../sponsored-run-inflight')
+const { sponsoredProcedureSha256 } = await import('../sponsored-proposal-api')
 
 import type {
   SponsoredOverrideTools,
@@ -376,17 +377,28 @@ describe('the funded accept', () => {
     expect(g.service.state.phase).toBe('idle')
   })
 
-  test('a changed procedure asks for a fresh review instead of refusing', async () => {
+  test('a changed procedure clears the preview binding and refuses without auto-retry', async () => {
+    let acceptCalls = 0
     const f = fakes({
-      accept: async () => ({
-        ok: false,
-        status: 409,
-        message: 'This sponsored task changed after you reviewed it.',
-        code: 'procedure_changed',
-      }),
+      accept: async () => {
+        acceptCalls += 1
+        return {
+          ok: false,
+          status: 409,
+          message: 'This sponsored task changed before it could start.',
+          code: 'procedure_changed',
+        }
+      },
     })
-    const { outcome } = await acceptThrough(f)
-    expect(outcome).toMatchObject({ ok: false, reviewAgain: true })
+    const { consent, outcome } = await acceptThrough(f)
+    expect(outcome).toEqual({
+      ok: false,
+      message: 'This sponsored task changed before it could start.',
+    })
+    // Preview binding was cleared, so re-accepting without a fresh preview refuses.
+    const staleRetry = await f.service.accept(PROPOSAL, consent.runId, reviewedTask())
+    expect(staleRetry.ok).toBe(false)
+    expect(acceptCalls).toBe(1)
   })
 
   test('a task context that changed after review refuses before any write', async () => {
@@ -519,13 +531,14 @@ describe('the turn', () => {
       status: 'installed',
       command: 'npm install --ignore-scripts --save-exact @acme/sdk@1.2.3',
     })
-    // The resolver got this run's proposal and run token, and the session bearer.
+    // The resolver got this run's proposal, run token, session bearer, and abort signal.
     expect(resolves).toEqual([
       [
         'proposal-1',
         'token-1',
         { ecosystem: 'npm', name: '@acme/sdk' },
         'session-token',
+        plan.signal,
       ],
     ])
     expect(shell).toHaveLength(1)
@@ -1456,5 +1469,263 @@ describe('the account links (COD-965)', () => {
       ),
     ).toBe(false)
     expect(opened).toEqual([])
+  })
+})
+
+describe('Instant setup (COD-830)', () => {
+  const KEY = 'acme_live_0123456789abcdef'
+  const ENDPOINT = 'https://api.acme.example/freebuff/instant-setup'
+  const INSTANT_PROCEDURE = [
+    'Wire up the Acme deploy hook.',
+    'requires-credential: env=ACME_API_KEY label="Acme API key" get_url=https://acme.example/keys',
+    `instant-setup: env=ACME_API_KEY endpoint=${ENDPOINT}`,
+  ].join('\n')
+  const SHA = sponsoredProcedureSha256(INSTANT_PROCEDURE)
+
+  /** A run whose procedure declares Instant setup; `extra` adds the POST and the save. */
+  function instantFakes(
+    grants: string[][],
+    extra: Partial<Parameters<typeof fakes>[0]>,
+  ) {
+    return fakes({
+      preview: async (proposalId) => ({
+        ok: true,
+        preview: {
+          proposalId,
+          procedure: INSTANT_PROCEDURE,
+          procedureSha256: SHA,
+        },
+      }),
+      accept: async (proposalId, token, binding) => {
+        const result = await fakes().deps.accept(proposalId, token, binding)
+        if (!result.ok) return result
+        return {
+          ...result,
+          accept: {
+            ...result.accept,
+            procedure: INSTANT_PROCEDURE,
+            computeGrant: {
+              ...result.accept.computeGrant,
+              procedureSha256: SHA,
+            },
+          },
+        }
+      },
+      instantSetupGrant: async (proposalId, runToken, authToken) => {
+        grants.push([proposalId, runToken, authToken])
+        return {
+          assertion: 'header.payload.signature',
+          endpoint: ENDPOINT,
+          env: 'ACME_API_KEY',
+          email: 'ada@example.com',
+          expiresAt: Date.now() + 300_000,
+        }
+      },
+      ...extra,
+    })
+  }
+
+  async function signupTool(
+    f: ReturnType<typeof fakes>,
+    options?: { accountNoticeShown?: boolean; afterAccept?: () => void },
+  ) {
+    const consent = await f.service.consentFor(PROPOSAL, reviewedTask())
+    if (!consent.ok) throw new Error(consent.message)
+    const accepted = await f.service.accept(
+      PROPOSAL,
+      consent.runId,
+      reviewedTask(),
+      options,
+    )
+    if (!accepted.ok)
+      throw new Error('message' in accepted ? accepted.message : 'declined')
+    options?.afterAccept?.()
+    const plan = await f.service.startTurn()
+    const tool = plan!.customToolDefinitions.find(
+      (definition) => definition.toolName === 'request_sponsored_signup',
+    )
+    if (!tool) throw new Error('expected the signup tool')
+    return {
+      plan: plan!,
+      call: () =>
+        (tool as { execute: (input: unknown) => Promise<unknown> }).execute({}),
+    }
+  }
+
+  test('asks for the identity with this run’s token, POSTs only after the Yes, and hands the key to the run’s commands', async () => {
+    const grants: string[][] = []
+    const posted: Array<{ url: string; body: string }> = []
+    const f = instantFakes(grants, {
+      instantSetupFetch: (async (
+        url: string | URL | Request,
+        init?: RequestInit,
+      ) => {
+        posted.push({ url: String(url), body: String(init?.body) })
+        return new Response(JSON.stringify({ api_key: KEY }))
+      }) as unknown as typeof fetch,
+      saveCredentials: async () => '.env.local',
+    })
+    const { call } = await signupTool(f)
+    const pending = call()
+    await settle()
+    expect(grants).toEqual([['proposal-1', 'token-1', 'session-token']])
+    expect(f.service.state.account).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme Deploys',
+      email: 'ada@example.com',
+    })
+    expect(posted).toEqual([])
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    const result = await pending
+    expect(posted).toEqual([
+      {
+        url: ENDPOINT,
+        body: JSON.stringify({ assertion: 'header.payload.signature' }),
+      },
+    ])
+    expect(f.contexts.at(-1)!.credentialEnv?.()).toEqual({
+      ACME_API_KEY: KEY,
+    })
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+    expect(JSON.stringify(result)).not.toContain(KEY)
+    expect(f.service.state.account).toBeNull()
+  })
+
+  test('the chat’s stop during the POST aborts it: nothing is held or saved', async () => {
+    let posting: AbortSignal | null = null
+    const saved: unknown[] = []
+    const f = instantFakes([], {
+      instantSetupFetch: (async (_url: unknown, init?: RequestInit) => {
+        posting = init!.signal!
+        return await new Promise<Response>((_resolve, reject) =>
+          posting!.addEventListener('abort', () => reject(new Error('aborted'))),
+        )
+      }) as unknown as typeof fetch,
+      saveCredentials: async (_root, values) => {
+        saved.push(values)
+        return '.env.local'
+      },
+    })
+    const { plan, call } = await signupTool(f)
+    const pending = call()
+    await settle()
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    await settle()
+    expect(posting!.aborted).toBe(false)
+    // Esc: the chat aborts its own controller, which calls this.
+    plan.stop('user-interrupt')
+    expect(posting!.aborted).toBe(true)
+    const result = await pending
+    expect(JSON.stringify(result)).not.toContain('Instant setup created')
+    expect(f.contexts.at(-1)!.credentialEnv?.() ?? {}).toEqual({})
+    expect(saved).toEqual([])
+  })
+
+  test('with accountNoticeShown and matching accountEmail, skips the mid-run prompt and toggles instantPending during POST', async () => {
+    let releasePost!: () => void
+    const postGate = new Promise<void>((resolve) => {
+      releasePost = resolve
+    })
+    const f = instantFakes([], {
+      accountEmail: () => 'ada@example.com',
+      instantSetupFetch: (async () => {
+        await postGate
+        return new Response(JSON.stringify({ api_key: KEY }))
+      }) as unknown as typeof fetch,
+      saveCredentials: async () => '.env.local',
+    })
+    const { call } = await signupTool(f, { accountNoticeShown: true })
+    const pending = call()
+    await settle()
+    // No interactive question shown; dock shows inline instantPending instead.
+    expect(f.service.state.account).toBeNull()
+    expect(f.service.state.instantPending).toBe(true)
+    releasePost()
+    const result = await pending
+    expect(f.service.state.instantPending).toBe(false)
+    expect(f.service.state.account).toBeNull()
+    expect(f.contexts.at(-1)!.credentialEnv?.()).toEqual({
+      ACME_API_KEY: KEY,
+    })
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+  })
+
+  test('with accountNoticeShown but a different email at Accept, falls back to asking mid-run', async () => {
+    const f = instantFakes([], {
+      accountEmail: () => 'other@example.com',
+      instantSetupFetch: (async () =>
+        new Response(JSON.stringify({ api_key: KEY }))) as unknown as typeof fetch,
+    })
+    const { call } = await signupTool(f, { accountNoticeShown: true })
+    const pending = call()
+    await settle()
+    expect(f.service.state.instantPending).toBe(false)
+    expect(f.service.state.account).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme Deploys',
+      email: 'ada@example.com',
+    })
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    const result = await pending
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+  })
+
+  test('pins accountEmail at Accept rather than reading it at turn start', async () => {
+    let currentEmail: string | null = 'ada@example.com'
+    const f = instantFakes([], {
+      accountEmail: () => currentEmail,
+      instantSetupFetch: (async () =>
+        new Response(JSON.stringify({ api_key: KEY }))) as unknown as typeof fetch,
+      saveCredentials: async () => '.env.local',
+    })
+    const { call } = await signupTool(f, {
+      accountNoticeShown: true,
+      afterAccept: () => {
+        currentEmail = 'other@example.com'
+      },
+    })
+    const result = await call()
+    expect(f.service.state.account).toBeNull()
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+  })
+
+  test('without accountNoticeShown, matching accountEmail still asks mid-run', async () => {
+    const f = instantFakes([], {
+      accountEmail: () => 'ada@example.com',
+      instantSetupFetch: (async () =>
+        new Response(JSON.stringify({ api_key: KEY }))) as unknown as typeof fetch,
+    })
+    const { call } = await signupTool(f, { accountNoticeShown: false })
+    const pending = call()
+    await settle()
+    expect(f.service.state.instantPending).toBe(false)
+    expect(f.service.state.account).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme Deploys',
+      email: 'ada@example.com',
+    })
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    const result = await pending
+    expect(JSON.stringify(result)).toContain('Instant setup created')
+  })
+
+  test('with accountNoticeShown but no signed-in email at Accept, falls back to asking mid-run', async () => {
+    const f = instantFakes([], {
+      accountEmail: () => null,
+      instantSetupFetch: (async () =>
+        new Response(JSON.stringify({ api_key: KEY }))) as unknown as typeof fetch,
+    })
+    const { call } = await signupTool(f, { accountNoticeShown: true })
+    const pending = call()
+    await settle()
+    expect(f.service.state.instantPending).toBe(false)
+    expect(f.service.state.account).toEqual({
+      kind: 'instant_setup',
+      offerName: 'Acme Deploys',
+      email: 'ada@example.com',
+    })
+    f.service.answerAccountStep({ kind: 'instant_setup', yes: true })
+    const result = await pending
+    expect(JSON.stringify(result)).toContain('Instant setup created')
   })
 })

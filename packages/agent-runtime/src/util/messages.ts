@@ -140,7 +140,7 @@ export function stopCause(reason: unknown): string | undefined {
 /**
  * A runtime note with why and when it happened appended: the note reaches the
  * model (and the trace) with the next request, so without its own time a
- * stop reads as happening when the user next wrote (docs/daily-trace-report.md).
+ * stop reads as happening when the user next wrote (the daily trace report, retired 2026-12).
  * The opening stays the note's, so matchers on it still match.
  */
 export function noteWithCause(

@@ -4,10 +4,11 @@ import { FILE_WRITE_GUARD_EVENT } from '@codebuff/common/util/axiom-only-log'
 import { generateCompactId } from '@codebuff/common/util/string'
 import { cloneDeepKeepingZod } from '../util/zod-safe-clone'
 
-import { getMCPToolData } from '../mcp'
+import { getMCPToolData, isMcpToolAllowed } from '../mcp'
 import { MCP_TOOL_SEPARATOR } from '../mcp-constants'
 import { getAgentShortName, getAgentToolName } from '../templates/prompts'
 import { formatValueForError } from '../util/format-value'
+import { countTurnBadToolCall, countTurnToolCall } from '../turn-kpis'
 import { codebuffToolHandlers } from './handlers/list'
 import {
   getMatchingSpawn,
@@ -18,6 +19,7 @@ import { repairCustomToolInput } from '../util/repair-custom-tool-input'
 import { resolveGravityIndexLink } from './gravity-index-cta'
 import { ensureZodSchema } from './prompts'
 import { boundToolResult } from '../util/context-size-guard'
+import { capToolResult } from '../util/tool-output-cap'
 import {
   extractPathFromPartialArguments,
   isTruncatedJsonPrefix,
@@ -382,6 +384,9 @@ export async function executeToolCall<T extends ToolName>(
     requestToolCall,
   } = params
   const toolCallId = params.toolCallId ?? generateCompactId()
+  // The model's own calls count toward the turn's bad tool calls
+  // (turn-kpis.ts); a `handleSteps` yield is the template's, not the model's.
+  if (!fromHandleSteps) countTurnToolCall(agentState)
 
   const toolCall: CodebuffToolCall<T> | ToolCallError = parseRawToolCall<T>({
     rawToolCall: {
@@ -419,12 +424,15 @@ export async function executeToolCall<T extends ToolName>(
   ) {
     // Emit an error event instead of tool call/result pair
     // The stream parser will convert this to a user message for proper API compliance
+    countTurnBadToolCall(agentState)
     await onResponseChunk({
       type: 'error',
       message: unavailableToolMessage(toolName),
     })
     return previousToolCallFinished
   }
+
+  if ('error' in toolCall && !fromHandleSteps) countTurnBadToolCall(agentState)
 
   if ('error' in toolCall && toolCall.truncated) {
     // No "Original tool call input" echo: for a file write that is the head of
@@ -681,7 +689,10 @@ export async function executeToolCall<T extends ToolName>(
 
     if (!excludeToolFromMessageHistory) {
       toolResultsToAddToMessageHistory.push(
-        boundToolResult(toolResult, agentTemplate),
+        boundToolResult(
+          capToolResult(toolResult, agentState, agentTemplate.toolNames),
+          agentTemplate,
+        ),
       )
     }
   })
@@ -815,6 +826,7 @@ export async function executeCustomToolCall(
     },
     autoInsertEndStepParam,
   })
+  if (!fromHandleSteps) countTurnToolCall(agentState)
 
   // Filter out restricted tools - emit error instead of tool call/result
   // This prevents the CLI from showing tool calls that the agent doesn't have permission to use
@@ -822,10 +834,15 @@ export async function executeCustomToolCall(
     toolCall.toolName &&
     !(agentTemplate.toolNames as string[]).includes(toolCall.toolName) &&
     !fromHandleSteps &&
-    !((mcpTarget(toolCall.toolName)?.server ?? '') in agentTemplate.mcpServers)
+    !isMcpToolAllowed(
+      mcpTarget(toolCall.toolName),
+      agentTemplate.mcpServers,
+      agentTemplate.toolNames,
+    )
   ) {
     // Emit an error event instead of tool call/result pair
     // The stream parser will convert this to a user message for proper API compliance
+    countTurnBadToolCall(agentState)
     await onResponseChunk({
       type: 'error',
       message: unavailableToolMessage(toolName),
@@ -834,6 +851,7 @@ export async function executeCustomToolCall(
   }
 
   if ('error' in toolCall) {
+    if (!fromHandleSteps) countTurnBadToolCall(agentState)
     const formattedInput = formatValueForError(input)
     await onResponseChunk({
       type: 'error',
@@ -875,7 +893,14 @@ export async function executeCustomToolCall(
         userInputId,
         toolName: target ? target.tool : toolCall.toolName,
         input: toolCall.input,
-        mcpConfig: target ? agentTemplate.mcpServers[target.server] : undefined,
+        mcpConfig:
+          target &&
+          Object.prototype.hasOwnProperty.call(
+            agentTemplate.mcpServers,
+            target.server,
+          )
+            ? agentTemplate.mcpServers[target.server]
+            : undefined,
       })
       return clientToolResult.output satisfies ToolResultOutput[]
     })
@@ -904,7 +929,10 @@ export async function executeCustomToolCall(
 
       if (!excludeToolFromMessageHistory) {
         toolResultsToAddToMessageHistory.push(
-          boundToolResult(toolResult, agentTemplate),
+          boundToolResult(
+            capToolResult(toolResult, agentState, agentTemplate.toolNames),
+            agentTemplate,
+          ),
         )
       }
 

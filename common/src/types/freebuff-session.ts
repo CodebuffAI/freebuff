@@ -1,6 +1,7 @@
 import type { FreebuffAccessTier } from '../constants/freebuff-models'
 import type { FreebuffDesktopConcurrency } from '../constants/freebuff-model-entitlements'
 import type { FreebuffStandingInfo } from '../constants/freebuff-standing'
+import type { FreebuffEarlyUserPlan } from '../constants/freebuff-subscriptions'
 import { applyFreebucksPriceChanges } from '../util/freebuff-price-changes'
 
 /** Confirmed Freebucks returned to each original funding source. */
@@ -201,9 +202,12 @@ export interface FreebuffFreebucksWindow {
 /** One paid hour still running, as `FreebuffFreebucksWindow.openHours`. */
 export interface FreebuffFreebucksOpenHour {
   /** Freebucks this hour's debit took from the daily pool (the wallet's part
-   *  is not usage). A refunded hour is not listed at all. */
+   *  is not usage). A refunded hour is not listed at all. A paused hour sends
+   *  only the part its kept time is worth. */
   amount: number
-  /** ISO instants of the hour the debit bought. */
+  /** ISO instants of the hour the debit bought, or of the time it runs once
+   *  a pause moved it. A paused hour starts after now (its kept time placed
+   *  at the end of its hold), so its share stays whole until it resumes. */
   startsAt: string
   endsAt: string
 }
@@ -350,7 +354,8 @@ export interface FreebuffFreebucksInfo {
    * their pool). Clients hide it below `QUIET_DAILY_METER_SHOWS_AT`; see
    * `dailyMeterQuiet`. It also means the viewer reads today's usage, not
    * hours (`readsUsage`): meters show the share used, the picker no hour
-   * prices, and refusals say "usage". The balance keeps hours: Billing,
+   * price on an untimed row the next session leaves free (a row it charges
+   * keeps its price), and refusals say "usage". The balance keeps hours: Billing,
    * rewards and refunds. Absent keeps the meter and the hours.
    */
   quietDailyMeter?: boolean
@@ -516,8 +521,16 @@ export interface FreebuffSubscriptionInfo {
   /** Tier this drops to at the next renewal, when a downgrade is scheduled.
    *  Absent in the ordinary case — every subscription not mid-downgrade. */
   pendingTierId?: string
-  /** The full catalog, current tier flagged. Drives every upgrade CTA. */
+  /** The full catalog, current tier flagged. Drives every upgrade CTA. A
+   *  Starter, Plus or Pro plan held by an account sold Premium and Ultra is
+   *  listed too, under its new name, current and not purchasable. */
   tiers: FreebuffSubscriptionTierOffer[]
+  /** That plan as an early-user plan (`freebuffEarlyUserPlan`): its price,
+   *  perks and the notice. Subscriptions route only; absent otherwise. */
+  earlyUserPlan?: FreebuffEarlyUserPlan
+  /** No plan, and on the cost ladder's slider, which has no hours: Billing
+   *  hides the daily pool. Subscriptions route only. */
+  onCostLadder?: boolean
   /**
    * Which limit the caller is currently up against, if any. What turns the
    * dropdown into a paywall rather than a usage display.

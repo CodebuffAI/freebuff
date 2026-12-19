@@ -60,5 +60,5 @@ See [tmux.knowledge.md](tmux.knowledge.md) for comprehensive tmux documentation 
 Compile the standalone binary (output in `bin/`):
 
 ```bash
-bun run build:binary
+bun ../freebuff/cli/build.ts 0.0.0-dev
 ```

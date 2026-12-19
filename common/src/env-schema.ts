@@ -76,10 +76,6 @@ export const clientEnvSchema = z.object({
    * not.
    */
   NEXT_PUBLIC_RECAPTCHA_V2_SIZE: z.enum(['checkbox', 'invisible']).optional(),
-  /** Human Behavior session-replay write key for Freebuff Web. Public by
-   *  design — it only authorizes ingestion. Optional so a dev checkout without
-   *  it boots with replay simply switched off. */
-  NEXT_PUBLIC_HUMANBEHAVIOR_API_KEY: z.string().min(1).optional(),
   /** Prelude Web SDK key for the phone gate's browser signals (Freebuff Web
    *  `prelude-signals.ts`). Publishable by design: it only reports signals;
    *  the server half is `PRELUDE_API_KEY`. Optional: unset skips the signals
@@ -120,7 +116,5 @@ export const clientProcessEnv: ClientInput = {
   NEXT_PUBLIC_RECAPTCHA_V3_SITE_KEY:
     process.env.NEXT_PUBLIC_RECAPTCHA_V3_SITE_KEY,
   NEXT_PUBLIC_RECAPTCHA_V2_SIZE: process.env.NEXT_PUBLIC_RECAPTCHA_V2_SIZE,
-  NEXT_PUBLIC_HUMANBEHAVIOR_API_KEY:
-    process.env.NEXT_PUBLIC_HUMANBEHAVIOR_API_KEY,
   NEXT_PUBLIC_PRELUDE_WEB_SDK_KEY: process.env.NEXT_PUBLIC_PRELUDE_WEB_SDK_KEY,
 }

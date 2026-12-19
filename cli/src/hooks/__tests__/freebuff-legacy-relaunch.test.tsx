@@ -29,13 +29,12 @@ import * as cli from '../use-freebuff-session'
 // showed the picker and sold the same model again. These tests drive the real
 // hook against a server that implements both protocols.
 //
-// IS_FREEBUFF is a build-time constant: run in an isolated Freebuff process.
+// Run in an isolated process, so the session controller's module state is fresh.
 if (process.env.CLI_LEGACY_RELAUNCH_TEST !== '1') {
   test('legacy-hour adoption after a cross-protocol update restart (isolated Freebuff build)', async () => {
     const child = Bun.spawn([process.execPath, 'test', import.meta.path], {
       env: {
         ...process.env,
-        FREEBUFF_MODE: 'true',
         CLI_LEGACY_RELAUNCH_TEST: '1',
       },
       stdout: 'pipe',

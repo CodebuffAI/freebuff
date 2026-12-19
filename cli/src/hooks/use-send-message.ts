@@ -28,7 +28,7 @@ import {
   resolveByokConnection,
   selectedByokConnection,
 } from '../utils/byok'
-import { AGENT_MODE_TO_COST_MODE, IS_FREEBUFF } from '../utils/constants'
+import { AGENT_MODE_TO_COST_MODE } from '../utils/constants'
 import {
   isPromptPolicyRefusal,
   WAKE_TURN_FAILED_MESSAGE,
@@ -52,6 +52,12 @@ import {
 } from '../utils/active-run'
 import { seenExitsFor, trackRunKills } from '../utils/background-wake'
 import { readChatTitle, titleChat } from '../utils/chat-title'
+import {
+  forgetQuickStatus,
+  lastReplyText,
+  quickStatusPrompt,
+  requestQuickStatus,
+} from '../utils/quick-status'
 import {
   clearLiveChatStateProvider,
   loadMostRecentChatState,
@@ -94,7 +100,6 @@ import type {
   SendMessageFn,
   SponsoredSend,
 } from '../types/contracts/send-message'
-import type { AgentMode } from '../utils/constants'
 import type { SendMessageTimerEvent } from '../utils/send-message-timer'
 import {
   STATE_SNAPSHOT_INTERRUPTION_MESSAGE,
@@ -102,10 +107,8 @@ import {
   withCompactionSummary,
 } from '@codebuff/sdk'
 
-import type { AgentDefinition, MessageContent, RunState } from '@codebuff/sdk'
-import { isCoveredBySubscription } from '../utils/subscription'
+import type { MessageContent, RunState } from '@codebuff/sdk'
 
-import type { SubscriptionResponse } from './use-subscription-query'
 
 interface UseSendMessageOptions {
   inputRef: React.MutableRefObject<any>
@@ -113,7 +116,6 @@ interface UseSendMessageOptions {
   isChainInProgressRef: React.MutableRefObject<boolean>
   setStreamStatus: (status: StreamStatus) => void
   setCanProcessQueue: (can: boolean) => void
-  agentId?: string
   onBeforeMessageSend: () => Promise<{
     success: boolean
     errors: Array<{ id: string; message: string }>
@@ -145,24 +147,10 @@ interface UseSendMessageOptions {
   onUserTurnSettled?: () => void
   continueChat: boolean
   continueChatId?: string
-  subscriptionData?: SubscriptionResponse | null
   /** Dependency injection seam for component-level run lifecycle tests. */
   getClient?: typeof getCodebuffClient
 }
 
-// Choose the agent definition by explicit selection or mode-based fallback.
-const resolveAgent = (
-  agentMode: AgentMode,
-  agentId: string | undefined,
-  agentDefinitions: AgentDefinition[],
-): AgentDefinition | string => {
-  const selectedAgentDefinition =
-    agentId && agentDefinitions.length > 0
-      ? agentDefinitions.find((definition) => definition.id === agentId)
-      : undefined
-
-  return selectedAgentDefinition ?? agentId ?? getAgentIdForMode(agentMode)
-}
 
 // Respect bash context, but avoid sending empty prompts when only images are attached.
 const buildPromptWithContext = (
@@ -221,7 +209,6 @@ export const useSendMessage = ({
   isChainInProgressRef,
   setStreamStatus,
   setCanProcessQueue,
-  agentId,
   onBeforeMessageSend,
   mainAgentTimer,
   scrollToLatest,
@@ -236,7 +223,6 @@ export const useSendMessage = ({
   onUserTurnSettled,
   continueChat,
   continueChatId,
-  subscriptionData,
   getClient = getCodebuffClient,
 }: UseSendMessageOptions): {
   sendMessage: SendMessageFn
@@ -251,8 +237,6 @@ export const useSendMessage = ({
     setStreamingAgents,
     setActiveSubagents,
     setIsChainInProgress,
-    setHasReceivedPlanResponse,
-    setLastMessageMode,
     addSessionCredits,
     setRunState,
     setIsRetrying,
@@ -333,30 +317,19 @@ export const useSendMessage = ({
   const prepareUserMessage = useCallback(
     (params: {
       content: string
-      agentMode: AgentMode
       postUserMessage?: (prev: ChatMessage[]) => ChatMessage[]
       attachments?: PendingAttachment[]
       signal?: AbortSignal
     }) => {
-      // Access lastMessageMode fresh each call to get current value
-      const { lastMessageMode } = useChatStore.getState()
       return prepareUserMessageHelper({
         ...params,
         deps: {
           setMessages,
-          lastMessageMode,
-          setLastMessageMode,
           scrollToLatest,
-          setHasReceivedPlanResponse,
         },
       })
     },
-    [
-      setMessages,
-      setLastMessageMode,
-      scrollToLatest,
-      setHasReceivedPlanResponse,
-    ],
+    [setMessages, scrollToLatest],
   )
 
   const sendMessage = useCallback<SendMessageFn>(
@@ -388,19 +361,13 @@ export const useSendMessage = ({
 
       // Snapshot the source before any await. A selected connection always
       // runs directly and must never attempt Freebuff session admission.
-      const selectedByok =
-        IS_FREEBUFF && !sponsored ? selectedByokConnection() : undefined
+      const selectedByok = !sponsored ? selectedByokConnection() : undefined
       const shouldUseByok = selectedByok !== undefined
 
       // Preserve the submitted text and attachments until send-time admission
       // (and any wallet/model-switch consent) finishes. The persistent runtime
       // holds the queue until this model has a live session.
-      if (
-        IS_FREEBUFF &&
-        !shouldUseByok &&
-        !sponsored &&
-        freebuffChatNeedsAdmission()
-      ) {
+      if (!shouldUseByok && !sponsored && freebuffChatNeedsAdmission()) {
         // An event turn never starts a session and is never kept for one.
         if (!wake) {
           // BYOK setup must never purchase a Freebuff session.
@@ -419,17 +386,34 @@ export const useSendMessage = ({
         return
       }
 
-      if (agentMode !== 'PLAN') {
-        setHasReceivedPlanResponse(false)
-      }
-
       // Initialize timer for elapsed time tracking
       const timerController = createSendMessageTimerController({
         mainAgentTimer,
         onTimerEvent,
-        agentId,
       })
       setIsRetrying(false)
+
+      // The reply's id now, so its quick status line is asked for at the
+      // press, as on Desktop, and can land while the send is still prepared.
+      const aiMessageId = generateAiMessageId()
+      const quickStatusWords = quickStatusPrompt({
+        content,
+        byok: shouldUseByok,
+        sponsored: Boolean(sponsored),
+        wake: Boolean(wake),
+      })
+      if (quickStatusWords) {
+        void requestQuickStatus({
+          messageId: aiMessageId,
+          prompt: quickStatusWords,
+          model: getSelectedFreebuffModel(),
+          previous: lastReplyText(useChatStore.getState().messages),
+          readReply: () =>
+            useChatStore
+              .getState()
+              .messages.find((message) => message.id === aiMessageId),
+        })
+      }
 
       // Own cancellation before the first await. Previously an interrupt or
       // context switch during attachment processing, validation, or client
@@ -512,6 +496,7 @@ export const useSendMessage = ({
       const releaseRunOwnership = () => {
         clearLiveChatStateProvider(runOwnerId)
         clearActiveRun(runOwnerId)
+        forgetQuickStatus(aiMessageId)
       }
 
       registerActiveRun(runOwnerId, (reason) => {
@@ -564,6 +549,12 @@ export const useSendMessage = ({
         if (sponsored.plan.signal.aborted) stop()
         else
           sponsored.plan.signal.addEventListener('abort', stop, { once: true })
+        // And Esc stops the sponsored run, so a tool it is waiting on stops too.
+        abortController.signal.addEventListener(
+          'abort',
+          () => sponsored.plan.stop(abortController.signal.reason),
+          { once: true },
+        )
       }
 
       const releaseIfStopped = (): boolean => {
@@ -623,7 +614,6 @@ export const useSendMessage = ({
         try {
           const prepared = await prepareUserMessage({
             content,
-            agentMode,
             postUserMessage,
             attachments,
             signal: abortController.signal,
@@ -782,7 +772,7 @@ export const useSendMessage = ({
           '[send-message] No Codebuff client available. Please ensure you are authenticated.',
         )
         // Show error to user instead of silently failing
-        const brandName = IS_FREEBUFF ? 'Freebuff' : 'Codebuff'
+        const brandName = 'Freebuff'
         setMessages((prev) => [
           ...prev,
           createErrorChatMessage(
@@ -805,7 +795,6 @@ export const useSendMessage = ({
       }
 
       // Create AI message shell and setup streaming context
-      const aiMessageId = generateAiMessageId()
       const aiMessage = createAiMessageShell(aiMessageId)
 
       const { updater, hasReceivedContentRef } = setupStreamingContext({
@@ -853,7 +842,7 @@ export const useSendMessage = ({
         let agentDefinitions = sponsored ? [] : loadAgentDefinitions()
         let resolvedAgent = sponsored
           ? sponsored.plan.agent
-          : resolveAgent(agentMode, agentId, agentDefinitions)
+          : getAgentIdForMode()
 
         const promptWithBashContext = bashContextForPrompt
           ? bashContextForPrompt + finalContent
@@ -876,8 +865,6 @@ export const useSendMessage = ({
           hasReceivedContentRef,
           addActiveSubagent,
           removeActiveSubagent,
-          agentMode,
-          setHasReceivedPlanResponse,
           logger,
           setIsRetrying,
           onTotalCost: (cost: number) => {
@@ -885,11 +872,7 @@ export const useSendMessage = ({
             // user's spend and is not shown as theirs.
             if (sponsored) return
             actualCredits = cost
-            // Only add to session credits if not covered by subscription
-            // (subscription credits are shown separately in the UI)
-            if (!isCoveredBySubscription(subscriptionData)) {
-              addSessionCredits(cost)
-            }
+            addSessionCredits(cost)
           },
         })
 
@@ -901,9 +884,7 @@ export const useSendMessage = ({
         // sending the default explicitly instead would make every turn look
         // like a deliberate user choice and would override an agent's own
         // declared reasoning (see applyFreebuffReasoningDefaults).
-        const freebuffReasoningEffort = IS_FREEBUFF
-          ? getSelectedFreebuffReasoningEffort()
-          : null
+        const freebuffReasoningEffort = getSelectedFreebuffReasoningEffort()
         const priorByok = pinnedByokConnection(previousRunStateRef.current)
         if (
           priorByok &&
@@ -986,7 +967,7 @@ export const useSendMessage = ({
               costMode: byok ? 'normal' : AGENT_MODE_TO_COST_MODE[agentMode],
               ...(byok ? { byok } : {}),
               extraCodebuffMetadata:
-                IS_FREEBUFF && !byok && freebuffInstanceId
+                !byok && freebuffInstanceId
                   ? {
                       ...freebuffSessionMetadata(freebuffInstanceId),
                       ...(freebuffReasoningEffort
@@ -1050,7 +1031,6 @@ export const useSendMessage = ({
               },
               promptIsContinuation: wake ? true : undefined,
               onBackgroundCommandExit:
-                IS_FREEBUFF &&
                 !shouldUseByok &&
                 onBackgroundWake &&
                 freebuffBackgroundWakes()
@@ -1119,11 +1099,7 @@ export const useSendMessage = ({
                 // The catalog was refetched: rebuild the root so the same
                 // row goes out under its new handle.
                 agentDefinitions = loadAgentDefinitions()
-                resolvedAgent = resolveAgent(
-                  agentMode,
-                  agentId,
-                  agentDefinitions,
-                )
+                resolvedAgent = getAgentIdForMode()
                 funnelDetails.model = shouldUseByok
                   ? 'byok'
                   : getSelectedFreebuffModel()
@@ -1133,7 +1109,6 @@ export const useSendMessage = ({
               return client.run(runConfig as Parameters<typeof client.run>[0])
             },
             canRetry: () =>
-              IS_FREEBUFF &&
               !sponsored &&
               !byok &&
               !abortController.signal.aborted &&
@@ -1267,7 +1242,6 @@ export const useSendMessage = ({
         handleRunCompletion({
           runState,
           actualCredits,
-          agentMode,
           timerController,
           updater,
           aiMessageId,
@@ -1281,7 +1255,6 @@ export const useSendMessage = ({
           setStreamStatus,
           setCanProcessQueue,
           updateChainInProgress,
-          setHasReceivedPlanResponse,
           resumeQueue,
           isProcessingQueueRef,
           isQueuePausedRef,
@@ -1417,7 +1390,6 @@ export const useSendMessage = ({
     [
       addActiveSubagent,
       addSessionCredits,
-      agentId,
       inputRef,
       isChainInProgressRef,
       isProcessingQueueRef,
@@ -1436,7 +1408,6 @@ export const useSendMessage = ({
       scrollToLatest,
       setCanProcessQueue,
       setFocusedAgentId,
-      setHasReceivedPlanResponse,
       setInputFocused,
       setIsRetrying,
       setMessages,

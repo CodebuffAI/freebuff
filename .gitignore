@@ -17,6 +17,8 @@ tags
 node_modules
 dev
 dist
+# Shared declarations for typechecks (scripts/emit-shared-dts.ts).
+.types
 # The Convex HTTP edge proxies /api/browser-runtime/dist; this is a Next route, not build output.
 !freebuff/web/src/app/api/browser-runtime/dist/
 dist-env
@@ -41,6 +43,7 @@ docs/specs/
 
 # Infisical config (user-specific)
 .infisical.json
+.infisical.yaml
 .gstack/
 
 # Buffbench DEBUG_ERROR dumps

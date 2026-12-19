@@ -252,6 +252,30 @@ describe('acknowledgeFirstPartyView', () => {
     expect(observations.every((o) => o.sample_rate === 1)).toBe(true)
   })
 
+  test('tags every observation with clientApp when given (COD-2257)', async () => {
+    const observations: { client_app?: string }[] = []
+    await acknowledgeFirstPartyView(
+      request({
+        clientApp: 'desktop',
+        sleep: async () => {},
+        fetch: async () => new Response(null, { status: 204 }),
+        onAttempt: (observation) => observations.push(observation),
+      }),
+    )
+    expect(observations.map((o) => o.client_app)).toEqual(['desktop'])
+    const untagged: { client_app?: string }[] = []
+    await acknowledgeFirstPartyView(
+      request({
+        token: 'other-token',
+        sleep: async () => {},
+        fetch: async () => new Response(null, { status: 204 }),
+        onAttempt: (observation) => untagged.push(observation),
+      }),
+    )
+    expect(untagged).toHaveLength(1)
+    expect('client_app' in untagged[0]).toBe(false)
+  })
+
   test('honours a caller-minted id and omits the delay header when unmeasured', async () => {
     let headers: Headers | undefined
     await acknowledgeFirstPartyView(

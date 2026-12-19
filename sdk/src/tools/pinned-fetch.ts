@@ -4,7 +4,7 @@ import net from 'node:net'
 import { pipeline, Readable } from 'node:stream'
 import zlib from 'node:zlib'
 
-import { resolveAllowedAddresses, unwrapHost } from './ssrf'
+import { resolveAllowedAddresses, unreachableHostError, unwrapHost } from './ssrf'
 
 import type { AddressPolicy, HostLookup } from './ssrf'
 import type { LookupAddress, LookupOptions } from 'node:dns'
@@ -43,9 +43,7 @@ export function validatingLookup(opts: {
           .filter((entry) => entry.family !== 0)
           .filter((entry) => wanted === 0 || entry.family === wanted)
         if (entries.length === 0) {
-          const error: NodeJS.ErrnoException = new Error(
-            `Could not resolve host "${hostname}"`,
-          )
+          const error: NodeJS.ErrnoException = unreachableHostError(hostname)
           error.code = 'ENOTFOUND'
           callback(error, '', 0)
           return

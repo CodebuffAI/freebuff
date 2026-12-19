@@ -111,9 +111,6 @@ interface AgentBodyProps {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   isLastMessage?: boolean
 }
 
@@ -126,9 +123,6 @@ interface AgentBodyPropsRef {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   isLastMessage?: boolean
   theme: ReturnType<typeof useTheme>
   getAgentMarkdownOptions: (indent: number) => {
@@ -145,9 +139,6 @@ const AgentBody = memo(
     availableWidth,
     markdownPalette,
     onToggleCollapsed,
-    onBuildFast,
-    onBuildMax,
-    onBuildLite,
     isLastMessage,
   }: AgentBodyProps): ReactNode[] => {
     const theme = useTheme()
@@ -182,9 +173,6 @@ const AgentBody = memo(
       availableWidth,
       markdownPalette,
       onToggleCollapsed,
-      onBuildFast,
-      onBuildMax,
-      onBuildLite,
       isLastMessage,
       theme,
       getAgentMarkdownOptions,
@@ -252,9 +240,6 @@ const AgentBody = memo(
                   availableWidth={width}
                   markdownPalette={p.markdownPalette}
                   onToggleCollapsed={p.onToggleCollapsed}
-                  onBuildFast={p.onBuildFast}
-                  onBuildMax={p.onBuildMax}
-                  onBuildLite={p.onBuildLite}
                   siblingBlocks={p.nestedBlocks}
                   isLastMessage={p.isLastMessage}
                 />
@@ -344,9 +329,6 @@ export interface AgentBranchWrapperProps {
   availableWidth: number
   markdownPalette: MarkdownPalette
   onToggleCollapsed: (id: string) => void
-  onBuildFast: () => void
-  onBuildMax: () => void
-  onBuildLite: () => void
   siblingBlocks?: ContentBlock[]
   isLastMessage?: boolean
 }
@@ -358,9 +340,6 @@ export const AgentBranchWrapper = memo(
     availableWidth,
     markdownPalette,
     onToggleCollapsed,
-    onBuildFast,
-    onBuildMax,
-    onBuildLite,
     siblingBlocks,
     isLastMessage,
   }: AgentBranchWrapperProps) => {
@@ -490,9 +469,6 @@ export const AgentBranchWrapper = memo(
             availableWidth={availableWidth}
             markdownPalette={markdownPalette}
             onToggleCollapsed={onToggleCollapsed}
-            onBuildFast={onBuildFast}
-            onBuildMax={onBuildMax}
-            onBuildLite={onBuildLite}
             isLastMessage={isLastMessage}
           />
         </AgentBranchItem>

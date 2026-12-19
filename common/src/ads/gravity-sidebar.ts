@@ -15,10 +15,9 @@ export function isGravitySidebarRequest(ids: readonly string[]): boolean {
 }
 
 /**
- * `FREEBUFF_GRAVITY_SIDEBAR`: whether sidebar-only requests ask Gravity first.
- * Default off: the Web sidebar ran at ~0.15% CTR against ~0.42% for
- * Above-Input-Web (2026-11-11), so it serves first-party billboards only.
- * Set `on` to restore the Gravity-first sidebar.
+ * `FREEBUFF_GRAVITY_SIDEBAR`: whether sidebar-only requests on `/api/ads` ask
+ * Gravity first. Defaults off; set `on` to enable Gravity-first sidebar
+ * serving.
  */
 export function gravitySidebarEnabled(value: string | undefined): boolean {
   return value?.trim().toLowerCase() === 'on'

@@ -156,19 +156,70 @@ describe('/ads:report-proposal', () => {
 })
 
 /**
- * Phase 2's three commands (COD-339).
+ * Phase 2 commands (COD-339 / COD-2529).
  *
- * `/ads:accept-proposal` is the one that matters: it must OPEN the consent and
- * start nothing, on every path — including the ones where there is nothing to
- * consent to. The other two are the only route to the two deliberate user
- * actions after a run, and both have to be honest when there is no run.
+ * `/ads:accept-proposal` goes through the same one-click Accept callback as
+ * the dock's `[ Set it up ]` button, refusing off-screen, nameless, answered,
+ * or unavailable offers and only asserting `accountNoticeShown` when the card
+ * actually drew the notice.
  */
 describe('the Phase 2 commands', () => {
-  test('accept opens the consent, and does not answer the proposal', () => {
+  test('accept starts the run through the card callback, passing accountNoticeShown only when the notice is on screen', () => {
     setSponsoredCliAvailability('available')
     const calls = recordAcceptCalls()
     expect(handleProposalAccept(withBlocks(proposalBlock()))).toBeNull()
-    expect(calls).toEqual([['accept', 'acme/deploys']])
+    expect(
+      handleProposalAccept(
+        withBlocks(
+          proposalBlock({
+            proposal: {
+              ...SPONSORED_ROW_FIXTURES.offered,
+              _id: 'proposal-instant',
+              advertiser_id: 'adv_acme',
+              offer_plan: {
+                step_count: 3,
+                needs_user: ['Acme key'],
+                estimate_seconds: null,
+                creates_account: true,
+              },
+            },
+          }),
+        ),
+      ),
+    ).toBeNull()
+    expect(calls).toEqual([
+      ['accept', 'acme/deploys', false],
+      ['accept', 'acme/deploys', true],
+    ])
+    setSponsoredCliAvailability(null)
+  })
+
+  test('accept refuses a nameless offer', () => {
+    setSponsoredCliAvailability('available')
+    const calls = recordAcceptCalls()
+    const nameless = proposalBlock({
+      proposal: {
+        ...SPONSORED_ROW_FIXTURES.offered,
+        _id: 'proposal-nameless',
+        advertiser_id: 'adv_acme',
+        advertiser_name: '   ',
+      },
+    })
+    expect(handleProposalAccept(withBlocks(nameless))).toContain(
+      'could not say who is asking',
+    )
+    expect(calls).toEqual([])
+    setSponsoredCliAvailability(null)
+  })
+
+  test('accept refuses a hidden dockReleased offer instead of starting it unseen', () => {
+    setSponsoredCliAvailability('available')
+    const calls = recordAcceptCalls()
+    const hidden = proposalBlock({ dockReleased: true })
+    expect(handleProposalAccept(withBlocks(hidden))).toBe(
+      'No sponsored proposal on screen.',
+    )
+    expect(calls).toEqual([])
     setSponsoredCliAvailability(null)
   })
 
@@ -240,9 +291,8 @@ function recordAcceptCalls() {
   const calls: [string, ...unknown[]][] = []
   useMessageBlockStore.getState().setCallbacks({
     ...useMessageBlockStore.getState().callbacks,
-    onSponsoredProposalAccept: (target) => calls.push(['accept', target]),
-    onSponsoredProposalConsent: (target, approved) =>
-      calls.push(['consent', target, approved]),
+    onSponsoredProposalAccept: (target, accountNoticeShown) =>
+      calls.push(['accept', target, accountNoticeShown]),
   })
   return calls
 }

@@ -164,14 +164,16 @@ describe('per-model effort ladders', () => {
     // requested→actual mapping for flash and pro, and low is a real template on
     // both. Medium is not, on either, so it must not appear as a rung.
     // `minimal` is thinking off, the Instant stop (2026-11-24).
-    for (const id of [
-      FREEBUFF_DEEPSEEK_V4_PRO_MODEL_ID,
-      FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID,
-    ]) {
+    // Flash starts on low since 2026-12-17, Pro on high.
+    for (const [id, start] of [
+      [FREEBUFF_DEEPSEEK_V4_PRO_MODEL_ID, 'high'],
+      [FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID, 'low'],
+    ] as const) {
       expect(getFreebuffModelEfforts(id)).toEqual(['minimal', 'low', 'high', 'max'])
-      expect(resolveFreebuffReasoningEffort(id, undefined)).toBe('high')
-      expect(getFreebuffModelReasoningEffort(id)).toBe('high')
+      expect(resolveFreebuffReasoningEffort(id, undefined)).toBe(start)
+      expect(getFreebuffModelReasoningEffort(id)).toBe(start)
       expect(resolveFreebuffReasoningEffort(id, 'medium')).toBe('high')
+      expect(resolveFreebuffReasoningEffort(id, 'high')).toBe('high')
       expect(resolveFreebuffReasoningEffort(id, 'max')).toBe('max')
       expect(resolveFreebuffReasoningEffort(id, 'low')).toBe('low')
     }

@@ -33,8 +33,11 @@ describe('Sites compatibility hints', () => {
           { next: '^15', '@opennextjs/cloudflare': '^1' },
           'opennextjs-cloudflare build',
         ),
-      }).compatible,
-    ).toBe(true)
+      }),
+    ).toEqual({
+      compatible: true,
+      reason: 'Next.js with automatic OpenNext setup',
+    })
   })
 
   test('a web dependency or nested example does not declare this workspace compatible', () => {

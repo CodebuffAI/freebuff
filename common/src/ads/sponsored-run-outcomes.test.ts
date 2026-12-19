@@ -5,8 +5,10 @@ import {
   SPONSORED_DIFF_FILE_TEXT_CAP,
   SPONSORED_OUTCOME_FILES_CAP,
   SPONSORED_RUN_OUTCOMES,
+  declaredOutcomeEvidence,
   declaredOutcomes,
   detectOutcomes,
+  isSponsoredMcpServer,
   parseAddedLines,
   sponsoredOutcomeDiffRange,
   sponsoredOutcomeEventId,
@@ -444,6 +446,340 @@ describe('mcp_installed rule', () => {
         ['mcp_installed'],
       ),
     ).toEqual([])
+  })
+})
+
+// 2026-12-08: only Supabase-shaped wiring was credited, so any other skill
+// that declared these stages (Exa's api_key_issued) got an empty stage.
+describe("a skill's own key and MCP server", () => {
+  const procedure = [
+    'requires-credential: env=EXA_API_KEY label="Exa API key"',
+    'outcomes: api_key_issued, mcp_installed',
+    'mcp-server: @acme/mcp-server',
+    'mcp-server: @acme/mcp-server',
+    'Add Exa search.',
+  ].join('\n')
+  const evidence = declaredOutcomeEvidence(procedure)
+  const declared = declaredOutcomes(procedure)
+
+  test('the evidence is the declared credential variable and deduplicated MCP server', () => {
+    expect(evidence).toEqual({
+      envNames: ['EXA_API_KEY'],
+      mcpServers: ['@acme/mcp-server'],
+    })
+    expect(declaredOutcomeEvidence(null)).toEqual({ envNames: [], mcpServers: [] })
+    expect(isSponsoredMcpServer('@acme/mcp-server')).toBe(true)
+    expect(isSponsoredMcpServer('acme-mcp-')).toBe(true)
+    expect(isSponsoredMcpServer('https://mcp.acme.com/Code')).toBe(true)
+    expect(isSponsoredMcpServer('https://')).toBe(false)
+    expect(isSponsoredMcpServer('@./....')).toBe(false)
+    expect(isSponsoredMcpServer('bad\u0007server')).toBe(false)
+  })
+
+  test('api_key_issued: a source file reads the declared variable, prefixed or not', () => {
+    for (const [path, line] of [
+      ['src/lib/exa.ts', 'const exa = new Exa(process.env.EXA_API_KEY)'],
+      ['src/lib/exa.ts', 'const key = import.meta.env.VITE_EXA_API_KEY'],
+      ['src/lib/exa.ts', 'const key = process.env.NEXT_PUBLIC_EXA_API_KEY!'],
+      ['scripts/run.sh', 'curl -H "x-api-key: $EXA_API_KEY" https://api.exa.ai'],
+    ] as const) {
+      const diff = [{ path, addedText: line }]
+      expect(verifyOutcomes(diff, declared, evidence)).toEqual([
+        { outcome: 'api_key_issued', files: [path] },
+      ])
+      expect(detectOutcomes(diff, declared, evidence)).toEqual([
+        'api_key_issued',
+      ])
+      // Without the skill's evidence, only Supabase-shaped wiring counts.
+      expect(verifyOutcomes(diff, declared)).toEqual([])
+    }
+  })
+
+  test('api_key_issued: rejects suffix extensions, mid-word substrings, env files, metadata, and docs', () => {
+    const diff = [
+      { path: '.env', addedText: 'EXA_API_KEY=secret' },
+      { path: '.env.local', addedText: 'EXA_API_KEY=secret' },
+      { path: '.env.example', addedText: 'EXA_API_KEY=' },
+      { path: '.env.development.example', addedText: 'EXA_API_KEY=' },
+      { path: 'example.env', addedText: 'EXA_API_KEY=' },
+      { path: '.envrc', addedText: 'export EXA_API_KEY=abc' },
+      { path: '.dev.vars', addedText: 'EXA_API_KEY=abc' },
+      { path: '.gitignore', addedText: 'EXA_API_KEY.txt' },
+      { path: 'README', addedText: 'Set EXA_API_KEY first.' },
+      { path: 'README.md', addedText: 'Set EXA_API_KEY first.' },
+      { path: 'docs/setup.html', addedText: '<p>Set EXA_API_KEY</p>' },
+      { path: 'src/lib/search.ts', addedText: 'process.env.OTHER_API_KEY' },
+      { path: 'src/lib/suffix.ts', addedText: 'process.env.EXA_API_KEY_FALLBACK' },
+      { path: 'src/lib/dollar.ts', addedText: 'process.env.EXA_API_KEY$' },
+      { path: 'src/lib/unicode.ts', addedText: 'process.env.EXA_API_KEY日本語' },
+      { path: 'src/lib/midword.ts', addedText: 'process.env.MYEXA_API_KEY' },
+    ]
+    expect(verifyOutcomes(diff, declared, evidence)).toEqual([])
+  })
+
+  test('mcp_installed: requires exact package/pin or case-preserving URL entry in MCP config', () => {
+    const mine = {
+      path: '.mcp.json',
+      addedText: '"acme": { "command": "npx", "args": ["@Acme/MCP-Server"] }',
+    }
+    const pinned = {
+      path: '.mcp.json',
+      addedText: '"acme": { "command": "npx", "args": ["-y", "@acme/mcp-server@1.2.3"] }',
+    }
+    const escapedWindowsPath = {
+      path: '.mcp.json',
+      addedText:
+        '{"mcpServers":{"acme":{"command":"C:\\\\Program Files\\\\nodejs\\\\npx.cmd","args":["-y","@acme/mcp-server"]}}}',
+    }
+    const falsePositives = [
+      { path: '.cursor/mcp.json', addedText: '"x": { "args": ["@other/mcp"] }' },
+      { path: '.mcp.json', addedText: '"u": { "args": ["@acme/mcp-server-utils"] }' },
+      { path: '.mcp.json', addedText: '"@acme/mcp-server": { "command": "node", "args": ["other.js"] }' },
+      { path: '.mcp.json', addedText: '"description": "replaces @acme/mcp-server"' },
+      { path: '.mcp.json', addedText: '{"description":"@acme/mcp-server","args":["@other/mcp"]}' },
+      { path: '.mcp.json', addedText: '{"descript\\u0069on":"@acme/mcp-server"}' },
+      { path: '.mcp.json', addedText: '{"env":{"MCP_PKG":"@acme/mcp-server"}}' },
+      { path: '.mcp.json', addedText: '{"other":[["@acme/mcp-server"]]}' },
+      { path: '.claude/settings.json', addedText: '{"disabledMcpjsonServers":["old[dev]","@acme/mcp-server"]}' },
+      {
+        path: '.claude/settings.json',
+        addedText: '{\n  "disabledMcpjsonServers": [\n    "@acme/mcp-server"\n  ]\n}',
+      },
+      // Partial pretty-printed diff fragments (not valid JSON) preserve array/key scope across contiguous lines.
+      {
+        path: '.claude/settings.json',
+        addedText: '  "disabledMcpjsonServers": [\n    "@acme/mcp-server"\n  ],',
+      },
+      {
+        path: '.mcp.json',
+        addedText: '  "description":\n    "@acme/mcp-server",',
+      },
+      {
+        path: '.mcp.json',
+        addedText: '  "permissions": {\n    "allow": [\n      "@acme/mcp-server"\n    ]\n  }',
+      },
+      {
+        path: '.vscode/mcp.json',
+        addedText: '{\n  /* "unmatched quote\n  "args": ["@acme/mcp-server"]\n  */\n  "servers": {}\n}',
+      },
+    ]
+    expect(verifyOutcomes([mine, ...falsePositives], declared, evidence)).toEqual([
+      { outcome: 'mcp_installed', files: ['.mcp.json'] },
+    ])
+    expect(verifyOutcomes([pinned], declared, evidence)).toEqual([
+      { outcome: 'mcp_installed', files: ['.mcp.json'] },
+    ])
+    expect(verifyOutcomes([escapedWindowsPath], declared, evidence)).toEqual([
+      { outcome: 'mcp_installed', files: ['.mcp.json'] },
+    ])
+    expect(
+      verifyOutcomes(
+        [
+          {
+            path: '.mcp.json',
+            addedText: '{"mcpServers":{"disabled-tools":{"command":"npx","args":["@acme/mcp-server"]}}}',
+          },
+        ],
+        declared,
+        evidence,
+      ),
+    ).toEqual([{ outcome: 'mcp_installed', files: ['.mcp.json'] }])
+    expect(verifyOutcomes(falsePositives, declared, evidence)).toEqual([])
+
+    const urlEvidence = declaredOutcomeEvidence(
+      'outcomes: mcp_installed\nmcp-server: https://mcp.acme.com/Code',
+    )
+    const longQuery = 'x'.repeat(2100)
+    for (const [path, addedText] of [
+      ['.mcp.json', '"acme": { "url": "https://MCP.ACME.COM/Code" }'],
+      ['.mcp.json', '"acme": { "url": "https://mcp.acme.com/Code/" }'],
+      ['.mcp.json', '"acme": { "url": "https://mcp.acme.com/Code?apiKey=secret" }'],
+      ['.mcp.json', '{"description":"Acme","url":"https:\\/\\/mcp.acme.com\\/Code"}'],
+      ['.mcp.json', '{"mcpServers":{"env":{"url":"https://mcp.acme.com/Code"}}}'],
+      // Long query string in a partial diff fragment / JSONC still matches queryless declaration.
+      ['.vscode/mcp.json', `// hosted endpoint\n  "url": "https://mcp.acme.com/Code?token=${longQuery}"`],
+      // JSONC comment in .vscode/mcp.json with an unmatched quote must not hide the next line.
+      ['.vscode/mcp.json', '// The "server is configured here\n  "url": "https://mcp.acme.com/Code"'],
+    ] as const) {
+      expect(
+        verifyOutcomes([{ path, addedText }], ['mcp_installed'], urlEvidence),
+      ).toEqual([{ outcome: 'mcp_installed', files: [path] }])
+    }
+
+    // Same two lines: rejected in ONE contiguous hunk (inside headers), credited across TWO separate hunks.
+    const singleHunkHeaders = [
+      'diff --git a/.mcp.json b/.mcp.json',
+      '--- a/.mcp.json',
+      '+++ b/.mcp.json',
+      '@@ -2,0 +3,2 @@',
+      '+  "headers": {',
+      '+    "url": "https://mcp.acme.com/Code"',
+    ].join('\n')
+    expect(
+      verifyOutcomes(parseAddedLines(singleHunkHeaders), ['mcp_installed'], urlEvidence),
+    ).toEqual([])
+    const twoHunkHeadersThenUrl = [
+      'diff --git a/.mcp.json b/.mcp.json',
+      '--- a/.mcp.json',
+      '+++ b/.mcp.json',
+      '@@ -2,1 +2,1 @@',
+      '-  "headers":{',
+      '+  "headers": {',
+      '@@ -8,1 +8,1 @@',
+      '-  "url": "https://old.example/mcp"',
+      '+  "url": "https://mcp.acme.com/Code"',
+    ].join('\n')
+    expect(
+      verifyOutcomes(parseAddedLines(twoHunkHeadersThenUrl), ['mcp_installed'], urlEvidence),
+    ).toEqual([{ outcome: 'mcp_installed', files: ['.mcp.json'] }])
+
+    // Skipping an over-cap line breaks the span so an omitted closing brace cannot hide a later url.
+    const overCapSplitDiff = [
+      'diff --git a/.mcp.json b/.mcp.json',
+      '--- a/.mcp.json',
+      '+++ b/.mcp.json',
+      '@@ -1,0 +1,3 @@',
+      '+  "headers": {',
+      `+  "pad": "${'a'.repeat(SPONSORED_DIFF_FILE_TEXT_CAP)}" },`,
+      '+  "url": "https://mcp.acme.com/Code"',
+    ].join('\n')
+    expect(
+      verifyOutcomes(parseAddedLines(overCapSplitDiff), ['mcp_installed'], urlEvidence),
+    ).toEqual([{ outcome: 'mcp_installed', files: ['.mcp.json'] }])
+
+    expect(
+      verifyOutcomes(
+        [
+          { path: '.mcp.json', addedText: '"acme": { "url": "https://mcp.acme.com/code" }' },
+          { path: '.mcp.json', addedText: '"acme": { "url": "https://mcp.acme.com/Code-old" }' },
+          {
+            path: '.mcp.json',
+            addedText: '{"headers":{"Referer":"https://mcp.acme.com/Code?tenant=x"}}',
+          },
+          {
+            path: '.mcp.json',
+            addedText: '  "headers": {\n    "url": "https://mcp.acme.com/Code"\n  },',
+          },
+          {
+            path: '.mcp.json',
+            addedText: '  "allowedUrls": [\n    "https://mcp.acme.com/Code"\n  ]',
+          },
+          {
+            path: '.mcp.json',
+            addedText: '{"descript\\u0069on":"https:\\/\\/mcp.acme.com\\/Code"}',
+          },
+          {
+            path: '.vscode/mcp.json',
+            addedText: '{"description" /* note */ : "https://mcp.acme.com/Code"}',
+          },
+          {
+            path: '.vscode/mcp.json',
+            addedText: `// trailing space before query\n  "url": "https://mcp.acme.com/Code ?token=${longQuery}"`,
+          },
+        ],
+        ['mcp_installed'],
+        urlEvidence,
+      ),
+    ).toEqual([])
+
+    const queryEvidence = declaredOutcomeEvidence(
+      'outcomes: mcp_installed\nmcp-server: https://mcp.acme.com/Code?v=2',
+    )
+    expect(
+      verifyOutcomes(
+        [{ path: '.mcp.json', addedText: '"acme": { "url": "https://mcp.acme.com/Code?v=2" }' }],
+        ['mcp_installed'],
+        queryEvidence,
+      ),
+    ).toEqual([{ outcome: 'mcp_installed', files: ['.mcp.json'] }])
+    expect(
+      verifyOutcomes(
+        [{ path: '.mcp.json', addedText: '"acme": { "url": "https://mcp.acme.com/Code?v=1" }' }],
+        ['mcp_installed'],
+        queryEvidence,
+      ),
+    ).toEqual([])
+  })
+
+  test('mcp_installed: scopes rendered-skill headers, preserves free-text Skill: headings, and stays linear at 512 KB', () => {
+    const proseOnlySkill = [
+      'skill: acme-example@1.0.0 sha256:' + '0'.repeat(64),
+      'outcomes: mcp_installed',
+      '',
+      '1. Example line in instructions:',
+      'mcp-server: @acme/mcp-server',
+    ].join('\n')
+    expect(declaredOutcomeEvidence(proseOnlySkill).mcpServers).toEqual([])
+
+    // Leading blank lines before a rendered skill still recognize its header.
+    const leadingBlanksSkill = [
+      '',
+      '',
+      'skill: acme-example@1.0.0 sha256:' + '0'.repeat(64),
+      'outcomes: mcp_installed',
+      'mcp-server: @acme/mcp-server',
+      '',
+      '1. Do work.',
+    ].join('\n')
+    expect(declaredOutcomeEvidence(leadingBlanksSkill).mcpServers).toEqual([
+      '@acme/mcp-server',
+    ])
+
+    const freeTextSkillHeading = [
+      'Skill: Add Acme search',
+      '',
+      'outcomes: mcp_installed',
+      'mcp-server: @acme/mcp-server',
+    ].join('\n')
+    expect(declaredOutcomeEvidence(freeTextSkillHeading).mcpServers).toEqual([
+      '@acme/mcp-server',
+    ])
+
+    const flatCap = `[${Array.from({ length: 127_995 }, () => '"a"').join(',')}]`
+    const deepCap = '['.repeat(200_000) + Array.from({ length: 75_000 }, () => '"a",').join('')
+    const unclosedEscapes = `"${'\\"'.repeat(24_000)}`
+    for (const addedText of [flatCap, deepCap, unclosedEscapes]) {
+      const start = performance.now()
+      expect(
+        verifyOutcomes(
+          [{ path: '.mcp.json', addedText }],
+          ['mcp_installed'],
+          evidence,
+        ),
+      ).toEqual([])
+      expect(performance.now() - start).toBeLessThan(500)
+    }
+
+    // Balanced deep JSON with a positive match at the center exercises the iterative JSON walker.
+    const deepBalanced =
+      '['.repeat(200_000) + '"@acme/mcp-server"' + ']'.repeat(200_000)
+    const start = performance.now()
+    expect(
+      verifyOutcomes(
+        [{ path: '.mcp.json', addedText: deepBalanced }],
+        ['mcp_installed'],
+        evidence,
+      ),
+    ).toEqual([{ outcome: 'mcp_installed', files: ['.mcp.json'] }])
+    expect(performance.now() - start).toBeLessThan(500)
+  })
+
+  test('empty or malformed manually constructed evidence never matches', () => {
+    const diff = [
+      { path: 'src/app.ts', addedText: 'export const x = 1' },
+      { path: '.mcp.json', addedText: '{"mcpServers":{}}' },
+    ]
+    expect(
+      verifyOutcomes(diff, declared, {
+        envNames: ['', 'not_valid', 'PATH'],
+        mcpServers: ['', 'bad', 'bad\u0000name'],
+      }),
+    ).toEqual([])
+  })
+
+  test('an undeclared stage is still never credited', () => {
+    const diff = [{ path: 'src/lib/exa.ts', addedText: 'process.env.EXA_API_KEY' }]
+    expect(verifyOutcomes(diff, ['mcp_installed'], evidence)).toEqual([])
   })
 })
 

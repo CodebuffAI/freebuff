@@ -141,12 +141,12 @@ BuffBench supports running external CLI coding agents for comparison:
 - **Codex**: Use `external:codex` - requires `codex` CLI installed
 - **OpenCode**: Use `external:opencode` - requires `opencode` CLI installed
 
-Example comparing Codebuff vs Claude Code:
+Example comparing Freebuff vs Claude Code:
 
 ```typescript
 await runBuffBench({
   evalDataPath: 'evals/buffbench/eval-codebuff.json',
-  agents: ['base2', 'external:claude'],
+  agents: ['base2-free-evals', 'external:claude'],
   taskConcurrency: 3,
 })
 ```
@@ -219,7 +219,7 @@ import { runBuffBench } from './run-buffbench'
 
 await runBuffBench({
   evalDataPath: 'eval-codebuff.json',
-  agents: ['base2', 'base2-fast'],
+  agents: ['base2-free-evals', 'base3-free-deepseek-flash-evals'],
   taskConcurrency: 3,
 })
 ```

@@ -12,9 +12,20 @@ describe('cloud browser sizing', () => {
   test('the display size is the box aligned to Kernel width steps and bounded', () => {
     expect(cloudBrowserViewport(437.6, 611.2)).toEqual({ width: 432, height: 611 })
     expect(cloudBrowserViewport(900, 700)).toEqual({ width: 896, height: 700 })
-    expect(cloudBrowserViewport(100, 100)).toEqual({ width: 320, height: 240 })
+    expect(cloudBrowserViewport(100, 100)).toEqual({ width: 320, height: 320 })
     expect(cloudBrowserViewport(9000, 9000)).toEqual({ width: 2560, height: 1600 })
     expect(cloudBrowserViewport(0, 500)).toBeNull()
+  })
+  test('a box under the minimum keeps its shape, so the scaled page fills it', () => {
+    // A narrow panel at 150% interface size: 242 x 320 CSS pixels.
+    const display = cloudBrowserViewport(242, 320)!
+    expect(display).toEqual({ width: 320, height: 423 })
+    // The panel scales the display by the smaller ratio; both ratios now agree.
+    expect(Math.abs(242 / display.width - 320 / display.height)).toBeLessThan(0.005)
+    // A wide, short box grows its width with its height.
+    expect(cloudBrowserViewport(600, 200)).toEqual({ width: 720, height: 240 })
+    // The server sizes the client's request again: a sized display is unchanged.
+    expect(cloudBrowserViewport(display.width, display.height)).toEqual(display)
   })
   test('refused sizes fall back to height nudges, closest first, then a narrower width', () => {
     const candidates = cloudBrowserViewportCandidates({ width: 448, height: 608 })

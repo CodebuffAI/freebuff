@@ -11,6 +11,7 @@ import { generateCompactId } from '@codebuff/common/util/string'
 import { processStreamWithTools } from '../tool-stream-parser'
 import { createToolInputStream } from './tool-input-stream'
 import { INCLUDE_REASONING_IN_MESSAGE_HISTORY } from '../constants'
+import { noteTurnFirstToken } from '../turn-kpis'
 import {
   executeCustomToolCall,
   executeToolCall,
@@ -39,7 +40,10 @@ import type {
   ToolMessage,
 } from '@codebuff/common/types/messages/codebuff-message'
 import type { ProviderMetadata } from '@codebuff/common/types/messages/provider-metadata'
-import type { PrintModeEvent } from '@codebuff/common/types/print-mode'
+import type {
+  PrintModeEvent,
+  PrintModeText,
+} from '@codebuff/common/types/print-mode'
 import type { Subgoal } from '@codebuff/common/types/session-state'
 import type { ProjectFileContext } from '@codebuff/common/util/file'
 
@@ -247,6 +251,17 @@ export async function processStream(
   const thinkTagStream = new ThinkTagStream({
     implicitOpen: historyLeaksThinkTags(agentState.messageHistory),
   })
+  // The parser's `text` events, each a copy of text chunks the split may still
+  // be holding. Every consumer keeps the event when no chunk came before it, so
+  // one sent ahead of its held chunks shows the text twice (2026-12-07: a step
+  // with no reasoning on an armed thread held its whole reply until the step's
+  // end, after the event). They wait here until the split has let go.
+  const pendingTextEvents: PrintModeText[] = []
+  const forwardTextEvents = async () => {
+    while (pendingTextEvents.length > 0 && !thinkTagStream.holding) {
+      await onResponseChunk(pendingTextEvents.shift()!)
+    }
+  }
   const emitThinkSegments = async (segments: ThinkStreamSegment[]) => {
     for (const segment of segments) {
       if (segment.type === 'text') {
@@ -261,6 +276,7 @@ export async function processStream(
         })
       }
     }
+    await forwardTextEvents()
   }
 
   // === MUTABLE STATE ===
@@ -555,9 +571,10 @@ export async function processStream(
         // delta above went to the thinking box instead. Forwarding it raw would
         // put the scaffolding back on screen through the side door.
         const visible = stripThinkScaffolding(chunk.text)
-        if (visible !== chunk.text) {
-          return onResponseChunk({ ...chunk, text: visible })
-        }
+        pendingTextEvents.push(
+          visible === chunk.text ? chunk : { ...chunk, text: visible },
+        )
+        return forwardTextEvents()
       } else if (chunk.type === 'error') {
         // do nothing
       } else {
@@ -607,6 +624,9 @@ export async function processStream(
         }
         break
       }
+
+      // The turn's first token, whatever kind (turn-kpis.ts).
+      if (chunk.type !== 'error') noteTurnFirstToken(agentState)
 
       if (chunk.type === 'reasoning') {
         if (

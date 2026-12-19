@@ -5,6 +5,7 @@ import {
   initAnalytics,
   trackEvent,
   identifyUser,
+  resetAnalyticsIdentity,
   resetAnalyticsState,
   type AnalyticsDeps,
 } from '../analytics'
@@ -43,6 +44,7 @@ describe('analytics with PostHog alias', () => {
       isProd: true,
       createClient: () => createMockClient(),
       generateAnonymousId: () => TEST_ANONYMOUS_ID,
+      rotateAnonymousId: () => 'anon_after-logout',
     }
   }
 
@@ -141,6 +143,25 @@ describe('analytics with PostHog alias', () => {
 
       expect(identifyMock).toHaveBeenCalledTimes(1)
       expect(aliasMock).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('logout', () => {
+    test("the next account never inherits the signed-out user's identity", () => {
+      initAnalytics()
+      identifyUser('user-a')
+      resetAnalyticsIdentity()
+
+      trackEvent(AnalyticsEvent.APP_LAUNCHED)
+      expect(captureMock.mock.calls.at(-1)?.[0]).toMatchObject({
+        distinctId: 'anon_after-logout',
+      })
+
+      identifyUser('user-b')
+      expect(aliasMock).toHaveBeenLastCalledWith({
+        distinctId: 'user-b',
+        alias: 'anon_after-logout',
+      })
     })
   })
 

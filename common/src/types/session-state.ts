@@ -68,6 +68,12 @@ export type AgentState = {
    * It is not in `messageHistory` until the runtime uses it.
    */
   compactionSummary?: ConversationSummary
+  /**
+   * Whole texts of the newest tool results cut to fit context, by tool call
+   * id, then field. read_tool_output reads them (agent-runtime
+   * tool-output-cap.ts).
+   */
+  toolOutputs?: Record<string, Record<string, string>>
   /** Carried across manual compaction and resume until the next model request. */
   pendingCompactionTelemetry?: {
     id: string

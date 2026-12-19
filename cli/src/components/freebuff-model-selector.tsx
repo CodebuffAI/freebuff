@@ -504,11 +504,14 @@ export const FreebuffModelSelector: React.FC<FreebuffModelSelectorProps> = ({
       // uses two hours of balance). A free row carries no label; a 1x row reads "1x".
       // Warned when the balance cannot cover it — the same signal the dimmed
       // price carries on the other two surfaces.
-      // Less the solo-session discount, as Desktop and Web draw it.
+      // Less the solo-session discount, as Desktop and Web draw it: none on a
+      // Powerful row, which admission charges in full.
+      const placement = placementOf(model)
       const { price: rowPrice, listPrice } = freebucksRowPrice(
         freebucks,
         model.id,
         freebucksPriceFor(freebucks, model.id),
+        placement.section,
       )
       if (rowPrice !== undefined) {
         // Only the price that will be charged. The regular price is NOT
@@ -536,7 +539,7 @@ export const FreebuffModelSelector: React.FC<FreebuffModelSelectorProps> = ({
         }
       }
       // A section's own pick.
-      if (placementOf(model).recommended) {
+      if (placement.recommended) {
         details.push({ text: 'Recommended', warn: false, highlight: true })
       }
       // Beside the price it qualifies, in the warning colour. The terminal has

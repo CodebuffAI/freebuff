@@ -14,6 +14,7 @@ import {
 
 import { setProjectRoot } from '../../project-files'
 import * as authModule from '../auth'
+import { setSecretStoreForTests } from '../auth-token-store'
 import {
   clearUserCredentials,
   getUserCredentials,
@@ -46,6 +47,8 @@ describe('credentials.json is replaced atomically', () => {
   let credentialsPath: string
 
   beforeEach(() => {
+    // Never the real keychain: NODE_ENV=production runs skip its test guard.
+    setSecretStoreForTests(null)
     tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'freebuff-cred-atomic-'))
     configDir = path.join(tempRoot, 'config')
     credentialsPath = path.join(configDir, 'credentials.json')
@@ -55,6 +58,7 @@ describe('credentials.json is replaced atomically', () => {
   })
 
   afterEach(() => {
+    setSecretStoreForTests(undefined)
     fs.rmSync(tempRoot, { recursive: true, force: true })
     mock.restore()
   })
