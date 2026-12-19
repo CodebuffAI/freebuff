@@ -12,7 +12,7 @@ import {
   SITE_UPLOAD_TARGET_BYTES,
   siteUploadChunks,
 } from '../assets'
-import { SitesClient } from '../client'
+import { siteRequestTimeoutMs, SitesClient } from '../client'
 import { bundleSiteFiles } from '../local-files'
 
 const MiB = 1024 * 1024
@@ -108,6 +108,18 @@ test('the bundle lists static files by hash and size, and carries asset rules in
       size: 19,
     },
   ])
+})
+
+test('large deploys get the upload deadline even when the whole site travels inline', () => {
+  const path = '/site/environments/production'
+  const body = 'a'.repeat(MiB)
+  const deploy = path + '/deployments'
+  expect(siteRequestTimeoutMs(deploy, 'POST', body)).toBe(300_000)
+  expect(siteRequestTimeoutMs(deploy, 'POST', body.slice(1))).toBe(120_000)
+  expect(siteRequestTimeoutMs(path + '/assets/upload', 'POST', '{}')).toBe(
+    300_000,
+  )
+  expect(siteRequestTimeoutMs(path + '/assets', 'POST', body)).toBe(120_000)
 })
 
 test('a small site is still sent whole, in one deploy request', async () => {

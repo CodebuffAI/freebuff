@@ -100,6 +100,20 @@ async function preparing<T>(
  * inline. Otherwise check which files hosting lacks and upload only those.
  */
 export const SITE_WHOLE_DEPLOY_BYTES = 8 * 1024 * 1024
+
+// The final deploy can carry more bytes than a separate asset upload.
+// Give large bodies the same time on a slow uplink, without replaying a
+// mutation whose response never arrived.
+export function siteRequestTimeoutMs(path: string, method: string, body?: string) {
+  const upload =
+    method === 'POST' &&
+    (path.endsWith('/assets/upload') ||
+      (path.endsWith('/deployments') &&
+        body !== undefined &&
+        Buffer.byteLength(body) >= 1024 * 1024))
+  return upload ? 5 * 60_000 : 120_000
+}
+
 /** Upload attempts per request, for a busy, rate-limited or dropped one. */
 const UPLOAD_ATTEMPTS = 4
 const UPLOAD_RETRY_MS = [2_000, 5_000, 15_000]
@@ -201,7 +215,7 @@ export class SitesClient {
     body?: unknown,
     idempotencyKey?: string,
     signal?: AbortSignal,
-    timeoutMs = 120_000,
+    timeoutMs?: number,
   ): Promise<unknown> {
     const token = this.options.getToken()
     if (!token)
@@ -221,13 +235,16 @@ export class SitesClient {
       this.requestGuard.getStore()?.()
       let response: Response
       try {
+        const encoded = body === undefined ? undefined : JSON.stringify(body)
         response = await (this.options.fetcher ?? fetch)(
           `${this.options.host}/api/v1/sites${path}`,
           {
             method,
             redirect: 'error',
             signal: AbortSignal.any([
-              AbortSignal.timeout(timeoutMs),
+              AbortSignal.timeout(
+                timeoutMs ?? siteRequestTimeoutMs(path, method, encoded),
+              ),
               ...(signal ? [signal] : []),
             ]),
             headers: {
@@ -239,7 +256,7 @@ export class SitesClient {
               }),
               ...(requestKey ? { 'Idempotency-Key': requestKey } : {}),
             },
-            body: body === undefined ? undefined : JSON.stringify(body),
+            body: encoded,
           },
         )
       } catch (error) {
@@ -682,14 +699,12 @@ export class SitesClient {
   ) {
     for (let attempt = 1; ; attempt++) {
       try {
-        // A 16 MiB request on a slow uplink takes minutes.
         return await this.request(
           path + '/assets/upload',
           'POST',
           { files },
           undefined,
           signal,
-          5 * 60_000,
         )
       } catch (error) {
         signal?.throwIfAborted()
