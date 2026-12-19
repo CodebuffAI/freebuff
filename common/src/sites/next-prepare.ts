@@ -432,6 +432,13 @@ ${SITE_BUILD_DIRECTORY}
   };
   let userConfig;
   for (const name of ['open-next.config.ts','open-next.config.js','open-next.config.mjs']) if (await exists(join(project, name))) { userConfig = name; break; }
+  // Next type-checks this wrapper. An explicit .ts import needs a tsconfig
+  // opt-in (TS5097). Only omit it if esbuild will resolve the same file.
+  if (userConfig === 'open-next.config.ts' &&
+      !(await exists(join(project, 'open-next.config'))) &&
+      !(await exists(join(project, 'open-next.config.tsx')))) {
+    userConfig = 'open-next.config';
+  }
   const config = [
     'import { defineCloudflareConfig } from "@opennextjs/cloudflare";',
     'import r2 from "@opennextjs/cloudflare/overrides/incremental-cache/r2-incremental-cache";',

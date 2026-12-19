@@ -144,6 +144,35 @@ test.skipIf(process.platform === 'win32')(
   },
 )
 
+test('Publish includes the project OpenNext config under normal Next.js TypeScript settings', async () => {
+  const root = await fixture()
+  const config = join(root, 'open-next.config.ts')
+  await writeFile(config, 'export default { default: {} }')
+  await prepareNextSite(root, '.', undefined, { forPublish: true })
+
+  // Next checks the generated wrapper along with the project's own .ts files.
+  const ts = await import('typescript')
+  const adapter = join(root, 'adapter.d.ts')
+  await writeFile(
+    adapter,
+    "declare module '@opennextjs/cloudflare'; declare module '@opennextjs/cloudflare/*';",
+  )
+  const program = ts.createProgram(
+    [join(root, 'freebuff.open-next.config.ts'), adapter],
+    {
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      noEmit: true,
+      strict: true,
+      lib: ['lib.es5.d.ts'],
+      types: [],
+      skipLibCheck: true,
+    },
+  )
+  expect(program.getSourceFile(config)).toBeDefined()
+  expect(program.getSemanticDiagnostics().map((d) => d.messageText)).toEqual([])
+})
+
 test('prepares the same private cache and public artifact contract without replacing user configs', async () => {
   const root = await fixture()
   const result = await prepareNextSite(root)
