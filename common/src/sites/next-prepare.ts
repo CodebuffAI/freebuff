@@ -453,11 +453,12 @@ ${SITE_BUILD_DIRECTORY}
   const scripts = currentPackage.scripts;
   const buildWithoutHooks = typeof scripts.build === 'string' &&
     !scripts.prebuild && !scripts.postbuild ? scripts.build.trim() : null;
-  // A package runner can start the same nested adapter, which loses our
-  // generated config. Only recognize the bare local CLI, with no flags.
-  const adapterOnly = [
+  // Recognize only a bare local CLI, optionally launched by a package runner.
+  // Flags, version pins and compound scripts can change what would run.
+  const runsOnly = command => [
     '', 'npx ', 'npm exec ', 'npm exec -- ', 'pnpm exec ', 'bunx ', 'yarn exec ',
-  ].some(prefix => buildWithoutHooks === prefix + 'opennextjs-cloudflare build');
+  ].some(prefix => buildWithoutHooks === prefix + command);
+  const adapterOnly = runsOnly('opennextjs-cloudflare build');
   const nextBuildCommand = () => {
     // Use the logical install path, including hoisted dependencies. Resolved
     // symlink targets may contain spaces or shell metacharacters.
@@ -570,7 +571,7 @@ ${SITE_BUILD_DIRECTORY}
     // a plain build, including the Next CLI we selected for a bare adapter
     // script. Never repeat a hook or an OpenNext build override.
     const plain = nextVersion.startsWith('16.') && !userConfig &&
-      (buildWithoutHooks === 'next build' || adapterOnly);
+      (runsOnly('next build') || adapterOnly);
     const start = plain ? (await log.stat()).size : 0;
     try {
       await build();

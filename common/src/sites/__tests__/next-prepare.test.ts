@@ -294,14 +294,28 @@ test('Next 16 can use the configured webpack build without replaying custom scri
     /^(?:node|bun --no-env-file) node_modules\/next\/dist\/bin\/next build --webpack$/,
   )
 
-  // A bare OpenNext script also runs the plain Next CLI via our wrapper.
+  // A package runner can launch Next directly or via our OpenNext wrapper.
   const buildScript = 'opennextjs-cloudflare build'
-  const adapter = await fixture({ buildError, buildScript })
-  await publish(adapter)
-  expect(
-    (await preparedConfig(adapter, 'freebuff-sites-build/webpack.config.mjs'))
-      .buildCommand,
-  ).toBe(config.buildCommand)
+  for (const build of [
+    buildScript,
+    'npx next build',
+    'npm exec -- next build',
+  ]) {
+    const project = await fixture({ buildError, buildScript: build })
+    await publish(project)
+    expect(
+      (await preparedConfig(project, 'freebuff-sites-build/webpack.config.mjs'))
+        .buildCommand,
+    ).toBe(config.buildCommand)
+  }
+
+  for (const build of [
+    'npx next build --debug',
+    'npx next build && npm run check',
+  ]) {
+    const project = await fixture({ buildError, buildScript: build })
+    await expect(publish(project)).rejects.toThrow('building Next.js')
+  }
 
   // An explicit OpenNext command must never be replaced by the retry.
   const override = await fixture({ buildError, buildScript })
