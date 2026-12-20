@@ -157,8 +157,8 @@ export function carryDocBlockIds(
 
 const arraysEqual = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index])
 
-/** Above this many cells, blocks are paired by position only. */
-const MAX_PAIR_CELLS = 1_000_000
+/** Bound CPU work on a shared runner even though pairing now uses linear memory. */
+export const MAX_PAIR_CELLS = 1_000_000
 
 /**
  * Which of `before`'s blocks each of `after`'s blocks continues: the same text first (a longest
@@ -166,24 +166,55 @@ const MAX_PAIR_CELLS = 1_000_000
  * a merge's first block). Undefined: a new block.
  */
 export function pairDocBlocks(before: readonly string[], after: readonly string[]): Array<number | undefined> {
+  // Preserve the positional fallback for large replacement spans in stored block ids.
+  if (before.length * after.length > MAX_PAIR_CELLS)
+    return after.map((_, index) => index < before.length ? index : undefined)
   const pairs: Array<[number, number]> = []
-  if (before.length * after.length <= MAX_PAIR_CELLS) {
-    const width = after.length + 1
-    const lcs = new Uint32Array((before.length + 1) * width)
-    for (let i = before.length - 1; i >= 0; i--)
-      for (let j = after.length - 1; j >= 0; j--)
-        lcs[i * width + j] = before[i] === after[j] ? lcs[(i + 1) * width + j + 1] + 1 : Math.max(lcs[(i + 1) * width + j], lcs[i * width + j + 1])
-    let i = 0
-    let j = 0
-    while (i < before.length && j < after.length) {
-      if (before[i] === after[j]) {
-        pairs.push([i, j])
-        i++
-        j++
-      } else if (lcs[(i + 1) * width + j] >= lcs[i * width + j + 1]) i++
-      else j++
+  const lengths = new Uint32Array(after.length + 1)
+  const crossing = new Uint32Array(after.length + 1)
+
+  // Trace a longest common subsequence in linear space. On ties skip the old block
+  // first, as before, so repeated paragraphs keep the same ids and patch history.
+  function match(i: number, endI: number, j: number, endJ: number): void {
+    while (i < endI && j < endJ && before[i] === after[j]) pairs.push([i++, j++])
+    if (i === endI || j === endJ) return
+    if (endI - i === 1) {
+      while (j < endJ && before[i] !== after[j]) j++
+      if (j < endJ) pairs.push([i, j])
+      return
     }
+
+    // Each cell above the middle row inherits the column where its chosen path
+    // first reaches that row. Split there and reuse both rows for either half.
+    const mid = i + Math.floor((endI - i) / 2)
+    lengths.fill(0, j, endJ + 1)
+    for (let row = endI - 1; row >= i; row--) {
+      if (row === mid) {
+        for (let col = j; col <= endJ; col++) crossing[col] = col
+      }
+      let diagonal = 0
+      let diagonalCrossing = endJ
+      for (let col = endJ - 1; col >= j; col--) {
+        const down = lengths[col]
+        const downCrossing = crossing[col]
+        if (before[row] === after[col]) {
+          lengths[col] = diagonal + 1
+          if (row < mid) crossing[col] = diagonalCrossing
+        } else if (lengths[col + 1] > down) {
+          lengths[col] = lengths[col + 1]
+          if (row < mid) crossing[col] = crossing[col + 1]
+        }
+        diagonal = down
+        diagonalCrossing = downCrossing
+      }
+    }
+    if (!lengths[j]) return
+    const split = crossing[j]
+    match(i, mid, j, split)
+    match(mid, endI, split, endJ)
   }
+
+  match(0, before.length, 0, after.length)
   pairs.push([before.length, after.length])
   const out: Array<number | undefined> = Array(after.length).fill(undefined)
   let pi = 0

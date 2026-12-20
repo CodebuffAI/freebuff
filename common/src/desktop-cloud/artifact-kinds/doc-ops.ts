@@ -11,7 +11,7 @@
  */
 
 import { canonicalizePatchOp } from '../artifact-patch-op'
-import { docBlockIds, hasKeptBlockId, carryDocBlockIds, pruneBlockIds } from './doc-block-ids'
+import { carryDocBlockIds, docBlockIds, hasKeptBlockId, MAX_PAIR_CELLS, pairDocBlocks, pruneBlockIds } from './doc-block-ids'
 import {
   applyDocBodyEdit,
   docBlockHash,
@@ -934,15 +934,7 @@ function initialTracks(sources: readonly string[], ids: readonly string[]): Trac
   })
 }
 
-/** The most cells `realign` puts in its table; a wider changed stretch is not paired block by block. */
-const REALIGN_MAX_CELLS = 1_000_000
-
-/**
- * Pair blocks that kept their text, so a rewritten block keeps the hashes that named it.
- * Blocks before and after the changed stretch pair as they stand; only the stretch goes through
- * the longest-common-subsequence table, which grows as its two lengths multiplied (over a whole
- * doc of thousands of blocks it held a Cloud runner's event loop for 7-20 s per edit).
- */
+/** Pair unchanged ends directly and carry earlier hashes through edits in the middle. */
 function realign(before: readonly string[], after: readonly string[], tracks: readonly Track[]): Track[] {
   if (tracks.length !== before.length) return initialTracks(after, [])
   const n = before.length
@@ -953,53 +945,33 @@ function realign(before: readonly string[], after: readonly string[], tracks: re
   while (tail < n - head && tail < m - head && before[n - 1 - tail] === after[m - 1 - tail]) tail++
   const rows = n - head - tail
   const cols = m - head - tail
-  // Too wide to pair (a move across most of a big doc): the stretch keeps its current hashes only.
-  if (rows * cols > REALIGN_MAX_CELLS)
-    return [...tracks.slice(0, head), ...after.slice(head, m - tail).map((source) => freshTrack(source)), ...tracks.slice(n - tail)]
-  const pairs: Array<[number, number]> = []
-  for (let k = 0; k < head; k++) pairs.push([k, k])
-  if (rows > 0 && cols > 0) {
-    const width = cols + 1
-    const dp = new Int32Array((rows + 1) * width)
-    for (let i = rows - 1; i >= 0; i--) {
-      for (let j = cols - 1; j >= 0; j--) {
-        dp[i * width + j] = before[head + i] === after[head + j]
-          ? dp[(i + 1) * width + j + 1] + 1
-          : Math.max(dp[(i + 1) * width + j], dp[i * width + j + 1])
-      }
-    }
-    for (let i = 0, j = 0; i < rows && j < cols; ) {
-      if (before[head + i] === after[head + j] && dp[i * width + j] === dp[(i + 1) * width + j + 1] + 1) {
-        pairs.push([head + i, head + j])
-        i++
-        j++
-      } else if (dp[(i + 1) * width + j] >= dp[i * width + j + 1]) i++
-      else j++
-    }
+  const old = before.slice(head, n - tail)
+  const changed = after.slice(head, m - tail)
+  let middle: Track[]
+  if (rows * cols > MAX_PAIR_CELLS) {
+    // After trimming the ends, a single move shifts all intervening blocks by one.
+    // Recognize either direction in linear time. As in the LCS, skip the old block
+    // first on a tie. For other wide changes keep the existing fresh-hash fallback.
+    if (rows === cols && changed.every((source, i) => source === old[(i + 1) % rows]))
+      middle = [...tracks.slice(head + 1, n - tail), freshTrack(changed[cols - 1])]
+    else if (rows === cols && old.every((source, i) => source === changed[(i + 1) % cols]))
+      middle = [freshTrack(changed[0]), ...tracks.slice(head, n - tail - 1)]
+    else middle = changed.map(freshTrack)
+  } else {
+    middle = pairDocBlocks(old, changed).map((from, index) => {
+      const source = changed[index]
+      if (from === undefined) return freshTrack(source)
+      const track = tracks[head + from]
+      if (old[from] === source) return track
+      const hash = docBlockHash(source)
+      const accepted = new Set(track.accepted)
+      accepted.add(hash)
+      const aliases = new Set(track.aliases)
+      aliases.add(`b-${hash}`)
+      return { accepted, aliases }
+    })
   }
-  for (let k = 0; k < tail; k++) pairs.push([n - tail + k, m - tail + k])
-  const next: Track[] = []
-  let prevI = 0
-  let prevJ = 0
-  const inherit = (oldAt: number, source: string): Track => {
-    const hash = docBlockHash(source)
-    const accepted = new Set(tracks[oldAt].accepted)
-    accepted.add(hash)
-    const aliases = new Set(tracks[oldAt].aliases)
-    aliases.add(`b-${hash}`)
-    return { accepted, aliases }
-  }
-  for (const [atI, atJ] of [...pairs, [n, m] as [number, number]]) {
-    const removed = atI - prevI
-    const added = atJ - prevJ
-    const paired = Math.min(removed, added)
-    for (let k = 0; k < paired; k++) next.push(inherit(prevI + k, after[prevJ + k]))
-    for (let k = paired; k < added; k++) next.push(freshTrack(after[prevJ + k]))
-    if (atI < n) next.push(tracks[atI])
-    prevI = atI + 1
-    prevJ = atJ + 1
-  }
-  return next
+  return [...tracks.slice(0, head), ...middle, ...tracks.slice(n - tail)]
 }
 
 /**

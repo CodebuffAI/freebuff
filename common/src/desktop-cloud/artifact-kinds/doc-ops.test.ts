@@ -275,6 +275,19 @@ describe('doc patches that models send and that must still apply', () => {
     expect(out[11]).toBe('Line TEN of a long story.')
   })
 
+  test('a move across a large doc keeps the original hash on a rewritten paragraph it shifts', () => {
+    const blocks = Array.from({ length: 1200 }, (_, i) => `Paragraph ${i}.`)
+    const hash = docBlockHash(blocks[600])
+    const edited = applyDocOps(blocks.join('\n\n'), [
+      { op: 'replaceText', block: 600, find: '600', replace: 'revised' },
+      { op: 'moveBlock', block: 0, to: 1199 },
+      { op: 'replaceBlock', block: 600, hash, markdown: 'Final.' },
+    ])
+    blocks[600] = 'Final.'
+    blocks.push(blocks.shift()!)
+    expect(sources(ok(edited))).toEqual(blocks)
+  })
+
   test('a table cell op reuses the table hash from before the row insert in the same patch', () => {
     const table = '| A | B |\n| --- | --- |\n| 1 | 2 |'
     const body = `Intro\n\n${table}\n`
