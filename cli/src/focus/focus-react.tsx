@@ -81,7 +81,12 @@ export function FocusLayer({
   tabNavigation?: boolean
   children: React.ReactNode
 }) {
-  const manager = useKeyboardFocusManager()
+  // Without a provider above, the layer owns a local manager, so a
+  // single dialog can migrate before the provider is lifted to the
+  // app root. Layers that must suspend each other share a provider.
+  const providedManager = useContext(ManagerContext)
+  const [localManager] = useState(() => new KeyboardFocusManager())
+  const manager = providedManager ?? localManager
   // The id and modal flag are fixed for the lifetime of the layer.
   useLayoutEffect(
     () => manager.registerLayer(id, { modal }),
@@ -97,7 +102,11 @@ export function FocusLayer({
     else manager.focusNext()
   })
 
-  return <LayerContext.Provider value={id}>{children}</LayerContext.Provider>
+  return (
+    <ManagerContext.Provider value={manager}>
+      <LayerContext.Provider value={id}>{children}</LayerContext.Provider>
+    </ManagerContext.Provider>
+  )
 }
 
 export interface UseFocusableResult {
