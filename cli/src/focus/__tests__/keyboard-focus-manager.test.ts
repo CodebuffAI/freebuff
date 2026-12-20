@@ -211,19 +211,46 @@ describe('KeyboardFocusManager busy and disabled states', () => {
 })
 
 describe('KeyboardFocusManager registration contract', () => {
-  test('registering the same layer twice throws', () => {
+  test('registering the same layer twice is reference-counted', () => {
     const manager = managerWithComposer()
-    expect(() => manager.registerLayer('chat')).toThrow()
+    const release = manager.registerLayer('chat')
+    release()
+    expect(manager.getKeyboardOwner()?.elementId).toBe('composer')
+    manager.unregisterLayer('chat')
+    expect(manager.getSnapshot()).toEqual([])
   })
 
-  test('registering the same element twice throws', () => {
+  test('registering the same element twice is reference-counted', () => {
     const manager = managerWithComposer()
-    expect(() => manager.registerElement('chat', 'composer')).toThrow()
+    const release = manager.registerElement('chat', 'composer')
+    release()
+    expect(manager.getKeyboardOwner()?.elementId).toBe('composer')
+    manager.unregisterElement('chat', 'composer')
+    expect(manager.getKeyboardOwner()).toBeNull()
   })
 
-  test('registering an element in an unknown layer throws', () => {
+  test('releasing a registration twice does not drop the element', () => {
     const manager = new KeyboardFocusManager()
-    expect(() => manager.registerElement('nope', 'field')).toThrow()
+    manager.registerLayer('chat')
+    const release = manager.registerElement('chat', 'composer')
+    manager.registerElement('chat', 'composer')
+    release()
+    release()
+    expect(manager.getKeyboardOwner()?.elementId).toBe('composer')
+  })
+
+  test('registering an element creates its layer when missing', () => {
+    const manager = new KeyboardFocusManager()
+    manager.registerElement('dialog', 'field')
+    expect(manager.getKeyboardOwner()).toEqual({
+      layerId: 'dialog',
+      elementId: 'field',
+    })
+    const release = manager.registerLayer('dialog', { modal: true })
+    expect(manager.getSnapshot()[0].modal).toBe(true)
+    release()
+    // Releasing the explicit layer registration removes the layer.
+    expect(manager.getKeyboardOwner()).toBeNull()
   })
 
   test('the returned functions unregister layer and element', () => {

@@ -71,6 +71,7 @@ interface FocusableElement {
   order: number
   sequence: number
   enabled: boolean
+  refCount: number
 }
 
 interface FocusLayer {
@@ -78,6 +79,7 @@ interface FocusLayer {
   modal: boolean
   elements: Map<string, FocusableElement>
   focusedId: string | null
+  refCount: number
 }
 
 type Listener = () => void
@@ -102,77 +104,130 @@ export class KeyboardFocusManager {
   /**
    * Push a layer onto the stack. The new layer becomes the only
    * keyboard-active layer; layers below keep their remembered focus.
-   * Returns a function that unregisters the layer.
+   * Registering the same layer again only raises its reference count,
+   * so a React remount that registers the replacement before cleaning
+   * up the original does not lose the layer or its remembered focus.
+   * Returns a function that releases this registration.
    */
   registerLayer = (
     layerId: string,
     options: FocusLayerOptions = {},
   ): (() => void) => {
-    if (this.layers.some((layer) => layer.id === layerId)) {
-      throw new Error(`Focus layer already registered: ${layerId}`)
+    const existing = this.layers.find((layer) => layer.id === layerId)
+    if (existing) {
+      existing.refCount++
+      // An element may have created the layer implicitly before the
+      // layer component's own registration ran; adopt its options.
+      existing.modal = options.modal ?? existing.modal
+    } else {
+      this.layers.push({
+        id: layerId,
+        modal: options.modal ?? false,
+        elements: new Map(),
+        focusedId: null,
+        refCount: 1,
+      })
+      this.notify()
     }
-    this.layers.push({
-      id: layerId,
-      modal: options.modal ?? false,
-      elements: new Map(),
-      focusedId: null,
-    })
-    this.notify()
-    return () => this.unregisterLayer(layerId)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.unregisterLayer(layerId)
+    }
   }
 
-  /** Remove a layer from wherever it sits in the stack. */
+  /**
+   * Release one registration of a layer. The layer leaves the stack
+   * when its last registration is released.
+   */
   unregisterLayer = (layerId: string): void => {
     const index = this.layers.findIndex((layer) => layer.id === layerId)
     if (index === -1) return
+    const layer = this.layers[index]
+    layer.refCount--
+    if (layer.refCount > 0) return
     this.layers.splice(index, 1)
     this.notify()
   }
 
   /**
-   * Register a focusable element in a layer. The first enabled element
+   * Register a focusable element in a layer, creating the layer on
+   * top of the stack first when it does not exist yet. React runs
+   * child effects before parent effects, so an element can register
+   * before its layer component does; the layer registration that
+   * follows only raises the reference count and adopts its options.
+   * The first enabled element
    * of a layer becomes its focused element, and an autoFocus element
-   * claims focus immediately. Returns a function that unregisters the
-   * element.
+   * claims focus immediately. Registering the same element again only
+   * raises its reference count, for the same remount reason as layers.
+   * Returns a function that releases this registration.
    */
   registerElement = (
     layerId: string,
     elementId: string,
     options: FocusableOptions = {},
   ): (() => void) => {
-    const layer = this.requireLayer(layerId)
-    if (layer.elements.has(elementId)) {
-      throw new Error(
-        `Focusable element already registered: ${layerId}/${elementId}`,
-      )
+    let layer = this.layers.find((candidate) => candidate.id === layerId)
+    if (!layer) {
+      layer = {
+        id: layerId,
+        modal: false,
+        elements: new Map(),
+        focusedId: null,
+        refCount: 0,
+      }
+      this.layers.push(layer)
     }
-    const element: FocusableElement = {
-      id: elementId,
-      order: options.order ?? this.nextSequence,
-      sequence: this.nextSequence++,
-      enabled: options.enabled ?? true,
+    const existing = layer.elements.get(elementId)
+    if (existing) {
+      existing.refCount++
+      if (existing.enabled && options.autoFocus) {
+        layer.focusedId = elementId
+        this.notify()
+      }
+    } else {
+      const element: FocusableElement = {
+        id: elementId,
+        order: options.order ?? this.nextSequence,
+        sequence: this.nextSequence++,
+        enabled: options.enabled ?? true,
+        refCount: 1,
+      }
+      layer.elements.set(elementId, element)
+      if (element.enabled && (options.autoFocus || layer.focusedId === null)) {
+        layer.focusedId = elementId
+      }
+      this.notify()
     }
-    layer.elements.set(elementId, element)
-    if (element.enabled && (options.autoFocus || layer.focusedId === null)) {
-      layer.focusedId = elementId
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      this.unregisterElement(layerId, elementId)
     }
-    this.notify()
-    return () => this.unregisterElement(layerId, elementId)
   }
 
   /**
-   * Remove an element. If it was the layer's focused element, focus
+   * Release one registration of an element. When the last registration
+   * goes away and the element was the layer's focused element, focus
    * moves to the next enabled element in Tab order, wrapping around,
    * or to null when no enabled element remains.
    */
   unregisterElement = (layerId: string, elementId: string): void => {
     const layer = this.layers.find((candidate) => candidate.id === layerId)
-    if (!layer || !layer.elements.has(elementId)) return
+    const element = layer?.elements.get(elementId)
+    if (!layer || !element) return
+    element.refCount--
+    if (element.refCount > 0) return
     const ordered = this.orderedElements(layer)
     const removedIndex = ordered.findIndex((element) => element.id === elementId)
     layer.elements.delete(elementId)
     if (layer.focusedId === elementId) {
       layer.focusedId = this.nextEnabledId(layer, removedIndex - 1, 1)
+    }
+    if (layer.refCount <= 0 && layer.elements.size === 0) {
+      this.layers.splice(this.layers.indexOf(layer), 1)
     }
     this.notify()
   }
