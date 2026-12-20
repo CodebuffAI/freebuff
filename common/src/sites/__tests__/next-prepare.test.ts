@@ -153,35 +153,66 @@ test.skipIf(process.platform === 'win32')(
   },
 )
 
-test('Publish includes the project OpenNext config under strict TypeScript settings', async () => {
-  const root = await fixture()
-  const config = join(root, 'open-next.config.ts')
-  await writeFile(config, 'export default { default: {} }')
-  await prepareNextSite(root, '.', undefined, { forPublish: true })
-
-  // Next checks the generated wrapper along with the project's own .ts files.
-  const ts = await import('typescript')
-  const adapter = join(root, 'adapter.d.ts')
+async function preparedConfig(root: string) {
+  // Load the generated config as the adapter would, including its overrides.
+  const adapter = join(root, 'node_modules/@opennextjs/cloudflare')
   await writeFile(
-    adapter,
-    "declare module '@opennextjs/cloudflare'; declare module '@opennextjs/cloudflare/*';",
+    join(adapter, 'package.json'),
+    JSON.stringify({
+      type: 'module',
+      exports: { '.': './index.js', './*': './index.js' },
+    }),
   )
-  const program = ts.createProgram(
-    [join(root, 'freebuff.open-next.config.ts'), adapter],
-    {
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      noEmit: true,
-      strict: true,
-      noPropertyAccessFromIndexSignature: true,
-      lib: ['lib.es5.d.ts'],
-      types: [],
-      skipLibCheck: true,
-    },
+  await writeFile(
+    join(adapter, 'index.js'),
+    'export const defineCloudflareConfig = () => ({}); export default () => ({});',
   )
-  expect(program.getSourceFile(config)).toBeDefined()
-  expect(program.getSemanticDiagnostics().map((d) => d.messageText)).toEqual([])
-})
+  const config = await import(
+    pathToFileURL(join(root, 'freebuff.open-next.config.ts')).href
+  )
+  return config.default
+}
+
+test.each(['ts', 'js', 'mjs'])(
+  'Publish loads open-next.config.%s under strict TypeScript settings',
+  async (ext) => {
+    const root = await fixture()
+    const config = join(root, 'open-next.config.' + ext)
+    await writeFile(
+      config,
+      'export default { default: {}, buildCommand: "npm run custom" }',
+    )
+    await prepareNextSite(root, '.', undefined, { forPublish: true })
+
+    expect((await preparedConfig(root)).buildCommand).toBe('npm run custom')
+
+    // Next checks the generated wrapper along with the project's own .ts files.
+    const ts = await import('typescript')
+    const adapter = join(root, 'adapter.d.ts')
+    await writeFile(
+      adapter,
+      "declare module '@opennextjs/cloudflare'; declare module '@opennextjs/cloudflare/*';",
+    )
+    const program = ts.createProgram(
+      [join(root, 'freebuff.open-next.config.ts'), adapter],
+      {
+        module: ts.ModuleKind.ESNext,
+        moduleResolution: ts.ModuleResolutionKind.Bundler,
+        noEmit: true,
+        strict: true,
+        allowJs: false,
+        noPropertyAccessFromIndexSignature: true,
+        lib: ['lib.es5.d.ts'],
+        types: [],
+        skipLibCheck: true,
+      },
+    )
+    if (ext === 'ts') expect(program.getSourceFile(config)).toBeDefined()
+    expect(program.getSemanticDiagnostics().map((d) => d.messageText)).toEqual(
+      [],
+    )
+  },
+)
 
 test('OpenNext does not invoke its own build script or replace a project build command', async () => {
   const build = 'opennextjs-cloudflare build'
@@ -201,23 +232,7 @@ test('OpenNext does not invoke its own build script or replace a project build c
     await prepareNextSite(root, '.', undefined, { forPublish: true })
     expect(await readFile(pkg, 'utf8')).toBe(original)
 
-    // Load the generated config as the adapter would, including its overrides.
-    const adapter = join(root, 'node_modules/@opennextjs/cloudflare')
-    await writeFile(
-      join(adapter, 'package.json'),
-      JSON.stringify({
-        type: 'module',
-        exports: { '.': './index.js', './*': './index.js' },
-      }),
-    )
-    await writeFile(
-      join(adapter, 'index.js'),
-      'export const defineCloudflareConfig = () => ({}); export default () => ({});',
-    )
-    const config = await import(
-      pathToFileURL(join(root, 'freebuff.open-next.config.ts')).href
-    )
-    return config.default.buildCommand
+    return (await preparedConfig(root)).buildCommand
   }
   expect(await prepare({ build })).toMatch(
     /^(?:node|bun --no-env-file) node_modules\/next\/dist\/bin\/next build$/,

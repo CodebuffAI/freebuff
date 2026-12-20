@@ -465,7 +465,16 @@ ${SITE_BUILD_DIRECTORY}
     'import r2 from "@opennextjs/cloudflare/overrides/incremental-cache/r2-incremental-cache";',
     'import queue from "@opennextjs/cloudflare/overrides/queue/do-queue";',
     'import tags from "@opennextjs/cloudflare/overrides/tag-cache/do-sharded-tag-cache";',
-    userConfig ? 'import rawUserConfig from ' + JSON.stringify('./' + userConfig) + '; const user = rawUserConfig as Record<string, any>;' : 'const user: Record<string, any> = {};',
+    // OpenNext bundles the static import before Next type-checks the app.
+    // A JS config need not ship declarations (TS7016). Limit the directive
+    // to that import alone, leaving TS configs and the wrapper checked.
+    ...(userConfig && /\.m?js$/.test(userConfig)
+      ? ['// @ts-ignore -- Project JavaScript config may have no declaration file.']
+      : []),
+    ...(userConfig ? [
+      'import rawUserConfig from ' + JSON.stringify('./' + userConfig) + ';',
+      'const user = rawUserConfig as Record<string, any>;',
+    ] : ['const user: Record<string, any> = {};']),
     'const managed = defineCloudflareConfig({incrementalCache:r2,queue,tagCache:tags({baseShardSize:4})});',
     'export default {...' + JSON.stringify(defaults) + ',...user,...managed,default:{...user["default"],...managed.default},cloudflare:{...user["cloudflare"],...managed.cloudflare}};',
   ].join('\n');
