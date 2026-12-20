@@ -674,6 +674,19 @@ async function main(): Promise<void> {
     exitSignals: CLI_RENDERER_EXIT_SIGNALS,
     screenMode: 'alternate-screen',
   })
+  // OpenTUI's useTerminalDimensions registers one 'resize' listener per
+  // component that calls it (q.v. the call sites below) and unregisters it
+  // on unmount. A normal session mounts many of these components at once, so
+  // the cumulative live resize listeners exceed Node's default 10 and print
+  // MaxListenersExceededWarning. The count is bounded by mounted components,
+  // not a leak: raise the cap.
+  //
+  // Derivation: 15 rendered resize listener registrations were counted in
+  // cli/src (see the file list in the commit message). Cap = 15 * 3 = 45,
+  // giving 3x headroom for multiple mounted components and future call sites
+  // while staying small and documented. Chosen as a multiple of the real call
+  // site count rather than the arbitrary 100 in the prior fix.
+  renderer.setMaxListeners(45)
   renderer.once('destroy', restoreAiSdkWarnings)
 
   // Install the renderer-aware handlers before removing the startup safety net
