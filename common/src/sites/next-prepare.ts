@@ -1,3 +1,4 @@
+import { SITE_ASSET_CONFIG_PATHS, SITE_MAX_INLINE_BYTES } from './assets'
 import { SITE_BUILD_DIRECTORY } from './build-directory'
 import { SitesClientError } from './errors'
 import {
@@ -601,22 +602,26 @@ ${SITE_BUILD_DIRECTORY}
   localConfig.assets.directory = buildDirectory + '/assets';
   await generated('freebuff.wrangler.jsonc',JSON.stringify(localConfig,null,2)+'\n');
   const workerDir = join(out,'worker');
-  await rm(workerDir,{recursive:true,force:true});
   stage = 'validating and bundling the Worker with Wrangler';
   const wranglerCli = join(packageRoot('wrangler'),'bin/wrangler.js');
   const deployConfig={...localConfig,main:join(out,'deploy-entry.js'),assets:{...localConfig.assets,directory:publicDir},compatibility_flags:hostedFlags};
   delete deployConfig.durable_objects;delete deployConfig.migrations;
   const deployConfigPath=join(out,'deploy.wrangler.json');
   await writeFile(deployConfigPath,JSON.stringify(deployConfig,null,2));
-  await runSelf([wranglerCli,'deploy','--dry-run','--config',deployConfigPath,'--outdir',workerDir]);
-  const modules = [];
-  await walk(workerDir,async (path,name) => {
-    if (name.endsWith('.map') || name === 'README.md') return;
-    const type = ['.js','.mjs'].includes(extname(name)) ? 'esm' : extname(name) === '.wasm' ? 'wasm' : ['.txt','.json','.html'].includes(extname(name)) ? 'text' : null;
-    if (!type) throw safeError('Wrangler produced an unsupported Worker module. Inspect the local build log.');
-    modules.push({name,type,path:'worker/'+name});
-  });
-  if (!modules.some((module) => module.name === 'deploy-entry.js')) throw safeError('Wrangler did not produce the expected Worker entrypoint.');
+  const bundleWorker = async (minify) => {
+    await rm(workerDir,{recursive:true,force:true});
+    await runSelf([wranglerCli,'deploy','--dry-run','--config',deployConfigPath,'--outdir',workerDir,...(minify ? ['--minify'] : [])]);
+    const modules = [];
+    await walk(workerDir,async (path,name) => {
+      if (name.endsWith('.map') || name === 'README.md') return;
+      const type = ['.js','.mjs'].includes(extname(name)) ? 'esm' : extname(name) === '.wasm' ? 'wasm' : ['.txt','.json','.html'].includes(extname(name)) ? 'text' : null;
+      if (!type) throw safeError('Wrangler produced an unsupported Worker module. Inspect the local build log.');
+      modules.push({name,type,path:'worker/'+name});
+    });
+    if (!modules.some((module) => module.name === 'deploy-entry.js')) throw safeError('Wrangler did not produce the expected Worker entrypoint.');
+    return modules;
+  };
+  let modules = await bundleWorker(false);
   const cacheDir = join(out,'cache');
   await rm(cacheDir,{recursive:true,force:true});
   await mkdir(cacheDir);
@@ -635,6 +640,22 @@ ${SITE_BUILD_DIRECTORY}
       await copyFile(path,join(cacheDir,file));
       cache.push({key,path:'cache/'+file});
     });
+  }
+  // Only repeat the local dry run when smaller JS could fit this Publish.
+  // Public files can be staged separately. Rules and private cache cannot.
+  if (input.forPublish) {
+    let remaining = ${SITE_MAX_INLINE_BYTES};
+    for (const path of ${JSON.stringify(SITE_ASSET_CONFIG_PATHS)}) {
+      if (assets.includes(path)) remaining -= (await lstat(join(publicDir,path))).size;
+    }
+    for (const file of cache) remaining -= (await lstat(join(out,file.path))).size;
+    let jsBytes = 0;
+    for (const file of modules) {
+      const size = (await lstat(join(out,file.path))).size;
+      if (file.type === 'esm') jsBytes += size;
+      else remaining -= size;
+    }
+    if (remaining > 0 && jsBytes > remaining) modules = await bundleWorker(true);
   }
   const manifest={runtime:'opennext',...(realtime?{realtime:true}:{}),entrypoint:'deploy-entry.js',compatibilityDate:localConfig.compatibility_date,compatibilityFlags:hostedFlags,modules,assetsDirectory:'assets',cache,spa:false};
   await writeFile(join(out,'manifest.json'),JSON.stringify(manifest,null,2)+'\n');

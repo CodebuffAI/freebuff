@@ -12,6 +12,7 @@ import {
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { SITE_MAX_INLINE_BYTES } from '../assets'
 import { SitesClient } from '../client'
 import { bundleSite } from '../local-files'
 import { withNodeStdinProbe } from './node-transport-fixture'
@@ -58,7 +59,7 @@ test('Windows package shims use only fixed install words while native builds rem
   )
 })
 
-async function fixture({ previewSeedExit = 0 } = {}) {
+async function fixture({ previewSeedExit = 0, largeWorker = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'next-prepare-'))
   roots.push(root)
   await writeFile(
@@ -123,12 +124,16 @@ async function fixture({ previewSeedExit = 0 } = {}) {
   await writeFile(
     join(wrangler, 'wrangler.js'),
     `
-    import {mkdir,copyFile,readFile} from 'node:fs/promises';
+    import {mkdir,copyFile,readFile,writeFile} from 'node:fs/promises';
     if(!process.argv.includes('--dry-run')) process.exit(9);
     const out=process.argv[process.argv.indexOf('--outdir')+1];
     await mkdir(out,{recursive:true});
     const config=JSON.parse(await readFile(process.argv[process.argv.indexOf('--config')+1],'utf8'));
-    await copyFile(config.main,out+'/deploy-entry.js');
+    // The ordinary Worker fits with either the rules or the private cache alone.
+    if (${largeWorker} && !process.argv.includes('--minify')) {
+      const code = await readFile(config.main,'utf8');
+      await writeFile(out+'/deploy-entry.js',code.padEnd(${SITE_MAX_INLINE_BYTES} - 96));
+    } else await copyFile(config.main,out+'/deploy-entry.js');
   `,
   )
   return root
@@ -176,6 +181,24 @@ test('Publish includes the project OpenNext config under strict TypeScript setti
   )
   expect(program.getSourceFile(config)).toBeDefined()
   expect(program.getSemanticDiagnostics().map((d) => d.messageText)).toEqual([])
+})
+
+test('Publish fits the Worker and private Next.js cache together without dropping entries', async () => {
+  const root = await fixture({ largeWorker: true })
+  const result = await prepareNextSite(root, '.', undefined, { forPublish: true })
+  const bundle = await bundleSite(root, result.manifestPath)
+  expect(bundle.modules.map((m) => m.name)).toEqual(['deploy-entry.js'])
+  const entries = bundle.cache?.map((entry) =>
+    Buffer.from(entry.contentBase64, 'base64').toString(),
+  )
+  expect(entries?.sort()).toEqual([
+    '{"data":"private fetch cache"}',
+    '{"html":"private prerender"}',
+  ])
+  expect(bundle.assets?.map((asset) => asset.path)).toEqual([
+    '/_headers',
+    '/_next/static/app.js',
+  ])
 })
 
 test('a Next app using framework defaults can publish without keeping a config file', async () => {
