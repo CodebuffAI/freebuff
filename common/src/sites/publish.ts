@@ -835,9 +835,12 @@ ${SITE_BUILD_DIRECTORY}
   const packageManager = async (action) => {
     const invocation = input.commands[process.platform === 'win32' ? 'win32' : 'posix'][manager][action];
     const command = invocation.command === 'cmd.exe' ? (childEnv.ComSpec || 'cmd.exe') : invocation.command === 'bun' ? bun : invocation.command;
-    if (!standIn || action === 'build') return run(command, invocation.args, invocation.windowsVerbatimArguments);
+    // A Bun checkout can already have a production-only install. Restore
+    // its build tools without rewriting the project's package or lockfile.
+    const noSave = (standIn && action !== 'build') || (manager === 'bun' && action === 'installDev');
+    if (!noSave) return run(command, invocation.args, invocation.windowsVerbatimArguments);
     try { await run(command, [...invocation.args, '--no-save'], invocation.windowsVerbatimArguments); }
-    finally { if (!hadBunLock) await rm(bunLock, { force: true }); }
+    finally { if (standIn && !hadBunLock) await rm(bunLock, { force: true }); }
   };
   // The runtime this program runs on, for the programs it starts itself.
   const runSelf = (args) => run(process.execPath, process.versions.bun ? ['--no-env-file', ...args] : args);
@@ -852,7 +855,7 @@ ${SITE_BUILD_DIRECTORY}
     }
   };
   const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
-  // A production-only npm install can omit either tool in a TypeScript
+  // A production-only npm or Bun install can omit either tool in a TypeScript
   // Vite build. Restore missing tools before running the script once.
   if (pkg) {
     const modules = join(project, 'node_modules');
@@ -865,7 +868,7 @@ ${SITE_BUILD_DIRECTORY}
     // shell commands. The package manager still runs the original script.
     const vite = /^\s*(?:(tsc|vue-tsc)(?:\s+[\w./=:+-]+)*\s*&&\s*)?vite\s+build(?:\s|$)/.exec(build);
     const compiler = vite?.[1];
-    const needsDev = manager === 'npm' && vite &&
+    const needsDev = (manager === 'npm' || (manager === 'bun' && hasModules)) && vite &&
       (await missing('vite', 'vite') ||
         (compiler && await missing(compiler === 'tsc' ? 'typescript' : 'vue-tsc', compiler)));
     if (!hasModules || needsDev) {

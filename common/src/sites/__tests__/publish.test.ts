@@ -880,23 +880,29 @@ test.skipIf(process.platform === 'win32')(
   30_000,
 )
 
-// Run npm and a local build executable offline to exercise its dev dependency
-// selection and executable linking on a production-only checkout.
+// Use the real package managers with an offline build executable to exercise
+// dev dependency selection and executable linking on a production-only checkout.
 test.each([
-  'vite build',
-  'tsc -b && vite build',
-  'tsc --noEmit -p tsconfig.app.json && vite build',
-  'vue-tsc --build --force && vite build',
-])('Publish restores missing npm dev dependencies for %s', async (build) => {
+  ['bun', 'vite build'],
+  ['npm', 'vite build'],
+  ['npm', 'tsc -b && vite build'],
+  ['npm', 'tsc --noEmit -p tsconfig.app.json && vite build'],
+  ['npm', 'vue-tsc --build --force && vite build'],
+])('Publish restores missing %s dev dependencies for %s', async (manager, build) => {
   const vite = 'file:./vendor/vite'
   const compiler = build.startsWith('vue-tsc') ? 'vue-tsc' : 'typescript'
   const bin = compiler === 'typescript' ? 'tsc' : 'vue-tsc'
   const root = await project({
     'index.html': '<main>Source</main>',
-    '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
-    'node_modules/.package-lock.json': '{}',
+    ...(manager === 'bun'
+      ? { 'node_modules/.keep': '' }
+      : {
+          '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
+          'node_modules/.package-lock.json': '{}',
+        }),
     'package.json': JSON.stringify({
       name: 'partial-install',
+      ...(manager === 'bun' ? { packageManager: 'bun@1.3.14' } : {}),
       ...(build.startsWith(bin)
         ? { dependencies: { vite }, devDependencies: { [compiler]: 'file:./vendor/typescript' } }
         : { devDependencies: { vite } }),
@@ -925,6 +931,7 @@ test.each([
     Buffer.from(bundle.assets![0]!.contentBase64, 'base64').toString(),
   ).toBe('<main>Built</main>')
   expect(existsSync(join(root, 'package-lock.json'))).toBe(false)
+  expect(existsSync(join(root, 'bun.lock'))).toBe(false)
 }, 30_000)
 
 test('a Wrangler Worker is bundled with its assets and declared storage', async () => {
