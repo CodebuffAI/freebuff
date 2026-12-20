@@ -451,9 +451,9 @@ ${SITE_BUILD_DIRECTORY}
   // OpenNext itself, run the installed Next CLI inside the adapter instead.
   // Keep hooks and compound scripts intact. No project text enters the shell.
   const scripts = currentPackage.scripts;
-  const adapterOnly = typeof scripts.build === 'string' &&
-    scripts.build.trim() === 'opennextjs-cloudflare build' &&
-    !scripts.prebuild && !scripts.postbuild;
+  const buildWithoutHooks = typeof scripts.build === 'string' &&
+    !scripts.prebuild && !scripts.postbuild ? scripts.build.trim() : null;
+  const adapterOnly = buildWithoutHooks === 'opennextjs-cloudflare build';
   const nextBuildCommand = () => {
     // Use the logical install path, including hoisted dependencies. Resolved
     // symlink targets may contain spaces or shell metacharacters.
@@ -563,10 +563,10 @@ ${SITE_BUILD_DIRECTORY}
   if (await hasNextConfig()) {
     // Next 16 stops before compilation when its default Turbopack would
     // ignore the project's webpack config. Only retry that diagnostic for
-    // a plain build. Never repeat a hook or an OpenNext build override.
+    // a plain build, including the Next CLI we selected for a bare adapter
+    // script. Never repeat a hook or an OpenNext build override.
     const plain = nextVersion.startsWith('16.') && !userConfig &&
-      typeof scripts.build === 'string' && scripts.build.trim() === 'next build' &&
-      !scripts.prebuild && !scripts.postbuild;
+      (buildWithoutHooks === 'next build' || adapterOnly);
     const start = plain ? (await log.stat()).size : 0;
     try {
       await build();

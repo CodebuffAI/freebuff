@@ -63,6 +63,7 @@ async function fixture({
   previewSeedExit = 0,
   largeWorker = false,
   buildError = '',
+  buildScript = 'next build',
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'next-prepare-'))
   roots.push(root)
@@ -71,7 +72,7 @@ async function fixture({
     JSON.stringify({
       name: 'app',
       dependencies: { next: '16.4.1' },
-      scripts: { build: 'next build' },
+      scripts: { build: buildScript },
     }),
   )
   await writeFile(
@@ -286,6 +287,23 @@ test('Next 16 can use the configured webpack build without replaying custom scri
   expect(config.buildCommand).toMatch(
     /^(?:node|bun --no-env-file) node_modules\/next\/dist\/bin\/next build --webpack$/,
   )
+
+  // A bare OpenNext script also runs the plain Next CLI via our wrapper.
+  const buildScript = 'opennextjs-cloudflare build'
+  const adapter = await fixture({ buildError, buildScript })
+  await publish(adapter)
+  expect(
+    (await preparedConfig(adapter, 'freebuff-sites-build/webpack.config.mjs'))
+      .buildCommand,
+  ).toBe(config.buildCommand)
+
+  // An explicit OpenNext command must never be replaced by the retry.
+  const override = await fixture({ buildError, buildScript })
+  await writeFile(
+    join(override, 'open-next.config.ts'),
+    'export default { buildCommand: "npm run custom" }',
+  )
+  await expect(publish(override)).rejects.toThrow('building Next.js')
 
   const custom = await fixture({ buildError })
   const project = JSON.parse(original)
