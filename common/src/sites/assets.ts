@@ -13,6 +13,8 @@ export const SITE_MAX_ASSETS = 20_000
 export const SITE_MAX_ASSET_BYTES = 25 * 1024 * 1024
 /** Worker modules, private cache records and inline files, decoded, in one deploy body. */
 export const SITE_MAX_INLINE_BYTES = 32 * 1024 * 1024
+/** Bound the work a small compressed upload can ask of the Sites API. */
+export const SITE_UPLOAD_MAX_EXPANSION = 32
 /** Whole pages and scripts the server can require in the inline body. */
 export const SITE_MAX_INLINE_CONTENT_BYTES = 8 * 1024 * 1024
 /** Worker modules after gzip: Cloudflare's Worker size limit. */

@@ -1,12 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod/v4'
+import { gzipOnePass } from '../util/zlib-one-pass'
 import {
   isSiteAssetConfig,
   sha256Hex,
   SITE_FILE_CHANGED_MESSAGE,
   SITE_INLINE_TOO_LARGE_MESSAGE,
   SITE_MAX_INLINE_BYTES,
+  SITE_UPLOAD_MAX_EXPANSION,
   siteUploadChunks,
   type SiteAssetEntry,
 } from './assets'
@@ -101,6 +103,20 @@ async function preparing<T>(
  */
 export const SITE_WHOLE_DEPLOY_BYTES = 8 * 1024 * 1024
 
+const LARGE_UPLOAD_BYTES = 1024 * 1024
+
+// Large modules and static files cross the uplink as base64 JSON. Keep the
+// same JSON for hashing and for backends that only accept plain uploads.
+async function compressUpload(json: string) {
+  const bytes = Buffer.byteLength(json)
+  if (bytes < LARGE_UPLOAD_BYTES) return
+  // Bun's level 1 barely shrinks base64 of already compressed media.
+  const wire = await gzipOnePass(Buffer.from(json), { level: 2 })
+  return wire.length < bytes && wire.length * SITE_UPLOAD_MAX_EXPANSION >= bytes
+    ? wire
+    : undefined
+}
+
 // The final deploy can carry more bytes than a separate asset upload.
 // Give large bodies the same time on a slow uplink, without replaying a
 // mutation whose response never arrived.
@@ -110,7 +126,7 @@ export function siteRequestTimeoutMs(path: string, method: string, body?: string
     (path.endsWith('/assets/upload') ||
       (path.endsWith('/deployments') &&
         body !== undefined &&
-        Buffer.byteLength(body) >= 1024 * 1024))
+        Buffer.byteLength(body) >= LARGE_UPLOAD_BYTES))
   return upload ? 5 * 60_000 : 120_000
 }
 
@@ -230,12 +246,26 @@ export class SitesClient {
       this.options.getRetryDelayMs ?? DEFAULT_GET_RETRY_DELAY_MS
     let requestKey = idempotencyKey
     let remainingUsageWaitMs = 0
+    let encoded: string | undefined
+    try {
+      encoded = body === undefined ? undefined : JSON.stringify(body)
+    } catch {
+      throw invalid(
+        'Could not prepare the Sites request. Check arguments and workspace files.',
+      )
+    }
+    let compressed =
+      method === 'POST' &&
+      encoded &&
+      (path.endsWith('/deployments') || path.endsWith('/assets/upload'))
+        ? await compressUpload(encoded).catch(() => undefined)
+        : undefined
     // All callers construct a relative path from validated ids; no redirects may receive the bearer.
     for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw callerAbortError(signal)
       this.requestGuard.getStore()?.()
       let response: Response
       try {
-        const encoded = body === undefined ? undefined : JSON.stringify(body)
         response = await (this.options.fetcher ?? fetch)(
           `${this.options.host}/api/v1/sites${path}`,
           {
@@ -249,14 +279,14 @@ export class SitesClient {
             ]),
             headers: {
               Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
+              'Content-Type': compressed ? 'application/gzip' : 'application/json',
               'X-Freebuff-Product-Context': JSON.stringify({
                 originApp: this.options.originApp,
                 ...this.context.getStore(),
               }),
               ...(requestKey ? { 'Idempotency-Key': requestKey } : {}),
             },
-            body: encoded,
+            body: compressed ?? encoded,
           },
         )
       } catch (error) {
@@ -327,6 +357,17 @@ export class SitesClient {
         data = {}
       }
       if (!response.ok && !data.operation) {
+        // The older API refuses this media type before parsing the body or
+        // reserving an operation. Never resend an ambiguous deployment.
+        if (
+          compressed &&
+          response.status === 415 &&
+          data.error === 'invalid_content_type'
+        ) {
+          compressed = undefined
+          attempt--
+          continue
+        }
         const retryAfter = Number(response.headers.get('retry-after'))
         const retryAfterMs =
           Number.isFinite(retryAfter) && retryAfter > 0
