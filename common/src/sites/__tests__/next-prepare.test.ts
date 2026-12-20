@@ -168,13 +168,31 @@ async function preparedConfig(root: string, file = 'freebuff.open-next.config.ts
     join(adapter, 'package.json'),
     JSON.stringify({
       type: 'module',
-      exports: { '.': './index.js', './*': './index.js' },
+      exports: { '.': './index.js', './*': './dist/api/*.js' },
     }),
   )
   await writeFile(
     join(adapter, 'index.js'),
-    'export const defineCloudflareConfig = () => ({}); export default () => ({});',
+    'export const defineCloudflareConfig = () => ({});',
   )
+  await writeFile(
+    join(adapter, 'index.d.ts'),
+    'export function defineCloudflareConfig(options: unknown): { default: object; cloudflare: object };',
+  )
+  // The pinned adapter exposes these subpaths through package exports only.
+  for (const [dir, name] of [
+    ['incremental-cache', 'r2-incremental-cache'],
+    ['queue', 'do-queue'],
+    ['tag-cache', 'do-sharded-tag-cache'],
+  ] as const) {
+    const folder = join(adapter, 'dist/api/overrides', dir)
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, name + '.js'), 'export default () => ({});')
+    await writeFile(
+      join(folder, name + '.d.ts'),
+      'export default function override(options: unknown): object;',
+    )
+  }
   const config = await import(pathToFileURL(join(root, file)).href)
   return config.default
 }
@@ -194,29 +212,30 @@ test.each(['ts', 'js', 'mjs'])(
 
     // Next checks the generated wrapper along with the project's own .ts files.
     const ts = await import('typescript')
-    const adapter = join(root, 'adapter.d.ts')
-    await writeFile(
-      adapter,
-      "declare module '@opennextjs/cloudflare'; declare module '@opennextjs/cloudflare/*';",
-    )
-    const program = ts.createProgram(
-      [join(root, 'freebuff.open-next.config.ts'), adapter],
-      {
-        module: ts.ModuleKind.ESNext,
-        moduleResolution: ts.ModuleResolutionKind.Bundler,
-        noEmit: true,
-        strict: true,
-        allowJs: false,
-        noPropertyAccessFromIndexSignature: true,
-        lib: ['lib.es5.d.ts'],
-        types: [],
-        skipLibCheck: true,
-      },
-    )
-    if (ext === 'ts') expect(program.getSourceFile(config)).toBeDefined()
-    expect(program.getSemanticDiagnostics().map((d) => d.messageText)).toEqual(
-      [],
-    )
+    // A tsc step before Next can still use the older node resolver.
+    for (const moduleResolution of [
+      ts.ModuleResolutionKind.Bundler,
+      ts.ModuleResolutionKind.Node10,
+    ]) {
+      const program = ts.createProgram(
+        [join(root, 'freebuff.open-next.config.ts')],
+        {
+          module: ts.ModuleKind.ESNext,
+          moduleResolution,
+          noEmit: true,
+          strict: true,
+          allowJs: false,
+          noPropertyAccessFromIndexSignature: true,
+          lib: ['lib.es5.d.ts'],
+          types: [],
+          skipLibCheck: true,
+        },
+      )
+      if (ext === 'ts') expect(program.getSourceFile(config)).toBeDefined()
+      expect(
+        program.getSemanticDiagnostics().map((d) => d.messageText),
+      ).toEqual([])
+    }
   },
 )
 

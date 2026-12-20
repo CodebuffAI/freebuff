@@ -462,13 +462,19 @@ ${SITE_BUILD_DIRECTORY}
     return (process.versions.bun ? 'bun --no-env-file ' : 'node ') + next + '/dist/bin/next build';
   };
   const defaults = adapterOnly ? {buildCommand:nextBuildCommand()} : {};
+  // A project's tsc can run before Next updates moduleResolution. The legacy
+  // node resolver cannot follow the pinned adapter's wildcard exports. Name
+  // the same files via the logical install so it also finds their .d.ts
+  // siblings, even in a hoisted workspace or a linked pnpm installation.
+  const overrides = relative(project, join(packageDirectory('@opennextjs/cloudflare'), 'dist/api/overrides'));
+  const override = (name) => JSON.stringify('./' + slash(overrides) + '/' + name + '.js');
   // Next checks this file with the project's tsconfig. The user config is
   // a Record, so noPropertyAccessFromIndexSignature requires bracket access.
   const config = [
     'import { defineCloudflareConfig } from "@opennextjs/cloudflare";',
-    'import r2 from "@opennextjs/cloudflare/overrides/incremental-cache/r2-incremental-cache";',
-    'import queue from "@opennextjs/cloudflare/overrides/queue/do-queue";',
-    'import tags from "@opennextjs/cloudflare/overrides/tag-cache/do-sharded-tag-cache";',
+    'import r2 from ' + override('incremental-cache/r2-incremental-cache') + ';',
+    'import queue from ' + override('queue/do-queue') + ';',
+    'import tags from ' + override('tag-cache/do-sharded-tag-cache') + ';',
     // OpenNext bundles the static import before Next type-checks the app.
     // A JS config need not ship declarations (TS7016). Limit the directive
     // to that import alone, leaving TS configs and the wrapper checked.
