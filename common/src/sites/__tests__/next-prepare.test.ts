@@ -183,6 +183,52 @@ test('Publish includes the project OpenNext config under strict TypeScript setti
   expect(program.getSemanticDiagnostics().map((d) => d.messageText)).toEqual([])
 })
 
+test('OpenNext does not invoke its own build script or replace a project build command', async () => {
+  const build = 'opennextjs-cloudflare build'
+  const prepare = async (scripts: Record<string, string>, command?: string) => {
+    const root = await fixture()
+    const pkg = join(root, 'package.json')
+    const original = JSON.stringify({
+      dependencies: { next: '16.4.1' },
+      scripts,
+    })
+    await writeFile(pkg, original)
+    if (command)
+      await writeFile(
+        join(root, 'open-next.config.ts'),
+        `export default { buildCommand: ${JSON.stringify(command)} }`,
+      )
+    await prepareNextSite(root, '.', undefined, { forPublish: true })
+    expect(await readFile(pkg, 'utf8')).toBe(original)
+
+    // Load the generated config as the adapter would, including its overrides.
+    const adapter = join(root, 'node_modules/@opennextjs/cloudflare')
+    await writeFile(
+      join(adapter, 'package.json'),
+      JSON.stringify({
+        type: 'module',
+        exports: { '.': './index.js', './*': './index.js' },
+      }),
+    )
+    await writeFile(
+      join(adapter, 'index.js'),
+      'export const defineCloudflareConfig = () => ({}); export default () => ({});',
+    )
+    const config = await import(
+      pathToFileURL(join(root, 'freebuff.open-next.config.ts')).href
+    )
+    return config.default.buildCommand
+  }
+  expect(await prepare({ build })).toMatch(
+    /^(?:node|bun --no-env-file) node_modules\/next\/dist\/bin\/next build$/,
+  )
+  expect(await prepare({ build }, 'npm run custom')).toBe('npm run custom')
+  expect(await prepare({ build, prebuild: 'npm run check' })).toBeUndefined()
+  expect(await prepare({ build, postbuild: 'npm run check' })).toBeUndefined()
+  expect(await prepare({ build: build + ' && npm run check' })).toBeUndefined()
+  expect(await prepare({ build: 'next build' })).toBeUndefined()
+})
+
 test('Publish fits the Worker and private Next.js cache together without dropping entries', async () => {
   const root = await fixture({ largeWorker: true })
   const result = await prepareNextSite(root, '.', undefined, { forPublish: true })

@@ -366,13 +366,14 @@ ${SITE_BUILD_DIRECTORY}
   // no package.json for the rest of this process, so the same lookup after the
   // install still fails and a first build stops here. Nothing above the install
   // may call projectRequire.resolve or import a package by name.
-  const packageRoot = (name) => {
+  const packageDirectory = (name) => {
     for (let directory = project; ; directory = dirname(directory)) {
       const candidate = join(directory, 'node_modules', name);
-      if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
+      if (existsSync(join(candidate, 'package.json'))) return candidate;
       if (dirname(directory) === directory) throw new Error('Package not found: ' + name);
     }
   };
+  const packageRoot = (name) => realpathSync(packageDirectory(name));
   const installed = (name) => { try { return JSON.parse(readFileSync(join(packageRoot(name),'package.json'),'utf8')).version; } catch { return null; } };
   const assertSupportedNext = (version) => {
     const parts=(version||'').split('.').map(Number);
@@ -442,6 +443,21 @@ ${SITE_BUILD_DIRECTORY}
       !(await exists(join(project, 'open-next.config.tsx')))) {
     userConfig = 'open-next.config';
   }
+  // OpenNext defaults to the package's build script. When that script is
+  // OpenNext itself, run the installed Next CLI inside the adapter instead.
+  // Keep hooks and compound scripts intact. No project text enters the shell.
+  const scripts = currentPackage.scripts;
+  const adapterOnly = typeof scripts.build === 'string' &&
+    scripts.build.trim() === 'opennextjs-cloudflare build' &&
+    !scripts.prebuild && !scripts.postbuild;
+  const defaults = {};
+  if (adapterOnly) {
+    // Use the logical install path, including hoisted dependencies. Resolved
+    // symlink targets may contain spaces or shell metacharacters.
+    const next = slash(relative(project, packageDirectory('next')));
+    if (!/^(?:\.\.\/)*node_modules\/next$/.test(next)) throw new Error('Unexpected Next.js package path');
+    defaults.buildCommand = (process.versions.bun ? 'bun --no-env-file ' : 'node ') + next + '/dist/bin/next build';
+  }
   // Next checks this file with the project's tsconfig. The user config is
   // a Record, so noPropertyAccessFromIndexSignature requires bracket access.
   const config = [
@@ -451,7 +467,7 @@ ${SITE_BUILD_DIRECTORY}
     'import tags from "@opennextjs/cloudflare/overrides/tag-cache/do-sharded-tag-cache";',
     userConfig ? 'import rawUserConfig from ' + JSON.stringify('./' + userConfig) + '; const user = rawUserConfig as Record<string, any>;' : 'const user: Record<string, any> = {};',
     'const managed = defineCloudflareConfig({incrementalCache:r2,queue,tagCache:tags({baseShardSize:4})});',
-    'export default {...user,...managed,default:{...user["default"],...managed.default},cloudflare:{...user["cloudflare"],...managed.cloudflare}};',
+    'export default {...' + JSON.stringify(defaults) + ',...user,...managed,default:{...user["default"],...managed.default},cloudflare:{...user["cloudflare"],...managed.cloudflare}};',
   ].join('\n');
   await generated('freebuff.open-next.config.ts', config + '\n');
   const flags = ['nodejs_compat','global_fetch_strictly_public','enable_ctx_exports'];
