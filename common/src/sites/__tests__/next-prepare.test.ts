@@ -260,9 +260,15 @@ test('OpenNext does not invoke its own build script or replace a project build c
 
     return (await preparedConfig(root)).buildCommand
   }
-  expect(await prepare({ build })).toMatch(
+  const command = await prepare({ build })
+  expect(command).toMatch(
     /^(?:node|bun --no-env-file) node_modules\/next\/dist\/bin\/next build$/,
   )
+  for (const runner of ['npx', 'pnpm exec'])
+    expect(await prepare({ build: `${runner} ${build}` })).toBe(command)
+  expect(
+    await prepare({ build: `npx ${build} --config custom` }),
+  ).toBeUndefined()
   expect(await prepare({ build }, 'npm run custom')).toBe('npm run custom')
   expect(await prepare({ build, prebuild: 'npm run check' })).toBeUndefined()
   expect(await prepare({ build, postbuild: 'npm run check' })).toBeUndefined()

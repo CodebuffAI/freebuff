@@ -453,7 +453,11 @@ ${SITE_BUILD_DIRECTORY}
   const scripts = currentPackage.scripts;
   const buildWithoutHooks = typeof scripts.build === 'string' &&
     !scripts.prebuild && !scripts.postbuild ? scripts.build.trim() : null;
-  const adapterOnly = buildWithoutHooks === 'opennextjs-cloudflare build';
+  // A package runner can start the same nested adapter, which loses our
+  // generated config. Only recognize the bare local CLI, with no flags.
+  const adapterOnly = [
+    '', 'npx ', 'npm exec ', 'npm exec -- ', 'pnpm exec ', 'bunx ', 'yarn exec ',
+  ].some(prefix => buildWithoutHooks === prefix + 'opennextjs-cloudflare build');
   const nextBuildCommand = () => {
     // Use the logical install path, including hoisted dependencies. Resolved
     // symlink targets may contain spaces or shell metacharacters.
