@@ -63,7 +63,9 @@ export function packageInvocation(
     action === 'install' || action === 'installDev'
       ? action === 'installDev' && manager === 'npm'
         ? ['install', '--include=dev', '--no-save']
-        : ['install']
+        : action === 'installDev' && manager === 'pnpm'
+          ? ['install', '--no-prod', '--frozen-lockfile', '--filter', '.']
+          : ['install']
       : action === 'build'
         ? ['run', 'build']
         : manager === 'npm'
@@ -855,7 +857,7 @@ ${SITE_BUILD_DIRECTORY}
     }
   };
   const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
-  // A production-only npm or Bun install can omit either tool in a TypeScript
+  // A production-only install can omit either tool in a TypeScript
   // Vite build. Restore missing tools before running the script once.
   if (pkg) {
     const modules = join(project, 'node_modules');
@@ -868,7 +870,12 @@ ${SITE_BUILD_DIRECTORY}
     // shell commands. The package manager still runs the original script.
     const vite = /^\s*(?:(tsc|vue-tsc)(?:\s+[\w./=:+-]+)*\s*&&\s*)?vite\s+build(?:\s|$)/.exec(build);
     const compiler = vite?.[1];
-    const needsDev = (manager === 'npm' || (manager === 'bun' && hasModules)) && vite &&
+    // For an existing pnpm install, only restore from a project lockfile.
+    // Filter to the current project so sibling workspaces don't run installs.
+    const canRestore = manager === 'npm' ||
+      (manager === 'bun' && hasModules) ||
+      (manager === 'pnpm' && hasModules && await exists(join(project, 'pnpm-lock.yaml')));
+    const needsDev = vite && canRestore &&
       (await missing('vite', 'vite') ||
         (compiler && await missing(compiler === 'tsc' ? 'typescript' : 'vue-tsc', compiler)));
     if (!hasModules || needsDev) {

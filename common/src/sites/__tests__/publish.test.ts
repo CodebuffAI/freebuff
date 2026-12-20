@@ -783,7 +783,7 @@ test('a refused Worker startup says what to fix, from its label alone', () => {
 })
 
 test('Windows package shims use only fixed words', () => {
-  for (const action of ['install', 'build', 'wrangler'] as const) {
+  for (const action of ['install', 'installDev', 'build', 'wrangler'] as const) {
     const windows = packageInvocation('pnpm', action, 'win32')
     expect(windows.command).toBe('cmd.exe')
     expect(windows.args[3]).toMatch(/^[A-Za-z0-9@/_. -]+$/)
@@ -883,6 +883,10 @@ test.skipIf(process.platform === 'win32')(
 // Use the real package managers with an offline build executable to exercise
 // dev dependency selection and executable linking on a production-only checkout.
 test.each([
+  // pnpm isn't a prerequisite for the repo. Exercise its real lockfile where installed.
+  ...(process.platform !== 'win32' && Bun.which('pnpm')
+    ? [['pnpm', 'vite build']]
+    : []),
   ['bun', 'vite build'],
   ['npm', 'vite build'],
   ['npm', 'tsc -b && vite build'],
@@ -896,13 +900,18 @@ test.each([
     'index.html': '<main>Source</main>',
     ...(manager === 'bun'
       ? { 'node_modules/.keep': '' }
-      : {
-          '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
-          'node_modules/.package-lock.json': '{}',
-        }),
+      : manager === 'pnpm'
+        ? { '.npmrc': 'offline=true\n' }
+        : {
+            '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
+            'node_modules/.package-lock.json': '{}',
+          }),
     'package.json': JSON.stringify({
       name: 'partial-install',
       ...(manager === 'bun' ? { packageManager: 'bun@1.3.14' } : {}),
+      ...(manager === 'pnpm'
+        ? { dependencies: { typescript: 'file:./vendor/typescript' } }
+        : {}),
       ...(build.startsWith(bin)
         ? { dependencies: { vite }, devDependencies: { [compiler]: 'file:./vendor/typescript' } }
         : { devDependencies: { vite } }),
@@ -924,8 +933,19 @@ test.each([
       "fs.writeFileSync('dist/index.html', '<main>Built</main>')",
     ].join('\n'),
   })
+  const lock = join(root, 'pnpm-lock.yaml')
+  let original: string | undefined
+  if (manager === 'pnpm') {
+    execFileSync('pnpm', ['install', '--prod', '--offline', '--no-frozen-lockfile'], {
+      cwd: root,
+      timeout: 10_000,
+    })
+    original = await readFile(lock, 'utf8')
+    expect(existsSync(join(root, 'node_modules/.bin/vite'))).toBe(false)
+  }
   const result = await prepareSiteLocally(root)
   const bundle = await bundleSite(root, result.manifestPath!)
+  if (original !== undefined) expect(await readFile(lock, 'utf8')).toBe(original)
   expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
   expect(
     Buffer.from(bundle.assets![0]!.contentBase64, 'base64').toString(),
