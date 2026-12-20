@@ -13,6 +13,26 @@ export { NEXT_ADAPTER_VERSION, NEXT_WRANGLER_VERSION } from './versions'
 export const NEXT_PREPARE_MS = 15 * 60 * 1000
 export const NEXT_RESULT_PREFIX = 'FREEBUFF_NEXT_RESULT:'
 export const NEXT_ERROR_PREFIX = 'FREEBUFF_NEXT_ERROR:'
+
+// The VM can print arbitrary output. Only these fixed categories can reach
+// the Cloud Publish log, even if the project produces its own marker.
+const BUILD_ISSUE_PREFIX = 'FREEBUFF_NEXT_BUILD_ISSUE:'
+const BUILD_ISSUES = {
+  memory: ['heap out of memory', 'reached heap limit'],
+  font_fetch: ['from google fonts', 'failed to download font', 'error while requesting resource from https://fonts.'],
+  module_missing: ['module not found:', 'cannot find module', 'cannot find package'],
+  typescript: ['type error:', 'error ts', 'failed to type check'],
+  prerender: ['error occurred prerendering', 'failed to collect page data', 'error occurred generating static'],
+  webpack_conflict: ['this build is using turbopack, with a `webpack` config'],
+  compile: ['failed to compile', 'turbopack build failed'],
+  other: [],
+}
+
+export function parseNextBuildIssue(output: string): string | undefined {
+  const marker = output.split('\n').findLast((line) => line.startsWith(BUILD_ISSUE_PREFIX))
+  return Object.keys(BUILD_ISSUES).find((key) => marker === BUILD_ISSUE_PREFIX + key)
+}
+
 export type NextPreparationResult = {
   manifestPath: string
   localWranglerConfigPath: string
@@ -332,6 +352,14 @@ import { spawn } from 'node:child_process';
 let stage = 'checking the project';
 let logPath = 'freebuff-sites-build/build.log';
 let log;
+let buildIssue;
+const buildTail = async (start) => {
+  const end = (await log.stat()).size;
+  if (end <= start) return '';
+  const tail = Buffer.alloc(Math.min(end - start, 16 * 1024));
+  await log.read(tail, 0, tail.length, end - tail.length);
+  return tail.toString('utf8');
+};
 const safeError = (message) => Object.assign(new Error(message), { safe: true });
 const within = (root, path) => { const rel = relative(root, path); return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel); };
 const exists = async (path) => { try { await lstat(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } };
@@ -557,7 +585,26 @@ ${SITE_BUILD_DIRECTORY}
   // Next supports apps without a config. OpenNext requires one in the app
   // directory. Never shadow a workspace config or hide an unsupported one.
   const wrapper = 'freebuff.open-next.config.ts';
-  const build = (path = wrapper) => runSelf([adapterCli,'build','--config','freebuff.wrangler.jsonc','--openNextConfigPath',path]);
+  const build = async (path = wrapper, canRetry = false) => {
+    const start = canRetry || input.forPublish ? (await log.stat().catch(() => undefined))?.size : undefined;
+    try {
+      await runSelf([adapterCli,'build','--config','freebuff.wrangler.jsonc','--openNextConfigPath',path]);
+    } catch (error) {
+      // Look only at the current attempt on the open log. A missing diagnostic
+      // must never replace the failure or cause a retry.
+      const tail = start === undefined ? '' : await buildTail(start).catch(() => '');
+      if (canRetry && error.exitCode === 1 &&
+          tail.includes('ERROR: This build is using Turbopack, with a \x60webpack\x60 config and no \x60turbopack\x60 config.')) {
+        return 'retry-webpack';
+      }
+      if (input.forPublish) {
+        const diagnostic = tail.toLowerCase();
+        const issues = ${JSON.stringify(BUILD_ISSUES)};
+        buildIssue = Object.keys(issues).find(key => issues[key].some(fragment => diagnostic.includes(fragment))) || 'other';
+      }
+      throw error;
+    }
+  };
   const hasNextConfig = async () => {
     for (let dir = project; within(root, dir); dir = dirname(dir)) {
       if ((await readdir(dir)).some(name => /^next\.config\.(?:[cm]?[jt]s|[jt]sx|json)$/i.test(name))) return true;
@@ -572,18 +619,7 @@ ${SITE_BUILD_DIRECTORY}
     // script. Never repeat a hook or an OpenNext build override.
     const plain = nextVersion.startsWith('16.') && !userConfig &&
       (runsOnly('next build') || adapterOnly);
-    const start = plain ? (await log.stat()).size : 0;
-    try {
-      await build();
-    } catch (error) {
-      if (!plain || error.exitCode !== 1) throw error;
-      // Read only this build's bounded diagnostic tail on the open log.
-      // No log text enters the command or the preparation response.
-      const end = (await log.stat()).size;
-      if (end <= start) throw error;
-      const tail = Buffer.alloc(Math.min(end - start, 16 * 1024));
-      await log.read(tail, 0, tail.length, end - tail.length);
-      if (!tail.includes('ERROR: This build is using Turbopack, with a \x60webpack\x60 config and no \x60turbopack\x60 config.')) throw error;
+    if (await build(wrapper, plain) === 'retry-webpack') {
       const retry = buildDirectory + '/webpack.config.mjs';
       const base = slash(relative(out, join(project, wrapper)));
       await generated(retry,
@@ -734,6 +770,7 @@ ${SITE_BUILD_DIRECTORY}
   await log.close(); log=undefined;
   process.stdout.write('FREEBUFF_NEXT_RESULT:'+JSON.stringify({runtime:'opennext',manifestPath:slash(relative(root,join(out,'manifest.json'))),localWranglerConfigPath:slash(relative(root,join(project,'freebuff.wrangler.jsonc'))),...(realtime?{realtimeWranglerConfigPath:slash(relative(root,join(project,'freebuff-realtime/wrangler.jsonc')))}:{}),logPath,nextVersion,adapterVersion:input.adapterVersion})+'\n');
 } catch(error) {
+  if (buildIssue) process.stdout.write('${BUILD_ISSUE_PREFIX}' + buildIssue + '\n');
   // The message below sends people to this log, so the reason must be in it.
   if(log) { try { await log.write('\nPreparation failed at '+stage+'\n'+(error?.stack||String(error))+'\n'); await log.close(); } catch {} }
   const message=(error?.safe?error.message:'Next.js preparation failed while '+stage+'. Inspect '+logPath+' for the build error.').slice(0,4096);

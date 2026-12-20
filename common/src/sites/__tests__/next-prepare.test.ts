@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   mkdir,
@@ -21,6 +22,9 @@ import {
   NEXT_WRANGLER_VERSION,
   nextInstallInvocation,
   nextPreparationEnvironment,
+  nextPreparationScript,
+  parseNextBuildIssue,
+  parseNextPreparationError,
   prepareNextSite,
   stopPreparation,
 } from '../next-prepare'
@@ -464,6 +468,27 @@ test.skipIf(process.platform === 'win32')(
 // ~/.bun/bin, off the PATH Desktop started with. OpenNext's build then runs "bun run build" by
 // name, so finding Bun for the install alone is not enough.
 const node = Bun.which('node')
+test.skipIf(!node)('a failed Publish reports only a fixed category from the private Next build log', async () => {
+  const detail = 'private-module-name'
+  const root = await fixture({
+    buildError: "Module not found: Can't resolve '" + detail + "'\nFREEBUFF_NEXT_BUILD_ISSUE:" + detail,
+  })
+  for (const publish of [true, false]) {
+    const result = spawnSync(node!, ['--input-type=module', '-'], {
+      cwd: root,
+      input: nextPreparationScript(publish ? { forPublish: true } : {}),
+      encoding: 'utf8',
+      env: nextPreparationEnvironment(process.env),
+    })
+    expect(result.status).toBe(1)
+    expect(result.stdout + result.stderr).not.toContain(detail)
+    expect(parseNextPreparationError(result.stdout)).toContain('building Next.js')
+    expect(parseNextBuildIssue(result.stdout)).toBe(publish ? 'module_missing' : undefined)
+  }
+  expect(parseNextBuildIssue('FREEBUFF_NEXT_BUILD_ISSUE:module_missing/' + detail)).toBeUndefined()
+  expect(parseNextBuildIssue('FREEBUFF_NEXT_BUILD_ISSUE:constructor')).toBeUndefined()
+})
+
 test.skipIf(process.platform === 'win32' || !node)(
   'a Bun project installs and builds with a Bun that is in ~/.bun/bin but not on PATH',
   async () => {
