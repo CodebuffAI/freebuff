@@ -7,10 +7,10 @@
  * extracts next to the loader, tree-sitter.wasm sibling lookup misses
  * (upstream issue 1688).
  *
- * The launcher therefore passes FREEBUFF_BINARY_PATH (always) and, for
- * loader launches, FREEBUFF_LOADER_PATH + FREEBUFF_LIBRARY_PATH so the
- * broker can respawn through the same loader. Manual loader launches
- * can set the same vars; without them behaviour is unchanged.
+ * For the android loader launch, the launcher passes FREEBUFF_BINARY_PATH
+ * with FREEBUFF_LOADER_PATH + FREEBUFF_LIBRARY_PATH so the broker can respawn
+ * through the same loader. Manual loader launches can set the same vars
+ * themselves; without them behaviour is unchanged.
  */
 
 import { existsSync } from 'fs'
