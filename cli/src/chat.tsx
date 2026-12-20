@@ -2092,288 +2092,288 @@ export const Chat = ({
   return (
     <KeyboardFocusProvider>
       <FocusLayer id="chat">
-    <box
-      onMouseMove={handleMouseActivity}
-      style={{
-        flexDirection: 'column',
-        gap: 0,
-        flexGrow: 1,
-      }}
-    >
-      <scrollbox
-        ref={scrollRef as React.Ref<ScrollBoxRenderable>}
-        stickyScroll
-        stickyStart="bottom"
-        scrollX={false}
-        scrollbarOptions={{ visible: false }}
-        verticalScrollbarOptions={{
-          visible: !isStreaming && !isWaitingForResponse && hasOverflow,
-          trackOptions: { width: 1 },
-        }}
-        {...appliedScrollboxProps}
-        style={{
-          flexGrow: 1,
-          rootOptions: {
-            flexGrow: 1,
-            padding: 0,
-            gap: 0,
-            flexDirection: 'row',
-            shouldFill: true,
-            backgroundColor: 'transparent',
-          },
-          wrapperOptions: {
-            flexGrow: 1,
-            border: false,
-            shouldFill: true,
-            backgroundColor: 'transparent',
-            flexDirection: 'column',
-          },
-          contentOptions: {
-            flexDirection: 'column',
-            gap: 0,
-            shouldFill: true,
-            justifyContent: 'flex-start',
-            backgroundColor: 'transparent',
-            paddingLeft: 1,
-            paddingRight: 2,
-          },
-        }}
-      >
-        <TopBanner gitRoot={gitRoot} onSwitchToGitRoot={onSwitchToGitRoot} />
-
         <box
-          ref={headerRef as React.Ref<BoxRenderable>}
-          style={{ flexDirection: 'column' }}
+          onMouseMove={handleMouseActivity}
+          style={{
+            flexDirection: 'column',
+            gap: 0,
+            flexGrow: 1,
+          }}
         >
-          {!hasSelectedByokConnection ? (
-            <FreebuffChatHeader
-              projectRoot={getProjectRoot()}
-              session={freebuffSession}
-              lastRefund={freebuffLastRefund}
-              refundPending={freebuffRefundPending}
-            />
-          ) : (
-            <ChatHeader
-              projectRoot={getProjectRoot()}
-              animationEnabled={isHeaderVisible && inputFocused}
-            />
-          )}
-        </box>
-        <FreebuffActiveSessionSummary session={freebuffSession} />
-        {hiddenMessageCount > 0 && (
-          <LoadPreviousButton
-            hiddenCount={hiddenMessageCount}
-            onLoadMore={handleLoadPreviousMessages}
-          />
-        )}
-        {visibleTopLevelMessages.map((message, idx) => (
-          <MessageWithAgents
-            key={message.id}
-            message={message}
-            depth={0}
-            isLastMessage={idx === visibleTopLevelMessages.length - 1}
-            availableWidth={messageAvailableWidth}
-          />
-        ))}
-        {/* Pending bash messages as ghost messages (only show those not already in history) */}
-        {pendingBashMessages
-          .filter((msg) => !msg.addedToHistory)
-          .map((msg) => (
-            <PendingBashMessage key={`pending-bash-${msg.id}`} message={msg} />
-          ))}
-      </scrollbox>
-
-      <box
-        style={{
-          flexShrink: 0,
-          backgroundColor: 'transparent',
-        }}
-      >
-        {showOnboardingPrompts && !reviewMode && !freebuffControlsOpen && (
-          <SuggestedPrompts
-            onSelect={handleSelectSuggestedPrompt}
-            maxItems={isCompactHeight ? 2 : undefined}
-          />
-        )}
-
-        {/* ONE SLOT, ONE AD: a sponsored proposal replaces the display ad for
-            as long as it holds the dock (`dockProposal`). */}
-        {dockProposal && (
-          <SponsoredProposalBlock
-            key={`sponsored-dock-${dockProposal.target}`}
-            block={dockProposal}
-            availableWidth={separatorWidth}
-            run={dockRun}
-          />
-        )}
-
-        {/* Giving way to an end-of-answer card in view: the dock's rows stay,
-            blank at its collapsed height, and the held ad comes back when
-            the card leaves the view. */}
-        {!dockProposal && ads?.[0] && showInlineAds && dockYielded && (
-          <DockBlankRows height={collapsedDockHeight} />
-        )}
-
-        {!dockProposal && ads?.[0] && showInlineAds && !dockYielded && (
-          <SingleAdBanner
-            ad={ads[0]}
-            onClick={recordClick}
-            onImpression={recordImpression}
-            arm={dockPanel.arm}
-            // A takeover screen owns the keyboard and the space above the
-            // composer, so the panel is force-closed for its duration rather
-            // than fighting it for Escape.
-            expanded={dockPanel.expanded && !dockTakeoverActive}
-            chordHint={DOCK_CHORD_HINT}
-            panelRows={dockPanelRowBudget(terminalHeight, reservedDockHeight)}
-            onToggle={() => dockPanel.toggle('click')}
-            onClose={() => dockPanel.collapse('close')}
-            // One click, one event: the dock's metadata rides the click
-            // acknowledgement so the canonical server-side `ads.clicked`
-            // carries it, rather than a second client-side event beside it.
-            onDockClick={(clickedAd, from) =>
-              recordClick(clickedAd, dockPanel.clickContext(from))
-            }
-          />
-        )}
-
-        {/* The partner row sits BELOW the rotating card and above the input,
-            in the advertiser's own colour — it is a piece of our chrome next
-            to the feature it is about, not a second banner, so it does not
-            take the card's slot. Renders nothing unless the deal is live and
-            the slot filled. Aligned to the card's margins above it. */}
-        {showComposerPartnerAd && composerIntentAd && (
-          <box style={{ marginLeft: 1, marginRight: 1 }}>
-            {/* Keyed by impression: one deal's row never carries over to
-                another's answer. */}
-            <PartnerAdRow
-              key={composerIntentAd.impUrl}
-              ad={composerIntentAd}
-              width={separatorWidth}
-            />
-          </box>
-        )}
-
-        {/* Beside the ad surfaces above, never in place of one. */}
-        <ProfileSurveyBox width={separatorWidth} />
-
-        {!freebuffControlsOpen && freebuffAdmissionNotice(freebuffSession) && (
-          <text style={{ fg: theme.secondary, wrapMode: 'word' }}>
-            {freebuffAdmissionNotice(freebuffSession)}
-          </text>
-        )}
-        {inputMode === 'help' && !freebuffControlsOpen && <HelpBanner />}
-
-        {shouldShowStatusLine && (
-          <StatusBar
-            timerStartTime={timerStartTime}
-            isAtBottom={isAtBottom}
-            scrollToLatest={scrollToLatest}
-            statusIndicatorState={statusIndicatorState}
-            onStop={chatKeyboardHandlers.onInterruptStream}
-            onEndSession={() => {
-              setMessages((prev) => [
-                ...prev,
-                getSystemMessage(END_SESSION_MESSAGE),
-              ])
-              returnToFreebuffLanding().catch(() => {})
+          <scrollbox
+            ref={scrollRef as React.Ref<ScrollBoxRenderable>}
+            stickyScroll
+            stickyStart="bottom"
+            scrollX={false}
+            scrollbarOptions={{ visible: false }}
+            verticalScrollbarOptions={{
+              visible: !isStreaming && !isWaitingForResponse && hasOverflow,
+              trackOptions: { width: 1 },
             }}
-            freebuffSession={freebuffSession}
-          />
-        )}
+            {...appliedScrollboxProps}
+            style={{
+              flexGrow: 1,
+              rootOptions: {
+                flexGrow: 1,
+                padding: 0,
+                gap: 0,
+                flexDirection: 'row',
+                shouldFill: true,
+                backgroundColor: 'transparent',
+              },
+              wrapperOptions: {
+                flexGrow: 1,
+                border: false,
+                shouldFill: true,
+                backgroundColor: 'transparent',
+                flexDirection: 'column',
+              },
+              contentOptions: {
+                flexDirection: 'column',
+                gap: 0,
+                shouldFill: true,
+                justifyContent: 'flex-start',
+                backgroundColor: 'transparent',
+                paddingLeft: 1,
+                paddingRight: 2,
+              },
+            }}
+          >
+            <TopBanner gitRoot={gitRoot} onSwitchToGitRoot={onSwitchToGitRoot} />
 
-        {adReportPrompt ? (
-          <AdReportPrompt prompt={adReportPrompt} />
-        ) : freebuffControlsOpen && !askUserState ? (
-          <FreebuffChatControls />
-        ) : reviewMode ? (
-          // Review and ask_user take precedence over the session-ended banner:
-          // during the grace window the agent may still be asking to run tools
-          // or asking the user a question, and those approvals/answers must be
-          // reachable for the run to finish — otherwise the agent hangs
-          // waiting for input that can never be given.
-          <ReviewScreen
-            onSelectOption={handleReviewOptionSelect}
-            onCustom={handleReviewCustom}
-            onCancel={handleCloseReviewScreen}
-          />
-        ) : queuePanelOpen && !askUserState ? (
-          <QueuePanel
-            queuedMessages={queuedMessages}
-            onEdit={editQueuedMessage}
-            onDelete={removeQueuedMessage}
-            onMove={moveQueuedMessage}
-            onClose={handleCloseQueuePanel}
-            width={separatorWidth}
-            maxVisibleRows={isCompactHeight ? 4 : 8}
-          />
-        ) : todoPanelOpen && !askUserState && !sponsoredProposalMenuOpen ? (
-          <TodoPanel
-            messages={messages}
-            onClose={handleCloseTodoPanel}
-            maxVisibleRows={isCompactHeight ? 4 : 8}
-          />
-        ) : (
-          <>
-            <ChatInputBar
-              inputValue={inputValue}
-              cursorPosition={cursorPosition}
-              setInputValue={setInputValue}
-              inputFocused={inputFocused}
-              inputRef={inputRef}
-              inputPlaceholder={inputPlaceholder}
-              lastEditDueToNav={lastEditDueToNav}
-              hasSlashSuggestions={hasSlashSuggestions}
-              hasMentionSuggestions={hasMentionSuggestions}
-              hasSuggestionMenu={hasSuggestionMenu}
-              slashSuggestionItems={slashSuggestionItems}
-              agentSuggestionItems={agentSuggestionItems}
-              fileSuggestionItems={fileSuggestionItems}
-              slashSelectedIndex={slashSelectedIndex}
-              agentSelectedIndex={agentSelectedIndex}
-              onSlashItemClick={handleSlashItemClick}
-              onMentionItemClick={handleMentionItemClick}
-              theme={theme}
-              terminalHeight={terminalHeight}
-              separatorWidth={separatorWidth}
-              shouldCenterInputVertically={shouldCenterInputVertically}
-              inputBoxTitle={inputBoxTitle}
-              onQueuePreviewClick={openQueuePanel}
-              isCompactHeight={isCompactHeight}
-              feedbackMode={feedbackMode}
-              handleExitFeedback={handleExitFeedback}
-              handleSubmit={handleSubmit}
-              onPaste={withPasteCount(createPasteHandler({
-                text: inputValue,
-                cursorPosition,
-                onChange: setInputValue,
-                onPasteImage: chatKeyboardHandlers.onPasteImage,
-                onPasteImagePath: chatKeyboardHandlers.onPasteImagePath,
-                onPasteFilePath: chatKeyboardHandlers.onPasteFilePath,
-                onPasteLongText: (pastedText) => {
-                  const id = crypto.randomUUID()
-                  const preview = pastedText.slice(0, 100).replace(/\n/g, ' ')
-                  useChatStore.getState().addPendingTextAttachment({
-                    id,
-                    content: pastedText,
-                    preview,
-                    charCount: pastedText.length,
-                  })
-                  // Show temporary status message
-                  showClipboardMessage(
-                    `📋 Pasted text (${pastedText.length.toLocaleString()} chars)`,
-                    { durationMs: 5000 },
-                  )
-                },
-                cwd: getProjectRoot() ?? process.cwd(),
-              }))}
-              onInterruptStream={chatKeyboardHandlers.onInterruptStream}
-            />
-          </>
-        )}
-        {!hasSelectedByokConnection && <FreebuffChatFooter projectRoot={getProjectRoot()} />}
-      </box>
-    </box>
+            <box
+              ref={headerRef as React.Ref<BoxRenderable>}
+              style={{ flexDirection: 'column' }}
+            >
+              {!hasSelectedByokConnection ? (
+                <FreebuffChatHeader
+                  projectRoot={getProjectRoot()}
+                  session={freebuffSession}
+                  lastRefund={freebuffLastRefund}
+                  refundPending={freebuffRefundPending}
+                />
+              ) : (
+                <ChatHeader
+                  projectRoot={getProjectRoot()}
+                  animationEnabled={isHeaderVisible && inputFocused}
+                />
+              )}
+            </box>
+            <FreebuffActiveSessionSummary session={freebuffSession} />
+            {hiddenMessageCount > 0 && (
+              <LoadPreviousButton
+                hiddenCount={hiddenMessageCount}
+                onLoadMore={handleLoadPreviousMessages}
+              />
+            )}
+            {visibleTopLevelMessages.map((message, idx) => (
+              <MessageWithAgents
+                key={message.id}
+                message={message}
+                depth={0}
+                isLastMessage={idx === visibleTopLevelMessages.length - 1}
+                availableWidth={messageAvailableWidth}
+              />
+            ))}
+            {/* Pending bash messages as ghost messages (only show those not already in history) */}
+            {pendingBashMessages
+              .filter((msg) => !msg.addedToHistory)
+              .map((msg) => (
+                <PendingBashMessage key={`pending-bash-${msg.id}`} message={msg} />
+              ))}
+          </scrollbox>
+
+          <box
+            style={{
+              flexShrink: 0,
+              backgroundColor: 'transparent',
+            }}
+          >
+            {showOnboardingPrompts && !reviewMode && !freebuffControlsOpen && (
+              <SuggestedPrompts
+                onSelect={handleSelectSuggestedPrompt}
+                maxItems={isCompactHeight ? 2 : undefined}
+              />
+            )}
+
+            {/* ONE SLOT, ONE AD: a sponsored proposal replaces the display ad for
+                as long as it holds the dock (`dockProposal`). */}
+            {dockProposal && (
+              <SponsoredProposalBlock
+                key={`sponsored-dock-${dockProposal.target}`}
+                block={dockProposal}
+                availableWidth={separatorWidth}
+                run={dockRun}
+              />
+            )}
+
+            {/* Giving way to an end-of-answer card in view: the dock's rows stay,
+                blank at its collapsed height, and the held ad comes back when
+                the card leaves the view. */}
+            {!dockProposal && ads?.[0] && showInlineAds && dockYielded && (
+              <DockBlankRows height={collapsedDockHeight} />
+            )}
+
+            {!dockProposal && ads?.[0] && showInlineAds && !dockYielded && (
+              <SingleAdBanner
+                ad={ads[0]}
+                onClick={recordClick}
+                onImpression={recordImpression}
+                arm={dockPanel.arm}
+                // A takeover screen owns the keyboard and the space above the
+                // composer, so the panel is force-closed for its duration rather
+                // than fighting it for Escape.
+                expanded={dockPanel.expanded && !dockTakeoverActive}
+                chordHint={DOCK_CHORD_HINT}
+                panelRows={dockPanelRowBudget(terminalHeight, reservedDockHeight)}
+                onToggle={() => dockPanel.toggle('click')}
+                onClose={() => dockPanel.collapse('close')}
+                // One click, one event: the dock's metadata rides the click
+                // acknowledgement so the canonical server-side `ads.clicked`
+                // carries it, rather than a second client-side event beside it.
+                onDockClick={(clickedAd, from) =>
+                  recordClick(clickedAd, dockPanel.clickContext(from))
+                }
+              />
+            )}
+
+            {/* The partner row sits BELOW the rotating card and above the input,
+                in the advertiser's own colour — it is a piece of our chrome next
+                to the feature it is about, not a second banner, so it does not
+                take the card's slot. Renders nothing unless the deal is live and
+                the slot filled. Aligned to the card's margins above it. */}
+            {showComposerPartnerAd && composerIntentAd && (
+              <box style={{ marginLeft: 1, marginRight: 1 }}>
+                {/* Keyed by impression: one deal's row never carries over to
+                    another's answer. */}
+                <PartnerAdRow
+                  key={composerIntentAd.impUrl}
+                  ad={composerIntentAd}
+                  width={separatorWidth}
+                />
+              </box>
+            )}
+
+            {/* Beside the ad surfaces above, never in place of one. */}
+            <ProfileSurveyBox width={separatorWidth} />
+
+            {!freebuffControlsOpen && freebuffAdmissionNotice(freebuffSession) && (
+              <text style={{ fg: theme.secondary, wrapMode: 'word' }}>
+                {freebuffAdmissionNotice(freebuffSession)}
+              </text>
+            )}
+            {inputMode === 'help' && !freebuffControlsOpen && <HelpBanner />}
+
+            {shouldShowStatusLine && (
+              <StatusBar
+                timerStartTime={timerStartTime}
+                isAtBottom={isAtBottom}
+                scrollToLatest={scrollToLatest}
+                statusIndicatorState={statusIndicatorState}
+                onStop={chatKeyboardHandlers.onInterruptStream}
+                onEndSession={() => {
+                  setMessages((prev) => [
+                    ...prev,
+                    getSystemMessage(END_SESSION_MESSAGE),
+                  ])
+                  returnToFreebuffLanding().catch(() => {})
+                }}
+                freebuffSession={freebuffSession}
+              />
+            )}
+
+            {adReportPrompt ? (
+              <AdReportPrompt prompt={adReportPrompt} />
+            ) : freebuffControlsOpen && !askUserState ? (
+              <FreebuffChatControls />
+            ) : reviewMode ? (
+              // Review and ask_user take precedence over the session-ended banner:
+              // during the grace window the agent may still be asking to run tools
+              // or asking the user a question, and those approvals/answers must be
+              // reachable for the run to finish — otherwise the agent hangs
+              // waiting for input that can never be given.
+              <ReviewScreen
+                onSelectOption={handleReviewOptionSelect}
+                onCustom={handleReviewCustom}
+                onCancel={handleCloseReviewScreen}
+              />
+            ) : queuePanelOpen && !askUserState ? (
+              <QueuePanel
+                queuedMessages={queuedMessages}
+                onEdit={editQueuedMessage}
+                onDelete={removeQueuedMessage}
+                onMove={moveQueuedMessage}
+                onClose={handleCloseQueuePanel}
+                width={separatorWidth}
+                maxVisibleRows={isCompactHeight ? 4 : 8}
+              />
+            ) : todoPanelOpen && !askUserState && !sponsoredProposalMenuOpen ? (
+              <TodoPanel
+                messages={messages}
+                onClose={handleCloseTodoPanel}
+                maxVisibleRows={isCompactHeight ? 4 : 8}
+              />
+            ) : (
+              <>
+                <ChatInputBar
+                  inputValue={inputValue}
+                  cursorPosition={cursorPosition}
+                  setInputValue={setInputValue}
+                  inputFocused={inputFocused}
+                  inputRef={inputRef}
+                  inputPlaceholder={inputPlaceholder}
+                  lastEditDueToNav={lastEditDueToNav}
+                  hasSlashSuggestions={hasSlashSuggestions}
+                  hasMentionSuggestions={hasMentionSuggestions}
+                  hasSuggestionMenu={hasSuggestionMenu}
+                  slashSuggestionItems={slashSuggestionItems}
+                  agentSuggestionItems={agentSuggestionItems}
+                  fileSuggestionItems={fileSuggestionItems}
+                  slashSelectedIndex={slashSelectedIndex}
+                  agentSelectedIndex={agentSelectedIndex}
+                  onSlashItemClick={handleSlashItemClick}
+                  onMentionItemClick={handleMentionItemClick}
+                  theme={theme}
+                  terminalHeight={terminalHeight}
+                  separatorWidth={separatorWidth}
+                  shouldCenterInputVertically={shouldCenterInputVertically}
+                  inputBoxTitle={inputBoxTitle}
+                  onQueuePreviewClick={openQueuePanel}
+                  isCompactHeight={isCompactHeight}
+                  feedbackMode={feedbackMode}
+                  handleExitFeedback={handleExitFeedback}
+                  handleSubmit={handleSubmit}
+                  onPaste={withPasteCount(createPasteHandler({
+                    text: inputValue,
+                    cursorPosition,
+                    onChange: setInputValue,
+                    onPasteImage: chatKeyboardHandlers.onPasteImage,
+                    onPasteImagePath: chatKeyboardHandlers.onPasteImagePath,
+                    onPasteFilePath: chatKeyboardHandlers.onPasteFilePath,
+                    onPasteLongText: (pastedText) => {
+                      const id = crypto.randomUUID()
+                      const preview = pastedText.slice(0, 100).replace(/\n/g, ' ')
+                      useChatStore.getState().addPendingTextAttachment({
+                        id,
+                        content: pastedText,
+                        preview,
+                        charCount: pastedText.length,
+                      })
+                      // Show temporary status message
+                      showClipboardMessage(
+                        `📋 Pasted text (${pastedText.length.toLocaleString()} chars)`,
+                        { durationMs: 5000 },
+                      )
+                    },
+                    cwd: getProjectRoot() ?? process.cwd(),
+                  }))}
+                  onInterruptStream={chatKeyboardHandlers.onInterruptStream}
+                />
+              </>
+            )}
+            {!hasSelectedByokConnection && <FreebuffChatFooter projectRoot={getProjectRoot()} />}
+          </box>
+        </box>
       </FocusLayer>
     </KeyboardFocusProvider>
   )
