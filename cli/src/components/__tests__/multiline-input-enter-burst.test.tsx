@@ -25,7 +25,10 @@ afterEach(() => {
   resetReturnKeySeenForTests()
 })
 
-async function mountComposer(initial = '') {
+async function mountComposer(
+  initial = '',
+  options: { focused?: boolean; keyboardEnabled?: boolean } = {},
+) {
   const submitted: string[] = []
   // As in chat, the store subscription commits the clear in a React microtask.
   const draftStore = createStore(() => ({
@@ -45,8 +48,19 @@ async function mountComposer(initial = '') {
           submitted.push(draftStore.getState().text)
           draftStore.setState({ text: '', cursorPosition: 0 })
         }}
-        onPaste={() => {}}
-        focused
+        onPaste={(fallbackText) => {
+          if (!fallbackText) return
+          const { text, cursorPosition } = draftStore.getState()
+          draftStore.setState({
+            text:
+              text.slice(0, cursorPosition) +
+              fallbackText +
+              text.slice(cursorPosition),
+            cursorPosition: cursorPosition + fallbackText.length,
+          })
+        }}
+        focused={options.focused ?? true}
+        keyboardEnabled={options.keyboardEnabled}
       />
     )
   }
@@ -132,4 +146,26 @@ describe('MultilineInput: Returns that arrive together', () => {
       expect(composer.draft()).toBe('line one\nline two\nline three')
     },
   )
+
+  // Terminal focus loss (CSI O) sets focused=false for cursor rendering,
+  // but a multiplexer can still deliver a synthetic paste + Enter to the
+  // unfocused pane (herdr agent prompt). That Enter must submit.
+  test('unfocused with keyboardEnabled: bracketed paste + Enter submits', async () => {
+    const composer = await mountComposer('', {
+      focused: false,
+      keyboardEnabled: true,
+    })
+    await composer.read('\x1b[200~unfocused-ok\x1b[201~')
+    expect(composer.draft()).toBe('unfocused-ok')
+    await composer.read('\r')
+    expect(composer.submitted).toEqual(['unfocused-ok'])
+    expect(composer.draft()).toBe('')
+  })
+
+  test('unfocused without keyboardEnabled: Enter is still dropped', async () => {
+    const composer = await mountComposer('unfocused-ok', { focused: false })
+    await composer.read('\r')
+    expect(composer.submitted).toEqual([])
+    expect(composer.draft()).toBe('unfocused-ok')
+  })
 })

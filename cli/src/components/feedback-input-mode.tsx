@@ -132,6 +132,7 @@ const FeedbackTextSection: React.FC<FeedbackTextSectionProps> = ({
           })}
           placeholder={placeholder}
           focused={inputFocused && !isSubmitting}
+          keyboardEnabled={!isSubmitting}
           maxHeight={5}
           minHeight={3}
           ref={inputRef}
