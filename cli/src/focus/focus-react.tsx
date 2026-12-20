@@ -127,42 +127,48 @@ export function useFocusable(
   elementId: string,
   options: FocusableOptions = {},
 ): UseFocusableResult {
-  const manager = useKeyboardFocusManager()
+  const manager = useContext(ManagerContext)
   const layerId = useContext(LayerContext)
-  if (!layerId) {
-    throw new Error('useFocusable requires an enclosing FocusLayer')
-  }
   const { order, enabled = true, autoFocus = false } = options
+  // Without an enclosing layer there is nothing to register with, for
+  // example when a component is rendered alone in a test. The element
+  // then simply owns the keyboard while enabled, as it did before the
+  // manager existed.
+  const registered = manager !== null && layerId !== null
 
-  useLayoutEffect(
-    () =>
-      manager.registerElement(layerId, elementId, {
-        order,
-        enabled,
-        autoFocus,
-      }),
+  useLayoutEffect(() => {
+    if (!registered) return
+    return manager.registerElement(layerId, elementId, {
+      order,
+      enabled,
+      autoFocus,
+    })
     // Registration identity is fixed on mount; enabled and autoFocus
     // are synced by the effects below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [manager, layerId, elementId],
-  )
+  }, [manager, layerId, elementId, registered])
 
   // Sync on mount as well as on change: a remounted element may have
   // inherited the previous registration's enabled state.
   useEffect(() => {
-    manager.setElementEnabled(layerId, elementId, enabled)
-  }, [manager, layerId, elementId, enabled])
+    if (registered) manager.setElementEnabled(layerId, elementId, enabled)
+  }, [manager, layerId, elementId, enabled, registered])
 
   useEffect(() => {
-    if (autoFocus) manager.claim(layerId, elementId)
-  }, [manager, layerId, elementId, autoFocus])
+    if (registered && autoFocus) manager.claim(layerId, elementId)
+  }, [manager, layerId, elementId, autoFocus, registered])
 
-  const isKeyboardOwner = useSyncExternalStore(manager.subscribe, () =>
-    manager.isKeyboardOwner(layerId, elementId),
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      registered ? manager.subscribe(listener) : () => {},
+    [manager, registered],
+  )
+  const isKeyboardOwner = useSyncExternalStore(subscribe, () =>
+    registered ? manager.isKeyboardOwner(layerId, elementId) : enabled,
   )
   const claim = useCallback(
-    () => manager.claim(layerId, elementId),
-    [manager, layerId, elementId],
+    () => (registered ? manager.claim(layerId, elementId) : enabled),
+    [manager, layerId, elementId, registered, enabled],
   )
   return { isKeyboardOwner, claim }
 }

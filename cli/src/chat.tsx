@@ -59,6 +59,7 @@ import {
   getDockPanelLayout,
 } from '@codebuff/common/ads/inline-ad-layout'
 import { ChatInputBar } from './components/chat-input-bar'
+import { FocusLayer, KeyboardFocusProvider } from './focus/focus-react'
 import { AdReportPrompt, useAdReportPrompt } from './components/ad-report-prompt'
 import { adReports } from './ads/ad-reports'
 import { ChatHeader } from './components/chat-header'
@@ -2089,6 +2090,8 @@ export const Chat = ({
   }, [])
 
   return (
+    <KeyboardFocusProvider>
+      <FocusLayer id="chat">
     <box
       onMouseMove={handleMouseActivity}
       style={{
@@ -2371,5 +2374,7 @@ export const Chat = ({
         {!hasSelectedByokConnection && <FreebuffChatFooter projectRoot={getProjectRoot()} />}
       </box>
     </box>
+      </FocusLayer>
+    </KeyboardFocusProvider>
   )
 }
