@@ -6,8 +6,10 @@ import React, { memo } from 'react'
 
 import { useTheme } from '../../../hooks/use-theme'
 import { MultilineInput } from '../../multiline-input'
+import { useFocusable } from '../../../focus/focus-react'
 
 export interface CustomAnswerInputProps {
+  questionIndex: number
   value: string
   cursorPosition: number
   focused: boolean
@@ -19,6 +21,7 @@ export interface CustomAnswerInputProps {
 
 export const CustomAnswerInput: React.FC<CustomAnswerInputProps> = memo(
   ({
+    questionIndex,
     value,
     cursorPosition,
     focused,
@@ -28,6 +31,11 @@ export const CustomAnswerInput: React.FC<CustomAnswerInputProps> = memo(
     onPaste,
   }) => {
     const theme = useTheme()
+    const customInput = useFocusable(`custom-${questionIndex}`, {
+      order: 1,
+      enabled: focused,
+      autoFocus: focused,
+    })
 
     return (
       <box style={{ flexDirection: 'column', paddingLeft: optionIndent + 2 }}>
@@ -51,7 +59,7 @@ export const CustomAnswerInput: React.FC<CustomAnswerInputProps> = memo(
               onPaste(text)
             }
           }}
-          focused={focused}
+          focused={customInput.isKeyboardOwner}
           maxHeight={5}
           minHeight={1}
           placeholder="Type your answer..."

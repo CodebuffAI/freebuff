@@ -137,6 +137,7 @@ export const AccordionQuestion: React.FC<AccordionQuestionProps> = ({
           {/* Text input area when Custom is selected */}
           {isCustomSelected && (
             <CustomAnswerInput
+              questionIndex={questionIndex}
               value={answer?.customText || ''}
               cursorPosition={customCursorPosition}
               focused={isTypingCustom}
