@@ -350,13 +350,17 @@ try {
   const buildConflict = () => safeError('freebuff-sites-build already contains files not created by Freebuff. Rename that directory before preparing this project.');
 ${SITE_BUILD_DIRECTORY}
   logPath = slash(relative(root, join(out, 'build.log')));
-  log = await open(join(out, 'build.log'), 'w', 0o600);
+  log = await open(join(out, 'build.log'), 'w+', 0o600);
   const childEnv = Object.fromEntries(['PATH','HOME','USERPROFILE','USER','LOGNAME','SHELL','TMPDIR','TMP','TEMP','SystemRoot','ComSpec','PATHEXT','PNPM_HOME','BUN_INSTALL'].filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
   Object.assign(childEnv, { CI: '1', NEXT_TELEMETRY_DISABLED: '1', WRANGLER_SEND_METRICS: 'false' });
   const run = (command, args, windowsVerbatimArguments=false) => new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd: project, env: childEnv, windowsVerbatimArguments, stdio: ['ignore', log.fd, log.fd] });
     child.once('error', reject);
-    child.once('close', (code, signal) => code === 0 ? resolve() : reject(new Error([command, ...args].join(' ') + (signal ? ' was stopped by ' + signal : ' exited with code ' + code))));
+    child.once('close', (code, signal) => {
+      if (code === 0) return resolve();
+      const reason = signal ? ' was stopped by ' + signal : ' exited with code ' + code;
+      reject(Object.assign(new Error([command, ...args].join(' ') + reason), { exitCode: code }));
+    });
   });
   // The runtime this program runs on, for the programs it starts itself.
   const runSelf = (args) => run(process.execPath, process.versions.bun ? ['--no-env-file', ...args] : args);
@@ -450,14 +454,14 @@ ${SITE_BUILD_DIRECTORY}
   const adapterOnly = typeof scripts.build === 'string' &&
     scripts.build.trim() === 'opennextjs-cloudflare build' &&
     !scripts.prebuild && !scripts.postbuild;
-  const defaults = {};
-  if (adapterOnly) {
+  const nextBuildCommand = () => {
     // Use the logical install path, including hoisted dependencies. Resolved
     // symlink targets may contain spaces or shell metacharacters.
     const next = slash(relative(project, packageDirectory('next')));
     if (!/^(?:\.\.\/)*node_modules\/next$/.test(next)) throw new Error('Unexpected Next.js package path');
-    defaults.buildCommand = (process.versions.bun ? 'bun --no-env-file ' : 'node ') + next + '/dist/bin/next build';
-  }
+    return (process.versions.bun ? 'bun --no-env-file ' : 'node ') + next + '/dist/bin/next build';
+  };
+  const defaults = adapterOnly ? {buildCommand:nextBuildCommand()} : {};
   // Next checks this file with the project's tsconfig. The user config is
   // a Record, so noPropertyAccessFromIndexSignature requires bracket access.
   const config = [
@@ -541,7 +545,8 @@ ${SITE_BUILD_DIRECTORY}
   const adapterCli = join(packageRoot('@opennextjs/cloudflare'), 'dist/cli/index.js');
   // Next supports apps without a config. OpenNext requires one in the app
   // directory. Never shadow a workspace config or hide an unsupported one.
-  const build = () => runSelf([adapterCli,'build','--config','freebuff.wrangler.jsonc','--openNextConfigPath','freebuff.open-next.config.ts']);
+  const wrapper = 'freebuff.open-next.config.ts';
+  const build = (path = wrapper) => runSelf([adapterCli,'build','--config','freebuff.wrangler.jsonc','--openNextConfigPath',path]);
   const hasNextConfig = async () => {
     for (let dir = project; within(root, dir); dir = dirname(dir)) {
       if ((await readdir(dir)).some(name => /^next\.config\.(?:[cm]?[jt]s|[jt]sx|json)$/i.test(name))) return true;
@@ -550,7 +555,32 @@ ${SITE_BUILD_DIRECTORY}
     return false;
   };
   if (await hasNextConfig()) {
-    await build();
+    // Next 16 stops before compilation when its default Turbopack would
+    // ignore the project's webpack config. Only retry that diagnostic for
+    // a plain build. Never repeat a hook or an OpenNext build override.
+    const plain = nextVersion.startsWith('16.') && !userConfig &&
+      typeof scripts.build === 'string' && scripts.build.trim() === 'next build' &&
+      !scripts.prebuild && !scripts.postbuild;
+    const start = plain ? (await log.stat()).size : 0;
+    try {
+      await build();
+    } catch (error) {
+      if (!plain || error.exitCode !== 1) throw error;
+      // Read only this build's bounded diagnostic tail on the open log.
+      // No log text enters the command or the preparation response.
+      const end = (await log.stat()).size;
+      if (end <= start) throw error;
+      const tail = Buffer.alloc(Math.min(end - start, 16 * 1024));
+      await log.read(tail, 0, tail.length, end - tail.length);
+      if (!tail.includes('ERROR: This build is using Turbopack, with a \x60webpack\x60 config and no \x60turbopack\x60 config.')) throw error;
+      const retry = buildDirectory + '/webpack.config.mjs';
+      const base = slash(relative(out, join(project, wrapper)));
+      await generated(retry,
+        'import config from ' + JSON.stringify(base) + ';\n' +
+        'export default {...config,buildCommand:' + JSON.stringify(nextBuildCommand() + ' --webpack') + '};\n');
+      await log.write('\nRetrying next build with the project\'s webpack configuration.\n');
+      await build(retry);
+    }
   } else {
     const path = join(project, 'next.config.mjs');
     const source = '// Temporary Freebuff Sites config for OpenNext.\nexport default {};\n';

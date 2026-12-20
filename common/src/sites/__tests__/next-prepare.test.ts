@@ -59,7 +59,11 @@ test('Windows package shims use only fixed install words while native builds rem
   )
 })
 
-async function fixture({ previewSeedExit = 0, largeWorker = false } = {}) {
+async function fixture({
+  previewSeedExit = 0,
+  largeWorker = false,
+  buildError = '',
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'next-prepare-'))
   roots.push(root)
   await writeFile(
@@ -106,6 +110,10 @@ async function fixture({ previewSeedExit = 0, largeWorker = false } = {}) {
     import {existsSync} from 'node:fs';
     import {pathToFileURL} from 'node:url';
     if(process.argv.includes('populateCache')) process.exit(${previewSeedExit});
+    if(${!!buildError} && process.argv.includes('freebuff.open-next.config.ts')) {
+      console.error(${JSON.stringify(buildError)});
+      process.exit(1);
+    }
     // Like the pinned OpenNext adapter, require a config in the app directory.
     if(!existsSync('next.config.ts')) await import(pathToFileURL('next.config.mjs').href);
     for(const path of ['.next','.open-next/assets/_next/static','.open-next/cache/build-123','.open-next/cache/__fetch/build-123']) await mkdir(path,{recursive:true});
@@ -153,7 +161,7 @@ test.skipIf(process.platform === 'win32')(
   },
 )
 
-async function preparedConfig(root: string) {
+async function preparedConfig(root: string, file = 'freebuff.open-next.config.ts') {
   // Load the generated config as the adapter would, including its overrides.
   const adapter = join(root, 'node_modules/@opennextjs/cloudflare')
   await writeFile(
@@ -167,9 +175,7 @@ async function preparedConfig(root: string) {
     join(adapter, 'index.js'),
     'export const defineCloudflareConfig = () => ({}); export default () => ({});',
   )
-  const config = await import(
-    pathToFileURL(join(root, 'freebuff.open-next.config.ts')).href
-  )
+  const config = await import(pathToFileURL(join(root, file)).href)
   return config.default
 }
 
@@ -242,6 +248,33 @@ test('OpenNext does not invoke its own build script or replace a project build c
   expect(await prepare({ build, postbuild: 'npm run check' })).toBeUndefined()
   expect(await prepare({ build: build + ' && npm run check' })).toBeUndefined()
   expect(await prepare({ build: 'next build' })).toBeUndefined()
+})
+
+test('Next 16 can use the configured webpack build without replaying custom scripts or ordinary failures', async () => {
+  const buildError =
+    'ERROR: This build is using Turbopack, with a `webpack` config and no `turbopack` config.'
+  const root = await fixture({ buildError })
+  const publish = (dir: string) =>
+    prepareNextSite(dir, '.', undefined, { forPublish: true })
+  const pkg = join(root, 'package.json')
+  const original = await readFile(pkg, 'utf8')
+  await publish(root)
+  expect(await readFile(pkg, 'utf8')).toBe(original)
+  const config = await preparedConfig(
+    root,
+    'freebuff-sites-build/webpack.config.mjs',
+  )
+  expect(config.buildCommand).toMatch(
+    /^(?:node|bun --no-env-file) node_modules\/next\/dist\/bin\/next build --webpack$/,
+  )
+
+  const custom = await fixture({ buildError })
+  const project = JSON.parse(original)
+  project.scripts.prebuild = 'npm run generate'
+  await writeFile(join(custom, 'package.json'), JSON.stringify(project))
+  await expect(publish(custom)).rejects.toThrow('building Next.js')
+  const broken = await fixture({ buildError: 'Failed to compile' })
+  await expect(publish(broken)).rejects.toThrow('building Next.js')
 })
 
 test('Publish fits the Worker and private Next.js cache together without dropping entries', async () => {
