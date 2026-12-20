@@ -441,6 +441,8 @@ ${SITE_BUILD_DIRECTORY}
       !(await exists(join(project, 'open-next.config.tsx')))) {
     userConfig = 'open-next.config';
   }
+  // Next checks this file with the project's tsconfig. The user config is
+  // a Record, so noPropertyAccessFromIndexSignature requires bracket access.
   const config = [
     'import { defineCloudflareConfig } from "@opennextjs/cloudflare";',
     'import r2 from "@opennextjs/cloudflare/overrides/incremental-cache/r2-incremental-cache";',
@@ -448,7 +450,7 @@ ${SITE_BUILD_DIRECTORY}
     'import tags from "@opennextjs/cloudflare/overrides/tag-cache/do-sharded-tag-cache";',
     userConfig ? 'import rawUserConfig from ' + JSON.stringify('./' + userConfig) + '; const user = rawUserConfig as Record<string, any>;' : 'const user: Record<string, any> = {};',
     'const managed = defineCloudflareConfig({incrementalCache:r2,queue,tagCache:tags({baseShardSize:4})});',
-    'export default {...user,...managed,default:{...user.default,...managed.default},cloudflare:{...user.cloudflare,...managed.cloudflare}};',
+    'export default {...user,...managed,default:{...user["default"],...managed.default},cloudflare:{...user["cloudflare"],...managed.cloudflare}};',
   ].join('\n');
   await generated('freebuff.open-next.config.ts', config + '\n');
   const flags = ['nodejs_compat','global_fetch_strictly_public','enable_ctx_exports'];

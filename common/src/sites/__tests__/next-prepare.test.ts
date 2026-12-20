@@ -148,7 +148,7 @@ test.skipIf(process.platform === 'win32')(
   },
 )
 
-test('Publish includes the project OpenNext config under normal Next.js TypeScript settings', async () => {
+test('Publish includes the project OpenNext config under strict TypeScript settings', async () => {
   const root = await fixture()
   const config = join(root, 'open-next.config.ts')
   await writeFile(config, 'export default { default: {} }')
@@ -168,6 +168,7 @@ test('Publish includes the project OpenNext config under normal Next.js TypeScri
       moduleResolution: ts.ModuleResolutionKind.Bundler,
       noEmit: true,
       strict: true,
+      noPropertyAccessFromIndexSignature: true,
       lib: ['lib.es5.d.ts'],
       types: [],
       skipLibCheck: true,
