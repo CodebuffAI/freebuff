@@ -1,4 +1,8 @@
-import { SITE_ASSET_CONFIG_PATHS, SITE_MAX_INLINE_BYTES } from './assets'
+import {
+  SITE_ASSET_CONFIG_PATHS,
+  SITE_MAX_INLINE_BYTES,
+  SITE_MAX_INLINE_CONTENT_BYTES,
+} from './assets'
 import { SITE_BUILD_DIRECTORY } from './build-directory'
 import { SitesClientError } from './errors'
 import {
@@ -744,7 +748,7 @@ ${SITE_BUILD_DIRECTORY}
     });
   }
   // Only repeat the local dry run when smaller JS could fit this Publish.
-  // Public files can be staged separately. Rules and private cache cannot.
+  // Private cache, rules and the server's selected pages and scripts stay inline.
   if (input.forPublish) {
     let remaining = ${SITE_MAX_INLINE_BYTES};
     for (const path of ${JSON.stringify(SITE_ASSET_CONFIG_PATHS)}) {
@@ -756,6 +760,23 @@ ${SITE_BUILD_DIRECTORY}
       const size = (await lstat(join(out,file.path))).size;
       if (file.type === 'esm') jsBytes += size;
       else remaining -= size;
+    }
+    const room = remaining - jsBytes;
+    const budget = ${SITE_MAX_INLINE_CONTENT_BYTES};
+    if (room >= 0 && room < budget) {
+      // The server chooses whole files in manifest order (siteContentInlinePaths).
+      // That order can vary by client. Count only bytes guaranteed to be inline:
+      // either every candidate fits, or the first one skipped was larger than
+      // the budget left, so more than budget - largest bytes already fit.
+      let total = 0, largest = 0;
+      for (const path of assets) {
+        if (!/\.(?:html?|m?js|cjs)$/i.test(path)) continue;
+        const size = (await lstat(join(publicDir,path))).size;
+        if (size > budget) continue;
+        total += size;
+        largest = Math.max(largest, size);
+      }
+      remaining -= total <= budget ? total : budget - largest + 1;
     }
     if (remaining > 0 && jsBytes > remaining) modules = await bundleWorker(true);
   }

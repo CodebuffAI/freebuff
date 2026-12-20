@@ -65,7 +65,7 @@ test('Windows package shims use only fixed install words while native builds rem
 
 async function fixture({
   previewSeedExit = 0,
-  largeWorker = false,
+  workerBytes = 0,
   buildError = '',
   buildScript = 'next build',
 } = {}) {
@@ -142,10 +142,9 @@ async function fixture({
     const out=process.argv[process.argv.indexOf('--outdir')+1];
     await mkdir(out,{recursive:true});
     const config=JSON.parse(await readFile(process.argv[process.argv.indexOf('--config')+1],'utf8'));
-    // The ordinary Worker fits with either the rules or the private cache alone.
-    if (${largeWorker} && !process.argv.includes('--minify')) {
+    if (${workerBytes} && !process.argv.includes('--minify')) {
       const code = await readFile(config.main,'utf8');
-      await writeFile(out+'/deploy-entry.js',code.padEnd(${SITE_MAX_INLINE_BYTES} - 96));
+      await writeFile(out+'/deploy-entry.js',code.padEnd(${workerBytes}));
     } else await copyFile(config.main,out+'/deploy-entry.js');
   `,
   )
@@ -339,7 +338,8 @@ test('Next 16 can use the configured webpack build without replaying custom scri
 })
 
 test('Publish fits the Worker and private Next.js cache together without dropping entries', async () => {
-  const root = await fixture({ largeWorker: true })
+  // The ordinary Worker fits with either the rules or the private cache alone.
+  const root = await fixture({ workerBytes: SITE_MAX_INLINE_BYTES - 96 })
   const result = await prepareNextSite(root, '.', undefined, { forPublish: true })
   const bundle = await bundleSite(root, result.manifestPath)
   expect(bundle.modules.map((m) => m.name)).toEqual(['deploy-entry.js'])
@@ -354,6 +354,25 @@ test('Publish fits the Worker and private Next.js cache together without droppin
     '/_headers',
     '/_next/static/app.js',
   ])
+})
+
+test('Publish leaves room for pages and scripts required inline with the Worker', async () => {
+  // The Worker, cache and rules fit. Staging cannot remove a review page.
+  const root = await fixture({ workerBytes: SITE_MAX_INLINE_BYTES - 4096 })
+  const page = '<main>' + 'p'.repeat(8192) + '</main>'
+  await mkdir(join(root, '.open-next/assets'), { recursive: true })
+  await writeFile(join(root, '.open-next/assets/index.html'), page)
+  const result = await prepareNextSite(root, '.', undefined, { forPublish: true })
+  const bundle = await bundleSite(root, result.manifestPath)
+  const files = [...bundle.modules, ...bundle.cache!, ...bundle.assets!]
+  const bytes = files.reduce(
+    (sum, file) => sum + Buffer.from(file.contentBase64, 'base64').length,
+    0,
+  )
+  expect(bytes).toBeLessThanOrEqual(SITE_MAX_INLINE_BYTES)
+  expect(bundle.cache).toHaveLength(2)
+  const index = bundle.assets?.find((asset) => asset.path === '/index.html')
+  expect(index?.contentBase64).toBe(Buffer.from(page).toString('base64'))
 })
 
 test('a Next app using framework defaults can publish without keeping a config file', async () => {
