@@ -906,6 +906,27 @@ test.skipIf(process.platform === 'win32')(
   30_000,
 )
 
+test('the parallel Vue build still runs project checks before publishing dist', async () => {
+  const root = await project({
+    'index.html': '<main>Source</main>',
+    'dist/index.html': '<main>Stale</main>',
+    'node_modules/.keep': '',
+    'package.json': JSON.stringify({
+      dependencies: { vue: '^3', vite: '^8' },
+      scripts: {
+        prebuild: 'node -e "process.exit(1)"',
+        build: 'run-p type-check "build-only {@}" --',
+        'build-only': 'vite build',
+        'type-check': 'vue-tsc --build',
+      },
+    }),
+  })
+  const result = await prepareSiteLocally(root).catch((error: Error) =>
+    sitePublishFailureReason(error.message),
+  )
+  expect(result).toBe('failed_build_script')
+})
+
 // Use the real package managers with an offline build executable to exercise
 // dev dependency selection and executable linking on a production-only checkout.
 test.each([

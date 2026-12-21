@@ -8,7 +8,9 @@ import {
 } from './next-prepare'
 import {
   SITE_DEPLOY_MANIFEST_FILES,
+  SITE_SERVER_PACKAGES,
   SITE_VITE_BUILD_SCRIPT,
+  SITE_VUE_BUILD_SCRIPTS,
 } from './project-context'
 import {
   sitePublishFailureReason,
@@ -108,7 +110,9 @@ export function sitePreparationScript(): string {
     `const input = ${JSON.stringify({
       commands,
       manifestFiles: SITE_DEPLOY_MANIFEST_FILES,
+      serverPackages: SITE_SERVER_PACKAGES,
       viteBuildScript: SITE_VITE_BUILD_SCRIPT.source,
+      vueBuildScripts: SITE_VUE_BUILD_SCRIPTS,
       compatibilityDate: SITE_COMPATIBILITY_DATE,
       allowedFlags: SITE_ALLOWED_COMPATIBILITY_FLAGS,
     })};\n` + SITE_PREPARATION_PROGRAM
@@ -784,7 +788,11 @@ try {
   const adapter = !!build && ['@opennextjs/cloudflare', '@sveltejs/adapter-cloudflare', '@astrojs/cloudflare', '@cloudflare/vite-plugin'].some(has);
   // Still recognize Vite embedded in longer scripts. Only infer which tools
   // to install when the script starts with Vite or a supported compiler.
-  const vite = new RegExp(input.viteBuildScript).exec(build);
+  // Inspect the delegated command, but always run the original build so
+  // a failing type check still stops the publish.
+  const vueBuild = has('vue') && has('vite') && !input.serverPackages.some(has) &&
+    Object.entries(input.vueBuildScripts).every(([name, command]) => scripts[name] === command);
+  const vite = new RegExp(input.viteBuildScript).exec(vueBuild ? scripts['build-only'] : build);
   const viteBuild = has('vite') && (vite !== null || /(?:^|\s)vite\s+build(?:\s|$)/.test(build));
   const staticSite = await exists(join(project, 'index.html')) && (!pkg || viteBuild);
   const kind = manifestFile ? 'manifest' : nextApp ? 'next' : wranglerFile || adapter ? 'worker' : staticSite ? 'static' : null;

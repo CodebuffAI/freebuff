@@ -66,6 +66,20 @@ describe('Sites compatibility hints', () => {
       expect(detectSiteCompatibility(input).compatible).toBe(false)
   })
 
+  test('the Vue TypeScript build must delegate to a Vite frontend at the root', () => {
+    const compatible = (target: string, build = 'run-p type-check "build-only {@}" --') =>
+      detectSiteCompatibility({
+        files: files('index.html', 'package.json'),
+        packageJson: JSON.stringify({
+          dependencies: { vue: '^3', vite: '^8' },
+          scripts: { build, 'build-only': target, 'type-check': 'vue-tsc --build' },
+        }),
+      }).compatible
+    expect(compatible('vite build')).toBe(true)
+    expect(compatible('vite build --ssr')).toBe(false)
+    expect(compatible('vite build', 'run-p type-check server')).toBe(false)
+  })
+
   test('offers automatic OpenNext setup only for a root Next application', () => {
     expect(
       detectSiteCompatibility({
