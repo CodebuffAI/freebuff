@@ -351,7 +351,7 @@ export function nextPreparationEnvironment(
 // TypeScript loader, dependencies, filesystem or credentials.
 const NEXT_PREPARATION_PROGRAM = String.raw`
 import { readFile, writeFile, mkdir, readdir, realpath, lstat, copyFile, open, rm } from 'node:fs/promises';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, relative, join, dirname, basename, extname, isAbsolute, sep, delimiter } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -510,7 +510,16 @@ ${SITE_BUILD_DIRECTORY}
     const next = packageDirectory('next');
     if (!existsSync(join(next, 'dist/bin/next'))) return false;
     const suffixes = process.platform === 'win32' ? ['.cmd', '.exe', '.bat', '.com'] : [''];
-    const hasBin = (dir, name) => suffixes.some(ext => existsSync(join(dir, name + ext)));
+    // Restores can keep the .bin link but lose the target's execute bit.
+    // Node can still load the installed CLI as JS without changing its mode.
+    const hasBin = (dir, name) => suffixes.some(ext => {
+      const path = join(dir, name + ext);
+      try {
+        if (!statSync(path).isFile()) return false;
+        if (process.platform !== 'win32') accessSync(path, constants.X_OK);
+        return true;
+      } catch { return false; }
+    });
     const dirs = (childEnv.PATH || '').split(delimiter).map(dir => resolve(project, dir));
     if (!dirs.some(dir => hasBin(dir, manager))) return true;
     // A workspace may have its own link even when Next is hoisted.

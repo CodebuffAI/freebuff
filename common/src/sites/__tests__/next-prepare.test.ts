@@ -518,7 +518,7 @@ test.skipIf(!node || process.platform === 'win32')(
   'Publish can launch a plain, installed Next build without a package runner or bin link',
   async () => {
     const prepare = async (
-      missing: 'runner' | 'link' | 'neither',
+      missing: 'runner' | 'link' | 'execute-bit' | 'neither',
       scripts: Record<string, string> = { build: 'next build' },
       options: { preview?: boolean; customConfig?: boolean } = {},
     ) => {
@@ -528,7 +528,9 @@ test.skipIf(!node || process.platform === 'win32')(
       await writeFile(join(root, 'yarn.lock'), '# yarn lockfile v1\n')
       const cli = join(root, 'node_modules/next/dist/bin')
       await mkdir(cli, { recursive: true })
-      await writeFile(join(cli, 'next'), 'process.exit(0)')
+      await writeFile(join(cli, 'next'), 'process.exit(0)', {
+        mode: missing === 'execute-bit' ? 0o644 : 0o755,
+      })
       const bin = join(root, 'node_modules/.bin')
       await mkdir(bin)
       if (missing !== 'link') await symlink(join(cli, 'next'), join(bin, 'next'))
@@ -551,6 +553,7 @@ test.skipIf(!node || process.platform === 'win32')(
     const cli = 'node node_modules/next/dist/bin/next build'
     expect(await prepare('runner')).toBe(cli)
     expect(await prepare('link')).toBe(cli)
+    expect(await prepare('execute-bit')).toBe(cli)
     expect(await prepare('neither')).toBeUndefined()
     expect(
       await prepare('runner', { build: 'next build', prebuild: 'check' }),
