@@ -412,9 +412,11 @@ ${SITE_BUILD_DIRECTORY}
   const packageRoot = (name) => realpathSync(packageDirectory(name));
   const installed = (name) => { try { return JSON.parse(readFileSync(join(packageRoot(name),'package.json'),'utf8')).version; } catch { return null; } };
   const assertSupportedNext = (version) => {
-    const parts=(version||'').split('.').map(Number);
-    if (!((parts[0] === 15 && (parts[1] > 5 || parts[1] === 5 && parts[2] >= 28)) || (parts[0] === 16 && (parts[1] > 4 || parts[1] === 4 && parts[2] >= 1)))) {
-      throw safeError('This OpenNext adapter supports Next.js 15.5.28+ (15.x) and 16.4.1+ (16.x). Update Next.js, test the app, then prepare it again. Freebuff did not change your Next.js version.');
+    // The Cloudflare adapter's peer range still admits 15.5.28, but its
+    // pinned OpenNext builder rejects all of 15.x before running next build.
+    const [major, minor, patch] = (version || '').split('.').map(Number);
+    if (!(major === 16 && (minor > 4 || (minor === 4 && patch >= 1)))) {
+      throw safeError('This OpenNext adapter supports Next.js 16.x starting at 16.4.1. Update Next.js, test the app, then prepare it again. Freebuff did not change your Next.js version.');
     }
   };
   if(installed('next')) assertSupportedNext(installed('next'));

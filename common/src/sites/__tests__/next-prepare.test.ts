@@ -16,6 +16,7 @@ import { pathToFileURL } from 'node:url'
 import { SITE_MAX_INLINE_BYTES } from '../assets'
 import { SitesClient } from '../client'
 import { bundleSite } from '../local-files'
+import { sitePublishFailureReason } from '../publish-events'
 import { withNodeStdinProbe } from './node-transport-fixture'
 import {
   NEXT_ADAPTER_VERSION,
@@ -787,11 +788,16 @@ test('rejects projects outside the workspace and leaves credentials out of build
 
 test('unsupported installed Next versions produce an upgrade error before installing or building', async () => {
   const root = await fixture()
-  await writeFile(
-    join(root, 'node_modules/next/package.json'),
-    JSON.stringify({ name: 'next', version: '14.2.0', main: 'index.js' }),
-  )
-  await expect(prepareNextSite(root)).rejects.toThrow('Update Next.js')
+  for (const version of ['14.2.0', '15.5.28', '15.6.0', '16.4.0', '17.0.0']) {
+    await writeFile(
+      join(root, 'node_modules/next/package.json'),
+      JSON.stringify({ name: 'next', version, main: 'index.js' }),
+    )
+    const result = await prepareNextSite(root).catch((error: Error) =>
+      sitePublishFailureReason(error.message),
+    )
+    expect(result).toBe('next_version_unsupported')
+  }
   expect(
     (
       JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
