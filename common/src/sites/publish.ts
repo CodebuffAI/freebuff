@@ -937,11 +937,17 @@ ${SITE_BUILD_DIRECTORY}
     }
   }
 ${SITE_BUILD_LAUNCHER}
-  // Only replace a plain npm build before it starts. Never retry a failed
-  // script, skip a project hook or treat a Worker build as static.
-  const viteCli = async () => {
-    if (kind !== 'static' || manager !== 'npm' || build.trim() !== 'vite build' ||
-        !missingBuildLauncher('vite')) return null;
+  // Resolve every step before starting. Never retry a failed script, skip a
+  // project hook or treat a Worker build as static.
+  const viteCommands = async () => {
+    if (kind !== 'static' || manager !== 'npm') return null;
+    const typed = build.trim() === 'tsc -b && vite build';
+    if (typed) {
+      // Only recover a missing pair. Leave working launchers (including
+      // workspace overrides) alone, even if npm itself is missing.
+      if (!has('typescript') || has('tsc') ||
+          !missingBuildLauncher('tsc', false) || !missingBuildLauncher('vite', false)) return null;
+    } else if (build.trim() !== 'vite build' || !missingBuildLauncher('vite')) return null;
     // An install can have changed the project's scripts.
     const current = (await json(pkgPath)).scripts;
     if (current?.build !== build || current.prebuild || current.postbuild) return null;
@@ -949,13 +955,24 @@ ${SITE_BUILD_LAUNCHER}
     if (!dir) return null;
     const info = await json(join(dir, 'package.json'));
     const cli = join(dir, 'bin/vite.js');
-    return info.name === 'vite' && info.bin?.vite === 'bin/vite.js' && existsSync(cli) ? cli : null;
+    if (info.name !== 'vite' || info.bin?.vite !== 'bin/vite.js' || !existsSync(cli)) return null;
+    const commands = [[cli, 'build']];
+    if (typed) {
+      const typescript = installed('typescript');
+      if (!typescript) return null;
+      const pkg = await json(join(typescript, 'package.json'));
+      const tsc = join(typescript, 'bin/tsc');
+      if (pkg.name !== 'typescript' || pkg.bin?.tsc !== './bin/tsc' || !existsSync(tsc)) return null;
+      commands.unshift([tsc, '-b']);
+    }
+    return commands;
   };
   if (build) {
     stage = 'running the build script';
-    const cli = await viteCli();
-    if (cli) await runSelf([cli, 'build']);
-    else await packageManager('build');
+    const commands = await viteCommands();
+    if (commands) {
+      for (const args of commands) await runSelf(args);
+    } else await packageManager('build');
   }
 
   const copyPublic = async (source, target) => {

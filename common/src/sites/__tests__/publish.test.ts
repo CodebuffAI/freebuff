@@ -1009,6 +1009,24 @@ test.skipIf(process.platform === 'win32' || !Bun.which('node') || !Bun.which('np
     }))
     expect(prepare).toThrow()
     expect(await readFile(join(root, 'check'), 'utf8')).toBe('failed')
+
+    // The project template gates Vite on tsc. A restored checkout may
+    // have both packages but neither launcher, and a stale dist from before.
+    await writeFile(join(root, 'package.json'), JSON.stringify({
+      devDependencies: { ...pkg.devDependencies, typescript: '^5' },
+      scripts: { build: 'tsc -b && vite build' },
+    }))
+    const compiler = join(root, 'node_modules/typescript')
+    await mkdir(join(compiler, 'bin'), { recursive: true })
+    await writeFile(join(compiler, 'package.json'), JSON.stringify({
+      name: 'typescript', bin: { tsc: './bin/tsc' },
+    }))
+    await writeFile(join(compiler, 'bin/tsc'),
+      "if (process.argv[2] !== '-b' || !require('fs').existsSync('valid')) process.exit(1)")
+    expect(prepare).toThrow()
+    await writeFile(join(root, 'valid'), '')
+    await rm(join(root, 'dist'), { recursive: true })
+    expect(parseSitePreparationOutput(prepare()).kind).toBe('static')
   },
 )
 
