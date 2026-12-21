@@ -25,6 +25,9 @@ export type IntegrationConnection = {
   accounts: IntegrationAccount[]
 }
 
+/** Handles of the accounts a chat chose, keyed by app slug. The runtime enforces them. */
+export type IntegrationAccountSelections = Readonly<Record<string, string>>
+
 export type IntegrationsOverview = {
   /** False when this environment has no integrations configured. */
   available: boolean
