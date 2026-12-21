@@ -29,6 +29,11 @@ const BUILD_ISSUES = {
   prerender: ['error occurred prerendering', 'failed to collect page data', 'error occurred generating static'],
   webpack_conflict: ['this build is using turbopack, with a `webpack` config'],
   compile: ['failed to compile', 'turbopack build failed'],
+  cli_option: ['error: unknown option '],
+  // When there is no specific cause, report the furthest phase visible
+  // in the bounded tail. Both banners can appear in the same attempt.
+  bundle: ['opennext — generating bundle'],
+  app_build: ['opennext — building next.js app'],
   other: [],
 }
 
@@ -497,9 +502,9 @@ ${SITE_BUILD_DIRECTORY}
     '', 'npx ', 'npm exec ', 'npm exec -- ', 'pnpm exec ', 'bunx ', 'yarn exec ',
   ].some(prefix => buildWithoutHooks === prefix + command);
   // Next 16 no longer runs lint during builds and rejects --no-lint before
-  // compilation. Only normalize this exact script. Keep separate lint steps.
+  // compilation. Match the same bare command through a local package runner.
   const useNextCli = runsOnly('opennextjs-cloudflare build') ||
-    (nextVersion.startsWith('16.') && buildWithoutHooks === 'next build --no-lint');
+    (nextVersion.startsWith('16.') && runsOnly('next build --no-lint'));
   const nextBuildCommand = () => {
     // Use the logical install path, including hoisted dependencies. Resolved
     // symlink targets may contain spaces or shell metacharacters.

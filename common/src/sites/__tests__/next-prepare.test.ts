@@ -293,6 +293,10 @@ test('OpenNext does not invoke its own build script or replace a project build c
 
   const legacy = 'next build --no-lint'
   expect(await prepare({ build: legacy })).toBe(command)
+  expect(await prepare({ build: 'npx ' + legacy })).toBe(command)
+  expect(await prepare({ build: 'pnpm exec ' + legacy })).toBe(command)
+  expect(await prepare({ build: 'npx next@15 build --no-lint' })).toBeUndefined()
+  expect(await prepare({ build: 'npx ' + legacy + ' && npm run check' })).toBeUndefined()
   expect(await prepare({ build: legacy }, 'npm run custom')).toBe('npm run custom')
   expect(await prepare({ build: legacy, prebuild: 'npm run lint' })).toBeUndefined()
   expect(await prepare({ build: 'eslint . && ' + legacy })).toBeUndefined()
@@ -322,6 +326,7 @@ test('Next 16 can use the configured webpack build without replaying custom scri
   for (const build of [
     buildScript,
     'next build --no-lint',
+    'npx next build --no-lint',
     'npx next build',
     'npm exec -- next build',
   ]) {
@@ -508,25 +513,47 @@ test.skipIf(process.platform === 'win32')(
 // ~/.bun/bin, off the PATH Desktop started with. OpenNext's build then runs "bun run build" by
 // name, so finding Bun for the install alone is not enough.
 const node = Bun.which('node')
+function failedBuild(root: string, publish: boolean) {
+  const result = spawnSync(node!, ['--input-type=module', '-'], {
+    cwd: root,
+    input: nextPreparationScript(publish ? { forPublish: true } : {}),
+    encoding: 'utf8',
+    env: nextPreparationEnvironment(process.env),
+  })
+  expect(result.status).toBe(1)
+  return result
+}
+
 test.skipIf(!node)('a failed Publish reports only a fixed category from the private Next build log', async () => {
   const detail = 'private-module-name'
   const root = await fixture({
     buildError: "Module not found: Can't resolve '" + detail + "'\nFREEBUFF_NEXT_BUILD_ISSUE:" + detail,
   })
   for (const publish of [true, false]) {
-    const result = spawnSync(node!, ['--input-type=module', '-'], {
-      cwd: root,
-      input: nextPreparationScript(publish ? { forPublish: true } : {}),
-      encoding: 'utf8',
-      env: nextPreparationEnvironment(process.env),
-    })
-    expect(result.status).toBe(1)
+    const result = failedBuild(root, publish)
     expect(result.stdout + result.stderr).not.toContain(detail)
     expect(parseNextPreparationError(result.stdout)).toContain('building Next.js')
     expect(parseNextBuildIssue(result.stdout)).toBe(publish ? 'module_missing' : undefined)
   }
   expect(parseNextBuildIssue('FREEBUFF_NEXT_BUILD_ISSUE:module_missing/' + detail)).toBeUndefined()
   expect(parseNextBuildIssue('FREEBUFF_NEXT_BUILD_ISSUE:constructor')).toBeUndefined()
+})
+
+test.skipIf(!node)('Next diagnostics prefer the specific failure, then the last OpenNext phase', async () => {
+  const app = 'OpenNext — Building Next.js app'
+  const bundle = app + '\nOpenNext — Generating bundle'
+  for (const [log, issue] of [
+    [app, 'app_build'],
+    [bundle, 'bundle'],
+    [bundle + '\nModule not found: private-detail', 'module_missing'],
+    [app + "\nerror: unknown option '--private-detail'", 'cli_option'],
+    ['private-detail', 'other'],
+  ] as const) {
+    const root = await fixture({ buildError: log })
+    const result = failedBuild(root, true)
+    expect(result.stdout + result.stderr).not.toContain('private-detail')
+    expect(parseNextBuildIssue(result.stdout)).toBe(issue)
+  }
 })
 
 test.skipIf(process.platform === 'win32' || !node)(
