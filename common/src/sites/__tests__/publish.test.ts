@@ -983,6 +983,7 @@ test.each([
   ['bun', 'vite build'],
   ['npm', 'vite build'],
   ['npm', 'npm exec -- vite build'],
+  ['npm', 'npm run build:client'],
   ['npm', 'tsc -b && vite build'],
   ['npm', 'tsc -b && npx vite build'],
   ['npm', 'tsc -b&&vite build&&node --version'],
@@ -1012,7 +1013,7 @@ test.each([
       ...(build.startsWith(bin)
         ? { dependencies: { vite }, devDependencies: { [compiler]: 'file:./vendor/typescript' } }
         : { devDependencies: { vite } }),
-      scripts: { build },
+      scripts: { build, 'build:client': 'vite build' },
     }),
     'vendor/typescript/package.json': JSON.stringify({
       name: compiler, version: '5.9.3', bin: { [bin]: 'tsc.cjs' },

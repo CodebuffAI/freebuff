@@ -14,6 +14,11 @@ export const SITE_VITE_BUILD_SCRIPT = new RegExp(
   String.raw`^\s*(?:${runner}${typeCheck})?${runner}vite\s+build(?=\s|&&|$)`,
 )
 
+// Follow one root script only. Forwarded flags can change the output or
+// select a server build, so both the delegation and its target must be exact.
+export const SITE_VITE_BUILD_ALIAS =
+  /^(?:npm|pnpm|yarn|bun) run (build-only|build:client|build:web)$/
+
 // The create-vue TypeScript starter runs the type check and Vite in
 // parallel. A build-only script on its own says nothing about what runs.
 export const SITE_VUE_BUILD_SCRIPTS = {
@@ -141,11 +146,13 @@ export function detectSiteCompatibility(input: {
     Object.entries(SITE_VUE_BUILD_SCRIPTS).every(
       ([name, command]) => scripts[name] === command,
     )
+  const alias = SITE_VITE_BUILD_ALIAS.exec(build.trim())?.[1]
   if (
     names.has('index.html') &&
     (!names.has('package.json') ||
       (has('vite') &&
         (vueBuild ||
+          (alias && scripts[alias] === 'vite build') ||
           SITE_VITE_BUILD_SCRIPT.test(build) ||
           /(?:^|\s)vite\s+build(?:\s|$)/.test(build))))
   )

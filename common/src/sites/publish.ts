@@ -9,6 +9,7 @@ import {
 import {
   SITE_DEPLOY_MANIFEST_FILES,
   SITE_SERVER_PACKAGES,
+  SITE_VITE_BUILD_ALIAS,
   SITE_VITE_BUILD_SCRIPT,
   SITE_VUE_BUILD_SCRIPTS,
 } from './project-context'
@@ -111,6 +112,7 @@ export function sitePreparationScript(): string {
       commands,
       manifestFiles: SITE_DEPLOY_MANIFEST_FILES,
       serverPackages: SITE_SERVER_PACKAGES,
+      viteBuildAlias: SITE_VITE_BUILD_ALIAS.source,
       viteBuildScript: SITE_VITE_BUILD_SCRIPT.source,
       vueBuildScripts: SITE_VUE_BUILD_SCRIPTS,
       compatibilityDate: SITE_COMPATIBILITY_DATE,
@@ -790,10 +792,13 @@ try {
   // to install when the script starts with Vite or a supported compiler.
   // Inspect the delegated command, but always run the original build so
   // a failing type check still stops the publish.
-  const vueBuild = has('vue') && has('vite') && !input.serverPackages.some(has) &&
+  const alias = new RegExp(input.viteBuildAlias).exec(build.trim())?.[1];
+  const vueBuild = has('vue') &&
     Object.entries(input.vueBuildScripts).every(([name, command]) => scripts[name] === command);
+  const delegatedVite = has('vite') && !input.serverPackages.some(has) &&
+    (vueBuild || (alias && scripts[alias] === 'vite build'));
   const viteScript = new RegExp(input.viteBuildScript);
-  const vite = viteScript.exec(vueBuild ? scripts['build-only'] : build);
+  const vite = viteScript.exec(delegatedVite ? 'vite build' : build);
   const viteBuild = has('vite') && (vite !== null || /(?:^|\s)vite\s+build(?:\s|$)/.test(build));
   const staticSite = await exists(join(project, 'index.html')) && (!pkg || viteBuild);
   const kind = manifestFile ? 'manifest' : nextApp ? 'next' : wranglerFile || adapter ? 'worker' : staticSite ? 'static' : null;

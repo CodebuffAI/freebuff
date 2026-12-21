@@ -75,6 +75,23 @@ describe('Sites compatibility hints', () => {
       expect(detectSiteCompatibility(input).compatible).toBe(false)
   })
 
+  test('a delegated Vite build needs an exact frontend script at the root', () => {
+    const compatible = (build: string, target: string, extra: Record<string, string> = {}) =>
+      detectSiteCompatibility({
+        files: files('package.json', 'index.html'),
+        packageJson: JSON.stringify({
+          devDependencies: { vite: '7', ...extra },
+          scripts: { build, 'build:client': target },
+        }),
+      }).compatible
+    for (const manager of ['npm', 'pnpm', 'yarn', 'bun'])
+      expect(compatible(`${manager} run build:client`, 'vite build')).toBe(true)
+    expect(compatible('npm run build:web', 'vite build')).toBe(false)
+    expect(compatible('npm run build:client', 'vite build --ssr')).toBe(false)
+    expect(compatible('npm run build:client -- --ssr', 'vite build')).toBe(false)
+    expect(compatible('npm run build:client', 'vite build', { express: '5' })).toBe(false)
+  })
+
   test('the Vue TypeScript build must delegate to a Vite frontend at the root', () => {
     const compatible = (target: string, build = 'run-p type-check "build-only {@}" --') =>
       detectSiteCompatibility({
