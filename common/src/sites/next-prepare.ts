@@ -31,6 +31,7 @@ const BUILD_ISSUES = {
   webpack_conflict: ['this build is using turbopack, with a `webpack` config'],
   compile: ['failed to compile', 'turbopack build failed'],
   cli_option: ['error: unknown option '],
+  standalone_manifest: ['/.next/standalone/.next/server/pages-manifest.json'],
   // When there is no specific cause, report the furthest phase visible
   // in the bounded tail. Both banners can appear in the same attempt.
   bundle: ['opennext — generating bundle'],
@@ -506,8 +507,10 @@ ${SITE_BUILD_LAUNCHER}
   // A restored node_modules can have Next and the pinned adapter but no
   // .bin links or package runner on PATH. Only substitute the installed
   // CLI for an exact, hook-free build. Never rerun a failed project script.
+  const bundlerFlag = [' --webpack', ' --turbopack', ' --turbo']
+    .find(flag => buildWithoutHooks === 'next build' + flag) || '';
   const missingLauncher = () => {
-    if (!input.forPublish || userConfig || buildWithoutHooks !== 'next build' ||
+    if (!input.forPublish || userConfig || buildWithoutHooks !== 'next build' + bundlerFlag ||
         process.versions.bun || manager === 'bun') return false;
     const next = packageDirectory('next');
     if (!existsSync(join(next, 'dist/bin/next'))) return false;
@@ -525,7 +528,7 @@ ${SITE_BUILD_LAUNCHER}
     if (!/^(?:\.\.\/)*node_modules\/next$/.test(next)) throw new Error('Unexpected Next.js package path');
     return (process.versions.bun ? 'bun --no-env-file ' : 'node ') + next + '/dist/bin/next build';
   };
-  const defaults = useNextCli ? {buildCommand:nextBuildCommand()} : {};
+  const defaults = useNextCli ? {buildCommand:nextBuildCommand() + bundlerFlag} : {};
   // A project's tsc can run before Next updates moduleResolution. The legacy
   // node resolver cannot follow the pinned adapter's wildcard exports. Name
   // the same files via the logical install so it also finds their .d.ts
@@ -629,9 +632,14 @@ ${SITE_BUILD_LAUNCHER}
         return 'retry-webpack';
       }
       if (input.forPublish) {
-        const diagnostic = tail.toLowerCase();
+        const diagnostic = tail.toLowerCase().replaceAll('\\', '/');
         const issues = ${JSON.stringify(BUILD_ISSUES)};
         buildIssue = Object.keys(issues).find(key => issues[key].some(fragment => diagnostic.includes(fragment))) || 'other';
+        // A successful static export can still fail in OpenNext's bundler.
+        // Never substitute the export directory or change the project's config.
+        if (buildIssue === 'standalone_manifest' && diagnostic.includes('enoent')) {
+          throw safeError('Next.js preparation failed while building Next.js for Workers. Inspect ' + logPath + ' for the build error. OpenNext could not find the standalone server manifest. Check whether the Next.js config sets output to "export", which produces a static site instead.');
+        }
       }
       throw error;
     }
@@ -648,7 +656,7 @@ ${SITE_BUILD_LAUNCHER}
     // ignore the project's webpack config. Only retry that diagnostic for
     // a plain build, including the installed CLI selected above. Never
     // repeat a hook or an OpenNext build override.
-    const plain = nextVersion.startsWith('16.') && !userConfig &&
+    const plain = nextVersion.startsWith('16.') && !userConfig && !bundlerFlag &&
       (runsOnly('next build') || useNextCli);
     if (await build(wrapper, plain) === 'retry-webpack') {
       const retry = buildDirectory + '/webpack.config.mjs';

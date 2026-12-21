@@ -554,6 +554,11 @@ test.skipIf(!node || process.platform === 'win32')(
     expect(await prepare('runner')).toBe(cli)
     expect(await prepare('link')).toBe(cli)
     expect(await prepare('execute-bit')).toBe(cli)
+    for (const flag of ['--webpack', '--turbopack', '--turbo']) {
+      const build = 'next build ' + flag
+      expect(await prepare('link', { build })).toBe(cli + ' ' + flag)
+    }
+    expect(await prepare('link', { build: 'next build --webpack && verify' })).toBeUndefined()
     expect(await prepare('neither')).toBeUndefined()
     expect(
       await prepare('runner', { build: 'next build', prebuild: 'check' }),
@@ -598,6 +603,7 @@ test.skipIf(!node)('Next diagnostics prefer the specific failure, then the last 
   for (const [log, issue] of [
     [app, 'app_build'],
     [bundle, 'bundle'],
+    [bundle + "\nENOENT: no such file or directory, open '/private-detail/.next/standalone/.next/server/pages-manifest.json'", 'standalone_manifest'],
     [bundle + '\nModule not found: private-detail', 'module_missing'],
     [app + "\nerror: unknown option '--private-detail'", 'cli_option'],
     ['private-detail', 'other'],
@@ -606,6 +612,7 @@ test.skipIf(!node)('Next diagnostics prefer the specific failure, then the last 
     const result = failedBuild(root, true)
     expect(result.stdout + result.stderr).not.toContain('private-detail')
     expect(parseNextBuildIssue(result.stdout)).toBe(issue)
+    expect(sitePublishFailureReason(parseNextPreparationError(result.stdout)!)).toBe('next_failed_build')
   }
 })
 
