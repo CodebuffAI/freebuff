@@ -19,6 +19,7 @@ Sites hosts a website on Cloudflare, with D1/R2 storage, realtime rooms and Sign
 - Check existing sites before you create one. Deploy to preview first. Production needs the user's OK. Preview URLs are public too.
 - Published status is per environment: read it with sites_list or sites_inspect. A saved URL, deploy time or receipt does not prove it.
 - To take a site offline, call sites_set_published with published=false. This keeps its data, secrets and URL. Never delete data for this.
+- Publish uses the first manifest in the project root (freebuff-site.json, sites.manifest.json, deploy.json), or builds from the root if none exists. To avoid publishing an old template over the live app, keep that manifest or root build in sync with what you deploy. For a subfolder app with a custom manifest, use the active root manifest or create deploy.json at the root. Resolve paths relative to the manifest.
 - At most 20 sites can be published. A site counts if either environment is published.
 - A running or unknown first deploy holds a slot. Check its receipt. To retry, reuse its requestId; do not switch environments.
 
