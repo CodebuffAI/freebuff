@@ -922,7 +922,10 @@ ${SITE_BUILD_DIRECTORY}
       typeof pkg.devDependencies?.[name] === 'string' && !installed(name) &&
       (!hasModules || ((await lstat(modules)).isDirectory() &&
         !await exists(join(modules, '.bin', process.platform === 'win32' ? bin + '.cmd' : bin))));
-    const compiler = vite?.[1] ?? (delegatedVite && alias?.[1]);
+    // A production install can include Vite but omit the Vue starter's
+    // compiler or the run-p command that launches its two scripts.
+    const parallelVue = kind === 'static' && vueBuild;
+    const compiler = parallelVue ? 'vue-tsc' : vite?.[1] ?? (delegatedVite && alias?.[1]);
     // For an existing pnpm install, only restore from a project lockfile.
     // Filter to the current project so sibling workspaces don't run installs.
     const canRestore = manager === 'npm' ||
@@ -930,7 +933,9 @@ ${SITE_BUILD_DIRECTORY}
       (manager === 'pnpm' && hasModules && await exists(join(project, 'pnpm-lock.yaml')));
     const needsDev = vite && canRestore &&
       (await missing('vite', 'vite') ||
-        (compiler && await missing(compiler === 'tsc' ? 'typescript' : 'vue-tsc', compiler)));
+        (compiler && await missing(compiler === 'tsc' ? 'typescript' : 'vue-tsc', compiler)) ||
+        (parallelVue && (await missing('npm-run-all2', 'run-p') ||
+          await missing('npm-run-all', 'run-p'))));
     if (!hasModules || needsDev) {
       stage = 'installing dependencies';
       await packageManager(needsDev ? 'installDev' : 'install');

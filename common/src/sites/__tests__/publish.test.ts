@@ -950,13 +950,21 @@ test.skipIf(process.platform === 'win32')(
   30_000,
 )
 
-test('the parallel Vue build still runs project checks before publishing dist', async () => {
+test('the parallel Vue build restores its runner and still checks the project before publishing dist', async () => {
   const root = await project({
     'index.html': '<main>Source</main>',
     'dist/index.html': '<main>Stale</main>',
     'node_modules/.keep': '',
+    '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
+    'vendor/vue/package.json': JSON.stringify({ name: 'vue', version: '3.5.0' }),
+    'vendor/vite/package.json': JSON.stringify({ name: 'vite', version: '8.0.0' }),
+    'vendor/runner/package.json': JSON.stringify({
+      name: 'npm-run-all2', version: '9.1.0', bin: { 'run-p': 'run.cjs' },
+    }),
+    'vendor/runner/run.cjs': '#!/usr/bin/env node\n',
     'package.json': JSON.stringify({
-      dependencies: { vue: '^3', vite: '^8' },
+      dependencies: { vue: 'file:./vendor/vue', vite: 'file:./vendor/vite' },
+      devDependencies: { 'npm-run-all2': 'file:./vendor/runner' },
       scripts: {
         prebuild: 'node -e "process.exit(1)"',
         build: 'run-p type-check "build-only {@}" --',
@@ -969,6 +977,7 @@ test('the parallel Vue build still runs project checks before publishing dist', 
     sitePublishFailureReason(error.message),
   )
   expect(result).toBe('failed_build_script')
+  expect(existsSync(join(root, 'node_modules/npm-run-all2/package.json'))).toBe(true)
 })
 
 test.skipIf(process.platform === 'win32' || !Bun.which('node') || !Bun.which('npm'))(
