@@ -20,7 +20,12 @@ describe('Sites compatibility hints', () => {
     expect(
       detectSiteCompatibility({ files: files('index.html') }).compatible,
     ).toBe(true)
-    for (const build of ['vite build', 'tsc -b&&vite build&&node --version'])
+    for (const build of [
+      'vite build',
+      'tsc -b&&vite build&&node --version',
+      'npx vite build&&node scripts/postbuild.mjs',
+      'bunx vue-tsc -b&&bunx vite build&&node --version',
+    ])
       expect(
         detectSiteCompatibility({
           files: files('index.html', 'package.json'),
@@ -46,6 +51,10 @@ describe('Sites compatibility hints', () => {
       {
         files: files('index.html', 'package.json'),
         packageJson: packageJson({ vite: '^7' }, 'tsc -b&&vite build-tools'),
+      },
+      {
+        files: files('index.html', 'package.json'),
+        packageJson: packageJson({ vite: '^7' }, 'npm exec -- vite build-tools&&node --version'),
       },
       {
         files: files('package.json'),

@@ -986,6 +986,7 @@ test.each([
   ['npm', 'tsc -b && vite build'],
   ['npm', 'tsc -b && npx vite build'],
   ['npm', 'tsc -b&&vite build&&node --version'],
+  ['npm', 'tsc -b&&npm exec -- vite build&&node --version'],
   ['npm', 'tsc --noEmit -p tsconfig.app.json && vite build'],
   ['npm', 'vue-tsc --build --force && vite build'],
 ])('Publish restores missing %s dev dependencies for %s', async (manager, build) => {

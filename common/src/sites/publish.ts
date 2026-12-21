@@ -916,18 +916,13 @@ ${SITE_BUILD_DIRECTORY}
       typeof pkg.devDependencies?.[name] === 'string' && !installed(name) &&
       (!hasModules || ((await lstat(modules)).isDirectory() &&
         !await exists(join(modules, '.bin', process.platform === 'win32' ? bin + '.cmd' : bin))));
-    // Package runners can look outside the project if a local bin is
-    // missing. Strip only bare runner prefixes for dependency detection.
-    // Run the original script, including its compiler checks, just once.
-    const runner = /(^\s*|&&\s*)(?:npx|npm\s+exec(?:\s+--)?|pnpm\s+exec|bunx)\s+/g;
-    const tools = vite ?? (viteBuild ? viteScript.exec(build.replace(runner, '$1')) : null);
-    const compiler = tools?.[1];
+    const compiler = vite?.[1];
     // For an existing pnpm install, only restore from a project lockfile.
     // Filter to the current project so sibling workspaces don't run installs.
     const canRestore = manager === 'npm' ||
       (manager === 'bun' && hasModules) ||
       (manager === 'pnpm' && hasModules && await exists(join(project, 'pnpm-lock.yaml')));
-    const needsDev = tools && canRestore &&
+    const needsDev = vite && canRestore &&
       (await missing('vite', 'vite') ||
         (compiler && await missing(compiler === 'tsc' ? 'typescript' : 'vue-tsc', compiler)));
     if (!hasModules || needsDev) {

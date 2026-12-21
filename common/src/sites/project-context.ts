@@ -6,10 +6,13 @@ export const SITE_DEPLOY_MANIFEST_FILES = [
   'deploy.json',
 ] as const
 
-// The shell accepts && without spaces. Use the same command boundaries for
-// the compatibility hint, preparation and restoring missing npm build tools.
-export const SITE_VITE_BUILD_SCRIPT =
-  /^\s*(?:(tsc|vue-tsc)(?:\s+[\w./=:+-]+)*\s*&&\s*)?vite\s+build(?=\s|&&|$)/
+// The compiler and Vite can each have a package runner, even when the shell
+// chain has no spaces. Group 1 identifies the compiler to restore, if any.
+const runner = /(?:(?:npx|npm\s+exec(?:\s+--)?|pnpm\s+exec|bunx)\s+)?/.source
+const typeCheck = /(tsc|vue-tsc)(?:\s+[\w./=:+-]+)*\s*&&\s*/.source
+export const SITE_VITE_BUILD_SCRIPT = new RegExp(
+  String.raw`^\s*(?:${runner}${typeCheck})?${runner}vite\s+build(?=\s|&&|$)`,
+)
 
 // The create-vue TypeScript starter runs the type check and Vite in
 // parallel. A build-only script on its own says nothing about what runs.
