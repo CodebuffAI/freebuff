@@ -265,20 +265,27 @@ export function isGameTokenPostAllowed(
   )
 }
 
+/** The original Buffworld template post keeps its id, plays, likes and room links. */
+export const BUFF_THEFT_AUTO_POST_ID = '2a0ef10c-e9eb-4704-87ed-f1f80e5608e8'
+
 /**
  * Whether Community may embed this post in an iframe.
  *
  * Member-published Freebuff Sites (`kind === 'site'`) always embed unless the
  * site refused framing. Official Freebuff game templates hosted on a Freebuff
- * Sites domain (`*.freebuff.{site,page,app}`) also embed directly so every
- * game plays inside Community with the bridge active.
+ * Sites domain also embed. Buff Theft Auto's own address is frameable for
+ * its original listing alone. It does not qualify for silent game tokens.
  */
 export function isEmbeddableCommunityPost(
-  post: Pick<CommunityPost, 'kind' | 'url' | 'category' | 'embeddable'>,
+  post: Pick<CommunityPost, 'kind' | 'url' | 'category' | 'embeddable'> & { id?: string },
 ): boolean {
   if (post.embeddable === false) return false
   if (post.kind === 'site') return true
-  return post.category === 'games' && isOfficialFreebuffGameUrl(post.url)
+  if (post.category !== 'games') return false
+  return isOfficialFreebuffGameUrl(post.url) || (
+    post.id === BUFF_THEFT_AUTO_POST_ID &&
+    (post.url === 'https://bufftheftauto.io' || post.url === 'https://bufftheftauto.io/')
+  )
 }
 
 /** Append sanitized multiplayer params onto the embedded game's URL without altering its origin. */

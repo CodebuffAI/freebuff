@@ -143,6 +143,24 @@ describe('game-bridge URL and parameter sanitization', () => {
     ).toBe(false)
   })
 
+  test('only the original San Francisco listing embeds the custom domain, without a silent token', () => {
+    const game = {
+      id: '2a0ef10c-e9eb-4704-87ed-f1f80e5608e8',
+      kind: 'listing',
+      category: 'games',
+      url: 'https://bufftheftauto.io',
+    } as const
+    expect(isEmbeddableCommunityPost(game)).toBe(true)
+    expect(isEmbeddableCommunityPost({ ...game, id: 'another-post' })).toBe(false)
+    expect(isEmbeddableCommunityPost({ ...game, embeddable: false })).toBe(false)
+    expect(isEmbeddableCommunityPost({ ...game, category: 'tools' })).toBe(false)
+    for (const url of ['http://bufftheftauto.io', 'https://bufftheftauto.io.example.com', 'https://bufftheftauto.io:444']) {
+      expect(isEmbeddableCommunityPost({ ...game, url })).toBe(false)
+    }
+    expect(isGameTokenOriginAllowed(game.url)).toBe(false)
+    expect(isGameTokenPostAllowed(game)).toBe(false)
+  })
+
   test('isGameTokenOriginAllowed and isGameTokenPostAllowed restrict tokens to Freebuff-hosted games only', () => {
     expect(isGameTokenOriginAllowed('https://knightfall.freebuff.site')).toBe(true)
     expect(isGameTokenOriginAllowed('https://buffcraft.freebuff.app')).toBe(true)
