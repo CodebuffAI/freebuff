@@ -98,6 +98,32 @@ function fakeSites(
   }
 }
 
+test('a published Next.js environment can fail at runtime after a successful receipt', async () => {
+  const run = async (kind: 'next' | 'static', environment: 'production' | 'preview') => {
+    const sites = fakeSites({ url: 'https://live.freebuff.site' })
+    return readSitePublishStream(sitePublishResponse(async (onEvent) => {
+      await publishSite({
+        environment,
+        tool: sites.tool,
+        prepare: async () => prepared({ kind }),
+        nextRootUnavailable: async (url) => url === 'https://live.freebuff.site',
+        onEvent,
+      })
+    }, new AbortController().signal))
+  }
+  const failure = await run('next', 'production')
+  expect(failure).toMatchObject({
+    type: 'error',
+    code: 'runtime_failed',
+    reason: 'next_root_502',
+  })
+  // The upload already committed. An automatic second deployment could
+  // create another site on a first publish.
+  expect(sitePublishAutoFixable(failure)).toBe(false)
+  expect((await run('next', 'preview')).type).toBe('done')
+  expect((await run('static', 'production')).type).toBe('done')
+})
+
 test('publishing a new project creates its site, then deploys it with no agent', async () => {
   const sites = fakeSites()
   const events: SitePublishEvent[] = []
@@ -890,6 +916,7 @@ test.each([
   ['bun', 'vite build'],
   ['npm', 'vite build'],
   ['npm', 'tsc -b && vite build'],
+  ['npm', 'tsc -b&&vite build&&node --version'],
   ['npm', 'tsc --noEmit -p tsconfig.app.json && vite build'],
   ['npm', 'vue-tsc --build --force && vite build'],
 ])('Publish restores missing %s dev dependencies for %s', async (manager, build) => {

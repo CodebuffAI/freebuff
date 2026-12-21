@@ -20,12 +20,13 @@ describe('Sites compatibility hints', () => {
     expect(
       detectSiteCompatibility({ files: files('index.html') }).compatible,
     ).toBe(true)
-    expect(
-      detectSiteCompatibility({
-        files: files('index.html', 'package.json'),
-        packageJson: packageJson({ vite: '^7' }),
-      }).compatible,
-    ).toBe(true)
+    for (const build of ['vite build', 'tsc -b&&vite build&&node --version'])
+      expect(
+        detectSiteCompatibility({
+          files: files('index.html', 'package.json'),
+          packageJson: packageJson({ vite: '^7' }, build),
+        }).compatible,
+      ).toBe(true)
     expect(
       detectSiteCompatibility({
         files: files('package.json'),
@@ -42,6 +43,10 @@ describe('Sites compatibility hints', () => {
 
   test('a web dependency or nested example does not declare this workspace compatible', () => {
     for (const input of [
+      {
+        files: files('index.html', 'package.json'),
+        packageJson: packageJson({ vite: '^7' }, 'tsc -b&&vite build-tools'),
+      },
       {
         files: files('package.json'),
         packageJson: packageJson({ react: '^19' }),

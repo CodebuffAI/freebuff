@@ -20,6 +20,8 @@ export const SITE_PUBLISH_FAILURE_CODES = [
   'cloudflare_rejected',
   /** Cloudflare could not start the built Worker (startup validation, 10021). */
   'cloudflare_startup_failed',
+  /** Deployment committed, but the public page repeatedly failed to serve. */
+  'runtime_failed',
   /** Cloudflare rate limited the deployment (429). */
   'cloudflare_rate_limited',
   /** Cloudflare itself failed while taking the deployment (5xx); nothing was judged. */

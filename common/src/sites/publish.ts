@@ -6,7 +6,10 @@ import {
   runLocalPreparation,
   stopPreparation,
 } from './next-prepare'
-import { SITE_DEPLOY_MANIFEST_FILES } from './project-context'
+import {
+  SITE_DEPLOY_MANIFEST_FILES,
+  SITE_VITE_BUILD_SCRIPT,
+} from './project-context'
 import {
   sitePublishFailureReason,
   sitePublishName,
@@ -105,6 +108,7 @@ export function sitePreparationScript(): string {
     `const input = ${JSON.stringify({
       commands,
       manifestFiles: SITE_DEPLOY_MANIFEST_FILES,
+      viteBuildScript: SITE_VITE_BUILD_SCRIPT.source,
       compatibilityDate: SITE_COMPATIBILITY_DATE,
       allowedFlags: SITE_ALLOWED_COMPATIBILITY_FLAGS,
     })};\n` + SITE_PREPARATION_PROGRAM
@@ -526,6 +530,8 @@ export async function publishSite(options: {
   tool: (name: string, args: Record<string, unknown>) => Promise<unknown>
   /** The button can read one resource directly. Tool-only callers still use sites_inspect. */
   read?: (parts: string[]) => Promise<unknown>
+  /** Cloud checks the public root after confirming production publication. */
+  nextRootUnavailable?: (url: string) => Promise<boolean>
   prepare: () => Promise<SitePreparationResult>
   onEvent: (event: SitePublishEvent) => void
   id?: () => string
@@ -676,6 +682,16 @@ export async function publishSite(options: {
         'The deployment succeeded, but this environment is unpublished. Check Publication in Manage site.',
         'deploy_rejected',
       )
+    if (
+      environment === 'production' &&
+      prepared.kind === 'next' &&
+      (await options.nextRootUnavailable?.(current.url))
+    )
+      return fail(
+        'The site deployed, but the home page repeatedly returned HTTP 502. Check the Next.js server code and production bindings.',
+        'runtime_failed',
+        'next_root_502',
+      )
     const event = {
       type: 'done' as const,
       siteId,
@@ -766,7 +782,10 @@ try {
   const wranglerFile = await first(['wrangler.jsonc', 'wrangler.json', 'wrangler.toml']);
   const nextApp = !!pkg && has('next') && [build, scripts.dev].some((command) => typeof command === 'string' && /(?:^|[\s;&])(?:next\s+(?:build|dev)|opennextjs-cloudflare\s+build)(?:[\s;&]|$)/.test(command));
   const adapter = !!build && ['@opennextjs/cloudflare', '@sveltejs/adapter-cloudflare', '@astrojs/cloudflare', '@cloudflare/vite-plugin'].some(has);
-  const viteBuild = has('vite') && /(?:^|\s)vite\s+build(?:\s|$)/.test(build);
+  // Still recognize Vite embedded in longer scripts. Only infer which tools
+  // to install when the script starts with Vite or a supported compiler.
+  const vite = new RegExp(input.viteBuildScript).exec(build);
+  const viteBuild = has('vite') && (vite !== null || /(?:^|\s)vite\s+build(?:\s|$)/.test(build));
   const staticSite = await exists(join(project, 'index.html')) && (!pkg || viteBuild);
   const kind = manifestFile ? 'manifest' : nextApp ? 'next' : wranglerFile || adapter ? 'worker' : staticSite ? 'static' : null;
   if (!kind) throw safeError('Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects.');
@@ -866,9 +885,6 @@ ${SITE_BUILD_DIRECTORY}
       typeof pkg.devDependencies?.[name] === 'string' && !installed(name) &&
       (!hasModules || ((await lstat(modules)).isDirectory() &&
         !await exists(join(modules, '.bin', process.platform === 'win32' ? bin + '.cmd' : bin))));
-    // Allow compiler flags and project paths, but do not match across other
-    // shell commands. The package manager still runs the original script.
-    const vite = /^\s*(?:(tsc|vue-tsc)(?:\s+[\w./=:+-]+)*\s*&&\s*)?vite\s+build(?:\s|$)/.exec(build);
     const compiler = vite?.[1];
     // For an existing pnpm install, only restore from a project lockfile.
     // Filter to the current project so sibling workspaces don't run installs.

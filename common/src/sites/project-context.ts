@@ -6,6 +6,11 @@ export const SITE_DEPLOY_MANIFEST_FILES = [
   'deploy.json',
 ] as const
 
+// The shell accepts && without spaces. Use the same command boundaries for
+// the compatibility hint, preparation and restoring missing npm build tools.
+export const SITE_VITE_BUILD_SCRIPT =
+  /^\s*(?:(tsc|vue-tsc)(?:\s+[\w./=:+-]+)*\s*&&\s*)?vite\s+build(?=\s|&&|$)/
+
 export type SiteCompatibility = { compatible: boolean; reason?: string }
 
 function objectJson(
@@ -125,7 +130,9 @@ export function detectSiteCompatibility(input: {
   if (
     names.has('index.html') &&
     (!names.has('package.json') ||
-      (has('vite') && /(?:^|\s)vite\s+build(?:\s|$)/.test(build)))
+      (has('vite') &&
+        (SITE_VITE_BUILD_SCRIPT.test(build) ||
+          /(?:^|\s)vite\s+build(?:\s|$)/.test(build))))
   )
     return {
       compatible: true,
