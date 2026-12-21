@@ -290,6 +290,13 @@ test('OpenNext does not invoke its own build script or replace a project build c
   expect(await prepare({ build, postbuild: 'npm run check' })).toBeUndefined()
   expect(await prepare({ build: build + ' && npm run check' })).toBeUndefined()
   expect(await prepare({ build: 'next build' })).toBeUndefined()
+
+  const legacy = 'next build --no-lint'
+  expect(await prepare({ build: legacy })).toBe(command)
+  expect(await prepare({ build: legacy }, 'npm run custom')).toBe('npm run custom')
+  expect(await prepare({ build: legacy, prebuild: 'npm run lint' })).toBeUndefined()
+  expect(await prepare({ build: 'eslint . && ' + legacy })).toBeUndefined()
+  expect(await prepare({ build: legacy + ' --debug' })).toBeUndefined()
 })
 
 test('Next 16 can use the configured webpack build without replaying custom scripts or ordinary failures', async () => {
@@ -314,6 +321,7 @@ test('Next 16 can use the configured webpack build without replaying custom scri
   const buildScript = 'opennextjs-cloudflare build'
   for (const build of [
     buildScript,
+    'next build --no-lint',
     'npx next build',
     'npm exec -- next build',
   ]) {

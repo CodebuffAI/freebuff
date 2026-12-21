@@ -485,8 +485,8 @@ ${SITE_BUILD_DIRECTORY}
     userImport = await exists(join(project, 'open-next.config.js'))
       ? 'open-next.config' : 'open-next.config.js';
   }
-  // OpenNext defaults to the package's build script. When that script is
-  // OpenNext itself, run the installed Next CLI inside the adapter instead.
+  // OpenNext defaults to the package's build script. Use the installed
+  // Next CLI for a recursive adapter build or an obsolete Next 16 flag.
   // Keep hooks and compound scripts intact. No project text enters the shell.
   const scripts = currentPackage.scripts;
   const buildWithoutHooks = typeof scripts.build === 'string' &&
@@ -496,7 +496,10 @@ ${SITE_BUILD_DIRECTORY}
   const runsOnly = command => [
     '', 'npx ', 'npm exec ', 'npm exec -- ', 'pnpm exec ', 'bunx ', 'yarn exec ',
   ].some(prefix => buildWithoutHooks === prefix + command);
-  const adapterOnly = runsOnly('opennextjs-cloudflare build');
+  // Next 16 no longer runs lint during builds and rejects --no-lint before
+  // compilation. Only normalize this exact script. Keep separate lint steps.
+  const useNextCli = runsOnly('opennextjs-cloudflare build') ||
+    (nextVersion.startsWith('16.') && buildWithoutHooks === 'next build --no-lint');
   const nextBuildCommand = () => {
     // Use the logical install path, including hoisted dependencies. Resolved
     // symlink targets may contain spaces or shell metacharacters.
@@ -504,7 +507,7 @@ ${SITE_BUILD_DIRECTORY}
     if (!/^(?:\.\.\/)*node_modules\/next$/.test(next)) throw new Error('Unexpected Next.js package path');
     return (process.versions.bun ? 'bun --no-env-file ' : 'node ') + next + '/dist/bin/next build';
   };
-  const defaults = adapterOnly ? {buildCommand:nextBuildCommand()} : {};
+  const defaults = useNextCli ? {buildCommand:nextBuildCommand()} : {};
   // A project's tsc can run before Next updates moduleResolution. The legacy
   // node resolver cannot follow the pinned adapter's wildcard exports. Name
   // the same files via the logical install so it also finds their .d.ts
@@ -625,10 +628,10 @@ ${SITE_BUILD_DIRECTORY}
   if (await hasNextConfig()) {
     // Next 16 stops before compilation when its default Turbopack would
     // ignore the project's webpack config. Only retry that diagnostic for
-    // a plain build, including the Next CLI we selected for a bare adapter
-    // script. Never repeat a hook or an OpenNext build override.
+    // a plain build, including the installed CLI selected above. Never
+    // repeat a hook or an OpenNext build override.
     const plain = nextVersion.startsWith('16.') && !userConfig &&
-      (runsOnly('next build') || adapterOnly);
+      (runsOnly('next build') || useNextCli);
     if (await build(wrapper, plain) === 'retry-webpack') {
       const retry = buildDirectory + '/webpack.config.mjs';
       const base = slash(relative(out, join(project, wrapper)));
