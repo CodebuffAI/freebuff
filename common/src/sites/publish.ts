@@ -793,11 +793,11 @@ try {
   // to install when the script starts with Vite or a supported compiler.
   // Inspect the delegated command, but always run the original build so
   // a failing type check still stops the publish.
-  const alias = new RegExp(input.viteBuildAlias).exec(build.trim())?.[1];
+  const alias = new RegExp(input.viteBuildAlias).exec(build.trim());
   const vueBuild = has('vue') &&
     Object.entries(input.vueBuildScripts).every(([name, command]) => scripts[name] === command);
   const delegatedVite = has('vite') && !input.serverPackages.some(has) &&
-    (vueBuild || (alias && scripts[alias] === 'vite build'));
+    (vueBuild || (alias && scripts[alias[2]] === 'vite build'));
   const viteScript = new RegExp(input.viteBuildScript);
   const vite = viteScript.exec(delegatedVite ? 'vite build' : build);
   const viteBuild = has('vite') && (vite !== null || /(?:^|\s)vite\s+build(?:\s|$)/.test(build));
@@ -922,7 +922,7 @@ ${SITE_BUILD_DIRECTORY}
       typeof pkg.devDependencies?.[name] === 'string' && !installed(name) &&
       (!hasModules || ((await lstat(modules)).isDirectory() &&
         !await exists(join(modules, '.bin', process.platform === 'win32' ? bin + '.cmd' : bin))));
-    const compiler = vite?.[1];
+    const compiler = vite?.[1] ?? (delegatedVite && alias?.[1]);
     // For an existing pnpm install, only restore from a project lockfile.
     // Filter to the current project so sibling workspaces don't run installs.
     const canRestore = manager === 'npm' ||

@@ -86,6 +86,10 @@ describe('Sites compatibility hints', () => {
       }).compatible
     for (const manager of ['npm', 'pnpm', 'yarn', 'bun'])
       expect(compatible(`${manager} run build:client`, 'vite build')).toBe(true)
+    expect(compatible('tsc -b && npm run build:client', 'vite build')).toBe(true)
+    expect(compatible('vue-tsc --noEmit&&pnpm run build:client', 'vite build')).toBe(true)
+    expect(compatible('tsc -b && npm run build:client', 'vite build --ssr')).toBe(false)
+    expect(compatible('tsc -b || npm run build:client', 'vite build')).toBe(false)
     expect(compatible('npm run build:web', 'vite build')).toBe(false)
     expect(compatible('npm run build:client', 'vite build --ssr')).toBe(false)
     expect(compatible('npm run build:client -- --ssr', 'vite build')).toBe(false)

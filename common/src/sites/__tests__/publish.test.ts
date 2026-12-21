@@ -1026,6 +1026,7 @@ test.each([
   ['npm', 'vite build'],
   ['npm', 'npm exec -- vite build'],
   ['npm', 'npm run build:client'],
+  ['npm', 'tsc -b && npm run build:client'],
   ['npm', 'tsc -b && vite build'],
   ['npm', 'tsc -b && npx vite build'],
   ['npm', 'tsc -b&&vite build&&node --version'],
