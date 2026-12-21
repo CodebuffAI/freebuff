@@ -14,10 +14,14 @@ export const SITE_VITE_BUILD_SCRIPT = new RegExp(
   String.raw`^\s*(?:${runner}${typeCheck})?${runner}vite\s+build(?=\s|&&|$)`,
 )
 
-// Follow one root script after an optional type check. Group 1 is the
-// compiler to restore and group 2 is the script. Never forward build flags.
+// Follow one root script after an optional type check. The type check can
+// carry a package runner here exactly as it can in SITE_VITE_BUILD_SCRIPT:
+// `npx tsc -b && npm run build:client` is the same build as
+// `npx tsc -b && vite build`, which is already recognized. Group 1 is the
+// compiler to restore and group 2 is the script (the runner adds no group).
+// Never forward build flags: the delegation and its target stay exact.
 export const SITE_VITE_BUILD_ALIAS = new RegExp(
-  String.raw`^(?:${typeCheck})?(?:npm|pnpm|yarn|bun) run (build-only|build:client|build:web)$`,
+  String.raw`^(?:${runner}${typeCheck})?(?:npm|pnpm|yarn|bun) run (build-only|build:client|build:web)$`,
 )
 
 // The create-vue TypeScript starter runs the type check and Vite in

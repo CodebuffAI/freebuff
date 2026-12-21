@@ -1045,6 +1045,7 @@ test.each([
   ['npm', 'npm exec -- vite build'],
   ['npm', 'npm run build:client'],
   ['npm', 'tsc -b && npm run build:client'],
+  ['npm', 'npx tsc -b && npm run build:client'],
   ['npm', 'tsc -b && vite build'],
   ['npm', 'tsc -b && npx vite build'],
   ['npm', 'tsc -b&&vite build&&node --version'],
@@ -1053,7 +1054,10 @@ test.each([
   ['npm', 'vue-tsc --build --force && vite build'],
 ])('Publish restores missing %s dev dependencies for %s', async (manager, build) => {
   const vite = 'file:./vendor/vite'
-  const compiler = build.startsWith('vue-tsc') ? 'vue-tsc' : 'typescript'
+  // The type check can carry a package runner (`npx tsc -b && ...`), so read
+  // its name the way SITE_VITE_BUILD_SCRIPT and SITE_VITE_BUILD_ALIAS do.
+  const check = /^(?:(?:npx|npm\s+exec(?:\s+--)?|pnpm\s+exec|bunx)\s+)?(tsc|vue-tsc)\b/.exec(build)?.[1]
+  const compiler = check === 'vue-tsc' ? 'vue-tsc' : 'typescript'
   const bin = compiler === 'typescript' ? 'tsc' : 'vue-tsc'
   const root = await project({
     'index.html': '<main>Source</main>',
@@ -1071,7 +1075,7 @@ test.each([
       ...(manager === 'pnpm'
         ? { dependencies: { typescript: 'file:./vendor/typescript' } }
         : {}),
-      ...(build.startsWith(bin)
+      ...(check
         ? { dependencies: { vite }, devDependencies: { [compiler]: 'file:./vendor/typescript' } }
         : { devDependencies: { vite } }),
       scripts: { build, 'build:client': 'vite build' },
