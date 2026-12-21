@@ -792,7 +792,8 @@ try {
   // a failing type check still stops the publish.
   const vueBuild = has('vue') && has('vite') && !input.serverPackages.some(has) &&
     Object.entries(input.vueBuildScripts).every(([name, command]) => scripts[name] === command);
-  const vite = new RegExp(input.viteBuildScript).exec(vueBuild ? scripts['build-only'] : build);
+  const viteScript = new RegExp(input.viteBuildScript);
+  const vite = viteScript.exec(vueBuild ? scripts['build-only'] : build);
   const viteBuild = has('vite') && (vite !== null || /(?:^|\s)vite\s+build(?:\s|$)/.test(build));
   const staticSite = await exists(join(project, 'index.html')) && (!pkg || viteBuild);
   const kind = manifestFile ? 'manifest' : nextApp ? 'next' : wranglerFile || adapter ? 'worker' : staticSite ? 'static' : null;
@@ -915,13 +916,18 @@ ${SITE_BUILD_DIRECTORY}
       typeof pkg.devDependencies?.[name] === 'string' && !installed(name) &&
       (!hasModules || ((await lstat(modules)).isDirectory() &&
         !await exists(join(modules, '.bin', process.platform === 'win32' ? bin + '.cmd' : bin))));
-    const compiler = vite?.[1];
+    // Package runners can look outside the project if a local bin is
+    // missing. Strip only bare runner prefixes for dependency detection.
+    // Run the original script, including its compiler checks, just once.
+    const runner = /(^\s*|&&\s*)(?:npx|npm\s+exec(?:\s+--)?|pnpm\s+exec|bunx)\s+/g;
+    const tools = vite ?? (viteBuild ? viteScript.exec(build.replace(runner, '$1')) : null);
+    const compiler = tools?.[1];
     // For an existing pnpm install, only restore from a project lockfile.
     // Filter to the current project so sibling workspaces don't run installs.
     const canRestore = manager === 'npm' ||
       (manager === 'bun' && hasModules) ||
       (manager === 'pnpm' && hasModules && await exists(join(project, 'pnpm-lock.yaml')));
-    const needsDev = vite && canRestore &&
+    const needsDev = tools && canRestore &&
       (await missing('vite', 'vite') ||
         (compiler && await missing(compiler === 'tsc' ? 'typescript' : 'vue-tsc', compiler)));
     if (!hasModules || needsDev) {

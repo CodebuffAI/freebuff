@@ -975,11 +975,16 @@ test('the parallel Vue build still runs project checks before publishing dist', 
 test.each([
   // pnpm isn't a prerequisite for the repo. Exercise its real lockfile where installed.
   ...(process.platform !== 'win32' && Bun.which('pnpm')
-    ? [['pnpm', 'vite build']]
+    ? [
+        ['pnpm', 'vite build'],
+        ['pnpm', 'pnpm exec vite build'],
+      ]
     : []),
   ['bun', 'vite build'],
   ['npm', 'vite build'],
+  ['npm', 'npm exec -- vite build'],
   ['npm', 'tsc -b && vite build'],
+  ['npm', 'tsc -b && npx vite build'],
   ['npm', 'tsc -b&&vite build&&node --version'],
   ['npm', 'tsc --noEmit -p tsconfig.app.json && vite build'],
   ['npm', 'vue-tsc --build --force && vite build'],
