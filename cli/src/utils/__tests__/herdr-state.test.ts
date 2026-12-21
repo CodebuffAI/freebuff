@@ -30,10 +30,25 @@ describe('deriveHerdrState', () => {
     expect(deriveHerdrState({ surface: 'chat' })).toEqual({ state: 'idle' })
   })
 
-  test('starting is working, never early idle', () => {
-    expect(deriveHerdrState({ surface: 'starting' })).toEqual({
+  test('starting derives no state: not working, not early idle', () => {
+    expect(deriveHerdrState({ surface: 'starting' })).toBeNull()
+  })
+
+  test('starting with actual turn activity is still working', () => {
+    expect(
+      deriveHerdrState({ surface: 'starting', chainInProgress: true }),
+    ).toEqual({ state: 'working' })
+    expect(deriveHerdrState({ surface: 'starting', queuedCount: 1 })).toEqual({
       state: 'working',
-      message: 'Starting',
+      message: 'Queued',
+    })
+  })
+
+  test('starting with a blocked surface is still blocked', () => {
+    expect(deriveHerdrState({ surface: 'starting', askUser: true })).toEqual({
+      state: 'blocked',
+      message: 'Waiting for your answer',
+      kind: 'question',
     })
   })
 
@@ -84,7 +99,7 @@ describe('deriveHerdrState', () => {
       { pendingBashCount: 1 },
     ]
     for (const extra of workingInputs) {
-      expect(deriveHerdrState({ surface: 'chat', ...extra }).state).toBe(
+      expect(deriveHerdrState({ surface: 'chat', ...extra })?.state).toBe(
         'working',
       )
     }
@@ -109,11 +124,11 @@ describe('deriveHerdrState', () => {
       deriveHerdrState({
         surface: 'login',
         chainInProgress: true,
-      }).state,
+      })?.state,
     ).toBe('blocked')
-    expect(deriveHerdrState({ surface: 'chat', streamingCount: 0 }).state).toBe(
-      'idle',
-    )
+    expect(
+      deriveHerdrState({ surface: 'chat', streamingCount: 0 })?.state,
+    ).toBe('idle')
   })
 })
 
@@ -487,8 +502,9 @@ describe('session reporting in startHerdrStateReporting', () => {
       session: tracker,
       getCwd: () => '/proj',
     })
-    expect(reports[0].opts?.agentSessionId).toBeUndefined()
-    expect(reports[0].opts?.resumeArgv).toBeUndefined()
+    // Starting derives no state, so nothing is reported yet; the
+    // session identity still arrives via report-agent-session below.
+    expect(reports).toEqual([])
     switchTo('loaded-chat')
     expect(sessionReports).toEqual([
       {
@@ -927,7 +943,7 @@ describe('queue/admission derivation', () => {
       deriveHerdrState({ surface: 'chat', queueProcessing: true }),
     ).toEqual({ state: 'working', message: 'Starting turn' })
     expect(
-      deriveHerdrState({ surface: 'chat', streamStatus: 'waiting' }).state,
+      deriveHerdrState({ surface: 'chat', streamStatus: 'waiting' })?.state,
     ).toBe('working')
   })
 
@@ -953,7 +969,7 @@ describe('queue/admission derivation', () => {
         surface: 'chat',
         queuedCount: 1,
         admissionPhase: 'confirm',
-      }).state,
+      })?.state,
     ).toBe('blocked')
     expect(
       deriveHerdrState({ surface: 'chat', queuedCount: 2, queuePaused: true }),
@@ -968,7 +984,7 @@ describe('queue/admission derivation', () => {
         queuedCount: 1,
         queuePaused: true,
         admissionPhase: 'failed',
-      }).state,
+      })?.state,
     ).toBe('working')
   })
 })
@@ -1282,6 +1298,41 @@ describe('queue turn lifecycle', () => {
       turnId: 'q1',
       opts: undefined,
     })
+    stop()
+  })
+})
+
+describe('startup state reporting', () => {
+  test('nothing until chat surface idle; no working before first prompt', () => {
+    const { client, log, reports } = recordingClient()
+    const chatStore = fakeStore(idleChat)
+    const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
+    const gate = createHerdrReportGate()
+    const onStates: string[] = []
+    const deps = {
+      client,
+      chatStore,
+      loginStore,
+      gate,
+      idleDelayMs: 0,
+      onState: (derived: { state: string }) => onStates.push(derived.state),
+    }
+
+    const stopStarting = startHerdrStateReporting({
+      surface: 'starting',
+      ...deps,
+    })
+    chatStore.set(idleChat)
+    expect(log).toEqual([])
+    expect(reports).toEqual([])
+    expect(onStates).toEqual([])
+    stopStarting()
+
+    const stop = startHerdrStateReporting({ surface: 'chat', ...deps })
+    expect(log).toEqual(['state:idle'])
+    expect(onStates).toEqual(['idle'])
+    chatStore.set({ ...idleChat, isChainInProgress: true })
+    expect(log.slice(-1)).toEqual(['state:working'])
     stop()
   })
 })

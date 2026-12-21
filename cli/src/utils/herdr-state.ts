@@ -6,6 +6,12 @@
  * Priority: blocked > working > idle. Idle means "ready for input" — it
  * must never fire while a turn is still thinking, streaming, retrying or
  * waiting on capacity, so every in-flight signal counts as working.
+ * The starting surface (auth/session still resolving) derives no state
+ * at all (null): startup is not a turn, so it must not read as working,
+ * and it is not ready for input, so it must not read as idle either.
+ * The first state report is the idle once the chat surface is up.
+ * Genuine blocked startup surfaces (login, project picker, ask-user)
+ * and actual turn activity still derive blocked/working as before.
  *
  * On top of the derived state, the reporting wiring drives the typed
  * turn lifecycle (see herdr.ts): prompt_accepted at enqueue (the
@@ -75,7 +81,9 @@ export type DerivedHerdrState = {
   kind?: BlockedKind
 }
 
-export const deriveHerdrState = (input: HerdrStateInput): DerivedHerdrState => {
+export const deriveHerdrState = (
+  input: HerdrStateInput,
+): DerivedHerdrState | null => {
   // Blocked: the agent cannot proceed without the user.
   if (input.askUser) {
     return {
@@ -96,11 +104,6 @@ export const deriveHerdrState = (input: HerdrStateInput): DerivedHerdrState => {
       ? { state: 'blocked', message: 'Login failed', kind: 'auth' }
       : { state: 'blocked', message: 'Waiting for login', kind: 'auth' }
   }
-  if (input.surface === 'starting') {
-    // Auth/startup still resolving: not ready for input yet, so not idle.
-    return { state: 'working', message: 'Starting' }
-  }
-
   // Working: a turn is in flight in any form. Thinking and streaming are
   // covered by streamingCount/chainInProgress; retry and capacity waits
   // keep the turn alive between streams, so they must not read as idle.
@@ -158,6 +161,13 @@ export const deriveHerdrState = (input: HerdrStateInput): DerivedHerdrState => {
   }
   if (queued) {
     return { state: 'working', message: 'Queued' }
+  }
+
+  if (input.surface === 'starting') {
+    // Auth/startup still resolving and no turn in flight: report
+    // nothing. Idle announces readiness once the chat surface is
+    // up; working is reserved for an actual turn.
+    return null
   }
 
   // Chat surface, nothing in flight: ready for input. This includes the
@@ -501,7 +511,7 @@ export const startHerdrStateReporting = (deps: {
    * turn ended and the next accepted turn is waiting its chain.
    */
   const driveTurnLifecycle = (
-    derived: DerivedHerdrState,
+    derived: DerivedHerdrState | null,
     chat: HerdrChatSnapshot,
     queue: HerdrQueueSnapshot,
     idleSettled: boolean,
@@ -620,6 +630,7 @@ export const startHerdrStateReporting = (deps: {
       gate.openTurn &&
       !turnActive &&
       gate.pendingTurns.length > 0 &&
+      derived !== null &&
       derived.state !== 'idle' &&
       gate.processingTurnId !== gate.openTurn.turnId
     ) {
@@ -695,7 +706,7 @@ export const startHerdrStateReporting = (deps: {
     // Blocked/resumed target the running turn, else the head accepted
     // turn (paused queue, admission confirm/failed, login gate).
     const target = gate.openTurn ?? gate.pendingTurns[0]
-    if (derived.state === 'blocked') {
+    if (derived?.state === 'blocked') {
       if (target) {
         const kind = derived.kind ?? 'question'
         if (target.blockedKind !== kind) {
@@ -709,7 +720,7 @@ export const startHerdrStateReporting = (deps: {
       return
     }
 
-    if (derived.state === 'working') {
+    if (derived?.state === 'working') {
       if (target && target.blockedKind !== null) {
         target.blockedKind = null
         // Resumed only for a started turn; a pending turn leaving its
@@ -725,6 +736,7 @@ export const startHerdrStateReporting = (deps: {
     // dispatch has released (a chain flap inside a still-processing
     // dispatch must not complete it, however long the flap lasts).
     if (
+      derived?.state === 'idle' &&
       gate.openTurn &&
       idleSettled &&
       gate.processingTurnId !== gate.openTurn.turnId
@@ -757,7 +769,7 @@ export const startHerdrStateReporting = (deps: {
       admissionPhase: deps.admissionStore?.getState().admission?.phase ?? null,
     })
     const idleHeld =
-      derived.state === 'idle' &&
+      derived?.state === 'idle' &&
       !allowIdle &&
       idleDelayMs > 0 &&
       gate.lastReported !== null &&
@@ -767,6 +779,13 @@ export const startHerdrStateReporting = (deps: {
     // turn_completed precedes the idle report. The client's queue is
     // FIFO with one shared --seq, so herdr sees that order.
     driveTurnLifecycle(derived, chat, queue, !idleHeld)
+    if (derived === null) {
+      // Starting surface, nothing in flight: report nothing (and no
+      // OSC state either). lastReported stays untouched, so the
+      // first idle is never debounce-held as a working -> idle
+      // completion.
+      return
+    }
     if (idleHeld) {
       if (gate.pendingIdle === null) {
         gate.pendingIdle = schedule(() => {
