@@ -162,6 +162,21 @@ describe('MultilineInput: Returns that arrive together', () => {
     expect(composer.draft()).toBe('')
   })
 
+  // The broader semantics are intentional: keyboardEnabled unblocks all
+  // keypresses while unfocused, not only the synthetic paste + Enter
+  // burst. An unfocused-but-active composer accepting real keypresses is
+  // the consistent behaviour once terminal focus is decoupled from
+  // keyboard ownership.
+  test('unfocused with keyboardEnabled: plain keypresses are accepted', async () => {
+    const composer = await mountComposer('', {
+      focused: false,
+      keyboardEnabled: true,
+    })
+    await composer.typeThenEnter('plain keys')
+    expect(composer.submitted).toEqual(['plain keys'])
+    expect(composer.draft()).toBe('')
+  })
+
   test('unfocused without keyboardEnabled: Enter is still dropped', async () => {
     const composer = await mountComposer('unfocused-ok', { focused: false })
     await composer.read('\r')
