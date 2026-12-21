@@ -1039,6 +1039,47 @@ test.skipIf(process.platform === 'win32' || !Bun.which('node') || !Bun.which('np
   },
 )
 
+test('a restored Bun starter with no Vite link still runs its cleanup before publishing', async () => {
+  const root = await project({
+    'deploy.json': JSON.stringify({
+      entrypoint: 'index.js',
+      compatibilityDate: '2026-10-01',
+      modules: [{ name: 'index.js', type: 'esm', path: 'worker.js' }],
+      assetsDirectory: 'dist',
+    }),
+    'worker.js': 'export default {fetch: (req, env) => env.ASSETS.fetch(req)}',
+    'package.json': JSON.stringify({
+      name: 'restored-starter',
+      devDependencies: { vite: 'file:./vendor/vite' },
+      scripts: { build: 'vite build && node scripts/postbuild.mjs' },
+    }),
+    'vendor/vite/package.json': JSON.stringify({
+      name: 'vite', version: '8.3.0', bin: { vite: 'bin/vite.js' },
+    }),
+    'vendor/vite/bin/vite.js': [
+      '#!/usr/bin/env node',
+      "const fs = require('node:fs')",
+      "fs.mkdirSync('dist', { recursive: true })",
+      "fs.writeFileSync('dist/index.html', 'built')",
+      "fs.writeFileSync('dist/app.js.map', 'private')",
+    ].join('\n'),
+    'scripts/postbuild.mjs': "import { unlinkSync } from 'node:fs'; unlinkSync('dist/app.js.map')",
+  })
+  execFileSync('bun', ['install'], { cwd: root, stdio: 'pipe' })
+  const lock = await readFile(join(root, 'bun.lock'), 'utf8')
+  await rm(join(root, 'node_modules/.bin'), { recursive: true })
+  // A Vite on the test runner's PATH would mask the missing launcher.
+  await withoutInstalledBun(root, resolve(Bun.which('node')!, '..'), async () => {
+    const result = await prepareSiteLocally(root)
+    const bundle = await bundleSite(root, result.manifestPath!)
+    expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
+    expect(await readFile(join(root, 'bun.lock'), 'utf8')).toBe(lock)
+    await writeFile(join(root, 'scripts/postbuild.mjs'), 'process.exit(1)')
+    await rm(join(root, 'node_modules/.bin'), { recursive: true })
+    await expect(prepareSiteLocally(root)).rejects.toThrow('running the build script')
+  })
+})
+
 // Use the real package managers with an offline build executable to exercise
 // dev dependency selection and executable linking on a production-only checkout.
 test.each([

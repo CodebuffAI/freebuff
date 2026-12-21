@@ -913,6 +913,7 @@ ${SITE_BUILD_DIRECTORY}
     }
   };
   const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
+${SITE_BUILD_LAUNCHER}
   // A production-only install can omit either tool in a TypeScript
   // Vite build. Restore missing tools before running the script once.
   if (pkg) {
@@ -939,9 +940,25 @@ ${SITE_BUILD_DIRECTORY}
     if (!hasModules || needsDev) {
       stage = 'installing dependencies';
       await packageManager(needsDev ? 'installDev' : 'install');
+    } else if (manager === 'bun' && !standIn && hadBunLock && !pkg.workspaces &&
+        manifestFile === 'deploy.json' && has('vite') &&
+        (build === 'vite build' || build === 'vite build && node scripts/postbuild.mjs') &&
+        missingBuildLauncher('vite', false)) {
+      // Restoring a starter can leave Vite installed but drop its .bin link.
+      // Let Bun relink from the project's lock before the original build.
+      // Leave existing Vite launchers and linked dependency folders alone.
+      const bin = join(modules, '.bin');
+      const binIsClear = async () => !await exists(bin) || (
+        (await lstat(bin)).isDirectory() &&
+        !(await readdir(bin)).some(name => /^vite(?:\.(?:bat|cmd|com|exe|bunx|ps1))?$/i.test(name))
+      );
+      if ((await lstat(bunLock)).isFile() && (await lstat(modules)).isDirectory() &&
+          installed('vite') === join(modules, 'vite') && await binIsClear()) {
+        stage = 'installing dependencies';
+        await run(bun, ['install', '--frozen-lockfile', '--ignore-scripts', '--filter', '.']);
+      }
     }
   }
-${SITE_BUILD_LAUNCHER}
   // Resolve every step before starting. Never retry a failed script, skip a
   // project hook or treat a Worker build as static.
   const viteCommands = async () => {
