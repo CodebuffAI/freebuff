@@ -34,14 +34,31 @@ describe('deriveHerdrState', () => {
     expect(deriveHerdrState({ surface: 'starting' })).toBeNull()
   })
 
-  test('starting with actual turn activity is still working', () => {
+  test('starting with admission/queue activity is still silence', () => {
+    // Fresh-login blip: session admission resolving while auth is
+    // still settling must not read as a working turn before
+    // session_ready / a chat surface exists.
+    for (const extra of [
+      { chainInProgress: true },
+      { queuedCount: 1 },
+      { queuedCount: 1, admissionPhase: 'requested' as const },
+      { queuedCount: 1, admissionPhase: 'starting' as const },
+      { queueProcessing: true },
+      { streamStatus: 'waiting' as const },
+      { retrying: true },
+      { capacityWait: true },
+    ]) {
+      expect(deriveHerdrState({ surface: 'starting', ...extra })).toBeNull()
+    }
+    // The same admission activity on the chat surface (after
+    // readiness) still derives working: prompt --wait depends on it.
     expect(
-      deriveHerdrState({ surface: 'starting', chainInProgress: true }),
-    ).toEqual({ state: 'working' })
-    expect(deriveHerdrState({ surface: 'starting', queuedCount: 1 })).toEqual({
-      state: 'working',
-      message: 'Queued',
-    })
+      deriveHerdrState({
+        surface: 'chat',
+        queuedCount: 1,
+        admissionPhase: 'starting',
+      }),
+    ).toEqual({ state: 'working', message: 'Waiting for session' })
   })
 
   test('starting with a blocked surface is still blocked', () => {
@@ -1334,5 +1351,50 @@ describe('startup state reporting', () => {
     chatStore.set({ ...idleChat, isChainInProgress: true })
     expect(log.slice(-1)).toEqual(['state:working'])
     stop()
+  })
+
+  test('fresh login: silence during starting+admission, then blocked only', () => {
+    const { client, log, reports } = recordingClient()
+    const chatStore = fakeStore(idleChat)
+    const loginStore = fakeStore<HerdrLoginSnapshot>({ error: null })
+    const queueStore = fakeStore<HerdrQueueSnapshot>({
+      queuedIds: ['q1'],
+      queuePaused: false,
+      processing: true,
+      streamStatus: 'waiting',
+    })
+    const admissionStore = fakeStore<HerdrAdmissionSnapshot>({
+      admission: { phase: 'starting' },
+    })
+    const gate = createHerdrReportGate()
+    const deps = {
+      client,
+      chatStore,
+      loginStore,
+      queueStore,
+      admissionStore,
+      gate,
+      idleDelayMs: 0,
+    }
+    const stopStarting = startHerdrStateReporting({
+      surface: 'starting',
+      ...deps,
+    })
+    admissionStore.set({ admission: { phase: 'requested' } })
+    expect(log).toEqual([])
+    expect(reports).toEqual([])
+    stopStarting()
+
+    // Auth resolves to the login gate; no prompt is queued there.
+    queueStore.set({
+      queuedIds: [],
+      queuePaused: false,
+      processing: false,
+      streamStatus: 'idle',
+    })
+    admissionStore.set({ admission: null })
+    const stopLogin = startHerdrStateReporting({ surface: 'login', ...deps })
+    expect(log).toEqual(['state:blocked'])
+    stopLogin()
   })
 })

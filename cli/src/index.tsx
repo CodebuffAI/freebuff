@@ -408,15 +408,15 @@ async function main(): Promise<void> {
 
   const isLoginCommand = command === 'login'
 
-  // Claim the herdr pane early (no-op outside herdr) so startup and the
-  // pre-renderer trust prompt below are visible as working/blocked instead
-  // of a plain terminal. Only the interactive TUI reports: login exits
-  // below, and doctor//import/smoke/broker invocations exit before this.
-  // The app's surface subscription takes over once it mounts. The session
-  // identity rides along from the start — the --continue id when given, a
-  // fresh chat id otherwise, none for a bare --continue until its load
-  // names the chat — so a herdr restart during startup/login still
-  // returns to the same chat.
+  // Startup itself reports nothing: no working claim before the app
+  // mounts, so a fresh login goes silence -> blocked and a logged-in
+  // start goes silence -> idle, never through a
+  // starting/running phase. Only the pre-renderer trust prompt below
+  // reports (blocked, while it waits). The app's surface subscription
+  // takes over once it mounts, and the session identity rides its
+  // first report — the --continue id when given, a fresh chat id
+  // otherwise, none for a bare --continue until its load names the
+  // chat.
   const herdrInitialChatId = continueChat
     ? continueId
     : isLoginCommand
@@ -428,11 +428,6 @@ async function main(): Promise<void> {
       tryGetProjectRoot() ?? cwd ?? process.cwd(),
     )
   if (!isLoginCommand) {
-    getProgramStatusReporter().report('working')
-    getHerdrClient().reportState('working', {
-      message: 'Starting',
-      ...herdrSessionOptions(),
-    })
     // Pre-renderer exits (Ctrl-C at the trust prompt, SIGTERM during
     // startup) bypass exitCliCleanly: release the pane, then exit with
     // the conventional 128+signal code. Once the renderer's own handlers
@@ -543,7 +538,8 @@ async function main(): Promise<void> {
       trustAgents || isTruthyOptIn(getCliEnv().CODEBUFF_TRUST_AGENT_DIRS),
     storePath: getTrustStorePath(),
     // The trust prompt is a plain readline question before the TUI exists;
-    // report blocked while it waits for an answer, then back to starting.
+    // report blocked while it waits for an answer, then back to startup
+    // silence until the app's first real surface reports.
     prompt: async (inventory) => {
       getProgramStatusReporter().report('blocked', 'permission')
       getHerdrClient().reportState('blocked', {
@@ -553,11 +549,8 @@ async function main(): Promise<void> {
       try {
         return await promptForAgentDirTrust(inventory)
       } finally {
-        getProgramStatusReporter().report('working')
-        getHerdrClient().reportState('working', {
-          message: 'Starting',
-          ...herdrSessionOptions(),
-        })
+        getProgramStatusReporter().clear()
+        void getHerdrClient().release()
       }
     },
     notify: (message) => {

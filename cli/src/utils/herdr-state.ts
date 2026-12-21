@@ -9,9 +9,10 @@
  * The starting surface (auth/session still resolving) derives no state
  * at all (null): startup is not a turn, so it must not read as working,
  * and it is not ready for input, so it must not read as idle either.
- * The first state report is the idle once the chat surface is up.
- * Genuine blocked startup surfaces (login, project picker, ask-user)
- * and actual turn activity still derive blocked/working as before.
+ * Admission/queue activity resolving during startup is silence too —
+ * only once a chat surface exists does it derive working. The first
+ * state report is the idle once the chat surface is up, or blocked on
+ * a genuine blocked startup surface (login, project picker, ask-user).
  *
  * On top of the derived state, the reporting wiring drives the typed
  * turn lifecycle (see herdr.ts): prompt_accepted at enqueue (the
@@ -104,6 +105,14 @@ export const deriveHerdrState = (
       ? { state: 'blocked', message: 'Login failed', kind: 'auth' }
       : { state: 'blocked', message: 'Waiting for login', kind: 'auth' }
   }
+  if (input.surface === 'starting') {
+    // Auth/startup still resolving: report nothing, even when session
+    // admission or queue activity is already moving underneath. That
+    // activity is not a turn yet; on the chat surface the same signals
+    // derive working as before. Idle announces
+    // readiness once the chat surface is up.
+    return null
+  }
   // Working: a turn is in flight in any form. Thinking and streaming are
   // covered by streamingCount/chainInProgress; retry and capacity waits
   // keep the turn alive between streams, so they must not read as idle.
@@ -161,13 +170,6 @@ export const deriveHerdrState = (
   }
   if (queued) {
     return { state: 'working', message: 'Queued' }
-  }
-
-  if (input.surface === 'starting') {
-    // Auth/startup still resolving and no turn in flight: report
-    // nothing. Idle announces readiness once the chat surface is
-    // up; working is reserved for an actual turn.
-    return null
   }
 
   // Chat surface, nothing in flight: ready for input. This includes the
@@ -777,8 +779,13 @@ export const startHerdrStateReporting = (deps: {
     // Turn events first, even while the idle state report is held:
     // accepted/cancelled/started must not wait out the debounce, and
     // turn_completed precedes the idle report. The client's queue is
-    // FIFO with one shared --seq, so herdr sees that order.
-    driveTurnLifecycle(derived, chat, queue, !idleHeld)
+    // FIFO with one shared --seq, so herdr sees that order. The
+    // starting surface drives nothing: no turn exists before a chat
+    // surface, and a prompt queued underneath is accepted when the
+    // chat surface first observes the queue.
+    if (surface !== 'starting') {
+      driveTurnLifecycle(derived, chat, queue, !idleHeld)
+    }
     if (derived === null) {
       // Starting surface, nothing in flight: report nothing (and no
       // OSC state either). lastReported stays untouched, so the
