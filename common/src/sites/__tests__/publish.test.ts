@@ -17,6 +17,7 @@ import {
   parseSitePreparationOutput,
   prepareSiteLocally,
   publishSite,
+  sitePreparationScript,
   type SitePreparationResult,
 } from '../publish'
 import { SitesClient } from '../client'
@@ -969,6 +970,47 @@ test('the parallel Vue build still runs project checks before publishing dist', 
   )
   expect(result).toBe('failed_build_script')
 })
+
+test.skipIf(process.platform === 'win32' || !Bun.which('node') || !Bun.which('npm'))(
+  'Publish builds a restored Vite app without an executable link, but never bypasses a project check',
+  async () => {
+    const pkg = { devDependencies: { vite: '^6' }, scripts: { build: 'vite build' } }
+    const root = await project({
+      'index.html': 'source',
+      'package.json': JSON.stringify(pkg),
+      'node_modules/vite/package.json': JSON.stringify({ name: 'vite', bin: { vite: 'bin/vite.js' } }),
+      'node_modules/vite/bin/vite.js': [
+        '#!/usr/bin/env node',
+        "if (process.argv[2] !== 'build') process.exit(1)",
+        "const fs = require('node:fs')",
+        "fs.mkdirSync('dist', { recursive: true })",
+        "fs.writeFileSync('dist/index.html', 'built')",
+      ].join('\n'),
+    })
+    // Keep any unrelated Vite on the test runner's PATH out of this checkout.
+    const bin = join(root, 'node_modules/.bin')
+    await mkdir(bin)
+    for (const tool of ['node', 'npm', 'sh'])
+      await symlink(Bun.which(tool)!, join(bin, tool))
+    await symlink('../vite/bin/vite.js', join(bin, 'vite'))
+    const prepare = () => execFileSync(Bun.which('node')!, ['--input-type=module', '-'], {
+      cwd: root,
+      input: sitePreparationScript(),
+      env: { HOME: root, PATH: bin },
+      encoding: 'utf8',
+      stdio: 'pipe',
+    })
+    const result = parseSitePreparationOutput(prepare())
+    const bundle = await bundleSite(root, result.manifestPath!)
+    expect(Buffer.from(bundle.assets![0]!.contentBase64, 'base64').toString()).toBe('built')
+    const prebuild = `node -e "require('fs').writeFileSync('check', 'failed'); process.exit(1)"`
+    await writeFile(join(root, 'package.json'), JSON.stringify({
+      ...pkg, scripts: { ...pkg.scripts, prebuild },
+    }))
+    expect(prepare).toThrow()
+    expect(await readFile(join(root, 'check'), 'utf8')).toBe('failed')
+  },
+)
 
 // Use the real package managers with an offline build executable to exercise
 // dev dependency selection and executable linking on a production-only checkout.

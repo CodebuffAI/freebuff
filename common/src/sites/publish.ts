@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { SITE_BUILD_DIRECTORY } from './build-directory'
+import { SITE_BUILD_LAUNCHER } from './build-launcher'
 import { SitesClientError } from './errors'
 import {
   NEXT_WRANGLER_VERSION,
@@ -756,7 +757,7 @@ export async function publishSite(options: {
 // Next.js preparation program's output directory, log and safety rules.
 const SITE_PREPARATION_PROGRAM = String.raw`
 import { readFile, writeFile, mkdir, readdir, realpath, lstat, copyFile, open, rm } from 'node:fs/promises';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, relative, join, dirname, basename, isAbsolute, sep, delimiter } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -935,7 +936,27 @@ ${SITE_BUILD_DIRECTORY}
       await packageManager(needsDev ? 'installDev' : 'install');
     }
   }
-  if (build) { stage = 'running the build script'; await packageManager('build'); }
+${SITE_BUILD_LAUNCHER}
+  // Only replace a plain npm build before it starts. Never retry a failed
+  // script, skip a project hook or treat a Worker build as static.
+  const viteCli = async () => {
+    if (kind !== 'static' || manager !== 'npm' || build.trim() !== 'vite build' ||
+        !missingBuildLauncher('vite')) return null;
+    // An install can have changed the project's scripts.
+    const current = (await json(pkgPath)).scripts;
+    if (current?.build !== build || current.prebuild || current.postbuild) return null;
+    const dir = installed('vite');
+    if (!dir) return null;
+    const info = await json(join(dir, 'package.json'));
+    const cli = join(dir, 'bin/vite.js');
+    return info.name === 'vite' && info.bin?.vite === 'bin/vite.js' && existsSync(cli) ? cli : null;
+  };
+  if (build) {
+    stage = 'running the build script';
+    const cli = await viteCli();
+    if (cli) await runSelf([cli, 'build']);
+    else await packageManager('build');
+  }
 
   const copyPublic = async (source, target) => {
     await rm(target, { recursive: true, force: true });

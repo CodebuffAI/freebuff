@@ -4,6 +4,7 @@ import {
   SITE_MAX_INLINE_CONTENT_BYTES,
 } from './assets'
 import { SITE_BUILD_DIRECTORY } from './build-directory'
+import { SITE_BUILD_LAUNCHER } from './build-launcher'
 import { SitesClientError } from './errors'
 import {
   REALTIME_LOCAL_BINDING,
@@ -501,6 +502,7 @@ ${SITE_BUILD_DIRECTORY}
   const runsOnly = command => [
     '', 'npx ', 'npm exec ', 'npm exec -- ', 'pnpm exec ', 'bunx ', 'yarn exec ',
   ].some(prefix => buildWithoutHooks === prefix + command);
+${SITE_BUILD_LAUNCHER}
   // A restored node_modules can have Next and the pinned adapter but no
   // .bin links or package runner on PATH. Only substitute the installed
   // CLI for an exact, hook-free build. Never rerun a failed project script.
@@ -509,25 +511,7 @@ ${SITE_BUILD_DIRECTORY}
         process.versions.bun || manager === 'bun') return false;
     const next = packageDirectory('next');
     if (!existsSync(join(next, 'dist/bin/next'))) return false;
-    const suffixes = process.platform === 'win32' ? ['.cmd', '.exe', '.bat', '.com'] : [''];
-    // Restores can keep the .bin link but lose the target's execute bit.
-    // Node can still load the installed CLI as JS without changing its mode.
-    const hasBin = (dir, name) => suffixes.some(ext => {
-      const path = join(dir, name + ext);
-      try {
-        if (!statSync(path).isFile()) return false;
-        if (process.platform !== 'win32') accessSync(path, constants.X_OK);
-        return true;
-      } catch { return false; }
-    });
-    const dirs = (childEnv.PATH || '').split(delimiter).map(dir => resolve(project, dir));
-    if (!dirs.some(dir => hasBin(dir, manager))) return true;
-    // A workspace may have its own link even when Next is hoisted.
-    for (let dir = project; ; dir = dirname(dir)) {
-      if (hasBin(join(dir, 'node_modules/.bin'), 'next')) return false;
-      if (dir === dirname(dir)) break;
-    }
-    return !dirs.some(dir => hasBin(dir, 'next'));
+    return missingBuildLauncher('next');
   };
   // Next 16 no longer runs lint during builds and rejects --no-lint before
   // compilation. Match the same bare command through a local package runner.
