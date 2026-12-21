@@ -501,10 +501,30 @@ ${SITE_BUILD_DIRECTORY}
   const runsOnly = command => [
     '', 'npx ', 'npm exec ', 'npm exec -- ', 'pnpm exec ', 'bunx ', 'yarn exec ',
   ].some(prefix => buildWithoutHooks === prefix + command);
+  // A restored node_modules can have Next and the pinned adapter but no
+  // .bin links or package runner on PATH. Only substitute the installed
+  // CLI for an exact, hook-free build. Never rerun a failed project script.
+  const missingLauncher = () => {
+    if (!input.forPublish || userConfig || buildWithoutHooks !== 'next build' ||
+        process.versions.bun || manager === 'bun') return false;
+    const next = packageDirectory('next');
+    if (!existsSync(join(next, 'dist/bin/next'))) return false;
+    const suffixes = process.platform === 'win32' ? ['.cmd', '.exe', '.bat', '.com'] : [''];
+    const hasBin = (dir, name) => suffixes.some(ext => existsSync(join(dir, name + ext)));
+    const dirs = (childEnv.PATH || '').split(delimiter).map(dir => resolve(project, dir));
+    if (!dirs.some(dir => hasBin(dir, manager))) return true;
+    // A workspace may have its own link even when Next is hoisted.
+    for (let dir = project; ; dir = dirname(dir)) {
+      if (hasBin(join(dir, 'node_modules/.bin'), 'next')) return false;
+      if (dir === dirname(dir)) break;
+    }
+    return !dirs.some(dir => hasBin(dir, 'next'));
+  };
   // Next 16 no longer runs lint during builds and rejects --no-lint before
   // compilation. Match the same bare command through a local package runner.
   const useNextCli = runsOnly('opennextjs-cloudflare build') ||
-    (nextVersion.startsWith('16.') && runsOnly('next build --no-lint'));
+    (nextVersion.startsWith('16.') && runsOnly('next build --no-lint')) ||
+    missingLauncher();
   const nextBuildCommand = () => {
     // Use the logical install path, including hoisted dependencies. Resolved
     // symlink targets may contain spaces or shell metacharacters.

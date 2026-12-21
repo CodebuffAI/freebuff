@@ -513,6 +513,56 @@ test.skipIf(process.platform === 'win32')(
 // ~/.bun/bin, off the PATH Desktop started with. OpenNext's build then runs "bun run build" by
 // name, so finding Bun for the install alone is not enough.
 const node = Bun.which('node')
+
+test.skipIf(!node || process.platform === 'win32')(
+  'Publish can launch a plain, installed Next build without a package runner or bin link',
+  async () => {
+    const prepare = async (
+      missing: 'runner' | 'link' | 'neither',
+      scripts: Record<string, string> = { build: 'next build' },
+      options: { preview?: boolean; customConfig?: boolean } = {},
+    ) => {
+      const root = await fixture()
+      const pkg = JSON.stringify({ dependencies: { next: '16.4.1' }, scripts })
+      await writeFile(join(root, 'package.json'), pkg)
+      await writeFile(join(root, 'yarn.lock'), '# yarn lockfile v1\n')
+      const cli = join(root, 'node_modules/next/dist/bin')
+      await mkdir(cli, { recursive: true })
+      await writeFile(join(cli, 'next'), 'process.exit(0)')
+      const bin = join(root, 'node_modules/.bin')
+      await mkdir(bin)
+      if (missing !== 'link') await symlink(join(cli, 'next'), join(bin, 'next'))
+      const path = join(root, 'path')
+      await mkdir(path)
+      await symlink(node!, join(path, 'node'))
+      if (missing !== 'runner') await symlink(node!, join(path, 'yarn'))
+      if (options.customConfig)
+        await writeFile(join(root, 'open-next.config.ts'), 'export default {}')
+      const result = spawnSync(node!, ['--input-type=module', '-'], {
+        cwd: root,
+        input: nextPreparationScript(options.preview ? {} : { forPublish: true }),
+        encoding: 'utf8',
+        env: { ...nextPreparationEnvironment(process.env), PATH: path },
+      })
+      expect(result.status).toBe(0)
+      expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(pkg)
+      return (await preparedConfig(root)).buildCommand
+    }
+    const cli = 'node node_modules/next/dist/bin/next build'
+    expect(await prepare('runner')).toBe(cli)
+    expect(await prepare('link')).toBe(cli)
+    expect(await prepare('neither')).toBeUndefined()
+    expect(
+      await prepare('runner', { build: 'next build', prebuild: 'check' }),
+    ).toBeUndefined()
+    expect(await prepare('link', { build: 'next build && verify' })).toBeUndefined()
+    expect(await prepare('link', undefined, { preview: true })).toBeUndefined()
+    expect(
+      await prepare('runner', undefined, { customConfig: true }),
+    ).toBeUndefined()
+  },
+)
+
 function failedBuild(root: string, publish: boolean) {
   const result = spawnSync(node!, ['--input-type=module', '-'], {
     cwd: root,
