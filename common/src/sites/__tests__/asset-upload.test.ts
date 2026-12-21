@@ -10,6 +10,7 @@ import {
   SITE_UPLOAD_CHUNK_FILES,
   SITE_UPLOAD_CHUNK_PATH_BYTES,
   SITE_UPLOAD_TARGET_BYTES,
+  siteMissingAssetChunks,
   siteUploadChunks,
 } from '../assets'
 import { siteRequestTimeoutMs, SitesClient } from '../client'
@@ -300,6 +301,29 @@ test('a backend without uploads gets the site whole; a briefly rate-limited uplo
     '/assets/upload',
     '/deployments',
   ])
+})
+
+test('missing files fit around large assets without spending an upload per file', () => {
+  // In manifest order, eight images alternating with seven videos need
+  // 15 uploads plus a check, enough to hit the per-minute limit.
+  const files = Array.from({ length: 15 }, (_, i) => ({
+    path: '/media/' + i,
+    size: (i % 2 ? 17 : 1) * MiB,
+  }))
+  const chunks = siteMissingAssetChunks(Object.freeze(files))
+  expect(chunks).toHaveLength(8)
+  expect(chunks.filter((chunk) => chunk.length === 1)).toHaveLength(7)
+  expect(chunks.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
+    [...files].sort((a, b) => a.path.localeCompare(b.path)),
+  )
+  const mixed = [10, 10, 6, 6].map((size, i) => ({
+    path: '/f' + i,
+    size: size * MiB,
+  }))
+  expect(siteMissingAssetChunks(mixed)).toHaveLength(2)
+  // Preserve plan order if repacking cannot improve it.
+  const separate = mixed.slice(0, 2).concat({ path: '/f2', size: 9 * MiB })
+  expect(siteMissingAssetChunks(separate)).toEqual(separate.map((file) => [file]))
 })
 
 test('upload requests stay within their file, byte and path budgets', () => {

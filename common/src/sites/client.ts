@@ -9,6 +9,7 @@ import {
   SITE_INLINE_TOO_LARGE_MESSAGE,
   SITE_MAX_INLINE_BYTES,
   SITE_UPLOAD_MAX_EXPANSION,
+  siteMissingAssetChunks,
   siteUploadChunks,
   type SiteAssetEntry,
 } from './assets'
@@ -863,7 +864,7 @@ export class SitesClient {
     const required = listed(plan.inline)
     if (assetBytes(required) > remaining)
       throw invalid(SITE_INLINE_TOO_LARGE_MESSAGE)
-    for (const chunk of siteUploadChunks(listed(plan.missing))) {
+    for (const chunk of siteMissingAssetChunks(listed(plan.missing))) {
       const [files] = await this.readAssets(cwd, bundle, chunk)
       await this.uploadChunk(path, files, signal)
     }

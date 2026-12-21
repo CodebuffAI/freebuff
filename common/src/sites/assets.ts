@@ -90,3 +90,36 @@ export function siteUploadChunks<T extends { path: string; size: number }>(
   if (chunk.length) chunks.push(chunk)
   return chunks
 }
+
+/**
+ * Each missing-file upload opens its own Cloudflare session. A large file
+ * between two small files can force three sessions when two would do.
+ * Only the staging order is flexible. Keep the manifest and inline reads
+ * in their original order and never add a request to an existing plan.
+ */
+export function siteMissingAssetChunks<T extends { path: string; size: number }>(
+  files: readonly T[],
+): T[][] {
+  const ordered = siteUploadChunks(files)
+  if (ordered.length < 3) return ordered
+
+  // Start with the largest remaining file, filling the space with smaller
+  // ones. Sorting once and taking from either end bounds work for 20k files.
+  const bySize = [...files].sort((a, b) => a.size - b.size)
+  const packed: T[] = []
+  let low = 0
+  let high = bySize.length - 1
+  while (low <= high) {
+    const largest = bySize[high--]!
+    packed.push(largest)
+    let room = SITE_UPLOAD_TARGET_BYTES - largest.size
+    while (low <= high && bySize[low]!.size <= room) {
+      const next = bySize[high]!.size <= room ? bySize[high--]! : bySize[low++]!
+      packed.push(next)
+      room -= next.size
+    }
+  }
+  // Apply the same path, count and decoded byte limits to both candidates.
+  const candidate = siteUploadChunks(packed)
+  return candidate.length < ordered.length ? candidate : ordered
+}
