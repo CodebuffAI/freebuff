@@ -90,14 +90,14 @@ export type CloudCliModel = {
 }
 
 /**
- * The Claude models Cloud offers, its default (Opus 5.5) first: the newest of each family, with the
+ * The Claude models Cloud offers, its default (Opus 5.6) first: the newest of each family, with the
  * ids and descriptions Claude Code gives them on Desktop (freebuff-desktop/src/shared/models.ts).
  * A new chat, a fresh pick and a newly saved API key's provider rows get these.
  */
 export const CLOUD_CLAUDE_MODELS: readonly CloudCliModel[] = [
   {
-    id: 'claude-opus-5-5',
-    label: 'Opus 5.5',
+    id: 'claude-opus-5-6',
+    label: 'Opus 5.6',
     tagline: 'Best for everyday, complex tasks',
     efforts: CLOUD_CLAUDE_THROUGH_XHIGH,
   },
@@ -128,6 +128,12 @@ export const CLOUD_CLAUDE_MODELS: readonly CloudCliModel[] = [
  */
 const CLOUD_CLI_KEPT_MODELS: Record<CloudCliAgent, readonly CloudCliModel[]> = {
   'claude-code': [
+  {
+    id: 'claude-opus-5-5',
+    label: 'Opus 5.5',
+    tagline: 'Best for everyday, complex tasks',
+    efforts: CLOUD_CLAUDE_THROUGH_XHIGH,
+  },
     {
       id: 'claude-fable-5-1',
       label: 'Fable 5.1',
@@ -238,7 +244,7 @@ export function claudeModelName(id: string): string | null {
 
 /**
  * The model a fresh pick of `id` starts on: the offered newest of its family when `id` is an older
- * version of it (`claude-opus-4-5` starts on `claude-opus-5-5`), else `id` as it is. Null when `id`
+ * version of it (`claude-opus-4-5` starts on `claude-opus-5-6`), else `id` as it is. Null when `id`
  * is not a versioned Claude id, which names no model a pick can be checked against.
  */
 export function currentClaudeModel(id: string): string | null {
