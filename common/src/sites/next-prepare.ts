@@ -716,6 +716,8 @@ ${SITE_BUILD_DIRECTORY}
   delete deployConfig.durable_objects;delete deployConfig.migrations;
   const deployConfigPath=join(out,'deploy.wrangler.json');
   await writeFile(deployConfigPath,JSON.stringify(deployConfig,null,2));
+  // Wrangler's banner checks npm for updates. Its socket can keep a finished dry run alive.
+  childEnv.WRANGLER_HIDE_BANNER = 'true';
   const bundleWorker = async (minify) => {
     await rm(workerDir,{recursive:true,force:true});
     await runSelf([wranglerCli,'deploy','--dry-run','--config',deployConfigPath,'--outdir',workerDir,...(minify ? ['--minify'] : [])]);

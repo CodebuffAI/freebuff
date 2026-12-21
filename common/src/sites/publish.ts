@@ -999,6 +999,8 @@ ${SITE_BUILD_DIRECTORY}
       stage = 'bundling the Worker with Wrangler';
       const workerDir = join(out, 'worker');
       await rm(workerDir, { recursive: true, force: true });
+      // Wrangler's banner checks npm for updates. Its socket can keep a finished dry run alive.
+      childEnv.WRANGLER_HIDE_BANNER = 'true';
       await runSelf([join(wranglerRoot, 'bin/wrangler.js'), 'deploy', '--dry-run', '--outdir', workerDir, ...(wranglerFile ? ['--config', join(project, wranglerFile)] : [])]);
       const modules = [];
       const walk = async (folder, prefix) => {
