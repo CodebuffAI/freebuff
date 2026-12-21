@@ -206,6 +206,14 @@ test.each(['ts', 'js', 'mjs'])(
   'Publish loads open-next.config.%s under strict TypeScript settings',
   async (ext) => {
     const root = await fixture()
+    const pkg = join(root, 'package.json')
+    await writeFile(
+      pkg,
+      JSON.stringify({
+        ...JSON.parse(await readFile(pkg, 'utf8')),
+        type: 'module',
+      }),
+    )
     const config = join(root, 'open-next.config.' + ext)
     await writeFile(
       config,
@@ -221,11 +229,15 @@ test.each(['ts', 'js', 'mjs'])(
     for (const moduleResolution of [
       ts.ModuleResolutionKind.Bundler,
       ts.ModuleResolutionKind.Node10,
+      ts.ModuleResolutionKind.NodeNext,
     ]) {
       const program = ts.createProgram(
         [join(root, 'freebuff.open-next.config.ts')],
         {
-          module: ts.ModuleKind.ESNext,
+          module:
+            moduleResolution === ts.ModuleResolutionKind.NodeNext
+              ? ts.ModuleKind.NodeNext
+              : ts.ModuleKind.ESNext,
           moduleResolution,
           noEmit: true,
           strict: true,
@@ -236,10 +248,10 @@ test.each(['ts', 'js', 'mjs'])(
           skipLibCheck: true,
         },
       )
-      if (ext === 'ts') expect(program.getSourceFile(config)).toBeDefined()
       expect(
         program.getSemanticDiagnostics().map((d) => d.messageText),
       ).toEqual([])
+      if (ext === 'ts') expect(program.getSourceFile(config)).toBeDefined()
     }
   },
 )

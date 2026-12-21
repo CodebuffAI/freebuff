@@ -474,12 +474,16 @@ ${SITE_BUILD_DIRECTORY}
   };
   let userConfig;
   for (const name of ['open-next.config.ts','open-next.config.js','open-next.config.mjs']) if (await exists(join(project, name))) { userConfig = name; break; }
-  // Next type-checks this wrapper. An explicit .ts import needs a tsconfig
-  // opt-in (TS5097). Only omit it if esbuild will resolve the same file.
+  // An explicit .ts import needs a tsconfig opt-in (TS5097), while NodeNext
+  // ESM rejects extensionless imports. TypeScript and esbuild resolve .js
+  // to .ts when no JS sibling exists. Preserve the original file selection
+  // in ambiguous projects and keep the JS-only suppression off TS configs.
+  let userImport = userConfig;
   if (userConfig === 'open-next.config.ts' &&
       !(await exists(join(project, 'open-next.config'))) &&
       !(await exists(join(project, 'open-next.config.tsx')))) {
-    userConfig = 'open-next.config';
+    userImport = await exists(join(project, 'open-next.config.js'))
+      ? 'open-next.config' : 'open-next.config.js';
   }
   // OpenNext defaults to the package's build script. When that script is
   // OpenNext itself, run the installed Next CLI inside the adapter instead.
@@ -521,7 +525,7 @@ ${SITE_BUILD_DIRECTORY}
       ? ['// @ts-ignore -- Project JavaScript config may have no declaration file.']
       : []),
     ...(userConfig ? [
-      'import rawUserConfig from ' + JSON.stringify('./' + userConfig) + ';',
+      'import rawUserConfig from ' + JSON.stringify('./' + userImport) + ';',
       'const user = rawUserConfig as Record<string, any>;',
     ] : ['const user: Record<string, any> = {};']),
     'const managed = defineCloudflareConfig({incrementalCache:r2,queue,tagCache:tags({baseShardSize:4})});',
