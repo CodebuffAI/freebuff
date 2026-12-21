@@ -821,6 +821,28 @@ try {
   if (kind === 'next') emit({ kind, storage: await declaredStorage() });
   else {
 
+  // Older starters clean a URL pathname as a disk path. In "My Site"
+  // this can delete files in a sibling named "My%20Site" before a build
+  // error can surface. Detect just those cleanup scripts before running them.
+  const unsafeStarterCleanup = async () => {
+    if (build !== 'vite build && node scripts/postbuild.mjs' &&
+        build !== 'vite build && bun scripts/build-worker.ts && node scripts/postbuild.mjs') return false;
+    if (pathToFileURL(project).pathname === project) return false;
+    const folder = join(project, 'scripts');
+    const file = join(folder, 'postbuild.mjs');
+    if (!await exists(folder) || !(await lstat(folder)).isDirectory() || !await exists(file)) return false;
+    const stat = await lstat(file);
+    if (!stat.isFile() || stat.size > 4096) return false;
+    const lines = (await readFile(file, 'utf8')).split(/\r?\n/);
+    if (!lines.includes('function clean(dir) {') || !lines.some(line => line.trimStart().startsWith('rmSync('))) return false;
+    const dist = "new URL('../dist', import.meta.url).pathname";
+    return lines.includes('clean(' + dist + ')') ||
+      lines.includes("clean(new URL('../dist/client', import.meta.url).pathname)") ||
+      ['dist', 'distDir', 'distRoot'].some(name => lines.includes('const ' + name + ' = ' + dist));
+  };
+  if (await unsafeStarterCleanup())
+    throw safeError('The build cleanup could delete files in another folder. In scripts/postbuild.mjs, use fileURLToPath from node:url instead of .pathname for the output folder. Keep the cleanup step.');
+
   const buildConflict = () => safeError('freebuff-sites-build already contains files not created by Freebuff. Rename that directory before publishing.');
 ${SITE_BUILD_DIRECTORY}
   logPath = slash(relative(root, join(out, 'build.log')));

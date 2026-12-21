@@ -884,6 +884,49 @@ test('a Vite app runs its build script and publishes dist as a single-page app',
   expect(bundle.spa).toBe(true)
 })
 
+test('an older starter cannot clean a different project with a URL-encoded name', async () => {
+  const postbuild = (dir: string) => [
+    "import { rmSync } from 'node:fs'",
+    "import { join } from 'node:path'",
+    "import { fileURLToPath } from 'node:url'",
+    'function clean(dir) {',
+    "  rmSync(join(dir, 'test-output.map'), { force: true })",
+    '}',
+    'clean(' + dir + ')',
+  ].join('\n')
+  const root = await project({
+    'My Site/index.html': '<main>Source</main>',
+    'My Site/package.json': JSON.stringify({
+      name: 'starter',
+      devDependencies: { vite: 'file:./vendor/vite' },
+      scripts: { build: 'vite build && node scripts/postbuild.mjs' },
+    }),
+    'My Site/.npmrc': 'offline=true\naudit=false\nfund=false\n',
+    'My Site/vendor/vite/package.json': JSON.stringify({
+      name: 'vite', version: '6.0.0', bin: { vite: 'build.cjs' },
+    }),
+    'My Site/vendor/vite/build.cjs': [
+      '#!/usr/bin/env node',
+      "const fs = require('fs')",
+      "fs.mkdirSync('dist', { recursive: true })",
+      "fs.writeFileSync('dist/index.html', 'built')",
+      "fs.writeFileSync('dist/test-output.map', 'generated')",
+    ].join('\n'),
+    'My Site/scripts/postbuild.mjs': postbuild("new URL('../dist', import.meta.url).pathname"),
+    'My%20Site/dist/test-output.map': 'keep',
+  })
+  const site = join(root, 'My Site')
+  const sibling = join(root, 'My%20Site/dist/test-output.map')
+  const failure = await prepareSiteLocally(site).catch((error: Error) => sitePublishFailureReason(error.message))
+  expect(await readFile(sibling, 'utf8')).toBe('keep')
+  expect(failure).toBe('postbuild_path')
+
+  await writeFile(join(site, 'scripts/postbuild.mjs'), postbuild("fileURLToPath(new URL('../dist', import.meta.url))"))
+  expect((await prepareSiteLocally(site)).kind).toBe('static')
+  expect(existsSync(join(site, 'dist/test-output.map'))).toBe(false)
+  expect(await readFile(sibling, 'utf8')).toBe('keep')
+}, 20_000)
+
 // npm can report success after saving a dev dependency it never installed.
 // Keep each command's install options and supply a local package offline.
 test.skipIf(process.platform === 'win32')(

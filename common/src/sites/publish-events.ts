@@ -131,6 +131,7 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Freebuff could not find a supported website', 'unsupported_project'],
   ['This OpenNext adapter supports Next.js', 'next_version_unsupported'],
   ['Use npm, Bun, pnpm or Yarn', 'unsupported_package_manager'],
+  ['The build cleanup could delete files in another folder.', 'postbuild_path'],
   ['freebuff-sites-build already contains files', 'build_folder_taken'],
   ['The build did not produce dist/index.html', 'no_dist_index'],
   ['The build produced no website files', 'no_site_files'],
