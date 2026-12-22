@@ -426,7 +426,8 @@ ${SITE_BUILD_DIRECTORY}
       throw safeError('This OpenNext adapter supports Next.js 16.x starting at 16.4.1. Update Next.js, test the app, then prepare it again. Freebuff did not change your Next.js version.');
     }
   };
-  if(installed('next')) assertSupportedNext(installed('next'));
+  const installedNext = installed('next');
+  if (installedNext) assertSupportedNext(installedNext);
   let manager = typeof pkg.packageManager === 'string' ? pkg.packageManager.split('@')[0] : null;
   if (!manager) {
     for (let directory=project;within(root,directory);directory=dirname(directory)) {
@@ -443,6 +444,15 @@ ${SITE_BUILD_DIRECTORY}
   manager ||= process.versions.bun ? 'bun' : 'npm';
   if (!['bun','npm','pnpm','yarn'].includes(manager)) throw safeError('Use npm, Bun, pnpm or Yarn to install this Next.js project.');
   if (process.versions.bun && manager !== 'bun') throw safeError('Next.js preparation needs Node.js 20.19 or newer in the workspace PATH to build a project that installs with ' + manager + '. Install Node.js, then publish again.');
+  // On a fresh checkout npm can reject the adapter's Next peer before the
+  // post-install check. Only an exact, unambiguous pin tells us the version
+  // in advance. Leave ranges, aliases and workspace resolution to npm.
+  if (!installedNext && manager === 'npm' && project === root &&
+      !pkg.workspaces && !pkg.overrides && !pkg.optionalDependencies?.next &&
+      !(pkg.dependencies?.next && pkg.devDependencies?.next)) {
+    const pin = pkg.dependencies?.next ?? pkg.devDependencies?.next;
+    if (typeof pin === 'string' && /^\d+\.\d+\.\d+$/.test(pin)) assertSupportedNext(pin);
+  }
   stage = 'installing the OpenNext adapter';
   // A Bun installed after Desktop started, or whose installer only set BUN_INSTALL, is missing from
   // the PATH this process inherited, and spawn('bun') was ENOENT with Bun installed. Look where Bun
@@ -460,7 +470,7 @@ ${SITE_BUILD_DIRECTORY}
       childEnv.PATH = childEnv.PATH ? childEnv.PATH + delimiter + dirname(found) : dirname(found);
     }
   }
-  if (installed('@opennextjs/cloudflare') !== input.adapterVersion || installed('wrangler') !== input.wranglerVersion || !installed('next')) {
+  if (installed('@opennextjs/cloudflare') !== input.adapterVersion || installed('wrangler') !== input.wranglerVersion || !installedNext) {
     const invocation=input.installCommands[process.platform==='win32'?'win32':'posix'][manager];
     const command=invocation.command==='cmd.exe'?(childEnv.ComSpec||'cmd.exe'):invocation.command==='bun'?bun:invocation.command;
     await run(command, invocation.args, invocation.windowsVerbatimArguments);

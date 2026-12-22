@@ -893,6 +893,28 @@ test('rejects projects outside the workspace and leaves credentials out of build
   })
 })
 
+test.skipIf(!node)('a fresh npm app with an unsupported Next pin gets the upgrade repair before installation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'next-pin-'))
+  roots.push(root)
+  const reason = async (next: string) => {
+    const pkg = JSON.stringify({ dependencies: { next } })
+    await writeFile(join(root, 'package.json'), pkg)
+    // Without npm on PATH, anything left to the resolver fails at installation.
+    const result = spawnSync(node!, ['--input-type=module', '-'], {
+      cwd: root,
+      input: nextPreparationScript({ forPublish: true }),
+      encoding: 'utf8',
+      env: { ...nextPreparationEnvironment(process.env), PATH: root },
+    })
+    expect(result.status).toBe(1)
+    expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(pkg)
+    return sitePublishFailureReason(parseNextPreparationError(result.stdout)!)
+  }
+  expect(await reason('16.3.8')).toBe('next_version_unsupported')
+  expect(await reason('^16.3.8')).toBe('next_failed_install_adapter')
+  expect(await reason('16.4.1')).toBe('next_failed_install_adapter')
+})
+
 test('unsupported installed Next versions produce an upgrade error before installing or building', async () => {
   const root = await fixture()
   for (const version of ['14.2.0', '15.5.28', '15.6.0', '16.4.0', '17.0.0']) {
