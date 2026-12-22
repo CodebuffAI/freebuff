@@ -27,7 +27,10 @@
  */
 import { z } from 'zod/v4'
 
-import { COST_LADDER_STOPS } from '../constants/freebuff-cost-ladder'
+import {
+  COST_LADDER_STOP_PLANS,
+  COST_LADDER_STOPS,
+ } from '../constants/freebuff-cost-ladder'
 import { REASONING_EFFORTS } from '../constants/reasoning-effort'
 
 /** Sent on every catalog-aware request (`GET /api/v1/freebuff/models`, the
@@ -233,6 +236,8 @@ export const freebuffCostLadderStopSchema = z.object({
   effort: z.enum(REASONING_EFFORTS).optional(),
   /** `open`: pickable. `closed`: today's cost closed it. `paid`: a plan's. */
   state: z.enum(['open', 'closed', 'paid']),
+  /** A `paid` stop on the unified slider: the plan that opens it. */
+  plan: z.enum(COST_LADDER_STOP_PLANS).optional(),
 })
 export type FreebuffCostLadderStop = z.infer<typeof freebuffCostLadderStopSchema>
 

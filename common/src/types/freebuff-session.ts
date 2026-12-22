@@ -1134,6 +1134,10 @@ export type FreebuffSessionAdmissionResponse = (
        * when it opens again.
        */
       dailyLimitReached?: boolean
+      /** The unified slider's limit on chats at a time: how many the account
+       *  may run, one of them already another chat. The composer shows its
+       *  paywall; a client that does not know it shows `availableHours`. */
+      parallelLimit?: number
     }
   | {
       /** Account is banned. Returned from every endpoint so banned bots can't

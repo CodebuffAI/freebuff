@@ -31,6 +31,7 @@ import {
 
 export const COST_LADDER_STOPS = [
   'low',
+  'instant',
   'efficient',
   'high',
   'max',
@@ -49,10 +50,76 @@ export const COST_LADDER_STOP_COPY: Record<
   { label: string; tooltip: string }
 > = {
   low: { label: 'Low', tooltip: 'Low model with endless usage' },
+  // The unified slider's alone (`UNIFIED_LADDER_STOP_COPY`).
+  instant: { label: 'Instant', tooltip: 'Answers right away, without thinking' },
   efficient: { label: 'Efficient', tooltip: 'Balanced model' },
   high: { label: 'High', tooltip: 'Slower model that thinks more' },
   max: { label: 'Max', tooltip: 'Powerful model with maximum reasoning' },
   ultra: { label: 'Ultra', tooltip: 'Ultra model with subagents and speed' },
+}
+
+/**
+ * THE UNIFIED SLIDER (product, 2026-12-21, Victor: "a unified model slider
+ * that will replace and be the central model slider logic for everyone"): one
+ * set of stops, labels and rules for every account, with no hours. Behind an
+ * admin's or tester's `unified` view until its rollout.
+ *
+ *   Low        the free models, endless. Limited access and tier 3 only
+ *   Instant    DeepSeek V4.1 Flash, thinking off. Tiers 1 and 2 only
+ *   Efficient  DeepSeek V4.1 Flash Slow, low reasoning
+ *   High       DeepSeek V4.1 Flash, high reasoning
+ *   Max        the same, without the reminder to keep thinking short
+ *   Ultra      DeepSeek V4.1 Flash, max reasoning, with subagents
+ *
+ * A stop keeps one effort name on the wire (Max sends `max`, Ultra `ultra`),
+ * which names the stop; the completions route turns it into what the stop
+ * runs (web's unified-ladder.ts), so a stop can change with no client release.
+ */
+export const UNIFIED_LADDER_STOP_COPY: Record<
+  CostLadderStop,
+  { label: string; tooltip: string }
+> = {
+  low: { label: 'Low', tooltip: 'Free models with endless usage' },
+  instant: { label: 'Instant', tooltip: 'Answers right away, without thinking' },
+  efficient: { label: 'Efficient', tooltip: 'Balanced model' },
+  high: { label: 'High', tooltip: 'Thinks more before it answers' },
+  max: { label: 'Max', tooltip: 'Thinks for as long as it needs' },
+  ultra: { label: 'Ultra', tooltip: 'Deepest thinking, with subagents' },
+}
+
+/** The stops an account's slider draws, by its group. */
+export function unifiedLadderStops(
+  group: CostLadderGroup,
+): readonly CostLadderStop[] {
+  return group === 'tier1' || group === 'tier2'
+    ? ['instant', 'efficient', 'high', 'max', 'ultra']
+    : ['low', 'efficient', 'high', 'max', 'ultra']
+}
+
+/** The highest stop an account's plan opens. Premium opens Max and Ultra
+ *  opens Ultra; an early-user plan opens what the plan it matches does
+ *  (Starter as Premium, Plus and Pro as Ultra). With no plan, tiers 1 and 2
+ *  have Max until half the day's usage, everyone else ends at High. */
+export function unifiedLadderPlanTop(
+  group: CostLadderGroup,
+  planTierId: string | null | undefined,
+): 'high' | 'max' | 'ultra' {
+  if (planTierId === 'premium' || planTierId === 'starter') return 'max'
+  if (planTierId) return 'ultra'
+  return group === 'tier1' || group === 'tier2' ? 'max' : 'high'
+}
+
+/** The plans that open a stop past the free ones. */
+export const COST_LADDER_STOP_PLANS = ['premium', 'ultra'] as const
+export type CostLadderStopPlan = (typeof COST_LADDER_STOP_PLANS)[number]
+
+/** The paywall when another chat would run past the account's limit on chats
+ *  at a time. "limit hit for today" and "chats at a time" are what the
+ *  reliability classifier reads (freebuff/web's `reliability/queries.ts`). */
+export function unifiedLadderParallelText(limit: number): string {
+  return limit === 1
+    ? 'Rate limit hit for today. Run one chat at a time, or upgrade to run more.'
+    : `Low runs ${limit} chats at a time. Wait for one to finish, or upgrade to run more.`
 }
 
 /** The ladder's own rows, by every id they answer to: Flash Slow (Efficient
@@ -114,8 +181,12 @@ export function costLadderClamp(
 export function costLadderPopoverText(
   stop: CostLadderStop,
   reason: 'closed' | 'paid',
+  /** The plan that opens it, on the unified slider. */
+  plan?: CostLadderStopPlan,
 ): string {
   const label = COST_LADDER_STOP_COPY[stop].label
+  if (reason === 'paid' && plan)
+    return `${label} needs the ${plan === 'ultra' ? 'Ultra' : 'Premium'} plan.`
   return reason === 'paid'
     ? `${label} needs a paid plan.`
     : `${label} rate limit hit for today. Come back tomorrow or upgrade.`
@@ -131,18 +202,24 @@ export function costLadderPopoverText(
  *    and `control` force one (and record no exposure). `ladder` is the
  *    group's own limits; `triple` stretches them as `ladder_limits_2026_12`'s
  *    `triple` arm did (neither arm puts anyone on the ladder since
- *    2026-12-19).
+ *    2026-12-19). `unified` is the unified slider (`UNIFIED_LADDER_STOP_COPY`).
  *  - `group`: the ladder's thresholds, whatever the account's access tier,
  *    country or plan; null keeps its own, and an account with none gets
  *    limited's under `ladder` and tier 1's under `triple`.
  *  - `startUsd`: null is the live counter. A number is where today's cost
  *    starts, and the account's real use from then adds to it, so a stop can
  *    be left one turn from closing and closed for real.
+ *  - `usageShare` (`unified` only): how much of today's limit is used, as a
+ *    share of it (0.5 is half), in place of `startUsd`: no client knows the
+ *    limits in dollars.
+ *  - `activeThreads` (`unified` only): chats counted as running beside the
+ *    real ones, so the limit on chats at a time can be met with one chat.
  *  - `dayEndsAt`: the day ends then instead of at Pacific midnight; after it,
  *    a new day starts at 0 and real use adds to it.
  */
 export const COST_LADDER_ADMIN_ARMS = [
   'experiment',
+  'unified',
   'ladder',
   'triple',
   'control',
@@ -153,15 +230,16 @@ export type CostLadderAdminArm = (typeof COST_LADDER_ADMIN_ARMS)[number]
 export function costLadderAdminArmOnLadder(
   arm: CostLadderAdminArm | null | undefined,
 ): boolean {
-  return arm === 'ladder' || arm === 'triple'
+  return arm === 'unified' || arm === 'ladder' || arm === 'triple'
 }
 
 /**
  * The plan an admin's view shows the paywall as held (`plan`): `none`, a
  * classic plan (an early-user plan once the new lineup shows), or Premium or
- * Ultra. Null keeps the account's own. Only the plans page and Billing read
- * it (web's subscriptions route): it grants nothing, and buying is off while
- * it stands, since checkout acts on the real account.
+ * Ultra. Null keeps the account's own. The plans page and Billing read it
+ * (web's subscriptions route), and buying is off while it stands, since
+ * checkout acts on the real account. On the `unified` slider it also decides
+ * which stops are open; anywhere else it grants nothing.
  */
 export const COST_LADDER_ADMIN_PLANS = [
   'none',
@@ -182,6 +260,8 @@ export interface CostLadderAdminView {
   group: CostLadderGroup | null
   plan: CostLadderAdminPlan | null
   startUsd: number | null
+  usageShare?: number | null
+  activeThreads?: number
   dayEndsAt: string | null
   setAt: string
   expiresAt: string

@@ -1,3 +1,4 @@
+import { COST_LADDER_STOPS } from './freebuff-cost-ladder'
 import { z } from 'zod'
 import { TURN_REVIEW_ACTION_KINDS } from './turn-review'
 import { templateAnalyticsFields } from '../templates/analytics'
@@ -523,6 +524,11 @@ export const productFunnelPropertiesSchema = z
         'unknown',
       ])
       .optional(),
+    /** `model_selection` on the cost ladder's slider: the stop picked, or the
+     *  one a paywall was about, and which: a stop today's cost closed, one
+     *  that needs a plan, or a send past the chats at a time. */
+    ladder_stop: z.enum(COST_LADDER_STOPS).optional(),
+    ladder_paywall: z.enum(['closed', 'paid', 'parallel']).optional(),
     has_attachments: z.boolean().optional(),
     attachment_count: z.number().int().min(0).max(1000).optional(),
     /** `project_setup:skipped`: the recent folders Desktop found, the ones a fresh install offered (worked
