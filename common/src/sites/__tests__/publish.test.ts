@@ -1560,3 +1560,36 @@ test('only the project’s own build or startup failing is handed to the agent t
   expect(sitePublishAutoFixable({ type: 'done', siteId: SITE, environment: 'preview', url: 'https://x.page' })).toBe(false)
 })
 
+
+test('a refusal for a missing deploy keeps the server sentence, and the funnel still reads it', async () => {
+  // The server writes four sentences for `deploy_required`, each naming what
+  // needed the deploy; the client's own fixed one names none of them. Passing
+  // the server's on is only safe if the publish funnel still resolves it, so
+  // both halves are asserted together.
+  const refusedWith = async (message: string) => {
+    const client = new SitesClient({
+      getToken: () => 'token',
+      originApp: 'desktop',
+      host: 'https://sites.example',
+      fetcher: async () =>
+        Response.json({ error: 'deploy_required', message }, { status: 409 }),
+      getRetryDelayMs: 0,
+    })
+    return await client
+      .setPublished(SITE, 'production', true, 'request-12345')
+      .then(() => null, (e: Error) => e.message)
+  }
+  for (const sentence of [
+    'Deploy this environment before setting secrets.',
+    'Deploy this environment before publishing it.',
+    'Deploy Production before connecting a domain.',
+    'Deploy Production first.',
+  ]) {
+    expect(await refusedWith(sentence)).toBe(sentence)
+    expect(sitePublishFailureReason(sentence)).toBe('sites_deploy_required')
+  }
+  // An older server sends no sentence, so the client's own one still stands.
+  expect(await refusedWith(undefined as unknown as string)).toBe(
+    'Deploy this environment first.',
+  )
+})

@@ -456,7 +456,11 @@ export class SitesClient {
             'Each site environment includes one database and one storage bucket. Reuse the existing binding.',
           variable_limit:
             'This project has reached its limit of 25 environment variables across Preview and Production. Replace or delete an existing variable.',
-          deploy_required: 'Deploy this environment first.',
+          // Four server sentences name what needed the deploy (secrets,
+          // publishing, a domain). Keep them: the fixed one is for an older
+          // server and says the least of the five.
+          deploy_required:
+            data.message ?? 'Deploy this environment first.',
           site_content_refused:
             data.message ??
             'This site was not published because it appears to break the Freebuff hosting rules. If you think this is a mistake, contact support@freebuff.com.',

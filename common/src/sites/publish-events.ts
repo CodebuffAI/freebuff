@@ -212,7 +212,13 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Each site file may be at most', 'sites_site_too_large'],
   ['Each site environment includes one database', 'sites_binding_limit'],
   ['This project has reached its limit of 25 environment variables', 'sites_variable_limit'],
+  // Every sentence for a missing deploy: the client's own fixed one, which an
+  // installed Desktop still ships, and the four the server writes, which name
+  // what needed it. Without them a current client's refusal reads as `other`.
   ['Deploy this environment first', 'sites_deploy_required'],
+  ['Deploy this environment before', 'sites_deploy_required'],
+  ['Deploy Production before connecting a domain', 'sites_deploy_required'],
+  ['Deploy Production first', 'sites_deploy_required'],
   ['That name is already used by a database', 'sites_binding_exists'],
   ['This site is being deleted', 'sites_site_deleting'],
   ['Too many site file uploads', 'sites_upload_rate_limited'],
