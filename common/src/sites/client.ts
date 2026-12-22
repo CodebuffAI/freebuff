@@ -136,6 +136,9 @@ const UPLOAD_ATTEMPTS = 4
 const UPLOAD_RETRY_MS = [2_000, 5_000, 15_000]
 /** A rate-limit wait longer than this fails the deploy instead. */
 const MAX_UPLOAD_WAIT_MS = 60_000
+// A second throttle can move an in-flight Publish past its first two-minute
+// window. Allow one more minute of total waiting, never a longer single delay.
+const PUBLISH_USAGE_WAIT_BUDGET_MS = 180_000
 // A usage check can defer a publish for a minute plus up to a minute of
 // per-owner jitter. Only extend the wait for that explicit pre-write refusal
 // when the caller can still cancel. Never retry an ambiguous write.
@@ -204,7 +207,10 @@ export type SiteRequestContext = {
 }
 
 export class SitesClient {
-  private context = new AsyncLocalStorage<SiteRequestContext>()
+  private context = new AsyncLocalStorage<{
+    origin?: SiteRequestContext
+    forPublish?: boolean
+  }>()
   // A Desktop Publish may wait across a change of account or checkout.
   // Keep its live grant out of the serialized product context and isolate
   // it from concurrent operations on the same client.
@@ -283,7 +289,7 @@ export class SitesClient {
               'Content-Type': compressed ? 'application/gzip' : 'application/json',
               'X-Freebuff-Product-Context': JSON.stringify({
                 originApp: this.options.originApp,
-                ...this.context.getStore(),
+                ...this.context.getStore()?.origin,
               }),
               ...(requestKey ? { 'Idempotency-Key': requestKey } : {}),
             },
@@ -398,7 +404,7 @@ export class SitesClient {
             : undefined
         // Another owner can trigger a new shared cooldown while we wait.
         // Honor one renewal only if both refusals specified a delay and
-        // the two waits together fit the original cancellable wait budget.
+        // the two waits together fit the cancellable wait budget.
         const maxWaitMs = maxRetryWaitMs(response.status, data.error, signal)
         const usageCooldown =
           data.error === 'sites_usage_unavailable' && retryAfterMs !== undefined
@@ -410,8 +416,12 @@ export class SitesClient {
           !signal?.aborted &&
           (retryAfterMs === undefined || retryAfterMs <= maxWaitMs)
         ) {
-          if (attempt === 0 && signal && usageCooldown)
-            remainingUsageWaitMs = maxWaitMs - retryAfterMs
+          if (attempt === 0 && signal && usageCooldown) {
+            const budget = this.context.getStore()?.forPublish
+              ? PUBLISH_USAGE_WAIT_BUDGET_MS
+              : maxWaitMs
+            remainingUsageWaitMs = budget - retryAfterMs
+          }
           const waitMs =
             this.options.preMutationRetryDelayMs ??
             retryAfterMs ??
@@ -694,7 +704,7 @@ export class SitesClient {
   publishReader(signal: AbortSignal, context?: SiteRequestContext) {
     return (parts: string[]) => {
       const read = () => this.read(parts, undefined, signal)
-      return context ? this.context.run(context, read) : read()
+      return context ? this.context.run({ origin: context }, read) : read()
     }
   }
   async read(
@@ -927,7 +937,7 @@ export class SitesClient {
     context?: SiteRequestContext,
   ) {
     const run = () => this.runTool(tool, raw, cwd, mode, signal)
-    return context ? this.context.run(context, run) : run()
+    return this.context.run({ origin: context, forPublish: mode === 'publish' }, run)
   }
   private async runTool(
     tool: string,

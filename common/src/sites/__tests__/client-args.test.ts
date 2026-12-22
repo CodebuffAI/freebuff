@@ -637,8 +637,8 @@ describe('a rejected argument says which one', () => {
       expect({ path, method, attempts: await attempts(path, method, body) }).toEqual({ path, method, attempts: 1 })
   })
 
-  test('a renewed usage cooldown can use only the time left from the first wait', async () => {
-    const publish = (seconds: number[], signal?: AbortSignal) => {
+  test('a renewed usage cooldown stays within the caller’s total wait budget', async () => {
+    const publish = (seconds: number[], signal?: AbortSignal, mode?: string) => {
       const key = crypto.randomUUID()
       const client = new SitesClient({
         getToken: () => crypto.randomUUID(),
@@ -657,6 +657,19 @@ describe('a rejected argument says which one', () => {
               )
         },
       })
+      if (mode)
+        return client.runToolWithContext(
+          'sites_set_published',
+          {
+            siteId: crypto.randomUUID(),
+            environment: 'production',
+            published: true,
+            requestId: key,
+          },
+          '/workspace',
+          mode,
+          signal,
+        )
       return client.request(
         '/site/environments/production/deployments',
         'POST',
@@ -675,6 +688,14 @@ describe('a rejected argument says which one', () => {
     await expect(publish([10, 0], signal)).rejects.toMatchObject(refused)
     await expect(publish([10, 10, 10], signal)).rejects.toMatchObject(refused)
     await expect(publish([10, 10])).rejects.toMatchObject(refused)
+    // A second provider throttle extended a 64-second wait by 83 seconds.
+    expect(await publish([64, 83], signal, 'publish')).toEqual({
+      operation: { state: 'succeeded' },
+    })
+    const deferred = { serverCode: 'sites_usage_unavailable' }
+    expect(await publish([64, 83], signal, 'build')).toMatchObject(deferred)
+    expect(await publish([64, 117], signal, 'publish')).toMatchObject(deferred)
+    expect(await publish([30, 121], signal, 'publish')).toMatchObject(deferred)
   })
 
   test('mutations retry explicit pre-mutation 503s (sites_usage_unavailable, sites_busy) while never retrying bare 503s or other errors', async () => {
