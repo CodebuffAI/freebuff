@@ -17,6 +17,7 @@ import {
   docBlockHash,
   docBlockKind,
   docBodyLayout,
+  fenceAfter,
   type DocBlockRange,
 } from './doc-blocks'
 import {
@@ -33,7 +34,6 @@ import {
 } from './doc-suggestions'
 import { whitespaceFlexibleMatches } from './doc-text-match'
 import {
-  addTab,
   deleteTab,
   docTabs,
   moveTab,
@@ -71,7 +71,6 @@ const allowed: Record<string, readonly string[]> = {
   insertTableColumn: ['block', 'id', 'hash', 'at', 'header', 'cells'],
   deleteTableColumn: ['block', 'id', 'hash', 'column'],
   setTableCell: ['block', 'id', 'hash', 'row', 'column', 'text'],
-  addTab: ['name', 'markdown'],
   renameTab: ['tab', 'name'],
   deleteTab: ['tab'],
   moveTab: ['tab', 'to'],
@@ -114,9 +113,8 @@ type Ctx = {
 /** A refusal; without a code it is `bad_op` (the op itself is wrong). */
 const fail = (error: string, code: DocRefusalCode = 'bad_op'): DocOpResult => ({ ok: false, error: `${code}: ${error}` })
 
-function markdownField(op: Fields, key = 'markdown', required = true): string | DocOpResult {
+function markdownField(op: Fields, key = 'markdown'): string | DocOpResult {
   const value = op[key]
-  if (value === undefined && !required) return ''
   if (typeof value !== 'string') return fail(`${key} is a Markdown string`)
   if (value.length > MAX_MARKDOWN) return fail(`${key} is over ${MAX_MARKDOWN} characters; send the full body instead`, 'limit')
   if (value.includes('\u0000')) return fail(`${key} cannot contain NUL characters`)
@@ -284,14 +282,8 @@ function propose(ctx: Ctx, op: Fields, record: Omit<DocProposalRecord, 'id' | 'b
   return { ok: true, body: joinDocSuggestions(ctx.content, [...ctx.records, next]) }
 }
 
-/** An unclosed ``` fence: the layout would swallow the following blocks rather than end the block. */
-function fenceIsOpen(source: string): boolean {
-  let open = false
-  for (const line of source.split('\n')) {
-    if (line.trimStart().startsWith('```')) open = !open
-  }
-  return open
-}
+/** An unclosed code fence: the layout would swallow the following blocks rather than end the block. */
+const fenceIsOpen = (source: string) => source.split('\n').reduce<string | null>(fenceAfter, null) !== null
 
 /**
  * `after` with its open fence closed. A fence that starts the replacement is the new block, so
@@ -302,12 +294,12 @@ function closeOpenFence(after: string, before: string): string {
   const base = after.replace(/\n+$/, '')
   const lines = base.split('\n')
   let openAt = -1
-  let open = false
-  lines.forEach((line, index) => {
-    if (!line.trimStart().startsWith('```')) return
-    open = !open
-    openAt = open ? index : -1
-  })
+  let fence: string | null = null
+  for (const [index, line] of lines.entries()) {
+    const next = fenceAfter(fence, line)
+    if (next !== fence) openAt = next === null ? -1 : index
+    fence = next
+  }
   let peel = lines.length
   if (openAt > 0) {
     for (let index = openAt + 1; index < lines.length; index++) {
@@ -318,7 +310,7 @@ function closeOpenFence(after: string, before: string): string {
       }
     }
   }
-  const closed = `${lines.slice(0, peel).join('\n')}\n\`\`\``
+  const closed = `${lines.slice(0, peel).join('\n')}\n${fence}`
   const suffix = lines.slice(peel).join('\n')
   return suffix ? `${closed}\n\n${suffix}` : closed
 }
@@ -380,7 +372,7 @@ function insertAt(ctx: Ctx, op: Fields, at: number, markdown: string): DocOpResu
   return edited(ctx, { index: at, span: 0, before: '', after: markdown })
 }
 
-function tabChange(ctx: Ctx, change: TabChange, extra?: (body: string) => DocOpResult): DocOpResult {
+function tabChange(ctx: Ctx, change: TabChange): DocOpResult {
   if ('error' in change) return fail(change.error)
   let content = ctx.content
   let records = ctx.records
@@ -390,8 +382,7 @@ function tabChange(ctx: Ctx, change: TabChange, extra?: (body: string) => DocOpR
     records = applied.records
     content = applied.content
   }
-  const body = joinDocSuggestions(content, records)
-  return extra ? extra(body) : { ok: true, body }
+  return { ok: true, body: joinDocSuggestions(content, records) }
 }
 
 const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
@@ -725,19 +716,6 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
     table.rows[row][column] = cleanCell(op.text)
     return null
   }),
-  addTab(ctx, op) {
-    if (typeof op.name !== 'string' || !op.name.trim()) return fail('name is the new tab’s name')
-    const markdown = markdownField(op, 'markdown', false)
-    if (isResult(markdown)) return markdown
-    return tabChange(ctx, addTab(ctx.blocks.map((block) => block.source), op.name), (body) => {
-      if (!markdown.trim()) return { ok: true, body }
-      const split = splitDocSuggestions(body)
-      const edit = { index: docBodyLayout(split.content).length, span: 0, before: '', after: markdown }
-      const applied = applyCarried(split.content, split.suggestions, edit)
-      if (isResult(applied)) return applied
-      return { ok: true, body: joinDocSuggestions(applied.content, applied.records) }
-    })
-  },
   renameTab(ctx, op) {
     const tab = findTab(ctx, op.tab)
     if (isResult(tab)) return tab

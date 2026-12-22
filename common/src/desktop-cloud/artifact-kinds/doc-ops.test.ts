@@ -9,6 +9,7 @@ import {
   parseSuggestionLine,
   resolveDocSuggestions,
   splitDocSuggestions,
+  stampDocSuggestions,
   suggestionLine,
   type DocSuggestionRecord,
 } from './doc-suggestions'
@@ -102,11 +103,54 @@ describe('doc suggestions sidecar', () => {
     expect(resolveDocSuggestions(body, ['sg-1'], 'accept')).toEqual({ body: 'Intro\n\nSomething else\n', applied: [], stale: ['sg-1'] })
   })
 
+  test('accepting an insertion whose anchor block was edited keeps its text, under the block at its hint', () => {
+    const body = joinDocSuggestions('First, fixed.\n\nSecond.\n', [
+      { id: 'sg-2', kind: 'insert', anchor: 'First.', after: 'Added', hint: 0 },
+      { id: 'sg-3', kind: 'insert', anchor: 'Gone.', after: 'Last', hint: 9 },
+    ])
+    const accepted = resolveDocSuggestions(body, ['sg-2', 'sg-3'], 'accept')
+    expect({ ...accepted, body: visible(accepted.body) }).toEqual({ body: 'First, fixed.\n\nAdded\n\nSecond.\n\nLast\n', applied: ['sg-2', 'sg-3'], stale: [] })
+  })
+
   test('an insertion lands after its anchor block, or at the top', () => {
     const insert: DocSuggestionRecord = { id: 'sg-2', kind: 'insert', anchor: 'Intro', after: 'Added' }
     const top: DocSuggestionRecord = { id: 'sg-3', kind: 'insert', anchor: '', after: 'Top' }
     const body = joinDocSuggestions('Intro\n\nEnd\n', [insert, top])
     expect(resolveDocSuggestions(body, ['sg-2', 'sg-3'], 'accept').body).toBe('Top\n\nIntro\n\nAdded\n\nEnd\n')
+  })
+
+  test('accepting together keeps an insertion under a reworded block, and insertions under one block in order', () => {
+    const body = joinDocSuggestions('First.\n\nSecond.\n', [
+      { id: 'sg-1', kind: 'replace', before: 'First.', after: 'First, reworded.', hint: 0 },
+      { id: 'sg-2', kind: 'insert', anchor: 'First.', after: 'Para A.', hint: 0 },
+      { id: 'sg-3', kind: 'insert', anchor: 'First.', after: 'Para B.', hint: 0 },
+    ])
+    const accepted = resolveDocSuggestions(body, ['sg-1', 'sg-2', 'sg-3'], 'accept')
+    expect({ ...accepted, body: visible(accepted.body) }).toEqual({
+      body: 'First, reworded.\n\nPara A.\n\nPara B.\n\nSecond.\n',
+      applied: ['sg-1', 'sg-2', 'sg-3'],
+      stale: [],
+    })
+  })
+
+  test('accepting one at a time moves the other insertions with it, and a moved one keeps its author', () => {
+    const sam = { by: 'Sam', byKind: 'user' as const, byUserId: 'user-sam' }
+    let body = joinDocSuggestions('First.\n\nSecond.\n', [
+      { id: 'sg-1', kind: 'replace', before: 'First.', after: 'First, reworded.', hint: 0, ...sam },
+      { id: 'sg-2', kind: 'insert', anchor: 'First.', after: 'Para A.', hint: 0, ...sam },
+      { id: 'sg-3', kind: 'insert', anchor: 'First.', after: 'Para B.', hint: 0, ...sam },
+    ])
+    for (const id of ['sg-1', 'sg-2']) body = stampDocSuggestions(body, resolveDocSuggestions(body, [id], 'accept').body, { authorKind: 'user', name: 'Ana', userId: 'user-ana' })
+    expect(splitDocSuggestions(body).suggestions.filter((record) => record.kind !== 'id')).toEqual([
+      { id: 'sg-3', kind: 'insert', anchor: 'Para A.', after: 'Para B.', hint: 1, ...sam },
+    ])
+    expect(visible(resolveDocSuggestions(body, ['sg-3'], 'accept').body)).toBe('First, reworded.\n\nPara A.\n\nPara B.\n\nSecond.\n')
+    body = joinDocSuggestions('First.\n\nSecond.\n', [
+      { id: 'sg-2', kind: 'insert', anchor: 'First.', after: 'Para A.', hint: 0 },
+      { id: 'sg-3', kind: 'insert', anchor: 'First.', after: 'Para B.', hint: 0 },
+    ])
+    for (const id of ['sg-3', 'sg-2']) body = resolveDocSuggestions(body, [id], 'accept').body
+    expect(visible(body)).toBe('First.\n\nPara A.\n\nPara B.\n\nSecond.\n')
   })
 })
 
@@ -152,8 +196,7 @@ describe('doc patch ops', () => {
   })
 
   test('tab ops reuse the editor’s tab rules', () => {
-    const added = ok(applyDocOp(body, { op: 'addTab', name: 'Launch', markdown: 'Day one' }))
-    expect(docBodySources(added).slice(-2)).toEqual([tabMarker('Launch'), 'Day one'])
+    expect(applyDocOp(body, { op: 'addTab', name: 'Launch' })).toMatchObject({ ok: false })
     const renamed = ok(applyDocOp(body, { op: 'renameTab', tab: 'notes', name: 'Log' }))
     expect(renamed).toContain(tabMarker('Log'))
     const deleted = ok(applyDocOp(body, { op: 'deleteTab', tab: 'notes' }))
