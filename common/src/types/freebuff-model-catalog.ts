@@ -251,6 +251,9 @@ export const freebuffCostLadderSchema = z.object({
   newTab: z.enum(COST_LADDER_STOPS),
   /** When the closed stops reopen (ISO). */
   resetsAt: z.string(),
+  /** The unified slider: drawn as the track alone, floating, with the stop's
+   *  name inside it (product, 2026-12-22, Victor). */
+  unified: z.boolean().optional(),
   /** False on the largest plan on sale: its paywalls offer no upgrade. */
   upgrade: z.boolean().optional(),
 })

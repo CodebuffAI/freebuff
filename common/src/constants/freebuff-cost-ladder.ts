@@ -213,14 +213,12 @@ export function costLadderPopoverText(
  * account by it wherever the ladder is resolved, so it is the real thing,
  * enforcement included, not a picture.
  *
- *  - `arm`: `experiment` follows the account's own arm; `ladder`, `triple`
- *    and `control` force one (and record no exposure). `ladder` is the
- *    group's own limits; `triple` stretches them as `ladder_limits_2026_12`'s
- *    `triple` arm did (neither arm puts anyone on the ladder since
- *    2026-12-19). `unified` is the unified slider (`UNIFIED_LADDER_STOP_COPY`).
+ *  - `arm`: `experiment` follows the account's own arm, `control` keeps it on
+ *    the original picker, and `unified` puts it on the unified slider
+ *    (`UNIFIED_LADDER_STOP_COPY`). Neither forced arm records an exposure.
  *  - `group`: the ladder's thresholds, whatever the account's access tier,
  *    country or plan; null keeps its own, and an account with none gets
- *    limited's under `ladder` and tier 1's under `triple`.
+ *    limited's.
  *  - `startUsd`: null is the live counter. A number is where today's cost
  *    starts, and the account's real use from then adds to it, so a stop can
  *    be left one turn from closing and closed for real.
@@ -235,8 +233,6 @@ export function costLadderPopoverText(
 export const COST_LADDER_ADMIN_ARMS = [
   'experiment',
   'unified',
-  'ladder',
-  'triple',
   'control',
 ] as const
 export type CostLadderAdminArm = (typeof COST_LADDER_ADMIN_ARMS)[number]
@@ -245,7 +241,18 @@ export type CostLadderAdminArm = (typeof COST_LADDER_ADMIN_ARMS)[number]
 export function costLadderAdminArmOnLadder(
   arm: CostLadderAdminArm | null | undefined,
 ): boolean {
-  return arm === 'unified' || arm === 'ladder' || arm === 'triple'
+  return arm === 'unified'
+}
+
+/** A stored view's arm, or null for one this build does not know. The old
+ *  ladder and its triple limits left testing on 2026-12-22 (product, Victor:
+ *  "only test out this new system"), so a view saved on either is on the
+ *  unified slider for the rest of its month. */
+export function asCostLadderAdminArm(value: unknown): CostLadderAdminArm | null {
+  if (value === 'ladder' || value === 'triple') return 'unified'
+  return (COST_LADDER_ADMIN_ARMS as readonly unknown[]).includes(value)
+    ? (value as CostLadderAdminArm)
+    : null
 }
 
 /**
