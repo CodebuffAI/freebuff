@@ -340,7 +340,6 @@ describe('a rejected argument says which one', () => {
       [409, 'opennext_binding_conflict', 'reserved Next.js binding'],
       [409, 'realtime_binding_conflict', 'reserved realtime binding'],
       [409, 'auth_binding_conflict', 'reserved auth variable'],
-      [429, 'operation_limit', 'daily Sites mutation limit'],
       [400, 'asset_config_too_large', '128 KiB'],
       [503, 'realtime_dispatcher_not_ready', 'Realtime routing'],
     ] as const) {
@@ -393,6 +392,53 @@ describe('a rejected argument says which one', () => {
     // Every other provider-read failure keeps the generic 502 copy.
     const other = await read(client({ error: 'sites_data_unavailable' }))
     expect(other.message).toContain('Try again shortly')
+  })
+
+  /**
+   * The per-environment mutation cap counts a rolling 24 hours, so only the
+   * server knows when it frees; the client's own copy said "Try again
+   * tomorrow", which is wrong for a cap reached late in the day.
+   * 2026-12-21: 992 refusals from 24 owners in a day, almost all
+   * `POST deployments`.
+   */
+  test('the mutation cap keeps the server sentence that says when it frees', async () => {
+    const refusing = (body: unknown) =>
+      new SitesClient({
+        getToken: () => 'token',
+        host: 'https://example.invalid',
+        originApp: 'desktop',
+        getRetryDelayMs: 0,
+        fetcher: async () =>
+          Response.json(body, {
+            status: 429,
+            headers: { 'Retry-After': '85200' },
+          }),
+      })
+
+    await expect(
+      refusing({
+        error: 'operation_limit',
+        message:
+          'This environment has used all 100 Sites changes allowed in any 24 hours. The window rolls rather than resetting at midnight: the next change frees in 23 hours 40 minutes.',
+      }).request('/11111111-1111-4111-8111-111111111111/environments/preview/deployments', 'POST'),
+    ).rejects.toMatchObject({
+      status: 429,
+      serverCode: 'operation_limit',
+      message: expect.stringContaining('frees in 23 hours 40 minutes'),
+      retryAfterMs: 85_200_000,
+    })
+
+    // Without a server sentence it still says what the cap is, never the
+    // generic "Sites usage limit reached" 429 copy.
+    await expect(
+      refusing({ error: 'operation_limit' }).request(
+        '/11111111-1111-4111-8111-111111111111/environments/preview/deployments',
+        'POST',
+      ),
+    ).rejects.toMatchObject({
+      status: 429,
+      message: expect.stringContaining('100 Sites changes allowed in any 24 hours'),
+    })
   })
 
   test('idempotent GET retries once on transient 502/503/504 or transport drop, never on mutations or timeouts', async () => {

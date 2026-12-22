@@ -554,8 +554,15 @@ export class SitesClient {
             'Auth registration was removed, disabled, or its callback changed. Enable auth again before deploying.',
           site_auth_disabled: 'This environment does not use Freebuff Auth.',
           sites_auth_not_configured: 'Sites auth is not configured on this backend.',
+          // Keep the server's sentence: it is the only one that knows when
+          // the cap frees. The cap counts the operations of the last rolling
+          // 24 hours, so "try again tomorrow" was wrong in both directions -
+          // a cap reached at 23:50 is still refused all through the next day.
+          // 2026-12-21: 992 refusals from 24 owners in a day, almost all
+          // `POST deployments`.
           operation_limit:
-            'This environment reached the daily Sites mutation limit (100 per day). Try again tomorrow.',
+            data.message ??
+            'This environment has used all 100 Sites changes allowed in any 24 hours. The window rolls rather than resetting at midnight, so the next change frees as the oldest of them passes 24 hours old.',
           idempotency_conflict:
             'This project id or request id was already used with different parameters. Check whether the earlier request went through. If this change is still needed, send it with a new id.',
           project_id_unavailable: 'Choose a different site id.',

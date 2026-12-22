@@ -177,7 +177,11 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['This site is over a hosting size limit', 'sites_site_too_large'],
   ['An operation is still running', 'sites_environment_busy'],
   ['An earlier ', 'sites_environment_busy'],
+  // Both sentences for the mutation cap: an installed Desktop still ships the
+  // old `knownErrors` text, while a current client passes on the server's,
+  // which names when the rolling window frees.
   ['This environment reached the daily Sites', 'sites_operation_limit'],
+  ['This environment has used all 100 Sites changes', 'sites_operation_limit'],
   ['This environment uses Next.js caching', 'sites_opennext_manifest_required'],
   ['This project id or request id was already used', 'sites_idempotency_conflict'],
   ['Choose a different site id', 'sites_project_id_unavailable'],

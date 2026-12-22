@@ -277,6 +277,8 @@ test('a Sites refusal read from its message alone names the code publishSite wou
     ['environment_busy', 409, 'An earlier deployment ended without Cloudflare confirming it.'],
     ['environment_busy', 409, undefined],
     ['operation_limit', 429, undefined],
+    // The server sentence a current client now passes on, which names the wait.
+    ['operation_limit', 429, 'This environment has used all 100 Sites changes allowed in any 24 hours. The window rolls rather than resetting at midnight: the next change frees in 3 hours.'],
     ['opennext_manifest_required', 409, undefined],
     ['idempotency_conflict', 409, undefined],
     ['invalid_request', 400, 'Invalid Sites request. modules.0.type: no'],
