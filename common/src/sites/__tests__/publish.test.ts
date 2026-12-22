@@ -1043,7 +1043,11 @@ test.skipIf(process.platform === 'win32' || !Bun.which('node') || !Bun.which('np
 )
 
 // Bun must restore its own link and run the whole build, including cleanup.
-const starterBuilds = ['vite build', 'vite build && bun scripts/build-worker.ts']
+const starterBuilds = [
+  'vite build',
+  'vite build && bun scripts/build-worker.ts',
+  'vite build && bun scripts/build-worker.ts && vite build --config vite.worker.config.ts',
+]
 test.each(starterBuilds)('restored Bun starter without a Vite link runs %s and cleanup', async (build) => {
   const worker = 'export default {fetch: (req, env) => env.ASSETS.fetch(req)}'
   const root = await project({

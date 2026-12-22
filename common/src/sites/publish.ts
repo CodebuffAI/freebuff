@@ -857,13 +857,14 @@ try {
   if (kind === 'next') emit({ kind, storage: await declaredStorage() });
   else {
 
-  // Some starters build the Worker between Vite and the optional cleanup.
-  const starterBuild = /^vite build(?: && bun scripts\/build-worker\.ts)?(?: && node scripts\/postbuild\.mjs)?$/.test(build);
+  // A missing Vite launcher stops the first command, regardless of how
+  // the starter generates assets or builds its Worker after that.
+  const startsWithViteBuild = /^vite build(?:\s*&&|$)/.test(build);
   // Older starters clean a URL pathname as a disk path. In "My Site"
   // this can delete files in a sibling named "My%20Site" before a build
   // error can surface. Detect just those cleanup scripts before running them.
   const unsafeStarterCleanup = async () => {
-    if (!starterBuild || !build.endsWith(' && node scripts/postbuild.mjs')) return false;
+    if (!startsWithViteBuild || !/&&\s*node\s+scripts\/postbuild\.mjs(?:\s|&&|$)/.test(build)) return false;
     if (pathToFileURL(project).pathname === project) return false;
     const folder = join(project, 'scripts');
     const file = join(folder, 'postbuild.mjs');
@@ -971,7 +972,7 @@ ${SITE_BUILD_LAUNCHER}
       stage = 'installing dependencies';
       await packageManager(needsDev ? 'installDev' : 'install');
     } else if (manager === 'bun' && !standIn && hadBunLock && !pkg.workspaces &&
-        manifestFile === 'deploy.json' && has('vite') && starterBuild &&
+        manifestFile === 'deploy.json' && has('vite') && startsWithViteBuild &&
         missingBuildLauncher('vite', false)) {
       // Restoring a starter can leave Vite installed but drop its .bin link.
       // Let Bun relink from the project's lock before the original build.
