@@ -392,6 +392,8 @@ export type HostedWorkspaceHost = {
     logout?(): Promise<void>
   }
   nativeAgents?(input: HostedNativeAgentsRequest): Promise<{ agents: HostedNativeAgent[] }>
+  /** Opens Buffy's note in a window of its own (electron/note-window.cjs). Absent on older shells: no button. */
+  openNote?(): Promise<void>
   /** Answers only a native-issued quit request; never grants a generic IPC capability. */
   quit?: {
     onRequest(listener: (id: number) => void): () => void
