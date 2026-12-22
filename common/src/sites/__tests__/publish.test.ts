@@ -15,6 +15,7 @@ import {
   operationFailureReason,
   packageInvocation,
   parseSitePreparationOutput,
+  parseSiteProjectIssue,
   prepareSiteLocally,
   publishSite,
   sitePreparationScript,
@@ -1100,6 +1101,7 @@ test.each([
   ['npm', 'npm exec -- vite build'],
   ['npm', 'npm run build:client'],
   ['npm', 'npm run build:web'],
+  ['npm', 'npm run build-only'],
   ['npm', 'tsc -b && npm run build:client'],
   ['npm', 'npx tsc -b && npm run build:client'],
   ['npm', 'tsc -b && vite build'],
@@ -1112,9 +1114,13 @@ test.each([
   const vite = 'file:./vendor/vite'
   // The type check can carry a package runner (`npx tsc -b && ...`), so read
   // its name the way SITE_VITE_BUILD_SCRIPT and SITE_VITE_BUILD_ALIAS do.
-  const web = 'tsc -b && vite build'
+  const targets: Record<string, string> = {
+    'build:client': 'vite build',
+    'build:web': 'tsc -b && vite build',
+    'build-only': 'tsc -b && npm exec -- vite build',
+  }
   const check = /^(?:(?:npx|npm\s+exec(?:\s+--)?|pnpm\s+exec|bunx)\s+)?(tsc|vue-tsc)\b/.exec(
-    build === 'npm run build:web' ? web : build,
+    targets[build.replace(/^npm run /, '')] ?? build,
   )?.[1]
   const compiler = check === 'vue-tsc' ? 'vue-tsc' : 'typescript'
   const bin = compiler === 'typescript' ? 'tsc' : 'vue-tsc'
@@ -1137,7 +1143,7 @@ test.each([
       ...(check
         ? { dependencies: { vite }, devDependencies: { [compiler]: 'file:./vendor/typescript' } }
         : { devDependencies: { vite } }),
-      scripts: { build, 'build:client': 'vite build', 'build:web': web },
+      scripts: { build, ...targets },
     }),
     'vendor/typescript/package.json': JSON.stringify({
       name: compiler, version: '5.9.3', bin: { [bin]: 'tsc.cjs' },
@@ -1200,6 +1206,13 @@ test('a Wrangler Worker is bundled with its assets and declared storage', async 
   expect(bundle.compatibilityFlags).toEqual(['nodejs_compat'])
   expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
 }, 60_000)
+
+test('unsupported project diagnostics accept only known labels from VM output', () => {
+  const marker = 'FREEBUFF_SITE_PROJECT_ISSUE:'
+  expect(parseSiteProjectIssue(marker + 'vite_alias\n')).toBe('vite_alias')
+  expect(parseSiteProjectIssue(marker + 'vite_alias/private/file')).toBeUndefined()
+  expect(parseSiteProjectIssue(marker + 'constructor')).toBeUndefined()
+})
 
 test('unsupported projects and Worker features are refused with a reason', async () => {
   await expect(

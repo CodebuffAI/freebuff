@@ -16,12 +16,13 @@ export const SITE_VITE_BUILD_SCRIPT = new RegExp(
 
 // Follow one root script. A single compiler check may gate the delegation
 // or the target. Group 1 is the compiler, group 2 of the alias is the name.
-// The target must end at Vite, without flags, another alias or more commands.
+// The target can use the same runner as a direct Vite build. It must end
+// at Vite, without flags, another alias or more commands.
 const gate = `(?:${runner}${typeCheck})?`
 export const SITE_VITE_BUILD_ALIAS = new RegExp(
   `^${gate}(?:npm|pnpm|yarn|bun) run (build-only|build:client|build:web)$`,
 )
-export const SITE_VITE_BUILD_TARGET = new RegExp(`^${gate}vite build$`)
+export const SITE_VITE_BUILD_TARGET = new RegExp(`^${gate}${runner}vite build$`)
 
 // The create-vue TypeScript starter runs the type check and Vite in
 // parallel. A build-only script on its own says nothing about what runs.
@@ -152,8 +153,8 @@ export function detectSiteCompatibility(input: {
     )
   const alias = SITE_VITE_BUILD_ALIAS.exec(build.trim())
   const target = alias && scripts[alias[2]!]
-  const delegated = typeof target === 'string' &&
-    (alias?.[1] ? target === 'vite build' : SITE_VITE_BUILD_TARGET.test(target))
+  const match = typeof target === 'string' && SITE_VITE_BUILD_TARGET.exec(target)
+  const delegated = match && !(alias?.[1] && match[1])
   if (
     names.has('index.html') &&
     (!names.has('package.json') ||

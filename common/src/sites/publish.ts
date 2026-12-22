@@ -34,6 +34,20 @@ import {
  */
 export const SITE_PREPARE_RESULT_PREFIX = 'FREEBUFF_SITE_RESULT:'
 export const SITE_PREPARE_ERROR_PREFIX = 'FREEBUFF_SITE_ERROR:'
+
+// A project can print anything to stdout. Only a fixed label can be logged,
+// never a package name, command, path or arbitrary suffix from the VM.
+const PROJECT_ISSUE_PREFIX = 'FREEBUFF_SITE_PROJECT_ISSUE:'
+const PROJECT_ISSUES = [
+  'no_package_or_index', 'next_command', 'server_framework', 'vite_no_index',
+  'vite_no_build', 'vite_alias', 'vite_command', 'html_with_package', 'other_package',
+] as const
+
+export function parseSiteProjectIssue(output: string) {
+  const line = output.split('\n').findLast((s) => s.startsWith(PROJECT_ISSUE_PREFIX))
+  return PROJECT_ISSUES.find((issue) => line === PROJECT_ISSUE_PREFIX + issue)
+}
+
 /** Deployed with the same date Next.js preparation uses. */
 export const SITE_COMPATIBILITY_DATE = '2026-10-01'
 export const SITE_ALLOWED_COMPATIBILITY_FLAGS = [
@@ -799,15 +813,26 @@ try {
   const vueBuild = has('vue') &&
     Object.entries(input.vueBuildScripts).every(([name, command]) => scripts[name] === command);
   const target = vueBuild ? scripts['build-only'] : alias && scripts[alias[2]];
+  const match = typeof target === 'string' && new RegExp(input.viteBuildTarget).exec(target);
   const delegatedVite = has('vite') && !input.serverPackages.some(has) &&
-    typeof target === 'string' &&
-    (alias?.[1] ? target === 'vite build' : new RegExp(input.viteBuildTarget).test(target));
+    match && !(alias?.[1] && match[1]);
   const viteScript = new RegExp(input.viteBuildScript);
   const vite = viteScript.exec(delegatedVite ? target : build);
   const viteBuild = has('vite') && (vite !== null || /(?:^|\s)vite\s+build(?:\s|$)/.test(build));
-  const staticSite = await exists(join(project, 'index.html')) && (!pkg || viteBuild);
+  const hasIndex = await exists(join(project, 'index.html'));
+  const staticSite = hasIndex && (!pkg || viteBuild);
   const kind = manifestFile ? 'manifest' : nextApp ? 'next' : wranglerFile || adapter ? 'worker' : staticSite ? 'static' : null;
-  if (!kind) throw safeError('Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects.');
+  if (!kind) {
+    const issue = !pkg ? 'no_package_or_index'
+      : has('next') ? 'next_command'
+      : input.serverPackages.some(has) ? 'server_framework'
+      : !has('vite') ? (hasIndex ? 'html_with_package' : 'other_package')
+      : !hasIndex ? 'vite_no_index'
+      : !build.trim() ? 'vite_no_build'
+      : alias ? 'vite_alias' : 'vite_command';
+    process.stdout.write('${PROJECT_ISSUE_PREFIX}' + issue + '\n');
+    throw safeError('Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects.');
+  }
 
   // Binding names only, from the user's own config; never provider ids or secrets.
   const declaredStorage = async () => {
