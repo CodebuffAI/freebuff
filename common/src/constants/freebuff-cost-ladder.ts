@@ -67,8 +67,8 @@ export const COST_LADDER_STOP_COPY: Record<
  *   Low        the free models, endless. Limited access and tier 3 only
  *   Instant    DeepSeek V4.1 Flash, thinking off. Tiers 1 and 2 only
  *   Efficient  DeepSeek V4.1 Flash Slow, low reasoning
- *   High       DeepSeek V4.1 Flash, high reasoning
- *   Max        the same, without the reminder to keep thinking short
+ *   High       DeepSeek V4.1 Flash, low reasoning
+ *   Max        DeepSeek V4.1 Flash, high reasoning
  *   Ultra      DeepSeek V4.1 Flash, max reasoning, with subagents
  *
  * A stop keeps one effort name on the wire (Max sends `max`, Ultra `ultra`),
@@ -82,8 +82,8 @@ export const UNIFIED_LADDER_STOP_COPY: Record<
   low: { label: 'Low', tooltip: 'Free models with endless usage' },
   instant: { label: 'Instant', tooltip: 'Answers right away, without thinking' },
   efficient: { label: 'Efficient', tooltip: 'Balanced model' },
-  high: { label: 'High', tooltip: 'Thinks more before it answers' },
-  max: { label: 'Max', tooltip: 'Thinks for as long as it needs' },
+  high: { label: 'High', tooltip: 'Balanced model at full speed' },
+  max: { label: 'Max', tooltip: 'Thinks more before it answers' },
   ultra: { label: 'Ultra', tooltip: 'Deepest thinking, with subagents' },
 }
 
@@ -129,16 +129,22 @@ export function unifiedLadderParallelText(
     : `Low runs ${limit} chats at a time. Wait for one to finish${more}.`
 }
 
+/** The free chain behind Low. An account on the ladder is told "Low", never
+ *  which free model answers (product, 2026-12-22, Victor). */
+export const COST_LADDER_FREE_MODEL_IDS = [
+  'fbc/muse-ember-1.1-free',
+  'fbc/beam-free',
+  'fbc/nemotron-3.5-lightning',
+  'fbc/glyph-cluster',
+] as const
+
 /** The ladder's own rows, by every id they answer to: Flash Slow (Efficient
  *  and High; `fbc/mimo-slow` is its legacy id) and the free chain (Low).
  *  They cost a ladder account no Freebucks. */
 export const COST_LADDER_PRICED_FREE: ReadonlySet<string> = new Set([
   'fbc/deepseek-flash-slow',
   'fbc/mimo-slow',
-  'fbc/muse-ember-1.1-free',
-  'fbc/beam-free',
-  'fbc/nemotron-3.5-lightning',
-  'fbc/glyph-cluster',
+  ...COST_LADDER_FREE_MODEL_IDS,
 ])
 
 /** Max and Ultra's model, DeepSeek V4.1 Flash, by the ids a request names it

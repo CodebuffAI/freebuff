@@ -7,12 +7,6 @@
 export const BASE3_BATCHING_STEP_PROMPT = `Work in batches: make every tool call you already can in this response. Send all the searches you can think of together. Read every file worth reading in one read_files call. Search and read with code_search, glob and read_files, not grep, cat or ls in the terminal. Make all the edits you know, and run their checks in this same response as one command. When every part of the request is done and checked, write the final message instead. Keep your thinking short.`
 
 /**
- * The reminder without its line on short thinking: the unified slider's Max
- * (web's unified-ladder.ts), and what clients released before 2026-12-17 send.
- */
-export const BASE3_BATCHING_STEP_PROMPT_NEUTRAL = `Work in batches: make every tool call you already can in this response. Send all the searches you can think of together. Read every file worth reading in one read_files call. Search and read with code_search, glob and read_files, not grep, cat or ls in the terminal. Make all the edits you know, and run their checks in this same response as one command. When every part of the request is done and checked, write the final message instead.`
-
-/**
  * base3's writing reminder on every model, once per turn after the user's
  * message (`instructionsPrompt`, agents/base3.ts), in system_reminder tags and
  * recognised by its exact text like the step reminder.
@@ -31,7 +25,7 @@ export const BASE3_WRITING_TURN_PROMPT_PREVIOUS: readonly string[] = [
  * larger change undone (docs/benchmarks/base3-batched/README.md, round 1).
  */
 export const BASE3_BATCHING_STEP_PROMPT_PREVIOUS: readonly string[] = [
-  BASE3_BATCHING_STEP_PROMPT_NEUTRAL,
+  `Work in batches: make every tool call you already can in this response. Send all the searches you can think of together. Read every file worth reading in one read_files call. Search and read with code_search, glob and read_files, not grep, cat or ls in the terminal. Make all the edits you know, and run their checks in this same response as one command. When every part of the request is done and checked, write the final message instead.`,
   `Work in batches: make every tool call you already can in this response (searches, reads, edits and their checks). When every part of the request is done and checked, write the final message instead.`,
   `Work in batches: put every tool call you can already make into this response (all the searches you can think of, every file worth reading, all the edits you know with their checks in one command). Once every part of the request is done and checked, give the final message instead.`,
   `Work in batches: put every tool call you can already make into this response (all the searches you can think of, every file worth reading, all the edits you know with their checks in one command). Once every part of the request is done and checked, give the final message instead.
