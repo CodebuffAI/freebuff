@@ -219,8 +219,23 @@ export type CommunityComment = {
   editable?: boolean
 }
 
+export const COMMUNITY_POST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Only the project page accepts a slug. Writes and game tokens still use the UUID. */
+export function isCommunityPostAddress(value: string): boolean {
+  return COMMUNITY_POST_ID.test(value) || (
+    value.length <= 96 &&
+    /^[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:-[\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*$/u.test(value)
+  )
+}
+
+export const communityPostAddress = (post: { id: string; slug?: string | null }) =>
+  post.slug ?? post.id
+
 export type CommunityPost = {
   id: string
+  /** Permanent public address. Older servers and posts awaiting assignment use the id. */
+  slug?: string
   author: CommunityUser
   title: string
   description: string
@@ -451,6 +466,7 @@ export type CommunityProfileSettings = {
 export type CommunitySiteListing = {
   siteId: string
   postId: string
+  slug?: string
   status: 'live' | 'pending' | 'held' | 'hidden'
 }
 
@@ -539,7 +555,7 @@ export type CommunityNotification = {
   id: string
   kind: 'like' | 'comment' | 'follow' | 'wall' | 'league' | 'posted'
   actor: CommunityUser | null
-  post: Pick<CommunityPost, 'id' | 'title' | 'thumbnailUrl'> | null
+  post: Pick<CommunityPost, 'id' | 'slug' | 'title' | 'thumbnailUrl'> | null
   /** The comment's words, or the league reached. */
   text: string | null
   createdAt: string

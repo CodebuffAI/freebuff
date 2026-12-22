@@ -339,15 +339,15 @@ export function buildGamePopoutUrl(
   }
 }
 
-/** Shareable `freebuff.com/community/p/<id>?room=...` URL (omits transient `autofs`). */
+/** Shareable project URL by public slug or legacy id (omits transient `autofs`). */
 export function buildCommunityShareUrl(
   origin: string,
-  postId: string,
+  address: string,
   params: Record<string, string>,
 ): string {
   const clean = sanitizeGameParams(params)
   delete clean.autofs
-  const url = new URL(`/community/p/${encodeURIComponent(postId)}`, origin)
+  const url = new URL(`/community/p/${encodeURIComponent(address)}`, origin)
   for (const [key, value] of Object.entries(clean)) {
     url.searchParams.set(key, value)
   }
