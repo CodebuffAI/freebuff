@@ -516,11 +516,12 @@ ${SITE_BUILD_DIRECTORY}
 ${SITE_BUILD_LAUNCHER}
   // A restored node_modules can have Next and the pinned adapter but no
   // .bin links or package runner on PATH. Only substitute the installed
-  // CLI for an exact, hook-free build. Never rerun a failed project script.
+  // CLI for an exact, hook-free build. A bare runner like npx can also
+  // depend on that missing link. Never rerun a failed project script.
   const bundlerFlag = [' --webpack', ' --turbopack', ' --turbo']
-    .find(flag => buildWithoutHooks === 'next build' + flag) || '';
+    .find(flag => runsOnly('next build' + flag)) || '';
   const missingLauncher = () => {
-    if (!input.forPublish || userConfig || buildWithoutHooks !== 'next build' + bundlerFlag ||
+    if (!input.forPublish || userConfig || !runsOnly('next build' + bundlerFlag) ||
         process.versions.bun || manager === 'bun') return false;
     const next = packageDirectory('next');
     if (!existsSync(join(next, 'dist/bin/next'))) return false;

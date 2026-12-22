@@ -514,6 +514,8 @@ test.skipIf(process.platform === 'win32')(
 // name, so finding Bun for the install alone is not enough.
 const node = Bun.which('node')
 
+// Real Node subprocesses exercise executable lookup with a different PATH
+// and restored bin links in each workspace, which can take over a second.
 test.skipIf(!node || process.platform === 'win32')(
   'Publish can launch a plain, installed Next build without a package runner or bin link',
   async () => {
@@ -558,6 +560,12 @@ test.skipIf(!node || process.platform === 'win32')(
       const build = 'next build ' + flag
       expect(await prepare('link', { build })).toBe(cli + ' ' + flag)
     }
+    expect(await prepare('link', { build: 'npx next build --webpack' })).toBe(
+      cli + ' --webpack',
+    )
+    expect(
+      await prepare('link', { build: 'npx next@15 build --webpack' }),
+    ).toBeUndefined()
     expect(await prepare('link', { build: 'next build --webpack && verify' })).toBeUndefined()
     expect(await prepare('neither')).toBeUndefined()
     expect(
