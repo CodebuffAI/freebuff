@@ -96,6 +96,9 @@ export interface FreebuffSubscriptionTierOffer {
   dailyPremiumSessions: number
   /** Plain-language constraints for the plan card and the paywall. */
   disclaimers: string[]
+  /** The card's words, where they are not the compiled ones: an account on
+   *  the unified slider (constants' `freebuffUnifiedPlanCopy`). */
+  planCopy?: { pitch: string; features: readonly string[] }
   /** True for the tier the caller currently holds. */
   current: boolean
   /** True when this tier is above the caller's current one. */

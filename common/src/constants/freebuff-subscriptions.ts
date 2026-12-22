@@ -368,6 +368,45 @@ export const FREEBUFF_LADDER_PLAN_COPY: Record<
   },
 }
 
+/**
+ * How many times a free account's day each plan has on the unified slider
+ * (product, 2026-12-21, Victor: "2x usage for the premium, 5x usage for the
+ * ultra tier"). An early-user plan has what the plan it matches does; Pro,
+ * sold as more than Ultra, twice Ultra's.
+ */
+export const FREEBUFF_UNIFIED_PLAN_USAGE: Record<FreebuffSubscriptionTierId, number> = {
+  premium: 2,
+  ultra: 5,
+  starter: 2,
+  plus: 5,
+  pro: 10,
+}
+
+/** A plan card's words, in place of `FREEBUFF_LADDER_PLAN_COPY`'s. */
+export type FreebuffPlanCopy = { pitch: string; features: readonly string[] }
+
+/** The cards of a plan sold to an account on the unified slider.
+ *  `ultraOnEveryPlan`: country tiers 1 and 2, where Premium opens Ultra too. */
+export function freebuffUnifiedPlanCopy(
+  tierId: FreebuffLadderSubscriptionTierId,
+  ultraOnEveryPlan: boolean,
+): FreebuffPlanCopy {
+  const { pitch, features } = FREEBUFF_LADDER_PLAN_COPY[tierId]
+  return {
+    pitch,
+    features: [
+      ultraOnEveryPlan ? FREEBUFF_LADDER_PLAN_COPY.ultra.features[0]! : features[0]!,
+      freebuffUnifiedPlanUsage(tierId),
+      ...features.slice(2),
+    ],
+  }
+}
+
+/** "5x the daily usage": a plan's usage line on the unified slider. */
+export function freebuffUnifiedPlanUsage(tierId: FreebuffSubscriptionTierId): string {
+  return `${FREEBUFF_UNIFIED_PLAN_USAGE[tierId]}x the daily usage`
+}
+
 /** What both ladder plans add, listed on each card under its own features.
  *  Not in the Stripe description (`scripts/lib/freebuff-subscription-description.ts`),
  *  which is the plan's pitch and features. The Discord role and community
@@ -555,6 +594,17 @@ export function freebuffEarlyUserPlan(
           ? 'discount'
           : 'exclusive',
     perks: [...usage, ...FREEBUFF_LADDER_PLAN_PERKS],
+  }
+}
+
+/** An early-user plan as an account on the unified slider is told of it: its
+ *  usage as a multiple of a free day. */
+export function freebuffUnifiedEarlyUserPlan(plan: FreebuffEarlyUserPlan): FreebuffEarlyUserPlan {
+  if (plan.equivalentId === FREEBUFF_ULTRA_PRO_PLAN.id) return plan
+  const sold = FREEBUFF_LADDER_PLAN_COPY[plan.equivalentId as FreebuffLadderSubscriptionTierId].features[1]
+  return {
+    ...plan,
+    perks: plan.perks.map((perk) => (perk === sold ? freebuffUnifiedPlanUsage(plan.tierId) : perk)),
   }
 }
 

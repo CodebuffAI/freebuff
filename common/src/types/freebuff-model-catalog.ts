@@ -251,6 +251,8 @@ export const freebuffCostLadderSchema = z.object({
   newTab: z.enum(COST_LADDER_STOPS),
   /** When the closed stops reopen (ISO). */
   resetsAt: z.string(),
+  /** False on the largest plan on sale: its paywalls offer no upgrade. */
+  upgrade: z.boolean().optional(),
 })
 export type FreebuffCostLadder = z.infer<typeof freebuffCostLadderSchema>
 

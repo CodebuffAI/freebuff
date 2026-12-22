@@ -96,17 +96,19 @@ export function unifiedLadderStops(
     : ['low', 'efficient', 'high', 'max', 'ultra']
 }
 
-/** The highest stop an account's plan opens. Premium opens Max and Ultra
- *  opens Ultra; an early-user plan opens what the plan it matches does
+/** The highest stop an account's plan opens. In tiers 1 and 2 any plan opens
+ *  Ultra (product, 2026-12-21, Victor); elsewhere Premium opens Max and Ultra
+ *  opens Ultra. An early-user plan opens what the plan it matches does
  *  (Starter as Premium, Plus and Pro as Ultra). With no plan, tiers 1 and 2
  *  have Max until half the day's usage, everyone else ends at High. */
 export function unifiedLadderPlanTop(
   group: CostLadderGroup,
   planTierId: string | null | undefined,
 ): 'high' | 'max' | 'ultra' {
-  if (planTierId === 'premium' || planTierId === 'starter') return 'max'
-  if (planTierId) return 'ultra'
-  return group === 'tier1' || group === 'tier2' ? 'max' : 'high'
+  const tier12 = group === 'tier1' || group === 'tier2'
+  if (!planTierId) return tier12 ? 'max' : 'high'
+  if (tier12) return 'ultra'
+  return planTierId === 'premium' || planTierId === 'starter' ? 'max' : 'ultra'
 }
 
 /** The plans that open a stop past the free ones. */
@@ -116,10 +118,15 @@ export type CostLadderStopPlan = (typeof COST_LADDER_STOP_PLANS)[number]
 /** The paywall when another chat would run past the account's limit on chats
  *  at a time. "limit hit for today" and "chats at a time" are what the
  *  reliability classifier reads (freebuff/web's `reliability/queries.ts`). */
-export function unifiedLadderParallelText(limit: number): string {
+export function unifiedLadderParallelText(
+  limit: number,
+  /** A larger plan is on sale to the account. */
+  upgrade = true,
+): string {
+  const more = upgrade ? ', or upgrade to run more' : ''
   return limit === 1
-    ? 'Rate limit hit for today. Run one chat at a time, or upgrade to run more.'
-    : `Low runs ${limit} chats at a time. Wait for one to finish, or upgrade to run more.`
+    ? `Rate limit hit for today. Run one chat at a time${more}.`
+    : `Low runs ${limit} chats at a time. Wait for one to finish${more}.`
 }
 
 /** The ladder's own rows, by every id they answer to: Flash Slow (Efficient
@@ -183,13 +190,15 @@ export function costLadderPopoverText(
   reason: 'closed' | 'paid',
   /** The plan that opens it, on the unified slider. */
   plan?: CostLadderStopPlan,
+  /** A larger plan is on sale to the account. */
+  upgrade = true,
 ): string {
   const label = COST_LADDER_STOP_COPY[stop].label
   if (reason === 'paid' && plan)
     return `${label} needs the ${plan === 'ultra' ? 'Ultra' : 'Premium'} plan.`
   return reason === 'paid'
     ? `${label} needs a paid plan.`
-    : `${label} rate limit hit for today. Come back tomorrow or upgrade.`
+    : `${label} rate limit hit for today. Come back tomorrow${upgrade ? ' or upgrade' : ''}.`
 }
 
 /**
