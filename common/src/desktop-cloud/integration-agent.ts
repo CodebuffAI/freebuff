@@ -52,6 +52,9 @@ export const integrationToolShapes = {
   },
   connect: {
     app: z.string().min(1).max(80).describe('e.g. "gmail".'),
+    addAccount: z.boolean().optional().describe(
+      'Set true when the user wants another account for an app they already connected, e.g. a personal calendar alongside work.',
+    ),
   },
 } satisfies Record<IntegrationToolKind, z.ZodRawShape>
 
@@ -65,7 +68,7 @@ export const integrationToolDescriptions: Record<IntegrationToolKind, string> =
     schemas: 'Get the input schemas of integration tools.',
     run: `Run integration tools from ${INTEGRATION_TOOLS.search}. Use the exact slugs and schemas. If an app has more than one account, set account.`,
     connect:
-      'Show the user a button to connect an app (Gmail, Slack, Notion and more). Offer it when the app would help the task. Say in one sentence what it lets you do (e.g. "Connect Linear and I\'ll update the ticket"), then wait. Do not offer the same app twice.',
+      'Show the user a button to connect an app (Gmail, Slack, Notion and more). Offer it when the app would help the task. Say in one sentence what it lets you do (e.g. "Connect Linear and I\'ll update the ticket"), then wait. Offer each app only once unless the user asks again. For another account on a connected app, set addAccount to true and wait for the new sign-in even if connected is true.',
   }
 
 /** Connecting is always offered; the rest only once something is connected. */
@@ -96,15 +99,19 @@ export type IntegrationToolRequest = z.infer<
 >
 
 /** What `connect_integration` returns; the transcript draws its button from it. */
-export type IntegrationConnectResult =
-  | { app: IntegrationApp; connected: boolean }
-  | { error: string }
+export type IntegrationConnectOffer = {
+  app: IntegrationApp
+  connected: boolean
+  /** Only for an explicit add-account request. Saved with the offer across reloads. */
+  addAccountFrom?: number
+}
+export type IntegrationConnectResult = IntegrationConnectOffer | { error: string }
 
 export function integrationConnectResult(
   value: unknown,
-): { app: IntegrationApp; connected: boolean } | null {
+): IntegrationConnectOffer | null {
   if (!value || typeof value !== 'object') return null
-  const { app, connected } = value as { app?: unknown; connected?: unknown }
+  const { app, connected, addAccountFrom } = value as Record<string, unknown>
   if (!app || typeof app !== 'object') return null
   const { slug, name, logo } = app as Record<string, unknown>
   if (
@@ -113,7 +120,30 @@ export function integrationConnectResult(
     typeof logo !== 'string'
   )
     return null
-  return { app: { slug, name, logo }, connected: connected === true }
+  return {
+    app: { slug, name, logo },
+    connected: connected === true,
+    ...(typeof addAccountFrom === 'number' && Number.isSafeInteger(addAccountFrom) && addAccountFrom >= 0
+      ? { addAccountFrom }
+      : {}),
+  }
+}
+
+/** Cloud sends JSON parts. The transcript stores them as text, and the CLI sends a bare offer. */
+export function integrationConnectFromOutput(output: unknown): IntegrationConnectOffer | null {
+  if (typeof output === 'string') {
+    try {
+      output = JSON.parse(output)
+    } catch {
+      return null
+    }
+  }
+  if (!Array.isArray(output)) return integrationConnectResult(output)
+  for (const part of output) {
+    const offer = part?.type === 'json' && integrationConnectResult(part.value)
+    if (offer) return offer
+  }
+  return null
 }
 
 const inline = (text: string) =>
