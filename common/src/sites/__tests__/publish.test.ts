@@ -1094,6 +1094,7 @@ test.each([
   ['npm', 'vite build'],
   ['npm', 'npm exec -- vite build'],
   ['npm', 'npm run build:client'],
+  ['npm', 'npm run build:web'],
   ['npm', 'tsc -b && npm run build:client'],
   ['npm', 'npx tsc -b && npm run build:client'],
   ['npm', 'tsc -b && vite build'],
@@ -1106,7 +1107,10 @@ test.each([
   const vite = 'file:./vendor/vite'
   // The type check can carry a package runner (`npx tsc -b && ...`), so read
   // its name the way SITE_VITE_BUILD_SCRIPT and SITE_VITE_BUILD_ALIAS do.
-  const check = /^(?:(?:npx|npm\s+exec(?:\s+--)?|pnpm\s+exec|bunx)\s+)?(tsc|vue-tsc)\b/.exec(build)?.[1]
+  const web = 'tsc -b && vite build'
+  const check = /^(?:(?:npx|npm\s+exec(?:\s+--)?|pnpm\s+exec|bunx)\s+)?(tsc|vue-tsc)\b/.exec(
+    build === 'npm run build:web' ? web : build,
+  )?.[1]
   const compiler = check === 'vue-tsc' ? 'vue-tsc' : 'typescript'
   const bin = compiler === 'typescript' ? 'tsc' : 'vue-tsc'
   const root = await project({
@@ -1128,7 +1132,7 @@ test.each([
       ...(check
         ? { dependencies: { vite }, devDependencies: { [compiler]: 'file:./vendor/typescript' } }
         : { devDependencies: { vite } }),
-      scripts: { build, 'build:client': 'vite build' },
+      scripts: { build, 'build:client': 'vite build', 'build:web': web },
     }),
     'vendor/typescript/package.json': JSON.stringify({
       name: compiler, version: '5.9.3', bin: { [bin]: 'tsc.cjs' },

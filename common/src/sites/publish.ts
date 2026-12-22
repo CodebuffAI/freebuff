@@ -12,6 +12,7 @@ import {
   SITE_SERVER_PACKAGES,
   SITE_VITE_BUILD_ALIAS,
   SITE_VITE_BUILD_SCRIPT,
+  SITE_VITE_BUILD_TARGET,
   SITE_VUE_BUILD_SCRIPTS,
 } from './project-context'
 import {
@@ -115,6 +116,7 @@ export function sitePreparationScript(): string {
       serverPackages: SITE_SERVER_PACKAGES,
       viteBuildAlias: SITE_VITE_BUILD_ALIAS.source,
       viteBuildScript: SITE_VITE_BUILD_SCRIPT.source,
+      viteBuildTarget: SITE_VITE_BUILD_TARGET.source,
       vueBuildScripts: SITE_VUE_BUILD_SCRIPTS,
       compatibilityDate: SITE_COMPATIBILITY_DATE,
       allowedFlags: SITE_ALLOWED_COMPATIBILITY_FLAGS,
@@ -796,10 +798,12 @@ try {
   const alias = new RegExp(input.viteBuildAlias).exec(build.trim());
   const vueBuild = has('vue') &&
     Object.entries(input.vueBuildScripts).every(([name, command]) => scripts[name] === command);
+  const target = vueBuild ? scripts['build-only'] : alias && scripts[alias[2]];
   const delegatedVite = has('vite') && !input.serverPackages.some(has) &&
-    (vueBuild || (alias && scripts[alias[2]] === 'vite build'));
+    typeof target === 'string' &&
+    (alias?.[1] ? target === 'vite build' : new RegExp(input.viteBuildTarget).test(target));
   const viteScript = new RegExp(input.viteBuildScript);
-  const vite = viteScript.exec(delegatedVite ? 'vite build' : build);
+  const vite = viteScript.exec(delegatedVite ? target : build);
   const viteBuild = has('vite') && (vite !== null || /(?:^|\s)vite\s+build(?:\s|$)/.test(build));
   const staticSite = await exists(join(project, 'index.html')) && (!pkg || viteBuild);
   const kind = manifestFile ? 'manifest' : nextApp ? 'next' : wranglerFile || adapter ? 'worker' : staticSite ? 'static' : null;

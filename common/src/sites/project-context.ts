@@ -14,15 +14,14 @@ export const SITE_VITE_BUILD_SCRIPT = new RegExp(
   String.raw`^\s*(?:${runner}${typeCheck})?${runner}vite\s+build(?=\s|&&|$)`,
 )
 
-// Follow one root script after an optional type check. The type check can
-// carry a package runner here exactly as it can in SITE_VITE_BUILD_SCRIPT:
-// `npx tsc -b && npm run build:client` is the same build as
-// `npx tsc -b && vite build`, which is already recognized. Group 1 is the
-// compiler to restore and group 2 is the script (the runner adds no group).
-// Never forward build flags: the delegation and its target stay exact.
+// Follow one root script. A single compiler check may gate the delegation
+// or the target. Group 1 is the compiler, group 2 of the alias is the name.
+// The target must end at Vite, without flags, another alias or more commands.
+const gate = `(?:${runner}${typeCheck})?`
 export const SITE_VITE_BUILD_ALIAS = new RegExp(
-  String.raw`^(?:${runner}${typeCheck})?(?:npm|pnpm|yarn|bun) run (build-only|build:client|build:web)$`,
+  `^${gate}(?:npm|pnpm|yarn|bun) run (build-only|build:client|build:web)$`,
 )
+export const SITE_VITE_BUILD_TARGET = new RegExp(`^${gate}vite build$`)
 
 // The create-vue TypeScript starter runs the type check and Vite in
 // parallel. A build-only script on its own says nothing about what runs.
@@ -151,13 +150,16 @@ export function detectSiteCompatibility(input: {
     Object.entries(SITE_VUE_BUILD_SCRIPTS).every(
       ([name, command]) => scripts[name] === command,
     )
-  const alias = SITE_VITE_BUILD_ALIAS.exec(build.trim())?.[2]
+  const alias = SITE_VITE_BUILD_ALIAS.exec(build.trim())
+  const target = alias && scripts[alias[2]!]
+  const delegated = typeof target === 'string' &&
+    (alias?.[1] ? target === 'vite build' : SITE_VITE_BUILD_TARGET.test(target))
   if (
     names.has('index.html') &&
     (!names.has('package.json') ||
       (has('vite') &&
         (vueBuild ||
-          (alias && scripts[alias] === 'vite build') ||
+          delegated ||
           SITE_VITE_BUILD_SCRIPT.test(build) ||
           /(?:^|\s)vite\s+build(?:\s|$)/.test(build))))
   )
