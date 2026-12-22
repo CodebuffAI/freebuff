@@ -281,6 +281,10 @@ test('a Sites refusal read from its message alone names the code publishSite wou
     ['operation_limit', 429, 'This environment has used all 100 Sites changes allowed in any 24 hours. The window rolls rather than resetting at midnight: the next change frees in 3 hours.'],
     ['opennext_manifest_required', 409, undefined],
     ['idempotency_conflict', 409, undefined],
+    ['project_id_unavailable', 409, undefined],
+    // The server sentence a current client now passes on, which names a free
+    // site id, because the caller minted the taken one itself.
+    ['project_id_unavailable', 409, 'That site id is already held by another account, so it can never be used here. Create the site again with this id instead: 0199c0de-1111-4222-8333-444455556666'],
     ['invalid_request', 400, 'Invalid Sites request. modules.0.type: no'],
     ['invalid_request', 400, 'Invalid JSON body.'],
     ['invalid_request', 400, undefined],

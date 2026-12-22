@@ -931,3 +931,48 @@ test('a missing site, environment or record says what is missing, not that Sites
     message: 'Sites is not enabled on this backend, or this site was not found.',
   })
 })
+
+/**
+ * `sites_create` asks its caller to mint the site id, and an agent mints it
+ * from a small memorised set, so the id it picks is often one another account
+ * already holds: 595 refusals from 462 owners in the seven days to 2026-12-22.
+ * The server now names a free id in the refusal; the client used to drop that
+ * sentence for its own fixed "Choose a different site id."
+ */
+test('a site id held by another account passes the free id the server named', async () => {
+  const refusing = (body: unknown) =>
+    new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => Response.json(body, { status: 409 }),
+    })
+
+  await expect(
+    refusing({
+      error: 'project_id_unavailable',
+      message:
+        'That site id is already held by another account, so it can never be used here. Create the site again with this id instead: 0199c0de-1111-4222-8333-444455556666',
+    }).request('/', 'POST', {
+      id: '123e4567-e89b-12d3-a456-426614174000',
+      name: 'Site',
+    }),
+  ).rejects.toMatchObject({
+    status: 409,
+    serverCode: 'project_id_unavailable',
+    message:
+      'That site id is already held by another account, so it can never be used here. Create the site again with this id instead: 0199c0de-1111-4222-8333-444455556666',
+  })
+
+  // An older server sends no sentence; the client keeps its own.
+  await expect(
+    refusing({ error: 'project_id_unavailable' }).request('/', 'POST', {
+      id: '123e4567-e89b-12d3-a456-426614174000',
+      name: 'Site',
+    }),
+  ).rejects.toMatchObject({
+    status: 409,
+    message: 'Choose a different site id.',
+  })
+})

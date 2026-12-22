@@ -184,7 +184,11 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['This environment has used all 100 Sites changes', 'sites_operation_limit'],
   ['This environment uses Next.js caching', 'sites_opennext_manifest_required'],
   ['This project id or request id was already used', 'sites_idempotency_conflict'],
+  // Both sentences for a taken site id: an installed Desktop still ships the
+  // old `knownErrors` text, while a current client passes on the server's,
+  // which names a free id to use instead.
   ['Choose a different site id', 'sites_project_id_unavailable'],
+  ['That site id is already held by another account', 'sites_project_id_unavailable'],
   ['Sites is busy', 'sites_busy'],
   ['Sites is not enabled on this backend', 'sites_request_failed'],
   ['Sites is temporarily unavailable', 'sites_request_failed'],

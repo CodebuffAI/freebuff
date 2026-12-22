@@ -575,7 +575,10 @@ export class SitesClient {
             'This environment has used all 100 Sites changes allowed in any 24 hours. The window rolls rather than resetting at midnight, so the next change frees as the oldest of them passes 24 hours old.',
           idempotency_conflict:
             'This project id or request id was already used with different parameters. Check whether the earlier request went through. If this change is still needed, send it with a new id.',
-          project_id_unavailable: 'Choose a different site id.',
+          // The server names a free site id, because the caller minted the
+          // taken one itself and has no other source of one.
+          project_id_unavailable:
+            data.message ?? 'Choose a different site id.',
           production_domain_only:
             'Custom domains connect to Production. Preview keeps its Freebuff URL.',
           domain_removing:
