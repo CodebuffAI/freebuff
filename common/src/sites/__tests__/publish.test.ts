@@ -1039,7 +1039,10 @@ test.skipIf(process.platform === 'win32' || !Bun.which('node') || !Bun.which('np
   },
 )
 
-test('a restored Bun starter with no Vite link still runs its cleanup before publishing', async () => {
+// Bun must restore its own link and run the whole build, including cleanup.
+const starterBuilds = ['vite build', 'vite build && bun scripts/build-worker.ts']
+test.each(starterBuilds)('restored Bun starter without a Vite link runs %s and cleanup', async (build) => {
+  const worker = 'export default {fetch: (req, env) => env.ASSETS.fetch(req)}'
   const root = await project({
     'deploy.json': JSON.stringify({
       entrypoint: 'index.js',
@@ -1047,11 +1050,13 @@ test('a restored Bun starter with no Vite link still runs its cleanup before pub
       modules: [{ name: 'index.js', type: 'esm', path: 'worker.js' }],
       assetsDirectory: 'dist',
     }),
-    'worker.js': 'export default {fetch: (req, env) => env.ASSETS.fetch(req)}',
+    ...(build === 'vite build'
+      ? { 'worker.js': worker }
+      : { 'scripts/build-worker.ts': `await Bun.write("worker.js", ${JSON.stringify(worker)})` }),
     'package.json': JSON.stringify({
       name: 'restored-starter',
       devDependencies: { vite: 'file:./vendor/vite' },
-      scripts: { build: 'vite build && node scripts/postbuild.mjs' },
+      scripts: { build: build + ' && node scripts/postbuild.mjs' },
     }),
     'vendor/vite/package.json': JSON.stringify({
       name: 'vite', version: '8.3.0', bin: { vite: 'bin/vite.js' },
