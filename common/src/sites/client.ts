@@ -456,6 +456,36 @@ export class SitesClient {
           binding_exists:
             'That name is already used by a database or storage binding.',
           secret_not_found: 'This variable no longer exists. Refresh the list.',
+          // A 404 that names something the owner owns. Without an entry here
+          // the server's own sentence is dropped and the generic 404 text
+          // below is shown instead — "Sites is not enabled on this backend, or
+          // this site was not found" — which is wrong twice over: Sites is
+          // enabled, and for `environment_not_found` the site exists too.
+          // 2026-12-21: `environment_not_found` alone refused 1,053 requests
+          // from 149 owners in three days, almost all of them `GET environment`
+          // and `GET operations` polls, and every one of those owners read that
+          // sentence. Both environments are created with the site, so this code
+          // means the site is gone or belongs to another account, never that a
+          // deploy is missing.
+          environment_not_found:
+            'Freebuff could not find that site environment on your account. The site may have been deleted, or this project is pointing at a site from another account. Open Sites and reconnect the project.',
+          site_not_found:
+            'Freebuff could not find that site on your account. It may have been deleted. Open Sites to see your sites.',
+          operation_not_found:
+            'That deployment is no longer on record for this environment. Open Sites to see its latest deployment.',
+          binding_not_found:
+            'That database or storage binding no longer exists on this environment. Refresh the list and try again.',
+          table_not_found:
+            'That table no longer exists in this database. Refresh the list and try again.',
+          // The server names the domain's own next step.
+          domain_not_found:
+            data.message ??
+            'That domain is no longer connected to this environment. Refresh the list and try again.',
+          // A 502, so the generic text asks for an immediate retry; the server
+          // says what is still clearing and the deletion is already recorded.
+          site_deletion_failed:
+            data.message ??
+            'Deleting this site did not finish. Nothing of it was lost — try again in a few minutes.',
           // The server's refusal says which operation holds the environment and
           // what to do: wait for it, retry in so many minutes, or ask support.
           environment_busy:

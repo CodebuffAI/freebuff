@@ -798,3 +798,69 @@ test('metered storage reads respect the usage check delay before retrying', () =
     expect(shouldRetrySitesGet(path, transient, 300)).toBe(true)
   }
 })
+
+/**
+ * A 404 that names something the owner owns used to lose the server's sentence
+ * and be shown as the generic "Sites is not enabled on this backend" text.
+ * `environment_not_found` refused 1,053 requests from 149 owners in the three
+ * days to 2026-12-21, almost all `GET environment` / `GET operations` polls.
+ */
+test('a missing site, environment or record says what is missing, not that Sites is off', async () => {
+  const refusing = (body: unknown, status: number) =>
+    new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => Response.json(body, { status }),
+    })
+
+  await expect(
+    refusing(
+      { error: 'environment_not_found', message: 'Environment not found.' },
+      404,
+    ).request('/11111111-1111-4111-8111-111111111111/environments/preview'),
+  ).rejects.toMatchObject({
+    status: 404,
+    serverCode: 'environment_not_found',
+    message:
+      'Freebuff could not find that site environment on your account. The site may have been deleted, or this project is pointing at a site from another account. Open Sites and reconnect the project.',
+  })
+
+  await expect(
+    refusing({ error: 'site_not_found', message: 'Site not found.' }, 404).request(
+      '/11111111-1111-4111-8111-111111111111',
+    ),
+  ).rejects.toMatchObject({
+    status: 404,
+    serverCode: 'site_not_found',
+    message:
+      'Freebuff could not find that site on your account. It may have been deleted. Open Sites to see your sites.',
+  })
+
+  // A 502 whose server sentence says what is still clearing is kept, because
+  // the generic 502 text asks for an immediate retry that cannot work.
+  await expect(
+    refusing(
+      {
+        error: 'site_deletion_failed',
+        message: 'An upload is still clearing from this site’s storage.',
+      },
+      502,
+    ).request('/11111111-1111-4111-8111-111111111111', 'DELETE'),
+  ).rejects.toMatchObject({
+    status: 502,
+    serverCode: 'site_deletion_failed',
+    message: 'An upload is still clearing from this site’s storage.',
+  })
+
+  // Anything this map does not name still falls through to the status text.
+  await expect(
+    refusing({ error: 'route_not_found', message: 'Route not found.' }, 404).request(
+      '/11111111-1111-4111-8111-111111111111',
+    ),
+  ).rejects.toMatchObject({
+    status: 404,
+    message: 'Sites is not enabled on this backend, or this site was not found.',
+  })
+})
