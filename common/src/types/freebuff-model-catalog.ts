@@ -27,7 +27,10 @@
  */
 import { z } from 'zod/v4'
 
-import { COST_LADDER_STOPS } from '../constants/freebuff-cost-ladder'
+import {
+  COST_LADDER_STOP_PLANS,
+  COST_LADDER_STOPS,
+ } from '../constants/freebuff-cost-ladder'
 import { REASONING_EFFORTS } from '../constants/reasoning-effort'
 
 /** Sent on every catalog-aware request (`GET /api/v1/freebuff/models`, the
@@ -213,6 +216,11 @@ export const freebuffCatalogRowSchema = z.object({
    * catalog naming the id: `freebuffLegacyModelDigest(savedId)`.
    */
   legacyDigests: z.array(z.string()).optional(),
+  /**
+   * Keys of retired rows this row replaces: a client still holding one (a
+   * saved draft, a chat's model) sends this row instead of refusing.
+   */
+  replacesKeys: z.array(z.string()).optional(),
 })
 export type FreebuffCatalogRow = z.infer<typeof freebuffCatalogRowSchema>
 
@@ -228,6 +236,8 @@ export const freebuffCostLadderStopSchema = z.object({
   effort: z.enum(REASONING_EFFORTS).optional(),
   /** `open`: pickable. `closed`: today's cost closed it. `paid`: a plan's. */
   state: z.enum(['open', 'closed', 'paid']),
+  /** A `paid` stop on the unified slider: the plan that opens it. */
+  plan: z.enum(COST_LADDER_STOP_PLANS).optional(),
 })
 export type FreebuffCostLadderStop = z.infer<typeof freebuffCostLadderStopSchema>
 
@@ -241,6 +251,11 @@ export const freebuffCostLadderSchema = z.object({
   newTab: z.enum(COST_LADDER_STOPS),
   /** When the closed stops reopen (ISO). */
   resetsAt: z.string(),
+  /** The unified slider: drawn as the track alone, floating, with the stop's
+   *  name inside it (product, 2026-12-22, Victor). */
+  unified: z.boolean().optional(),
+  /** False on the largest plan on sale: its paywalls offer no upgrade. */
+  upgrade: z.boolean().optional(),
 })
 export type FreebuffCostLadder = z.infer<typeof freebuffCostLadderSchema>
 
@@ -272,27 +287,13 @@ export const freebuffModelCatalogSchema = z.object({
    *  viewer flips it; off, the picker lists one model
    *  (`pickerFreebuffCatalog`). Absent: no switch, and every row is listed. */
   showAllModels: z.object({ default: z.boolean() }).optional(),
-  /** True for every account since 2026-11-16 except the model picker A/B's
-   *  `control` arm (web/src/server/free-session/model-picker-experiment.ts):
-   *  Freebuff's own models are listed only with Settings → Advanced Mode on,
-   *  and the picker then lists every model. Without Advanced Mode, Freebuff
-   *  Web and hosted Desktop still show a picker when Claude Code or Codex is
-   *  usable, with Freebuff as a bare harness choice. Absent: today's picker. */
+  /** Suppress the legacy list, including previously grandfathered accounts. */
   hideModelPicker: z.boolean().optional(),
-  /** The effort slider A/B's `effort_slider` arm (new tier 1/2 full-access
-   *  accounts; web/src/server/free-session/model-picker-experiment.ts), sent
-   *  with `hideModelPicker`: without Advanced Mode, Freebuff Web and hosted
-   *  Desktop keep the default model's own reasoning slider (Low / High /
-   *  Max) and nothing else, and the trigger names the level alone. Absent:
-   *  no slider. */
+  /** Paid accounts may choose a named model below the effort slider. UI only. */
+  planModelPicker: z.boolean().optional(),
+  /** Show the default model’s effort slider. */
   effortSlider: z.boolean().optional(),
-  /** The hybrid picker A/B's `hybrid_picker` arm (new limited and tier-3
-   *  accounts; web/src/server/free-session/model-picker-experiment.ts), sent
-   *  with `hideModelPicker`: without Advanced Mode, Freebuff Web and hosted
-   *  Desktop show the account's default as "Powerful" behind one switch, and
-   *  turning it off (the account's `manualModels` preference) lists every
-   *  model. A client that does not read it shows no picker. Absent: no
-   *  switch. */
+  /** Automatic Powerful, Balanced and Free phases for the daily allowance. */
   hybridModelPicker: z.boolean().optional(),
   /** The new picker (the Powerful sequence, and tier 1/2 full access's
    *  slider alone; same module): whichever picker the other flags draw, its
@@ -300,10 +301,7 @@ export const freebuffModelCatalogSchema = z.object({
    *  wherever the model has more than one level. A client that does not read
    *  it draws that picker with its old slider. */
   filledSlider: z.boolean().optional(),
-  /** Sent with `hybridModelPicker` to an account that had no model list
-   *  (same module): the Powerful, Balanced, Free sequence with no switch, so
-   *  the account cannot turn it off to list every model. A client that does
-   *  not read it draws the switch. */
+  /** Older clients also keep automatic phases fixed. */
   powerfulFixed: z.boolean().optional(),
   /** Who has Ultra (web/src/server/free-session/ultra-effort.ts): the
    *  hosted workspace's reasoning slider has Ultra past the model's top
@@ -314,13 +312,11 @@ export const freebuffModelCatalogSchema = z.object({
   ultraEffort: z.enum(['option', 'default']).optional(),
   /** False on a phone's read while `FREEBUFF_APP_MODEL_PICKER`
    *  (constants/freebuff-model-picker.ts) is off: the iOS and Android apps
-   *  draw no Freebuff model picker, whatever `hideModelPicker` or Advanced
-   *  Mode say. Web ignores it. Absent: the apps follow `hideModelPicker`. */
+   *  draw no Freebuff model picker. Web ignores it. Absent: the apps follow `hideModelPicker`. */
   appModelPicker: z.boolean().optional(),
   /** `cost_ladder_2026_12`'s `cost_ladder` arm (constants/freebuff-cost-
    *  ladder.ts): Freebuff Web and hosted Desktop draw one slider of these
-   *  stops in place of any picker, whatever the flags above or Advanced Mode
-   *  say, and no Daily hours. The server enforces it; the client only draws
+   *  stops and no Daily hours. The server enforces it; the client only draws
    *  it. Absent: the flags above decide. */
   costLadder: freebuffCostLadderSchema.optional(),
 })

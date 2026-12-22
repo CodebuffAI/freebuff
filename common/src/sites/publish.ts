@@ -1,12 +1,22 @@
 import { randomUUID } from 'node:crypto'
+import { SITE_BUILD_DIRECTORY } from './build-directory'
+import { SITE_BUILD_LAUNCHER } from './build-launcher'
 import { SitesClientError } from './errors'
 import {
   NEXT_WRANGLER_VERSION,
-  nextPreparationEnvironment,
+  runLocalPreparation,
   stopPreparation,
 } from './next-prepare'
-import { SITE_DEPLOY_MANIFEST_FILES } from './project-context'
 import {
+  SITE_DEPLOY_MANIFEST_FILES,
+  SITE_SERVER_PACKAGES,
+  SITE_VITE_BUILD_ALIAS,
+  SITE_VITE_BUILD_SCRIPT,
+  SITE_VITE_BUILD_TARGET,
+  SITE_VUE_BUILD_SCRIPTS,
+} from './project-context'
+import {
+  sitePublishFailureReason,
   sitePublishName,
   sitePublishReasonToken,
   type SitePublishEvent,
@@ -24,6 +34,20 @@ import {
  */
 export const SITE_PREPARE_RESULT_PREFIX = 'FREEBUFF_SITE_RESULT:'
 export const SITE_PREPARE_ERROR_PREFIX = 'FREEBUFF_SITE_ERROR:'
+
+// A project can print anything to stdout. Only a fixed label can be logged,
+// never a package name, command, path or arbitrary suffix from the VM.
+const PROJECT_ISSUE_PREFIX = 'FREEBUFF_SITE_PROJECT_ISSUE:'
+const PROJECT_ISSUES = [
+  'no_package_or_index', 'next_command', 'server_framework', 'vite_no_index',
+  'vite_no_build', 'vite_alias', 'vite_command', 'html_with_package', 'other_package',
+] as const
+
+export function parseSiteProjectIssue(output: string) {
+  const line = output.split('\n').findLast((s) => s.startsWith(PROJECT_ISSUE_PREFIX))
+  return PROJECT_ISSUES.find((issue) => line === PROJECT_ISSUE_PREFIX + issue)
+}
+
 /** Deployed with the same date Next.js preparation uses. */
 export const SITE_COMPATIBILITY_DATE = '2026-10-01'
 export const SITE_ALLOWED_COMPATIBILITY_FLAGS = [
@@ -52,18 +76,22 @@ type Invocation = {
 /** Only fixed package-manager words enter cmd.exe; project paths never do. */
 export function packageInvocation(
   manager: Manager,
-  action: 'install' | 'build' | 'wrangler',
+  action: 'install' | 'installDev' | 'build' | 'wrangler',
   platform: string,
 ): Invocation {
   if (!['npm', 'pnpm', 'yarn', 'bun'].includes(manager))
     throw new Error('Unsupported package manager')
   const args =
-    action === 'install'
-      ? ['install']
+    action === 'install' || action === 'installDev'
+      ? action === 'installDev' && manager === 'npm'
+        ? ['install', '--include=dev', '--no-save']
+        : action === 'installDev' && manager === 'pnpm'
+          ? ['install', '--no-prod', '--frozen-lockfile', '--filter', '.']
+          : ['install']
       : action === 'build'
         ? ['run', 'build']
         : manager === 'npm'
-          ? ['install', '--save-dev', '--save-exact', `wrangler@${NEXT_WRANGLER_VERSION}`]
+          ? ['install', '--include', 'dev', '--save-dev', '--save-exact', `wrangler@${NEXT_WRANGLER_VERSION}`]
           : manager === 'pnpm'
             ? ['add', '--save-dev', '--save-exact', `wrangler@${NEXT_WRANGLER_VERSION}`]
             : ['add', '--dev', '--exact', `wrangler@${NEXT_WRANGLER_VERSION}`]
@@ -86,7 +114,7 @@ export function sitePreparationScript(): string {
         managers.map((manager) => [
           manager,
           Object.fromEntries(
-            (['install', 'build', 'wrangler'] as const).map((action) => [
+            (['install', 'installDev', 'build', 'wrangler'] as const).map((action) => [
               action,
               packageInvocation(manager, action, platform),
             ]),
@@ -99,6 +127,11 @@ export function sitePreparationScript(): string {
     `const input = ${JSON.stringify({
       commands,
       manifestFiles: SITE_DEPLOY_MANIFEST_FILES,
+      serverPackages: SITE_SERVER_PACKAGES,
+      viteBuildAlias: SITE_VITE_BUILD_ALIAS.source,
+      viteBuildScript: SITE_VITE_BUILD_SCRIPT.source,
+      viteBuildTarget: SITE_VITE_BUILD_TARGET.source,
+      vueBuildScripts: SITE_VUE_BUILD_SCRIPTS,
       compatibilityDate: SITE_COMPATIBILITY_DATE,
       allowedFlags: SITE_ALLOWED_COMPATIBILITY_FLAGS,
     })};\n` + SITE_PREPARATION_PROGRAM
@@ -178,7 +211,7 @@ export async function prepareSiteLocally(
       'Publishing needs Node.js 20.19 or newer in the workspace PATH.',
     )
   // Resolves null when `command` is not installed.
-  const attempt = (command: string, args: string[]) =>
+  const attempt = (command: string, args: string[], env: NodeJS.ProcessEnv) =>
     new Promise<string | null>((resolve, reject) => {
       if (buildSignal.aborted) return reject(cancelled())
       // Stream the script over stdin (avoids Windows argv limits) and avoid
@@ -186,10 +219,7 @@ export async function prepareSiteLocally(
       const child = spawn(command, args, {
         cwd,
         detached: process.platform !== 'win32',
-        env: {
-          ...nextPreparationEnvironment(process.env),
-          ...(process.versions.bun ? { FREEBUFF_BUN: process.execPath } : {}),
-        },
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
       })
       const stop = () => {
@@ -237,13 +267,7 @@ export async function prepareSiteLocally(
       })
       child.stdin.end(sitePreparationScript())
     })
-  // --no-env-file: Bun would otherwise load the project's .env into the
-  // program, which Node never does.
-  const stdout =
-    (await attempt('node', ['--input-type=module', '-'])) ??
-    (process.versions.bun
-      ? await attempt(process.execPath, ['--no-env-file', 'run', '-'])
-      : null)
+  const stdout = await runLocalPreparation(attempt)
   if (stdout === null) throw noRuntime()
   try {
     return parseSitePreparationOutput(stdout)
@@ -320,6 +344,10 @@ export function operationFailureCode(
   if (provider?.stage === 'worker_upload' && provider.codes?.includes(10021))
     return 'cloudflare_startup_failed'
   if (provider?.status === 429) return 'cloudflare_rate_limited'
+  // Cloudflare's own failure, not a verdict on the deployment: nothing about
+  // the site was judged, and the next publish usually lands.
+  if (typeof provider?.status === 'number' && provider.status >= 500)
+    return 'cloudflare_unavailable'
   // Cloudflare only when Cloudflare answered: a provider block, or one of its
   // own `cloudflare_*` errors. A failure Freebuff decided on its own — the
   // content check, a missing OpenNext manifest, usage data we could not read —
@@ -405,6 +433,43 @@ const MISSING_MODULE_FIX: Record<string, string> = {
     'it imports a `cloudflare:` module that this Worker cannot load. Remove that import (or the package that pulls it in), then publish again.',
 }
 
+/**
+ * Node builtins Workers do provide, behind the `nodejs_compat` compatibility
+ * flag Sites already accepts (contracts.ts). Cloudflare only reports
+ * `No such module "node:x"` when the flag is off, so for these the fix is one
+ * flag, not deleting the import — telling an owner to rip out `node:stream`
+ * sends them to rewrite working code (32 of 35 such deploys, 27 of 30 people,
+ * in the 30 days to 2026-12-15). A builtin missing from this list keeps the
+ * old wording, which is right for `fs`, `child_process` and the rest Workers
+ * cannot run whatever the flag says.
+ */
+const NODEJS_COMPAT_BUILTINS = new Set([
+  'assert',
+  'async_hooks',
+  'buffer',
+  'console',
+  'constants',
+  'crypto',
+  'diagnostics_channel',
+  'dns',
+  'events',
+  'module',
+  'net',
+  'os',
+  'path',
+  'process',
+  'punycode',
+  'querystring',
+  'readline',
+  'stream',
+  'string_decoder',
+  'timers',
+  'tls',
+  'url',
+  'util',
+  'zlib',
+])
+
 /** A refused Worker startup (10021), from its fixed label alone. */
 function workerStartupMessage(startup?: {
   cause?: string
@@ -419,7 +484,9 @@ function workerStartupMessage(startup?: {
     builtin &&
     /^[a-z_]+(\/[a-z_]+)?$/.test(builtin)
   )
-    return `${prefix}it imports the Node.js module "${builtin}", which Workers cannot load. Remove that import (or the package that pulls it in) from the server code, then publish again.`
+    return NODEJS_COMPAT_BUILTINS.has(builtin.split('/')[0]!)
+      ? `${prefix}it imports the Node.js module "${builtin}", which Workers load only with Node compatibility turned on. Add \`nodejs_compat\` to the site's compatibility flags with a compatibility date of 2024-09-23 or later (in \`wrangler.jsonc\`), then publish again — or remove the import.`
+      : `${prefix}it imports the Node.js module "${builtin}", which Workers cannot load. Remove that import (or the package that pulls it in) from the server code, then publish again.`
   const moduleFix =
     startup?.cause === 'missing_module' && startup.moduleKind
       ? MISSING_MODULE_FIX[startup.moduleKind]
@@ -453,10 +520,23 @@ export function operationFailureMessage(operation: Operation): string {
     return 'Cloudflare rejected the built Worker: its entry module exports no `fetch` handler. Export `default { fetch(request, env, ctx) { ... } }` from the Worker entry, then publish again.'
   if (provider?.status === 429)
     return 'Cloudflare is rate limiting deployments. Try again in a minute.'
+  // A 5xx is Cloudflare failing, not Cloudflare refusing: nothing about the
+  // site was judged, so "rejected" sends the owner looking for a fault in a
+  // build that is fine (2026-12-14: 31 deployments from 28 people in 7 days).
+  if (typeof provider?.status === 'number' && provider.status >= 500)
+    return 'Cloudflare failed while taking the deployment, so nothing about this site was rejected. Publish again in a minute.'
   if (result?.error === 'sites_data_unavailable')
     return 'Cloudflare usage data was temporarily unavailable while preparing the deployment. Publish again in a minute.'
+  // The live refusal for this names the tool that fixes it
+  // (`client.ts`, `opennext_manifest_required`); the receipt said only "publish
+  // the Next.js project to it", which is where the owner reads it afterwards in
+  // Manage site. Say the same thing in both places, and say why the deploy
+  // cannot land: the environment keeps the Next.js cache bucket, so a build
+  // that is not Next.js is refused however many times it is retried (83 refused
+  // deploys from 61 people in the 7 days to 2026-12-15; 33 of them never landed
+  // another deploy on that environment, and 29 of those 33 made a new site).
   if (result?.error === 'opennext_manifest_required')
-    return 'This environment hosts a Next.js app. Publish the Next.js project to it.'
+    return 'This environment is set up for a Next.js app, so only a Next.js build deploys to it: `sites_prepare_next` writes the manifest that deploy needs. Retrying a build that is not Next.js is refused the same way.'
   // Freebuff's own check refused the content, and it names no reason: the same
   // sentence the Sites client already shows for `site_content_refused`.
   if (result?.error === 'site_content_refused')
@@ -471,6 +551,10 @@ export async function publishSite(options: {
   siteName?: string
   /** Runs one Sites tool with the caller's credentials and workspace. */
   tool: (name: string, args: Record<string, unknown>) => Promise<unknown>
+  /** The button can read one resource directly. Tool-only callers still use sites_inspect. */
+  read?: (parts: string[]) => Promise<unknown>
+  /** Cloud checks the public root after confirming production publication. */
+  nextRootUnavailable?: (url: string) => Promise<boolean>
   prepare: () => Promise<SitePreparationResult>
   onEvent: (event: SitePublishEvent) => void
   id?: () => string
@@ -539,10 +623,11 @@ export async function publishSite(options: {
       await call('sites_create', { siteId, name })
     }
     const target = { siteId, environment }
-    const inspect = () =>
-      call<{ environment: SiteEnvironment }>('sites_inspect', target)
-    const inspected = await inspect()
-    const details = inspected.environment
+    const path = [siteId, 'environments', environment]
+    const inspect = async () => options.read
+      ? await options.read(path) as SiteEnvironment
+      : (await call<{ environment: SiteEnvironment }>('sites_inspect', target)).environment
+    const details = await inspect()
     if (prepared.usesAuth && !details.auth)
       await call('sites_enable_auth', target)
     const existing = new Set((details.bindings ?? []).map((b) => b.name))
@@ -571,13 +656,17 @@ export async function publishSite(options: {
     // Deployments normally settle in the request; a slow one is polled by key.
     for (let i = 0; operation.state === 'running' && i < 30; i++) {
       await sleep(2000)
-      const activity = (
-        await call<{
+      // The activity list holds just 50 operations. A busy site can push
+      // this deploy off that page before it finishes.
+      if (options.read) {
+        const next = await options.read([...path, 'operations', operation.id]) as Operation
+        if (next.id === operation.id) operation = next
+      } else {
+        const { activity } = await call<{
           activity?: { operations?: Operation[] }
         }>('sites_inspect', target)
-      ).activity
-      operation =
-        activity?.operations?.find((op) => op.id === operation.id) ?? operation
+        operation = activity?.operations?.find((op) => op.id === operation.id) ?? operation
+      }
     }
     if (operation.state === 'running')
       return fail(
@@ -593,7 +682,7 @@ export async function publishSite(options: {
 
     // A successful upload is not publication. Republish only when this request
     // started with an unpublished environment; preserve a newer Unpublish.
-    let current = (await inspect()).environment
+    let current = await inspect()
     if (!isPublished(current) && details.unpublished_at) {
       options.onEvent({ type: 'stage', stage: 'publishing' })
       const publication = await call<{ operation: Operation }>(
@@ -609,12 +698,22 @@ export async function publishSite(options: {
           'Publication was not confirmed. Check deployment activity in Manage site.',
           'deploy_rejected',
         )
-      current = (await inspect()).environment
+      current = await inspect()
     }
     if (!isPublished(current))
       return fail(
         'The deployment succeeded, but this environment is unpublished. Check Publication in Manage site.',
         'deploy_rejected',
+      )
+    if (
+      environment === 'production' &&
+      prepared.kind === 'next' &&
+      (await options.nextRootUnavailable?.(current.url))
+    )
+      return fail(
+        'The site deployed, but the home page repeatedly returned HTTP 502. Check the Next.js server code and production bindings.',
+        'runtime_failed',
+        'next_root_502',
       )
     const event = {
       type: 'done' as const,
@@ -640,15 +739,23 @@ export async function publishSite(options: {
         error.code === 'site_prepare_failed' ||
         error.code === 'next_prepare_failed'
       // A refusal's (or a lost connection's) own code: the message alone reads as `other`.
+      // Reading the build's files (no server code) says which check refused them,
+      // which the code alone cannot: every one of them is `invalid_site_request`.
+      const fileCheck =
+        !error.serverCode && error.code === 'invalid_site_request'
+          ? sitePublishFailureReason(error.message)
+          : 'other'
       return fail(
         error.message,
         prepare ? preparationFailureCode(error.message) : 'deploy_rejected',
         prepare
           ? undefined
-          : sitePublishReasonToken(
-              'sites',
-              (error.serverCode ?? error.code).replace(/^sites_/, ''),
-            ),
+          : fileCheck !== 'other'
+            ? fileCheck
+            : sitePublishReasonToken(
+                'sites',
+                (error.serverCode ?? error.code).replace(/^sites_/, ''),
+              ),
       )
     }
     const own = options.errorMessage?.(error)
@@ -666,7 +773,7 @@ export async function publishSite(options: {
 // Next.js preparation program's output directory, log and safety rules.
 const SITE_PREPARATION_PROGRAM = String.raw`
 import { readFile, writeFile, mkdir, readdir, realpath, lstat, copyFile, open, rm } from 'node:fs/promises';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, relative, join, dirname, basename, isAbsolute, sep, delimiter } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -698,10 +805,34 @@ try {
   const wranglerFile = await first(['wrangler.jsonc', 'wrangler.json', 'wrangler.toml']);
   const nextApp = !!pkg && has('next') && [build, scripts.dev].some((command) => typeof command === 'string' && /(?:^|[\s;&])(?:next\s+(?:build|dev)|opennextjs-cloudflare\s+build)(?:[\s;&]|$)/.test(command));
   const adapter = !!build && ['@opennextjs/cloudflare', '@sveltejs/adapter-cloudflare', '@astrojs/cloudflare', '@cloudflare/vite-plugin'].some(has);
-  const viteBuild = has('vite') && /(?:^|\s)vite\s+build(?:\s|$)/.test(build);
-  const staticSite = await exists(join(project, 'index.html')) && (!pkg || viteBuild);
+  // Still recognize Vite embedded in longer scripts. Only infer which tools
+  // to install when the script starts with Vite or a supported compiler.
+  // Inspect the delegated command, but always run the original build so
+  // a failing type check still stops the publish.
+  const alias = new RegExp(input.viteBuildAlias).exec(build.trim());
+  const vueBuild = has('vue') &&
+    Object.entries(input.vueBuildScripts).every(([name, command]) => scripts[name] === command);
+  const target = vueBuild ? scripts['build-only'] : alias && scripts[alias[2]];
+  const match = typeof target === 'string' && new RegExp(input.viteBuildTarget).exec(target);
+  const delegatedVite = has('vite') && !input.serverPackages.some(has) &&
+    match && !(alias?.[1] && match[1]);
+  const viteScript = new RegExp(input.viteBuildScript);
+  const vite = viteScript.exec(delegatedVite ? target : build);
+  const viteBuild = has('vite') && (vite !== null || /(?:^|\s)vite\s+build(?:\s|$)/.test(build));
+  const hasIndex = await exists(join(project, 'index.html'));
+  const staticSite = hasIndex && (!pkg || viteBuild);
   const kind = manifestFile ? 'manifest' : nextApp ? 'next' : wranglerFile || adapter ? 'worker' : staticSite ? 'static' : null;
-  if (!kind) throw safeError('Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects.');
+  if (!kind) {
+    const issue = !pkg ? 'no_package_or_index'
+      : has('next') ? 'next_command'
+      : input.serverPackages.some(has) ? 'server_framework'
+      : !has('vite') ? (hasIndex ? 'html_with_package' : 'other_package')
+      : !hasIndex ? 'vite_no_index'
+      : !build.trim() ? 'vite_no_build'
+      : alias ? 'vite_alias' : 'vite_command';
+    process.stdout.write('${PROJECT_ISSUE_PREFIX}' + issue + '\n');
+    throw safeError('Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects.');
+  }
 
   // Binding names only, from the user's own config; never provider ids or secrets.
   const declaredStorage = async () => {
@@ -726,19 +857,39 @@ try {
   if (kind === 'next') emit({ kind, storage: await declaredStorage() });
   else {
 
-  const out = join(project, 'freebuff-sites-build');
-  if (await exists(out)) {
-    if ((await lstat(out)).isSymbolicLink() || !await exists(join(out, '.freebuff-generated'))) throw safeError('freebuff-sites-build already contains files not created by Freebuff. Rename that directory before publishing.');
-  } else {
-    await mkdir(out);
-    await writeFile(join(out, '.freebuff-generated'), 'Freebuff Sites build output\n', { flag: 'wx' });
-  }
+  // A missing Vite launcher stops the first command, regardless of how
+  // the starter generates assets or builds its Worker after that.
+  const startsWithViteBuild = /^vite build(?:\s*&&|$)/.test(build);
+  // Older starters clean a URL pathname as a disk path. In "My Site"
+  // this can delete files in a sibling named "My%20Site" before a build
+  // error can surface. Detect just those cleanup scripts before running them.
+  const unsafeStarterCleanup = async () => {
+    if (!startsWithViteBuild || !/&&\s*node\s+scripts\/postbuild\.mjs(?:\s|&&|$)/.test(build)) return false;
+    if (pathToFileURL(project).pathname === project) return false;
+    const folder = join(project, 'scripts');
+    const file = join(folder, 'postbuild.mjs');
+    if (!await exists(folder) || !(await lstat(folder)).isDirectory() || !await exists(file)) return false;
+    const stat = await lstat(file);
+    if (!stat.isFile() || stat.size > 4096) return false;
+    const lines = (await readFile(file, 'utf8')).split(/\r?\n/);
+    if (!lines.includes('function clean(dir) {') || !lines.some(line => line.trimStart().startsWith('rmSync('))) return false;
+    const dist = "new URL('../dist', import.meta.url).pathname";
+    return lines.includes('clean(' + dist + ')') ||
+      lines.includes("clean(new URL('../dist/client', import.meta.url).pathname)") ||
+      ['dist', 'distDir', 'distRoot'].some(name => lines.includes('const ' + name + ' = ' + dist));
+  };
+  if (await unsafeStarterCleanup())
+    throw safeError('The build cleanup could delete files in another folder. In scripts/postbuild.mjs, use fileURLToPath from node:url instead of .pathname for the output folder. Keep the cleanup step.');
+
+  const buildConflict = () => safeError('freebuff-sites-build already contains files not created by Freebuff. Rename that directory before publishing.');
+${SITE_BUILD_DIRECTORY}
   logPath = slash(relative(root, join(out, 'build.log')));
   log = await open(join(out, 'build.log'), 'w', 0o600);
   const ignorePath = join(project, '.gitignore');
   if (await exists(ignorePath) && (await lstat(ignorePath)).isSymbolicLink()) throw safeError('The project .gitignore must be a regular file.');
   const ignore = await exists(ignorePath) ? await readFile(ignorePath, 'utf8') : '';
-  if (!ignore.split(/\r?\n/).includes('/freebuff-sites-build/')) await writeFile(ignorePath, ignore + (ignore.endsWith('\n') || !ignore ? '' : '\n') + '/freebuff-sites-build/\n');
+  const ignoreBuild = '/' + buildDirectory + '/';
+  if (!ignore.split(/\r?\n/).includes(ignoreBuild)) await writeFile(ignorePath, ignore + (ignore.endsWith('\n') || !ignore ? '' : '\n') + ignoreBuild + '\n');
 
   const childEnv = Object.fromEntries(['PATH','HOME','USERPROFILE','USER','LOGNAME','SHELL','TMPDIR','TMP','TEMP','SystemRoot','ComSpec','PATHEXT','PNPM_HOME','BUN_INSTALL'].filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
   Object.assign(childEnv, { CI: '1', NEXT_TELEMETRY_DISABLED: '1', WRANGLER_SEND_METRICS: 'false' });
@@ -773,14 +924,108 @@ try {
   const packageManager = async (action) => {
     const invocation = input.commands[process.platform === 'win32' ? 'win32' : 'posix'][manager][action];
     const command = invocation.command === 'cmd.exe' ? (childEnv.ComSpec || 'cmd.exe') : invocation.command === 'bun' ? bun : invocation.command;
-    if (!standIn || action === 'build') return run(command, invocation.args, invocation.windowsVerbatimArguments);
+    // A Bun checkout can already have a production-only install. Restore
+    // its build tools without rewriting the project's package or lockfile.
+    const noSave = (standIn && action !== 'build') || (manager === 'bun' && action === 'installDev');
+    if (!noSave) return run(command, invocation.args, invocation.windowsVerbatimArguments);
     try { await run(command, [...invocation.args, '--no-save'], invocation.windowsVerbatimArguments); }
-    finally { if (!hadBunLock) await rm(bunLock, { force: true }); }
+    finally { if (standIn && !hadBunLock) await rm(bunLock, { force: true }); }
   };
   // The runtime this program runs on, for the programs it starts itself.
   const runSelf = (args) => run(process.execPath, process.versions.bun ? ['--no-env-file', ...args] : args);
-  if (pkg && !await exists(join(project, 'node_modules'))) { stage = 'installing dependencies'; await packageManager('install'); }
-  if (build) { stage = 'running the build script'; await packageManager('build'); }
+  // Walk node_modules directly on disk: calling createRequire().resolve before
+  // Wrangler is installed poisons Node 20/24/26's resolution cache so the lookup
+  // still fails after the install step succeeds.
+  const packageRoot = (name) => {
+    for (let directory = project; ; directory = dirname(directory)) {
+      const candidate = join(directory, 'node_modules', name);
+      if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
+      if (dirname(directory) === directory) throw new Error('Package not found: ' + name);
+    }
+  };
+  const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
+${SITE_BUILD_LAUNCHER}
+  // A production-only install can omit either tool in a TypeScript
+  // Vite build. Restore missing tools before running the script once.
+  if (pkg) {
+    const modules = join(project, 'node_modules');
+    const hasModules = await exists(modules);
+    const missing = async (name, bin) =>
+      typeof pkg.devDependencies?.[name] === 'string' && !installed(name) &&
+      (!hasModules || ((await lstat(modules)).isDirectory() &&
+        !await exists(join(modules, '.bin', process.platform === 'win32' ? bin + '.cmd' : bin))));
+    // A production install can include Vite but omit the Vue starter's
+    // compiler or the run-p command that launches its two scripts.
+    const parallelVue = kind === 'static' && vueBuild;
+    const compiler = parallelVue ? 'vue-tsc' : vite?.[1] ?? (delegatedVite && alias?.[1]);
+    // For an existing pnpm install, only restore from a project lockfile.
+    // Filter to the current project so sibling workspaces don't run installs.
+    const canRestore = manager === 'npm' ||
+      (manager === 'bun' && hasModules) ||
+      (manager === 'pnpm' && hasModules && await exists(join(project, 'pnpm-lock.yaml')));
+    const needsDev = vite && canRestore &&
+      (await missing('vite', 'vite') ||
+        (compiler && await missing(compiler === 'tsc' ? 'typescript' : 'vue-tsc', compiler)) ||
+        (parallelVue && (await missing('npm-run-all2', 'run-p') ||
+          await missing('npm-run-all', 'run-p'))));
+    if (!hasModules || needsDev) {
+      stage = 'installing dependencies';
+      await packageManager(needsDev ? 'installDev' : 'install');
+    } else if (manager === 'bun' && !standIn && hadBunLock && !pkg.workspaces &&
+        manifestFile === 'deploy.json' && has('vite') && startsWithViteBuild &&
+        missingBuildLauncher('vite', false)) {
+      // Restoring a starter can leave Vite installed but drop its .bin link.
+      // Let Bun relink from the project's lock before the original build.
+      // Leave existing Vite launchers and linked dependency folders alone.
+      const bin = join(modules, '.bin');
+      const binIsClear = async () => !await exists(bin) || (
+        (await lstat(bin)).isDirectory() &&
+        !(await readdir(bin)).some(name => /^vite(?:\.(?:bat|cmd|com|exe|bunx|ps1))?$/i.test(name))
+      );
+      if ((await lstat(bunLock)).isFile() && (await lstat(modules)).isDirectory() &&
+          installed('vite') === join(modules, 'vite') && await binIsClear()) {
+        stage = 'installing dependencies';
+        await run(bun, ['install', '--frozen-lockfile', '--ignore-scripts', '--filter', '.']);
+      }
+    }
+  }
+  // Resolve every step before starting. Never retry a failed script, skip a
+  // project hook or treat a Worker build as static.
+  const viteCommands = async () => {
+    if (kind !== 'static' || manager !== 'npm') return null;
+    const typed = build.trim() === 'tsc -b && vite build';
+    if (typed) {
+      // Only recover a missing pair. Leave working launchers (including
+      // workspace overrides) alone, even if npm itself is missing.
+      if (!has('typescript') || has('tsc') ||
+          !missingBuildLauncher('tsc', false) || !missingBuildLauncher('vite', false)) return null;
+    } else if (build.trim() !== 'vite build' || !missingBuildLauncher('vite')) return null;
+    // An install can have changed the project's scripts.
+    const current = (await json(pkgPath)).scripts;
+    if (current?.build !== build || current.prebuild || current.postbuild) return null;
+    const dir = installed('vite');
+    if (!dir) return null;
+    const info = await json(join(dir, 'package.json'));
+    const cli = join(dir, 'bin/vite.js');
+    if (info.name !== 'vite' || info.bin?.vite !== 'bin/vite.js' || !existsSync(cli)) return null;
+    const commands = [[cli, 'build']];
+    if (typed) {
+      const typescript = installed('typescript');
+      if (!typescript) return null;
+      const pkg = await json(join(typescript, 'package.json'));
+      const tsc = join(typescript, 'bin/tsc');
+      if (pkg.name !== 'typescript' || pkg.bin?.tsc !== './bin/tsc' || !existsSync(tsc)) return null;
+      commands.unshift([tsc, '-b']);
+    }
+    return commands;
+  };
+  if (build) {
+    stage = 'running the build script';
+    const commands = await viteCommands();
+    if (commands) {
+      for (const args of commands) await runSelf(args);
+    } else await packageManager('build');
+  }
 
   const copyPublic = async (source, target) => {
     await rm(target, { recursive: true, force: true });
@@ -825,17 +1070,6 @@ try {
   } else {
     stage = 'reading the Wrangler configuration';
     const requireFrom = () => createRequire(pkg ? pkgPath : join(project, 'package.json'));
-    // Walk node_modules directly on disk: calling createRequire().resolve before
-    // Wrangler is installed poisons Node 20/24/26's resolution cache so the lookup
-    // still fails after the install step succeeds.
-    const packageRoot = (name) => {
-      for (let directory = project; ; directory = dirname(directory)) {
-        const candidate = join(directory, 'node_modules', name);
-        if (existsSync(join(candidate, 'package.json'))) return realpathSync(candidate);
-        if (dirname(directory) === directory) throw new Error('Package not found: ' + name);
-      }
-    };
-    const installed = (name) => { try { return packageRoot(name); } catch { return null; } };
     if (!installed('wrangler')) {
       if (!pkg) throw safeError('Add a package.json to this Workers project so Freebuff can install Wrangler.');
       stage = 'installing Wrangler';
@@ -891,6 +1125,8 @@ try {
       stage = 'bundling the Worker with Wrangler';
       const workerDir = join(out, 'worker');
       await rm(workerDir, { recursive: true, force: true });
+      // Wrangler's banner checks npm for updates. Its socket can keep a finished dry run alive.
+      childEnv.WRANGLER_HIDE_BANNER = 'true';
       await runSelf([join(wranglerRoot, 'bin/wrangler.js'), 'deploy', '--dry-run', '--outdir', workerDir, ...(wranglerFile ? ['--config', join(project, wranglerFile)] : [])]);
       const modules = [];
       const walk = async (folder, prefix) => {

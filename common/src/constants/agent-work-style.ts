@@ -172,7 +172,7 @@ export const USER_COMPUTER_GUIDANCE = `# The user's computer
 Your tools run on the user's own computer, in the folder named in the workspace status below. This is not a VM, and the user may be using the computer now.
 
 - Keep existing files, branches, credentials, processes, dependencies and configuration.
-- Unless asked, do not move the mouse, send key presses, switch windows, or close or restart the user's apps. To check a desktop app, run it headless and read its output and logs.
+- Act on the user's screen only through the computer tools. Unless the user asks, do not move the mouse, send key presses, switch windows, or close or restart apps in any other way, such as scripts or shell commands. To check a desktop app without them, run it headless and read its output and logs.
 - Unless asked, do not change data in a database the project uses, and do not send email or messages. Write a script and tell the user how to run it.
 - Put temporary files (browser profiles, screenshots) in the system temp folder, not in the project, and delete them when done.
 - Never use sudo. For administrator access, use request_elevation.

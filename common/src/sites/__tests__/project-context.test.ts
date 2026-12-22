@@ -20,12 +20,18 @@ describe('Sites compatibility hints', () => {
     expect(
       detectSiteCompatibility({ files: files('index.html') }).compatible,
     ).toBe(true)
-    expect(
-      detectSiteCompatibility({
-        files: files('index.html', 'package.json'),
-        packageJson: packageJson({ vite: '^7' }),
-      }).compatible,
-    ).toBe(true)
+    for (const build of [
+      'vite build',
+      'tsc -b&&vite build&&node --version',
+      'npx vite build&&node scripts/postbuild.mjs',
+      'bunx vue-tsc -b&&bunx vite build&&node --version',
+    ])
+      expect(
+        detectSiteCompatibility({
+          files: files('index.html', 'package.json'),
+          packageJson: packageJson({ vite: '^7' }, build),
+        }).compatible,
+      ).toBe(true)
     expect(
       detectSiteCompatibility({
         files: files('package.json'),
@@ -43,6 +49,14 @@ describe('Sites compatibility hints', () => {
   test('a web dependency or nested example does not declare this workspace compatible', () => {
     for (const input of [
       {
+        files: files('index.html', 'package.json'),
+        packageJson: packageJson({ vite: '^7' }, 'tsc -b&&vite build-tools'),
+      },
+      {
+        files: files('index.html', 'package.json'),
+        packageJson: packageJson({ vite: '^7' }, 'npm exec -- vite build-tools&&node --version'),
+      },
+      {
         files: files('package.json'),
         packageJson: packageJson({ react: '^19' }),
       },
@@ -59,6 +73,57 @@ describe('Sites compatibility hints', () => {
       { files: files('package.json'), packageJson: '{invalid' },
     ])
       expect(detectSiteCompatibility(input).compatible).toBe(false)
+  })
+
+  test('a delegated Vite build needs an exact frontend script at the root', () => {
+    const compatible = (build: string, target: string, extra: Record<string, string> = {}) =>
+      detectSiteCompatibility({
+        files: files('package.json', 'index.html'),
+        packageJson: JSON.stringify({
+          devDependencies: { vite: '7', ...extra },
+          scripts: { build, 'build:client': target },
+        }),
+      }).compatible
+    for (const manager of ['npm', 'pnpm', 'yarn', 'bun'])
+      expect(compatible(`${manager} run build:client`, 'vite build')).toBe(true)
+    expect(compatible('tsc -b && npm run build:client', 'vite build')).toBe(true)
+    expect(compatible('vue-tsc --noEmit&&pnpm run build:client', 'vite build')).toBe(true)
+    expect(compatible('npx tsc -b && npm run build:client', 'vite build')).toBe(true)
+    expect(compatible('bunx vue-tsc --noEmit&&bun run build:client', 'vite build')).toBe(true)
+    expect(compatible('pnpm exec tsc -b && pnpm run build:client', 'vite build')).toBe(true)
+    expect(compatible('npm run build:client', 'tsc -b && vite build')).toBe(true)
+    expect(compatible('pnpm run build:client', 'vue-tsc --noEmit&&vite build')).toBe(true)
+    expect(compatible('npm run build:client', 'npx tsc -p tsconfig.app.json && vite build')).toBe(true)
+    expect(compatible('npm run build:client', 'tsc -b && npm exec -- vite build')).toBe(true)
+    expect(compatible('tsc -b && pnpm run build:client', 'pnpm exec vite build')).toBe(true)
+    expect(compatible('npm run build:client', 'npx vite@latest build')).toBe(false)
+    expect(compatible('npm run build:client', 'npx vite build --ssr')).toBe(false)
+    expect(compatible('npm run build:client', 'tsc -b && vite build --ssr')).toBe(false)
+    expect(compatible('npm run build:client', 'tsc -b && vite build && node server.js')).toBe(false)
+    expect(compatible('npm run build:client', 'tsc -b && npm run build:web')).toBe(false)
+    expect(compatible('vue-tsc --build && npm run build:client', 'tsc -b && vite build')).toBe(false)
+    expect(compatible('tsc -b && npm run build:client', 'tsc -b && npx vite build')).toBe(false)
+    expect(compatible('npx tsc -b && npm run build:client', 'vite build --ssr')).toBe(false)
+    expect(compatible('tsc -b && npm run build:client', 'vite build --ssr')).toBe(false)
+    expect(compatible('tsc -b || npm run build:client', 'vite build')).toBe(false)
+    expect(compatible('npm run build:web', 'vite build')).toBe(false)
+    expect(compatible('npm run build:client', 'vite build --ssr')).toBe(false)
+    expect(compatible('npm run build:client -- --ssr', 'vite build')).toBe(false)
+    expect(compatible('npm run build:client', 'vite build', { express: '5' })).toBe(false)
+  })
+
+  test('the Vue TypeScript build must delegate to a Vite frontend at the root', () => {
+    const compatible = (target: string, build = 'run-p type-check "build-only {@}" --') =>
+      detectSiteCompatibility({
+        files: files('index.html', 'package.json'),
+        packageJson: JSON.stringify({
+          dependencies: { vue: '^3', vite: '^8' },
+          scripts: { build, 'build-only': target, 'type-check': 'vue-tsc --build' },
+        }),
+      }).compatible
+    expect(compatible('vite build')).toBe(true)
+    expect(compatible('vite build --ssr')).toBe(false)
+    expect(compatible('vite build', 'run-p type-check server')).toBe(false)
   })
 
   test('offers automatic OpenNext setup only for a root Next application', () => {

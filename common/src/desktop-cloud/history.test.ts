@@ -117,3 +117,41 @@ test('history client updates shared metadata with explicit revision and bearer a
     metadataRevision: 4,
   })
 })
+
+test('a client that shows image sources itself says so on event reads only', async () => {
+  const sent: Array<[string, unknown]> = []
+  const client = createCloudHistoryClient({
+    attachmentRefs: true,
+    fetch: async (url, init) => {
+      sent.push([url, init?.headers])
+      return Response.json({ items: [], nextCursor: null, endCursor: null })
+    },
+  })
+  await client.listEvents('r')
+  await client.listTraces('r')
+  await client.getRun('r')
+  expect(sent).toEqual([
+    ['/api/v1/cloud/history/runs/r/events', { 'x-freebuff-attachment-refs': '1' }],
+    ['/api/v1/cloud/history/runs/r/traces', undefined],
+    ['/api/v1/cloud/history/runs/r', undefined],
+  ])
+})
+
+test('history client revalidates a tagged read and replays its last answer on a 304', async () => {
+  const sent: (string | null)[] = []
+  let answer = () => Response.json({ items: [1], nextCursor: null }, { headers: { etag: 'W/"a"' } })
+  const client = createCloudHistoryClient({
+    fetch: async (_url, init) => {
+      sent.push(new Headers(init?.headers).get('if-none-match'))
+      return answer()
+    },
+  })
+  expect(await client.listRuns('c')).toEqual({ items: [1], nextCursor: null })
+  answer = () => new Response(null, { status: 304 })
+  expect(await client.listRuns('c')).toEqual({ items: [1], nextCursor: null })
+  answer = () => Response.json({ items: [2], nextCursor: null })
+  expect(await client.listRuns('c')).toEqual({ items: [2], nextCursor: null })
+  // An untagged answer drops what was held, so the next read asks plainly.
+  expect(await client.listRuns('c')).toEqual({ items: [2], nextCursor: null })
+  expect(sent).toEqual([null, 'W/"a"', 'W/"a"', null])
+})

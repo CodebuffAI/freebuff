@@ -118,11 +118,13 @@ export const FREEBUFF_SUBSCRIPTION_TIER_IDS = [
 ] as const
 /**
  * The cost ladder's plans (product, 2026-12-07, Victor): Premium and Ultra,
- * offered only to the `cost_ladder` arm of `cost_ladder_2026_12`
- * (web/src/server/free-session/cost-ladder.ts) in place of Starter, Plus and
- * Pro, so the experiment compares the new slider with the new plans against
- * the old picker with the old plans. Ordered like the classic ids: a higher
- * index is a strictly larger plan.
+ * sold to `cost_ladder_2026_12`'s `cost_ladder` arm in place of Starter,
+ * Plus and Pro (web/src/server/free-session/cost-ladder.ts
+ * `costLadderPlanLineup`), and to every account at the rollout (2026-12-18,
+ * Victor). A Starter, Plus or Pro plan already held then keeps its price and
+ * pools as an early-user plan (`freebuffEarlyUserPlan`), shown today only
+ * under an admin's view. Ordered like the classic ids: a higher index is a
+ * strictly larger plan.
  */
 export const FREEBUFF_LADDER_SUBSCRIPTION_TIER_IDS = ['premium', 'ultra'] as const
 export type FreebuffLadderSubscriptionTierId =
@@ -366,6 +368,45 @@ export const FREEBUFF_LADDER_PLAN_COPY: Record<
   },
 }
 
+/**
+ * How many times a free account's day each plan has on the unified slider
+ * (product, 2026-12-21, Victor: "2x usage for the premium, 5x usage for the
+ * ultra tier"). An early-user plan has what the plan it matches does; Pro,
+ * sold as more than Ultra, twice Ultra's.
+ */
+export const FREEBUFF_UNIFIED_PLAN_USAGE: Record<FreebuffSubscriptionTierId, number> = {
+  premium: 2,
+  ultra: 5,
+  starter: 2,
+  plus: 5,
+  pro: 10,
+}
+
+/** A plan card's words, in place of `FREEBUFF_LADDER_PLAN_COPY`'s. */
+export type FreebuffPlanCopy = { pitch: string; features: readonly string[] }
+
+/** The cards of a plan sold to an account on the unified slider.
+ *  `ultraOnEveryPlan`: country tiers 1 and 2, where Premium opens Ultra too. */
+export function freebuffUnifiedPlanCopy(
+  tierId: FreebuffLadderSubscriptionTierId,
+  ultraOnEveryPlan: boolean,
+): FreebuffPlanCopy {
+  const { pitch, features } = FREEBUFF_LADDER_PLAN_COPY[tierId]
+  return {
+    pitch,
+    features: [
+      ultraOnEveryPlan ? FREEBUFF_LADDER_PLAN_COPY.ultra.features[0]! : features[0]!,
+      freebuffUnifiedPlanUsage(tierId),
+      ...features.slice(2),
+    ],
+  }
+}
+
+/** "5x the daily usage": a plan's usage line on the unified slider. */
+export function freebuffUnifiedPlanUsage(tierId: FreebuffSubscriptionTierId): string {
+  return `${FREEBUFF_UNIFIED_PLAN_USAGE[tierId]}x the daily usage`
+}
+
 /** What both ladder plans add, listed on each card under its own features.
  *  Not in the Stripe description (`scripts/lib/freebuff-subscription-description.ts`),
  *  which is the plan's pitch and features. The Discord role and community
@@ -421,12 +462,168 @@ export function freebuffSubscriptionLineup(
   return ladder ? FREEBUFF_LADDER_SUBSCRIPTION_TIERS : FREEBUFF_SUBSCRIPTION_TIERS
 }
 
-/** Whether two plans are in the same lineup, so one can change into the other. */
-export function freebuffSameSubscriptionLineup(
-  a: string | null | undefined,
-  b: string | null | undefined,
+/**
+ * The plans an account may buy or change into: its lineup, less the plan a
+ * held Starter or Plus plan already is (product, 2026-12-18): a Starter
+ * holder is never sold Premium, which is its own usage at a higher price,
+ * nor a Plus holder Ultra. A Pro holder keeps both, as lower plans. Checkout
+ * and Switch at renewal refuse anything else, so a classic holder sold the
+ * ladder never buys Starter, Plus or Pro again, and no one can buy Ultra
+ * Pro, which is in no lineup.
+ */
+export function freebuffSoldSubscriptionTiers(
+  ladder: boolean,
+  heldTierId?: string | null,
+): readonly FreebuffSubscriptionTier[] {
+  const equivalent = isFreebuffClassicSubscriptionTier(heldTierId)
+    ? FREEBUFF_EARLY_USER_PLAN_EQUIVALENT[heldTierId].id
+    : null
+  return freebuffSubscriptionLineup(ladder).filter(
+    (tier) => !ladder || tier.id !== equivalent,
+  )
+}
+
+/** Whether `tierId` is one of `freebuffSoldSubscriptionTiers`. */
+export function freebuffPlanInLineup(
+  tierId: string,
+  ladder: boolean,
+  heldTierId?: string | null,
 ): boolean {
-  return isFreebuffLadderSubscriptionTier(a) === isFreebuffLadderSubscriptionTier(b)
+  return freebuffSoldSubscriptionTiers(ladder, heldTierId).some(
+    (tier) => tier.id === tierId,
+  )
+}
+
+/** The first plan sold above the one held (none held: the first). */
+export function nextFreebuffSubscriptionTierInLineup(
+  heldTierId: string | null | undefined,
+  ladder: boolean,
+): FreebuffSubscriptionTier | undefined {
+  const held = heldTierId ? freebuffSubscriptionTierRank(heldTierId) : -1
+  return freebuffSoldSubscriptionTiers(ladder, heldTierId).find(
+    (tier) => freebuffSubscriptionTierRank(tier.id) > held,
+  )
+}
+
+/**
+ * Ultra Pro: the secret plan a Pro subscriber holds (product, 2026-12-18,
+ * Victor: "the old $60 a month should correspond to a secret plan of similar
+ * level ... no one can access this"). Display only: it is in no lineup, is
+ * not a `FreebuffSubscriptionTierId` (so `freebuffSubscriptionTier` and the
+ * Stripe price map never know it and checkout answers "Unknown plan"), and
+ * grants nothing of its own. The DB tier stays `pro`, with Pro's pools, which
+ * are larger than Ultra's.
+ */
+export const FREEBUFF_ULTRA_PRO_PLAN = Object.freeze({
+  id: 'ultra_pro',
+  displayName: 'Ultra Pro',
+  priceUsd: 60,
+  features: Object.freeze([
+    'More premium usage than Ultra',
+    'More speed, reasoning, & capabilities',
+  ]),
+})
+
+/**
+ * The plan each classic tier is shown as since Premium and Ultra became the
+ * lineup (product, 2026-12-18): Starter grants Premium's pools, Plus Ultra's,
+ * and Pro more than Ultra's (`FREEBUFF_LADDER_POOL_TIER`). A held classic
+ * plan keeps its Stripe price, cadence and pools; only its name changes.
+ */
+export const FREEBUFF_EARLY_USER_PLAN_EQUIVALENT: Record<
+  FreebuffClassicSubscriptionTierId,
+  { id: FreebuffLadderSubscriptionTierId | 'ultra_pro'; displayName: string }
+> = {
+  starter: { id: 'premium', displayName: 'Premium' },
+  plus: { id: 'ultra', displayName: 'Ultra' },
+  pro: { id: FREEBUFF_ULTRA_PRO_PLAN.id, displayName: FREEBUFF_ULTRA_PRO_PLAN.displayName },
+}
+
+export function isFreebuffClassicSubscriptionTier(
+  id: string | null | undefined,
+): id is FreebuffClassicSubscriptionTierId {
+  return (FREEBUFF_SUBSCRIPTION_TIER_IDS as readonly string[]).includes(id ?? '')
+}
+
+/**
+ * A classic plan held by an account sold Premium and Ultra: an early-user
+ * plan. `discount`: it costs less than its equivalent (Starter, and any
+ * yearly plan). `exclusive`: the same price (Plus monthly). `secret`: Pro,
+ * shown as Ultra Pro, which no one else can buy.
+ */
+export interface FreebuffEarlyUserPlan {
+  /** The plan held, as stored. */
+  tierId: FreebuffClassicSubscriptionTierId
+  equivalentId: FreebuffLadderSubscriptionTierId | 'ultra_pro'
+  displayName: string
+  /** What the holder pays each period, at the USD list price. */
+  priceUsd: number
+  billingInterval: FreebuffSubscriptionBillingInterval
+  kind: 'discount' | 'exclusive' | 'secret'
+  /** The usage lines of its equivalent and the perks every plan has. No mode
+   *  lines: Ultra mode is opened by the Ultra plan alone
+   *  (`freebuffPlanOpensUltra`), so a Plus or Pro holder is never told it has
+   *  it. */
+  perks: string[]
+}
+
+export function freebuffEarlyUserPlan(
+  tierId: string | null | undefined,
+  billingInterval: FreebuffSubscriptionBillingInterval,
+): FreebuffEarlyUserPlan | null {
+  if (!isFreebuffClassicSubscriptionTier(tierId)) return null
+  const held = freebuffSubscriptionTier(tierId)!
+  const equivalent = FREEBUFF_EARLY_USER_PLAN_EQUIVALENT[tierId]
+  const priceUsd =
+    billingInterval === 'yearly' ? held.yearlyPriceUsd : held.priceUsd
+  const monthlyUsd = billingInterval === 'yearly' ? priceUsd / 12 : priceUsd
+  const usage =
+    equivalent.id === FREEBUFF_ULTRA_PRO_PLAN.id
+      ? FREEBUFF_ULTRA_PRO_PLAN.features
+      : FREEBUFF_LADDER_PLAN_COPY[equivalent.id].features.slice(1)
+  return {
+    tierId,
+    equivalentId: equivalent.id,
+    displayName: equivalent.displayName,
+    priceUsd,
+    billingInterval,
+    kind:
+      equivalent.id === FREEBUFF_ULTRA_PRO_PLAN.id
+        ? 'secret'
+        : monthlyUsd < freebuffSubscriptionTier(equivalent.id)!.priceUsd
+          ? 'discount'
+          : 'exclusive',
+    perks: [...usage, ...FREEBUFF_LADDER_PLAN_PERKS],
+  }
+}
+
+/** An early-user plan as an account on the unified slider is told of it: its
+ *  usage as a multiple of a free day. */
+export function freebuffUnifiedEarlyUserPlan(plan: FreebuffEarlyUserPlan): FreebuffEarlyUserPlan {
+  if (plan.equivalentId === FREEBUFF_ULTRA_PRO_PLAN.id) return plan
+  const sold = FREEBUFF_LADDER_PLAN_COPY[plan.equivalentId as FreebuffLadderSubscriptionTierId].features[1]
+  return {
+    ...plan,
+    perks: plan.perks.map((perk) => (perk === sold ? freebuffUnifiedPlanUsage(plan.tierId) : perk)),
+  }
+}
+
+/** The line under the early-user card's name: what the plan is, then what
+ *  keeps it. The price is on the card beside the name. */
+export function freebuffEarlyUserPlanMessage(plan: FreebuffEarlyUserPlan): string {
+  const lead =
+    plan.kind === 'secret'
+      ? 'More usage than Ultra, a plan no one else can buy.'
+      : plan.kind === 'discount'
+        ? 'Early-user price,'
+        : 'Exclusive early-user plan,'
+  return `${lead} ${plan.kind === 'secret' ? 'Yours' : 'yours'} while you stay subscribed. Cancel and it’s gone for good.`
+}
+
+/** Said before a cancel is confirmed. */
+export const FREEBUFF_EARLY_USER_PLAN_CANCEL_LOSS = {
+  title: 'You will lose your early-user plan for good.',
+  body: 'It can’t be bought again.',
 }
 
 /** Whether a plan opens Ultra (the reasoning level past Max) at any access

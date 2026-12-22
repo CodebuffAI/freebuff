@@ -6,6 +6,7 @@ import {
   getFreebucksInfo,
   getSubscriptionInfo,
 } from '@codebuff/common/types/freebuff-session'
+import { randomUUID } from 'node:crypto'
 import { useEffect } from 'react'
 
 import { startNewChat } from '../project-files'
@@ -71,6 +72,9 @@ import type {
 } from '@codebuff/common/types/freebuff-session'
 
 const POLL_INTERVAL_ACTIVE_MS = 30_000
+
+/** How long before a running turn's hour ends the CLI renews it in place. */
+const RUNNING_TURN_RENEWAL_LEAD_MS = 60_000
 
 /** Play the terminal bell so users get an audible notification on admission. */
 const playAdmissionSound = () => {
@@ -450,6 +454,68 @@ interface UseFreebuffSessionResult {
   refundPending: boolean
 }
 
+/** One renewal id per hour, kept after it succeeds: a retry, or a poll that
+ *  lands after the renewal and puts the old `expiresAt` back, repeats the same
+ *  id, which the server replays instead of renewing the hour again. */
+const renewalIds = new Map<string, string>()
+
+/**
+ * Renew a running turn's hour in place on the cost ladder
+ * (`cost_ladder_2026_12`), where an hour costs nothing and is never shown:
+ * the server renews these hours by itself for Cloud, Missions and Buffy
+ * (`costLadderAlwaysRenews`), and the CLI's turn must not stop on "Your free
+ * session ended" either. Same claim, so the running turn keeps going. Only
+ * while the hour is live (the server renews nothing else for a client), and
+ * only a live renewal is applied: any refusal leaves the hour to end as it
+ * would have, with the turn's usual message.
+ */
+async function renewRunningTurnHour(
+  instanceId: string,
+  expiresAt: string,
+): Promise<void> {
+  const current = useFreebuffSessionStore.getState().session
+  if (
+    current?.status !== 'active' ||
+    current.instanceId !== instanceId ||
+    current.expiresAt !== expiresAt ||
+    !useChatStore.getState().isChainInProgress
+  )
+    return
+  const { token } = getAuthTokenDetails()
+  if (!token) return
+  const key = `${instanceId}:${expiresAt}`
+  const renewalId = renewalIds.get(key) ?? randomUUID()
+  renewalIds.set(key, renewalId)
+  try {
+    const next = await callFreebuffSession('POST', token, {
+      instanceId,
+      multiSession: true,
+      model: getSelectedFreebuffModel(),
+      renewalId,
+    })
+    const latest = useFreebuffSessionStore.getState().session
+    if (
+      next.status === 'active' &&
+      next.instanceId === instanceId &&
+      latest?.status === 'active' &&
+      latest.instanceId === instanceId
+    ) {
+      controller?.apply(next)
+      logger.info({}, "[freebuff-session] renewed a running turn's hour")
+    } else {
+      logger.info(
+        { status: next.status },
+        "[freebuff-session] running turn's hour not renewed",
+      )
+    }
+  } catch (error) {
+    logger.warn(
+      { error: error instanceof Error ? error.message : String(error) },
+      "[freebuff-session] renewing a running turn's hour failed",
+    )
+  }
+}
+
 /**
  * Manages the freebuff session lifecycle:
  *   - GET on mount to probe state; chat admits only when the user sends
@@ -468,6 +534,33 @@ export function useFreebuffSession({
   const failure = useFreebuffSessionStore((s) => s.failure)
   const lastRefund = useFreebuffSessionStore((s) => s.lastRefund)
   const pendingRefund = useFreebuffSessionStore((s) => s.pendingRefund)
+  const onCostLadder = useFreebuffCatalogStore((s) =>
+    Boolean(s.catalog?.costLadder),
+  )
+  const turnRunning = useChatStore((s) => s.isChainInProgress)
+  const liveClaim =
+    session?.status === 'active' && freebuffCliAttemptId(session.instanceId)
+      ? { instanceId: session.instanceId, expiresAt: session.expiresAt }
+      : null
+  useEffect(() => {
+    if (!enabled || !onCostLadder || !turnRunning || !liveClaim) return
+    const { instanceId, expiresAt } = liveClaim
+    const due =
+      Date.parse(expiresAt) - RUNNING_TURN_RENEWAL_LEAD_MS - Date.now()
+    if (!Number.isFinite(due)) return
+    const timer = setTimeout(
+      () => void renewRunningTurnHour(instanceId, expiresAt),
+      Math.max(0, due),
+    )
+    return () => clearTimeout(timer)
+  }, [
+    enabled,
+    onCostLadder,
+    turnRunning,
+    liveClaim?.instanceId,
+    liveClaim?.expiresAt,
+  ])
+
   useEffect(() => {
     if (!enabled || !pendingRefund) return
     let cancelled = false
@@ -854,12 +947,17 @@ export function useFreebuffSession({
           return
         }
         if (next.status === 'model_unavailable') {
+          const fallbackModelId = getFreebuffModelDirectory().fallbackModelId
           // A spent daily limit is a stop, never a fallback: the user was
-          // quoted THIS model's price (see dailyLimitReached).
+          // quoted THIS model's price (see dailyLimitReached). So is a refusal
+          // of the fallback itself: falling back would re-POST the model just
+          // refused, forever (a cost-ladder account, 2026-12-13).
           if (
             next.updateRequired ||
             next.purchasesPaused ||
-            next.dailyLimitReached
+            next.dailyLimitReached ||
+            model === fallbackModelId ||
+            next.requestedModel === fallbackModelId
           ) {
             apply(toLandingSession(currentSession))
             setFailure({
@@ -913,9 +1011,7 @@ export function useFreebuffSession({
                 ),
               ])
           }
-          useFreebuffModelStore
-            .getState()
-            .setSelectedModel(getFreebuffModelDirectory().fallbackModelId)
+          useFreebuffModelStore.getState().setSelectedModel(fallbackModelId)
           // The unavailable response came from a POST attempt. Re-POST with
           // the fallback model; a GET would only redisplay the old ended row
           // and leave the restart banner stuck in its pending state.

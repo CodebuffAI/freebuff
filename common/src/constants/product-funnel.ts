@@ -1,3 +1,4 @@
+import { COST_LADDER_STOPS } from './freebuff-cost-ladder'
 import { z } from 'zod'
 import { TURN_REVIEW_ACTION_KINDS } from './turn-review'
 import { templateAnalyticsFields } from '../templates/analytics'
@@ -34,7 +35,7 @@ export const productFunnelStageSchema = z.enum([
   'composer',
   'draft',
   'project',
-  /** hosted Desktop's first-project screen ("Open a project to get started"): shown, selected (`project_choice`); skipped (desktop_project_setup_skip_2026_11's skip arm, with `recent_*`) */
+  /** hosted Desktop's first run: skipped (a fresh install opened its recent folders as projects, with `recent_*`); shown, selected (`project_choice`) were its retired first-project screen */
   'project_setup',
   'template',
   /** a finished turn's review: shown, selected (one of its buttons), opened (its verdict, in the Overview) */
@@ -50,7 +51,7 @@ export const productFunnelStageSchema = z.enum([
   'turn',
   'response',
   'preview',
-  /** the Publish button's own build and deploy: succeeded or failed */
+  /** First Publish menu shown/opened, then a started press and its succeeded/failed result paired by input_id. */
   'publish',
   /** a chat's move between this computer and Cloud (the run-location control, or a send that
    *  moves it): succeeded or failed, `project_kind` the destination (`cloud`, `local`),
@@ -274,14 +275,17 @@ export function referralInviteUrl(
   return `${origin}/?ref=${encodeURIComponent(referralCode)}&${WELCOME_INVITE_VIA_PARAM}=${REFERRAL_INVITE_VIA[placement].link}`
 }
 
-/** The Desktop welcome's H1 test: one arm per account, stable, on every `welcome` event. */
+/** What every `welcome` event reports as `welcome_variant`: `flow_full_v2`
+ *  since the welcome A/B ended (2026-12-14, welcome-flow/steps.ts), or the
+ *  onboarding test's arm; the other values are the H1 and A/B tests' arms,
+ *  kept so their events still parse. */
 export const welcomeVariantSchema = z.enum([
   'unlocked',
   'give',
   'share',
   'paying',
-  // The click-through welcome flow's arms (welcome-flow/steps.ts): which steps
-  // it shows, or the one-screen welcome as it was (`flow_control`).
+  // The welcome A/B's arms: which steps the click-through showed, or the
+  // one-screen welcome (`flow_control`).
   'flow_control',
   'flow_full',
   'flow_no_integrations',
@@ -289,6 +293,10 @@ export const welcomeVariantSchema = z.enum([
   // (2026-11-12): new names, so their rows never mix with the dialog's.
   'flow_full_v2',
   'flow_no_integrations_v2',
+  // onboarding_welcome_2026_12's test arms: three screens, and three more for
+  // the picked role (`role_screens`). Its control keeps `flow_full_v2`.
+  'short',
+  'role_screens',
 ])
 /** The Get started checklist A/B's arms; since it ended (2026-11-13) every event says `checklist`. */
 export const checklistVariantSchema = z.enum(['control', 'checklist'])
@@ -307,6 +315,10 @@ export const welcomeStepSchema = z.enum([
   // welcome instead of in a card over the chat after the first send.
   'question_referral_source',
   'question_role',
+  // onboarding_welcome_2026_12's `role_screens` arm: the picked role's three screens.
+  'role_screen_1',
+  'role_screen_2',
+  'role_screen_3',
 ])
 export const productEntryRouteSchema = z.enum([
   '/',
@@ -512,9 +524,14 @@ export const productFunnelPropertiesSchema = z
         'unknown',
       ])
       .optional(),
+    /** `model_selection` on the cost ladder's slider: the stop picked, or the
+     *  one a paywall was about, and which: a stop today's cost closed, one
+     *  that needs a plan, or a send past the chats at a time. */
+    ladder_stop: z.enum(COST_LADDER_STOPS).optional(),
+    ladder_paywall: z.enum(['closed', 'paid', 'parallel']).optional(),
     has_attachments: z.boolean().optional(),
     attachment_count: z.number().int().min(0).max(1000).optional(),
-    /** `project_setup:skipped`: the recent folders Desktop found, the ones the skip arm offered (worked
+    /** `project_setup:skipped`: the recent folders Desktop found, the ones a fresh install offered (worked
      *  in within six months, at most three), opened as projects, and failed to open. */
     recent_found: z.number().int().min(0).max(100).optional(),
     recent_offered: z.number().int().min(0).max(8).optional(),

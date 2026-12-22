@@ -2,7 +2,7 @@
 
 **The largest free AI coding agent, used by over a million developers.** Free unlimited usage of powerful coding models funded by ads — no subscription, no credit card, no API key. Start in seconds.
 
-An AI coding agent that runs in your terminal, on [Desktop](https://freebuff.com) (macOS, Windows, Linux), in your [browser](https://freebuff.com/app), and on [iOS and Android](https://freebuff.com/mobile) — describe what you want, and Freebuff edits your code, runs commands, and tests changes.
+An AI coding agent that runs in your terminal, on [Desktop](https://freebuff.com) (macOS, Windows, Linux), in your [browser](https://freebuff.com/app), and on [iOS](https://apps.apple.com/us/app/freebuff/id6808416358) and [Android](https://play.google.com/store/apps/details?id=com.freebuff.app) — describe what you want, and Freebuff edits your code, runs commands, tests changes, and deploys full-stack apps with [Freebuff Website Builder](https://freebuff.com/website-builder).
 
 ## Install
 
@@ -33,21 +33,21 @@ and keep the extracted `freebuff` binary and `tree-sitter.wasm` together.
 
 ## Why Freebuff?
 
-**Free unlimited usage of frontier-level models** — Freebuff's default free model, DeepSeek V4.1 Flash, performs at Claude Opus 5 level on benchmarks (74.2 vs 74.0 on DeepSWE v1.1). The regular CLI picker also includes DeepSeek V4.1 Flash Fast, DeepSeek V4.1 Flash Efficient, Solar Pro 4, Solar Mini 4.5, Beam 1.0, Nemotron 3.5 Lightning, and Glyph Cluster for free, plus optional paid-plan models (GPT-6 Luna on newer accounts, Muse Spark 1.3, Muse Ember, Claude Haiku 5.5 · 100k context, and GPT-6.1 Terra).
+**Free unlimited usage of frontier-level models** — Freebuff's default free model, DeepSeek V4.1 Flash, performs at Claude Opus 5 level on benchmarks (74.2 vs 74.0 on DeepSWE v1.1). The regular CLI picker includes DeepSeek V4.1 Flash Fast, DeepSeek V4.1 Flash, DeepSeek V4.1 Flash Efficient, Solar Pro 4, Solar Mini 4.5, Beam 1.0, Nemotron 3.5 Lightning, and Glyph Cluster for free unlimited use.
 
 **Fast** — 5–10× speed up. 3–5× tokens per second compared to Claude, plus context gathering in seconds.
 
 **Loaded** — 9 specialized subagents including codebase file-picking, code review, web research, and browser testing.
 
+**Full-stack & multi-platform** — Use the same free account in your terminal, [Desktop](https://freebuff.com/code), [browser workspace](https://freebuff.com/app), [Website Builder](https://freebuff.com/website-builder), and [Buffy personal AI assistant](https://freebuff.com/buffy).
+
 ## FAQ
 
-**How can it be free?** Freebuff is supported by ads. Advertisers pay for the models so developers get free unlimited usage with no credit card, subscription, API key, or monthly cap.
+**How can it be free?** Freebuff is supported by ads. Advertisers pay for the models so developers get free unlimited usage with no credit card, subscription, or API key.
 
-**What models do you use?** The regular picker includes DeepSeek V4.1 Flash Fast, DeepSeek V4.1 Flash, DeepSeek V4.1 Flash Efficient, Solar Pro 4, Solar Mini 4.5, Beam 1.0, Nemotron 3.5 Lightning, and Glyph Cluster for free. DeepSeek V4.1 Flash Fast is the default at full access; at limited access the default is DeepSeek V4.1 Flash Efficient (or DeepSeek V4.1 Flash with an optional paid plan). Optional paid plans unlock Muse Spark 1.3, Muse Ember, Claude Haiku 5.5 · 100k context, GPT-6.1 Terra, and (on newer accounts) GPT-6 Luna. Run `/model` in the CLI to see the current picker. Models may serve from a quantized (`Q8_0`) build.
+**What models do you use?** The regular picker includes DeepSeek V4.1 Flash Fast, DeepSeek V4.1 Flash, DeepSeek V4.1 Flash Efficient, Solar Pro 4, Solar Mini 4.5, Beam 1.0, Nemotron 3.5 Lightning, and Glyph Cluster for free unlimited use. Run `/model` in the CLI to see the current picker. Models may serve from a quantized (`Q8_0`) build.
 
-**Which countries is Freebuff available in?** All countries. Freebuff works worldwide in full or limited mode depending on where you are and whether you use a VPN. See [freebuff.com](https://freebuff.com) for details.
-
-**What is limited mode?** Limited mode lets you use Freebuff for free outside full-access countries or while using a VPN. Without a plan it opens DeepSeek V4.1 Flash Fast, DeepSeek V4.1 Flash, DeepSeek V4.1 Flash Efficient, Solar Pro 4, Solar Mini 4.5, Beam 1.0, Nemotron 3.5 Lightning, and Glyph Cluster, with no card or API key required. Optional paid plans unlock additional models.
+**Which countries is Freebuff available in?** All countries worldwide. See [freebuff.com](https://freebuff.com) and the [documentation](https://freebuff.com/docs) for details.
 
 <!-- BEGIN GENERATED FREEBUFF DATA USE -->
 
@@ -64,5 +64,9 @@ See the [Privacy Policy](https://freebuff.com/privacy-policy) for complete detai
 ## Links
 
 - [Website](https://freebuff.com)
+- [Documentation](https://freebuff.com/docs) ([docs.freebuff.page](https://docs.freebuff.page/))
+- [Freebuff Code](https://freebuff.com/code)
+- [Freebuff Website Builder](https://freebuff.com/website-builder)
+- [Buffy Personal AI Assistant](https://freebuff.com/buffy)
 - [Trust & safety](https://freebuff.com/trust)
 - [GitHub](https://github.com/CodebuffAI/freebuff)

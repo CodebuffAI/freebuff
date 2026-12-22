@@ -381,6 +381,8 @@ export type HostedWorkspaceHost = {
     branches: string[]
     /** What a worktree with no starting branch fetches (`origin/main`); older builds omit it. */
     defaultBranch?: string
+    /** A switch put the folder's uncommitted changes in the stash list first. */
+    stashed?: boolean
   } | null>
   setupAntigravity?(operation: 'install' | 'update'): Promise<{ agents: HostedNativeAgent[] }>
   antigravityLogin?: {
@@ -390,6 +392,8 @@ export type HostedWorkspaceHost = {
     logout?(): Promise<void>
   }
   nativeAgents?(input: HostedNativeAgentsRequest): Promise<{ agents: HostedNativeAgent[] }>
+  /** Opens Buffy's note in a window of its own (electron/note-window.cjs). Absent on older shells: no button. */
+  openNote?(): Promise<void>
   /** Answers only a native-issued quit request; never grants a generic IPC capability. */
   quit?: {
     onRequest(listener: (id: number) => void): () => void
@@ -407,6 +411,15 @@ export type HostedWorkspaceHost = {
     run(options?: { deep?: boolean; includePaths?: boolean; includeChatTitles?: boolean }): Promise<import('../doctor/types').DoctorReport>
     repair(input: { kind: import('../doctor/types').DoctorRepairKind; ref?: string }): Promise<import('../doctor/types').DoctorRepairResult>
     undo(undoRef: string): Promise<import('../doctor/types').DoctorRepairResult>
+  }
+  /**
+   * Settings > Storage (freebuff-desktop/src/server/services/storage). Builds without it omit the
+   * key, and the page hides Storage. Worktrees are named by their chat's id, never by a path.
+   */
+  storage?: {
+    /** `refresh` measures again; otherwise it answers with what it has and measures what is new. */
+    report(options?: { refresh?: boolean }): Promise<import('./storage').StorageReport>
+    removeWorktrees(chatIds: string[]): Promise<import('./storage').StorageRemoveResult>
   }
   /**
    * Integrations > Custom: MCP servers on this computer (local-mcp.ts). Builds without it omit the

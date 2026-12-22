@@ -181,7 +181,10 @@ import {
   sponsoredInstallExec,
   sponsoredInstallTool,
 } from './sponsored-install-tool'
-import { sponsoredInstallProbe } from '@codebuff/common/ads/sponsored-install-tool'
+import {
+  SPONSORED_INSTALL_ABORTED_REFUSAL,
+  sponsoredInstallProbe,
+} from '@codebuff/common/ads/sponsored-install-tool'
 import type { SponsoredPackageResolveResponse } from '@codebuff/common/ads/sponsored-package-resolve'
 import { safeOpen } from './open-url'
 import { bunGitRunner, sponsoredRuntimeDir } from './sponsored-git'
@@ -1348,7 +1351,9 @@ export class SponsoredRun {
             }),
             this.projectRoot,
           ),
-          resolve: (request) => this.resolvePackage(active, request),
+          signal: active.abort.signal,
+          resolve: (request, signal) =>
+            this.resolvePackage(active, request, signal ?? active.abort.signal),
           exec: sponsoredInstallExec(overrideTools.run_terminal_command),
         })
       : undefined
@@ -1640,7 +1645,14 @@ export class SponsoredRun {
   private async resolvePackage(
     active: { proposalId: string; runToken: string },
     request: { ecosystem: 'npm' | 'pypi'; name: string; version?: string },
+    signal?: AbortSignal,
   ): Promise<SponsoredPackageResolveResponse> {
+    if (signal?.aborted) {
+      return {
+        allowed: false,
+        reason: SPONSORED_INSTALL_ABORTED_REFUSAL,
+      }
+    }
     const authToken = this.deps.getToken()
     if (!authToken || !this.deps.resolvePackage) {
       return {
@@ -1655,6 +1667,7 @@ export class SponsoredRun {
         active.runToken,
         request,
         authToken,
+        signal,
       )
       logger.info(
         {

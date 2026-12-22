@@ -4,19 +4,20 @@
 
 **全球用户规模最大的免费 AI 编程智能体，已有超过 100 万名开发者使用。** 由广告资助，免费无限量使用强大编程模型，无需订阅、信用卡或 API 密钥。
 
-[Freebuff](https://freebuff.com) 将专业化编程智能体与前沿水准模型（包括基准测试达到 Claude Opus 5 水平的 DeepSeek V4.1 Flash）带到你的桌面、浏览器、终端和手机端。由 [Codebuff](https://codebuff.com) 团队打造，获 Y Combinator 支持。
+[Freebuff](https://freebuff.com) 将专业化编程智能体、全栈应用部署与前沿水准模型（包括基准测试达到 Claude Opus 5 水平的 DeepSeek V4.1 Flash）带到你的桌面、浏览器、终端和手机端，同时内置免费无限量个人 AI 助手 [Buffy](https://freebuff.com/buffy)。由 [Codebuff](https://codebuff.com) 团队打造，获 Y Combinator 支持。
 
 ## 选择适合你的 Freebuff
 
 | 产品 | 功能 | 开始使用 |
 | --- | --- | --- |
 | **Freebuff Desktop** | 在 macOS、Windows 和 Linux 上本地并行运行多个编程智能体 | [下载 Freebuff Desktop](https://freebuff.com) |
-| **Freebuff 浏览器工作区** | 在浏览器中编写代码、构建并部署应用、与 AI 对话 | [在浏览器中打开](https://freebuff.com/app) |
-| **Freebuff CLI** | 在任意终端中配合你喜欢的编辑器编程 | [安装 CLI](https://freebuff.com/cli) |
-| **Freebuff 网站与应用构建器** | 免费构建并托管全栈应用和网站 | [构建应用](https://freebuff.com/app-builder) |
-| **Freebuff Chat** | 免费使用 AI 进行研究、规划和对话 | [开始对话](https://freebuff.com/chat) |
+| **Freebuff Code 与 CLI** | 在桌面端、手机端或任意终端中配合编辑器编程（`npm install -g freebuff`） | [了解 Freebuff Code](https://freebuff.com/code) |
+| **Freebuff 浏览器工作区** | 无需安装，在浏览器中编写代码、构建并部署应用、与 AI 对话 | [在浏览器中打开](https://freebuff.com/app) |
+| **Freebuff 网站与应用构建器** | 免费构建并托管全栈应用与网站，内置登录和数据库 | [构建网站](https://freebuff.com/website-builder) |
+| **Freebuff Chat** | 免费使用 AI 进行研究、规划，并生成可编辑文档、表格、看板与演示文稿 | [开始对话](https://freebuff.com/chat) |
+| **Buffy by Freebuff** | 免费无限量个人 AI 助手，跨 Gmail、Calendar、Slack、Notion 与 GitHub 自动处理任务、提醒与预订 | [了解 Buffy](https://freebuff.com/buffy) |
 
-Freebuff 的 iOS 和 Android 应用让你在手机上查看并继续对话，包括 Freebuff Desktop 打开时在你电脑上运行的对话：[获取移动应用](https://freebuff.com/mobile)。
+Freebuff 的 iOS 和 Android 应用让你在手机上查看并继续对话，包括 Freebuff Desktop 打开时在你电脑上运行的对话：在 [App Store](https://apps.apple.com/us/app/freebuff/id6808416358) 或 [Google Play](https://play.google.com/store/apps/details?id=com.freebuff.app) 下载。
 
 ## 快速开始
 
@@ -28,29 +29,24 @@ cd ~/my-project
 freebuff
 ```
 
-然后描述你想完成的任务。Freebuff 会找到相关文件、进行修改，并运行适合该项目的检查。
+然后描述你想完成的任务。Freebuff 会找到相关文件、进行修改，并运行适合该项目的检查。完整文档请参阅 [Freebuff 文档](https://freebuff.com/docs)（[文档镜像](https://docs.freebuff.page/)）。
 
 ## 模型
 
-Freebuff 提供经过筛选的领先编程模型目录。常规模型选择器目前包括：
+Freebuff 在常规模型选择器中提供免费无限量使用的领先编程模型目录：
 
 | 模型 | 访问范围 | 适用场景 |
 | --- | --- | --- |
-| **DeepSeek V4.1 Flash Fast** | 免费（完整和受限访问） | DeepSeek V4.1 Flash 全速版，100 万上下文；基准测试达到 Claude Opus 5 水平；完整访问下的默认模型 |
-| **DeepSeek V4.1 Flash** | 免费（完整和受限访问） | 同一 DeepSeek 模型，稳定速度运行，100 万上下文 |
-| **DeepSeek V4.1 Flash Efficient** | 免费（完整和受限访问） | 同一 DeepSeek 模型的高效模式；无付费套餐时受限访问及 Chat 模式下的默认模型 |
-| **Solar Pro 4** | 免费（完整和受限访问） | Upstage 更大、更强的模型；50 万上下文，仅支持文本 |
-| **Solar Mini 4.5** | 免费（完整和受限访问） | Upstage 的快速轻量模型；50 万上下文，仅支持文本 |
-| **Beam 1.0**、**Glyph Cluster** 和 **Nemotron 3.5 Lightning** | 免费（完整和受限访问） | 免费实验性模型；25.6 万上下文 |
-| **GPT-6 Luna** | 完整访问；较新账户可选付费套餐 | 综合能力强，原生支持图像；100 万上下文 |
-| **Muse Spark 1.3** | 可选付费套餐 | Meta 的智能体编码模型；100 万上下文。繁忙或不可用时改由 DeepSeek V4.1 Flash 作答，不会让你一直等 |
-| **Muse Ember** | 可选付费套餐 | Meta 的快速编码模型；37.5 万上下文 |
-| **Claude Haiku 5.5 · 100k context** | 可选付费套餐 | Anthropic 的快速模型，上下文窗口为 10 万 |
-| **GPT-6.1 Terra** | 可选付费套餐 | OpenAI 的模型；100 万上下文，支持图片 |
+| **DeepSeek V4.1 Flash Fast** | 免费无限量 | DeepSeek V4.1 Flash 全速版，100 万上下文；基准测试达到 Claude Opus 5 水平 |
+| **DeepSeek V4.1 Flash** | 免费无限量 | 同一 DeepSeek 模型，稳定速度运行，100 万上下文 |
+| **DeepSeek V4.1 Flash Efficient** | 免费无限量 | 同一 DeepSeek 模型的高效模式；Chat 模式下的默认模型 |
+| **Solar Pro 4** | 免费无限量 | Upstage 更大、更强的模型；50 万上下文，仅支持文本 |
+| **Solar Mini 4.5** | 免费无限量 | Upstage 的快速轻量模型；50 万上下文，仅支持文本 |
+| **Beam 1.0**、**Glyph Cluster** 和 **Nemotron 3.5 Lightning** | 免费无限量 | 免费实验性模型；25.6 万上下文 |
 
 **Gemini 3.1 Flash Lite** 在后台用于查找文件和研究等专业任务，不会出现在主模型选择器中。模型可能由量化（`Q8_0`）版本提供服务。
 
-Freebuff Desktop 还可以在标签页中通过你现有的提供商账户运行本地安装的 Claude Code 和 Codex 智能体，或连接你的 ChatGPT 订阅或自有 API 密钥；这些连接的模型与 Freebuff 内置的免费目录分开计费。
+Freebuff Desktop 还可以在标签页中通过你现有的提供商账户运行本地安装的 Claude Code 和 Codex 智能体，或连接你的 ChatGPT 订阅或自有 API 密钥；这些连接的模型与 Freebuff 内置的免费目录分开。
 
 ## Freebuff 的工作原理
 
@@ -60,11 +56,11 @@ Freebuff 使用 9 个专业化子智能体，而不是把所有任务都交给�
 - **实现与审查** —— 智能体拆分工作、修改文件、运行命令，并支持逐轮 diff 审查与撤销。
 - **研究与浏览器操作** —— 智能体查阅文档，并在真实浏览器中测试应用。
 - **本地并行工作** —— Desktop 将并发智能体隔离在各自的 git worktree 工作区中。
-- **内置托管** —— 浏览器工作区与网站构建器提供沙箱、实时预览与一键发布。
+- **内置托管** —— 浏览器工作区与网站构建器提供沙箱、实时预览、一键发布以及内置身份验证与数据库支持。
 
 ## 免费无限量访问
 
-Freebuff 在全球所有国家和地区均免费提供，由应用内广告资助，无需订阅、信用卡、API 密钥，也没有月度上限。受支持的地区提供完整访问，其他地区或使用 VPN 时也可在受限模式下免费使用。可选[付费套餐](https://freebuff.com/plans)仅适用于希望使用特定额外第三方模型或更高并行容量的用户。
+Freebuff 在全球所有国家和地区均免费无限量提供，由应用内广告资助，无需订阅、信用卡或 API 密钥。
 
 开始前，Freebuff 会在模型选择器中显示模型特定的数据使用提示。
 
@@ -102,7 +98,12 @@ Freebuff 运行在本仓库中的开放多智能体框架之上。该框架负�
 ## 链接
 
 - [官网](https://freebuff.com)
+- [文档](https://freebuff.com/docs)（[docs.freebuff.page](https://docs.freebuff.page/)）
+- [Freebuff Code](https://freebuff.com/code)
+- [Freebuff 网站构建器](https://freebuff.com/website-builder)
+- [Buffy 个人 AI 助手](https://freebuff.com/buffy)
 - [信任与安全](https://freebuff.com/trust)
+- [npm 包（`freebuff`）](https://www.npmjs.com/package/freebuff)
 - [GitHub](https://github.com/CodebuffAI/freebuff)
 - [Discord](https://discord.gg/yXG3w7wxfs)
 - [隐私政策](https://freebuff.com/privacy-policy)

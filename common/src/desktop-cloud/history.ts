@@ -1,4 +1,6 @@
 /** Shared history and attachment contract for the Postgres-backed Cloud service. */
+export const HISTORY_EVENTS_PAGE_MAX = 500
+
 export type CloudHistoryPage<T> = { items: T[]; nextCursor: string | null }
 /**
  * A page of a chat search. `items` is this page of history (newest first) narrowed to the chats
@@ -14,6 +16,8 @@ export type CloudHistoryChatSearchPage = CloudHistoryPage<CloudHistoryChat> & {
    * across devices without N+1 `getChat` requests. Absent from older servers.
    */
   pinnedItems?: CloudHistoryChat[]
+  /** Owned, unarchived settled chats across all pages. Only on the main feed's first page. */
+  settledCount?: number
 }
 export type CloudHistoryProject = {
   /** Multiplayer: set when another account shared this project, or a chat in it, with the caller. */
@@ -399,6 +403,13 @@ export type CloudHistoryProjectUpdate = {
   /** @deprecated Older clients' name for `archived`. */
   removed?: boolean
 }
+// Narrow older history before paging. The client still applies local overrides and visibility.
+export const SIDEBAR_CHAT_FILTERS = ['settled', 'active', 'standalone', 'code', 'chat', 'project'] as const
+export type SidebarChatFilter = (typeof SIDEBAR_CHAT_FILTERS)[number]
+export function isSidebarChatFilter(value: string): value is SidebarChatFilter {
+  return SIDEBAR_CHAT_FILTERS.some((filter) => filter === value)
+}
+
 /** Archived listings: Settings > Archived. */
 export type CloudHistoryArchivedFilter = { archived?: boolean }
 /**
@@ -449,6 +460,19 @@ export class CloudHistoryError extends Error {
  */
 export const CLOUD_HISTORY_DEVICE_CHATS_HEADER = 'x-freebuff-device-chats'
 
+/**
+ * Sent on event reads by a client that shows a user message's image `sources` itself (the web
+ * workspace). Any other client (the shipped iOS and Android apps, a tab opened earlier) is also
+ * sent those images inline, as messages carried them before images moved to R2.
+ */
+export const CLOUD_HISTORY_ATTACHMENT_REFS_HEADER = 'x-freebuff-attachment-refs'
+
+/**
+ * The largest history read the workspace gateway tags with an ETag and this
+ * client keeps to revalidate. Bigger pages (long transcripts) are fetched whole.
+ */
+export const CLOUD_HISTORY_REVALIDATE_MAX_BYTES = 128 * 1024
+
 const bearer = (token: string) => ({
   Authorization: `Bearer ${token}`,
   [CLOUD_HISTORY_DEVICE_CHATS_HEADER]: '1',
@@ -460,12 +484,18 @@ export function createCloudHistoryClient(
     baseUrl?: string
     getToken?: () => string | null | Promise<string | null>
     fetch?: (url: string, init?: RequestInit) => Promise<Response>
+    /** This client shows image `sources` itself, so event reads need no inline copies. */
+    attachmentRefs?: boolean
   } = {},
 ) {
   const base = (options.baseUrl ?? '/api/v1/cloud/history').replace(/\/$/, '')
+  // The last answer to each GET that came with an ETag (the workspace gateway
+  // sets one on history reads). The next poll of that URL asks with
+  // If-None-Match, and a 304 replays this text: an unchanged page costs headers.
+  const validators = new Map<string, { etag: string; text: string }>()
   async function get<T>(
     path: string,
-    page: CloudHistoryOptions = {},
+    page: CloudHistoryOptions & { sidebar?: SidebarChatFilter } = {},
     projectId?: string,
     update?:
       | CloudHistoryChatUpdate
@@ -481,8 +511,10 @@ export function createCloudHistoryClient(
     search?: string,
     method: 'GET' | 'PATCH' | 'POST' = update ? 'PATCH' : 'GET',
     archived?: boolean,
+    extraHeaders?: Record<string, string>,
   ): Promise<T> {
     const query = new URLSearchParams()
+    if (page.sidebar) query.set('sidebar', page.sidebar)
     if (search) query.set('search', search)
     if (archived) query.set('archived', 'true')
     if (page.cursor != null) query.set('cursor', page.cursor)
@@ -492,24 +524,38 @@ export function createCloudHistoryClient(
     // no cursor, so a turn past its first page of events never finished loading.
     const queryString = query.toString()
     const token = await options.getToken?.()
-    const res = await (options.fetch ?? fetch)(
-      `${base}/${path}${queryString ? `?${queryString}` : ''}`,
-      {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: page.signal,
-        method,
-        body: update ? JSON.stringify(update) : undefined,
-        headers: update
-          ? {
-              'Content-Type': 'application/json',
-              ...(token ? bearer(token) : {}),
-            }
-          : token
-            ? bearer(token)
-            : undefined,
-      },
-    )
+    const url = `${base}/${path}${queryString ? `?${queryString}` : ''}`
+    const held = method === 'GET' ? validators.get(url) : undefined
+    const auth = token ? bearer(token) : undefined
+    const res = await (options.fetch ?? fetch)(url, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: page.signal,
+      method,
+      body: update ? JSON.stringify(update) : undefined,
+      headers: update
+        ? { 'Content-Type': 'application/json', ...auth }
+        : held
+          ? { ...auth, ...extraHeaders, 'If-None-Match': held.etag }
+          : extraHeaders ? { ...auth, ...extraHeaders } : auth,
+    })
+    if (res.status === 304 && held) {
+      validators.delete(url)
+      validators.set(url, held)
+      return JSON.parse(held.text) as T
+    }
+    if (res.ok && method === 'GET') {
+      validators.delete(url)
+      const etag = res.headers.get('etag')
+      if (etag) {
+        const text = await res.text()
+        if (text.length <= CLOUD_HISTORY_REVALIDATE_MAX_BYTES) {
+          validators.set(url, { etag, text })
+          if (validators.size > 64) validators.delete(validators.keys().next().value!)
+        }
+        return JSON.parse(text) as T
+      }
+    }
     if (!res.ok) {
       const body = await res.json().catch(() => null)
       throw new CloudHistoryError(
@@ -540,7 +586,7 @@ export function createCloudHistoryClient(
         update,
       ),
     /** `archived`: the chats Settings > Archived lists, archived alone or with their project. */
-    listChats: (page: CloudHistoryOptions & CloudHistoryArchivedFilter & { projectId?: string; search?: string } = {}) =>
+    listChats: (page: CloudHistoryOptions & CloudHistoryArchivedFilter & { projectId?: string; search?: string; sidebar?: SidebarChatFilter } = {}) =>
       get<CloudHistoryChatSearchPage>('chats', page, page.projectId, undefined, page.search, 'GET', page.archived),
     getChat: (chatId: string, signal?: AbortSignal) =>
       get<CloudHistoryChat>(`chats/${id(chatId)}`, { signal }),
@@ -625,7 +671,8 @@ export function createCloudHistoryClient(
     getRun: (runId: string, signal?: AbortSignal) =>
       get<CloudHistoryRun>(`runs/${id(runId)}`, { signal }),
     listEvents: (runId: string, page?: CloudHistoryOptions) =>
-      get<CloudHistoryEvents>(`runs/${id(runId)}/events`, page),
+      get<CloudHistoryEvents>(`runs/${id(runId)}/events`, page, undefined, undefined, undefined, 'GET', undefined,
+        options.attachmentRefs ? { [CLOUD_HISTORY_ATTACHMENT_REFS_HEADER]: '1' } : undefined),
     listTraces: (runId: string, page?: CloudHistoryOptions) =>
       get<CloudHistoryEvents>(`runs/${id(runId)}/traces`, page),
     /** Whether this account may use Freebuff Projects (admins and an allowlist). */

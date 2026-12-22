@@ -20,8 +20,12 @@ export const SITE_PUBLISH_FAILURE_CODES = [
   'cloudflare_rejected',
   /** Cloudflare could not start the built Worker (startup validation, 10021). */
   'cloudflare_startup_failed',
+  /** Deployment committed, but the public page repeatedly failed to serve. */
+  'runtime_failed',
   /** Cloudflare rate limited the deployment (429). */
   'cloudflare_rate_limited',
+  /** Cloudflare itself failed while taking the deployment (5xx); nothing was judged. */
+  'cloudflare_unavailable',
   /** Cloudflare's outcome was not confirmed, or the request was interrupted. */
   'cloudflare_unconfirmed',
   /** Another chat of the project deployed there: the user is asked to replace it. */
@@ -127,6 +131,7 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Freebuff could not find a supported website', 'unsupported_project'],
   ['This OpenNext adapter supports Next.js', 'next_version_unsupported'],
   ['Use npm, Bun, pnpm or Yarn', 'unsupported_package_manager'],
+  ['The build cleanup could delete files in another folder.', 'postbuild_path'],
   ['freebuff-sites-build already contains files', 'build_folder_taken'],
   ['The build did not produce dist/index.html', 'no_dist_index'],
   ['The build produced no website files', 'no_site_files'],
@@ -136,6 +141,15 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Freebuff Sites does not support the compatibility flags', 'worker_compat_flags'],
   ['The build did not produce a deployment.', 'no_manifest'],
   ['The deployment is still running.', 'deploy_time_limit'],
+  // The three `deploy_rejected` failures `publishSite` decides on its own: a
+  // Sites refusal carries its own `sites_*` token, but these come from reading
+  // the operation or the environment back, so the message is all there is.
+  // Without them every one reads as `other`, which was the largest named
+  // `deploy_rejected` bucket in the publish funnel.
+  ['Could not create the database ', 'storage_not_created'],
+  ['Could not create the storage bucket ', 'storage_not_created'],
+  ['Publication was not confirmed.', 'publication_unconfirmed'],
+  ['The deployment succeeded, but this environment is unpublished.', 'unpublished_after_deploy'],
   ['Publishing failed. Try again, or ask the agent to publish.', 'exception'],
   ['Publishing stopped before it finished.', 'stream_ended'],
   ['This chat is already publishing.', 'already_publishing'],
@@ -146,13 +160,134 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Workspace closed during the request', 'workspace_closed'],
   ['The workspace sign-in could not be verified', 'workspace_sign_in'],
   ['The workspace account changed', 'workspace_account_changed'],
+  // A Sites refusal (client.ts, web/src/server/sites) names its own code, but
+  // an installed Desktop's Electron passes on only the sentence, so every local
+  // chat's refused deploy read as `other`. Same tokens as `publishSite` sends.
+  ['Sites rejected these arguments', 'sites_invalid_site_request'],
+  ['Could not prepare the Sites request', 'sites_invalid_site_request'],
+  ['Could not read the site files', 'sites_invalid_site_request'],
+  ['Invalid Sites request', 'sites_invalid_request'],
+  ['Couldn’t reach Sites', 'sites_connection_failed'],
+  ['Sign in to Freebuff to', 'sites_sign_in_required'],
+  ['Sites paused: ', 'sites_usage_limit'],
+  ['Your sites have reached a hosting allowance', 'sites_usage_limit'],
+  ['Hosting usage is being checked', 'sites_usage_unavailable'],
+  ['This site was not published because it appears to break', 'sites_site_content_refused'],
+  ['This site was taken down', 'sites_site_taken_down'],
+  ['This site is over a hosting size limit', 'sites_site_too_large'],
+  ['An operation is still running', 'sites_environment_busy'],
+  ['An earlier ', 'sites_environment_busy'],
+  // Both sentences for the mutation cap: an installed Desktop still ships the
+  // old `knownErrors` text, while a current client passes on the server's,
+  // which names when the rolling window frees.
+  ['This environment reached the daily Sites', 'sites_operation_limit'],
+  ['This environment has used all 100 Sites changes', 'sites_operation_limit'],
+  ['This environment uses Next.js caching', 'sites_opennext_manifest_required'],
+  ['This project id or request id was already used', 'sites_idempotency_conflict'],
+  // Both sentences for a taken site id: an installed Desktop still ships the
+  // old `knownErrors` text, while a current client passes on the server's,
+  // which names a free id to use instead.
+  ['Choose a different site id', 'sites_project_id_unavailable'],
+  ['That site id is already held by another account', 'sites_project_id_unavailable'],
+  ['Sites is busy', 'sites_busy'],
+  ['Sites is not enabled on this backend', 'sites_request_failed'],
+  ['Sites is temporarily unavailable', 'sites_request_failed'],
+  ['Sites is not configured or is temporarily busy', 'sites_request_failed'],
+  ['Sites timed out', 'sites_request_failed'],
+  ['The Sites request failed', 'sites_request_failed'],
+  ['Your account cannot access Sites', 'sites_request_failed'],
+  ['The environment is busy or the request conflicts', 'sites_request_failed'],
+  ['Sites usage limit reached', 'sites_request_failed'],
+  // The rest of the client's fixed refusals (client.ts `knownErrors`), and the
+  // server sentences it passes on for `invalid_request` and `site_too_large`.
+  ['Sites rejected this request as invalid', 'sites_invalid_request'],
+  ['Invalid JSON body', 'sites_invalid_request'],
+  ['A JSON body is required', 'sites_invalid_request'],
+  ['Worker code may be at most', 'sites_site_too_large'],
+  // File readers can reject a build before the Sites API sees it. The asset
+  // reader appends a path after the colon. Match only its fixed prefix, ahead
+  // of the server's more general sentence. Inline size has no path.
+  ['Worker code and Next.js cache files may total', 'files_inline_bytes'],
+  ['Each site file may be at most 25 MiB:', 'files_asset_bytes'],
+  ['Each site file may be at most', 'sites_site_too_large'],
+  ['Each site environment includes one database', 'sites_binding_limit'],
+  ['This project has reached its limit of 25 environment variables', 'sites_variable_limit'],
+  // Every sentence for a missing deploy: the client's own fixed one, which an
+  // installed Desktop still ships, and the four the server writes, which name
+  // what needed it. Without them a current client's refusal reads as `other`.
+  ['Deploy this environment first', 'sites_deploy_required'],
+  ['Deploy this environment before', 'sites_deploy_required'],
+  ['Deploy Production before connecting a domain', 'sites_deploy_required'],
+  ['Deploy Production first', 'sites_deploy_required'],
+  ['That name is already used by a database', 'sites_binding_exists'],
+  ['This site is being deleted', 'sites_site_deleting'],
+  ['Too many site file uploads', 'sites_upload_rate_limited'],
+  ['Update Freebuff, then deploy again', 'sites_site_files_not_inline'],
+  ['An existing resource uses a reserved Next.js binding', 'sites_opennext_binding_conflict'],
+  ['The Next.js cache bucket must be provisioned', 'sites_opennext_cache_missing'],
+  ['Next.js hosting is not configured', 'sites_opennext_serving_not_configured'],
+  ['An existing resource uses the reserved realtime binding', 'sites_realtime_binding_conflict'],
+  ['Realtime hosting is not configured', 'sites_realtime_serving_not_configured'],
+  ['Realtime routing is being set up', 'sites_realtime_dispatcher_not_ready'],
+  ['A reserved auth variable is already used', 'sites_auth_binding_conflict'],
+  ['The auth client is disabled', 'sites_auth_client_disabled'],
+  ['The saved auth issuer differs', 'sites_auth_issuer_changed'],
+  ['Auth registration was removed', 'sites_auth_registration_changed'],
+  ['Sites auth is not configured', 'sites_auth_not_configured'],
+  ['Send asset headers and redirects inline', 'sites_asset_config_not_inline'],
+  ['Asset headers and redirects must each be at most', 'sites_asset_config_too_large'],
+  ['Asset headers and redirects must be valid UTF-8', 'sites_invalid_asset_config'],
+  ['Request body exceeds the Sites limit', 'sites_body_too_large'],
+  ['Your account is suspended', 'sites_account_suspended'],
+  ['Account deletion is in progress', 'sites_account_deleting'],
+  ['The Sites operation was cancelled', 'sites_cancelled'],
+  // Reading the build's own files for the upload, on this computer
+  // (local-files.ts) or in a Cloud chat's VM (sites-files.ts). A Sites client
+  // error with no server code, so `publishSite` sends only
+  // `sites_invalid_site_request` for all of them, and an installed Desktop's
+  // Electron drops even that: the largest local `deploy_rejected` bucket read
+  // as `other` (108 presses in the 7 days to 2026-12-16, none reaching Sites).
+  ['Site files must be inside this', 'files_outside_workspace'],
+  ['Site file not found in this chat', 'files_not_found'],
+  ['Site files may not be symlinks', 'files_symlink'],
+  ['Site file exceeds the upload limit or is not a regular file', 'files_too_large'],
+  ['Site file changed during upload', 'files_changed'],
+  ['Assets must contain only public build output', 'files_private'],
+  ['Use a dedicated public build directory', 'files_private'],
+  ['Static assets are nested too deeply', 'files_too_deep'],
+  ['Asset paths may be at most', 'files_path_too_long'],
+  ['Site files are invalid, oversized, or outside', 'files_unreadable'],
+  ['Invalid deploy manifest', 'manifest_invalid'],
+  ['Only built JS, text, JSON and WASM modules', 'manifest_invalid'],
+  ['OpenNext cache entries must be dedicated', 'manifest_invalid'],
+  ['Only OpenNext deployments contain private build cache', 'manifest_invalid'],
+  // A failed deployment's receipt (publish.ts `operationFailureMessage`), by
+  // the token `operationFailureReason` sends where the sentence fixes it.
+  ['Cloudflare did not confirm the deployment. Publish again in 10 minutes', 'op_unknown'],
+  ['Cloudflare did not confirm the deployment.', 'op_cloudflare_outcome_unknown'],
+  ['Freebuff was interrupted before it recorded the deployment', 'op_request_interrupted'],
+  ['The deployment ran out of time and was stopped', 'op_operation_deadline'],
+  ['Cloudflare could not start the built Worker', 'cf_worker_upload_10021'],
+  ['Cloudflare rejected the site\'s `_redirects` file', 'cf_worker_upload_100324'],
+  ['Cloudflare rejected the built Worker: its entry module exports no', 'cf_worker_upload_10068'],
+  ['Cloudflare is rate limiting deployments', 'cf_status_429'],
+  ['Cloudflare failed while taking the deployment', 'cf_unavailable'],
+  ['Cloudflare usage data was temporarily unavailable', 'op_sites_data_unavailable'],
+  ['This environment is set up for a Next.js app', 'sites_opennext_manifest_required'],
+  ['Cloudflare rejected the deployment.', 'cf_rejected'],
+  ['Sponsored chats cannot publish sites', 'sponsored_chat'],
+]
+// The plan caps share their openings and differ only in what they count.
+const PLAN_CAPS: [pattern: RegExp, reason: string][] = [
+  [/^(?:Free plan: up to|Your plan includes|Your free hosting allowance includes) \d+ published sites/, 'sites_published_site_limit'],
+  [/^(?:(?:Free plan: up to|Your plan includes) \d+ sites|Your saved Sites limit)/, 'sites_project_limit'],
 ]
 
 /**
  * Which step or check a failed publish names, for analytics only
  * (`failure_reason` on `publish:failed`), never the message itself: one of
- * Publish's own fixed messages above, else `other` (a Sites refusal's or
- * Cloudflare's text, or a message this list does not know yet). Unlike
+ * Publish's own or a Sites refusal's fixed messages above, else `other`
+ * (Cloudflare's text, or a message this list does not know yet). Unlike
  * `code`, it also reaches the page from Desktops whose Electron drops the code.
  */
 export function sitePublishFailureReason(message: string): string {
@@ -161,7 +296,11 @@ export function sitePublishFailureReason(message: string): string {
   const step = /^(Publishing|Next\.js preparation) failed while (.+?)\. Inspect /.exec(text)
   if (step)
     return `${step[1] === 'Publishing' ? '' : 'next_'}failed_${PREPARATION_STEPS[step[2]!] ?? 'other_step'}`
-  return FAILURE_MESSAGES.find(([start]) => text.startsWith(start))?.[1] ?? 'other'
+  return (
+    FAILURE_MESSAGES.find(([start]) => text.startsWith(start))?.[1] ??
+    PLAN_CAPS.find(([pattern]) => pattern.test(text))?.[1] ??
+    'other'
+  )
 }
 
 /** Failures the project's own code causes, which the agent can change. */

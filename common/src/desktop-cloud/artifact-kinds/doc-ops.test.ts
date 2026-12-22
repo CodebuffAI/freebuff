@@ -9,6 +9,7 @@ import {
   parseSuggestionLine,
   resolveDocSuggestions,
   splitDocSuggestions,
+  stampDocSuggestions,
   suggestionLine,
   type DocSuggestionRecord,
 } from './doc-suggestions'
@@ -102,11 +103,54 @@ describe('doc suggestions sidecar', () => {
     expect(resolveDocSuggestions(body, ['sg-1'], 'accept')).toEqual({ body: 'Intro\n\nSomething else\n', applied: [], stale: ['sg-1'] })
   })
 
+  test('accepting an insertion whose anchor block was edited keeps its text, under the block at its hint', () => {
+    const body = joinDocSuggestions('First, fixed.\n\nSecond.\n', [
+      { id: 'sg-2', kind: 'insert', anchor: 'First.', after: 'Added', hint: 0 },
+      { id: 'sg-3', kind: 'insert', anchor: 'Gone.', after: 'Last', hint: 9 },
+    ])
+    const accepted = resolveDocSuggestions(body, ['sg-2', 'sg-3'], 'accept')
+    expect({ ...accepted, body: visible(accepted.body) }).toEqual({ body: 'First, fixed.\n\nAdded\n\nSecond.\n\nLast\n', applied: ['sg-2', 'sg-3'], stale: [] })
+  })
+
   test('an insertion lands after its anchor block, or at the top', () => {
     const insert: DocSuggestionRecord = { id: 'sg-2', kind: 'insert', anchor: 'Intro', after: 'Added' }
     const top: DocSuggestionRecord = { id: 'sg-3', kind: 'insert', anchor: '', after: 'Top' }
     const body = joinDocSuggestions('Intro\n\nEnd\n', [insert, top])
     expect(resolveDocSuggestions(body, ['sg-2', 'sg-3'], 'accept').body).toBe('Top\n\nIntro\n\nAdded\n\nEnd\n')
+  })
+
+  test('accepting together keeps an insertion under a reworded block, and insertions under one block in order', () => {
+    const body = joinDocSuggestions('First.\n\nSecond.\n', [
+      { id: 'sg-1', kind: 'replace', before: 'First.', after: 'First, reworded.', hint: 0 },
+      { id: 'sg-2', kind: 'insert', anchor: 'First.', after: 'Para A.', hint: 0 },
+      { id: 'sg-3', kind: 'insert', anchor: 'First.', after: 'Para B.', hint: 0 },
+    ])
+    const accepted = resolveDocSuggestions(body, ['sg-1', 'sg-2', 'sg-3'], 'accept')
+    expect({ ...accepted, body: visible(accepted.body) }).toEqual({
+      body: 'First, reworded.\n\nPara A.\n\nPara B.\n\nSecond.\n',
+      applied: ['sg-1', 'sg-2', 'sg-3'],
+      stale: [],
+    })
+  })
+
+  test('accepting one at a time moves the other insertions with it, and a moved one keeps its author', () => {
+    const sam = { by: 'Sam', byKind: 'user' as const, byUserId: 'user-sam' }
+    let body = joinDocSuggestions('First.\n\nSecond.\n', [
+      { id: 'sg-1', kind: 'replace', before: 'First.', after: 'First, reworded.', hint: 0, ...sam },
+      { id: 'sg-2', kind: 'insert', anchor: 'First.', after: 'Para A.', hint: 0, ...sam },
+      { id: 'sg-3', kind: 'insert', anchor: 'First.', after: 'Para B.', hint: 0, ...sam },
+    ])
+    for (const id of ['sg-1', 'sg-2']) body = stampDocSuggestions(body, resolveDocSuggestions(body, [id], 'accept').body, { authorKind: 'user', name: 'Ana', userId: 'user-ana' })
+    expect(splitDocSuggestions(body).suggestions.filter((record) => record.kind !== 'id')).toEqual([
+      { id: 'sg-3', kind: 'insert', anchor: 'Para A.', after: 'Para B.', hint: 1, ...sam },
+    ])
+    expect(visible(resolveDocSuggestions(body, ['sg-3'], 'accept').body)).toBe('First, reworded.\n\nPara A.\n\nPara B.\n\nSecond.\n')
+    body = joinDocSuggestions('First.\n\nSecond.\n', [
+      { id: 'sg-2', kind: 'insert', anchor: 'First.', after: 'Para A.', hint: 0 },
+      { id: 'sg-3', kind: 'insert', anchor: 'First.', after: 'Para B.', hint: 0 },
+    ])
+    for (const id of ['sg-3', 'sg-2']) body = resolveDocSuggestions(body, [id], 'accept').body
+    expect(visible(body)).toBe('First.\n\nPara A.\n\nPara B.\n\nSecond.\n')
   })
 })
 
@@ -152,8 +196,7 @@ describe('doc patch ops', () => {
   })
 
   test('tab ops reuse the editor’s tab rules', () => {
-    const added = ok(applyDocOp(body, { op: 'addTab', name: 'Launch', markdown: 'Day one' }))
-    expect(docBodySources(added).slice(-2)).toEqual([tabMarker('Launch'), 'Day one'])
+    expect(applyDocOp(body, { op: 'addTab', name: 'Launch' })).toMatchObject({ ok: false })
     const renamed = ok(applyDocOp(body, { op: 'renameTab', tab: 'notes', name: 'Log' }))
     expect(renamed).toContain(tabMarker('Log'))
     const deleted = ok(applyDocOp(body, { op: 'deleteTab', tab: 'notes' }))
@@ -252,6 +295,40 @@ describe('doc patches that models send and that must still apply', () => {
     expect(edited.ok).toBe(true)
     if (!edited.ok) return
     expect(sources(edited.body)).toEqual(['## Goal', 'Now', 'Ship it Monday.', '## Dangers'])
+  })
+
+  test('a patch on a doc of thousands of blocks keeps its hash history without stalling the runner', () => {
+    const lines = Array.from({ length: 20_000 }, (_, index) => `Line ${index} of a long story.`)
+    const body = `${lines.join('\n\n')}\n`
+    const read = docBlockHash('Line 10 of a long story.')
+    const started = performance.now()
+    const edited = applyDocOps(body, [
+      { op: 'replaceText', block: 10, find: 'Line 10 of', replace: 'Line ten of' },
+      { op: 'insertAfterBlock', block: 5, markdown: 'A new line' },
+      { op: 'replaceText', block: 10, hash: read, find: 'ten', replace: 'TEN' },
+    ])
+    // Pairing every block with every other took seconds and gigabytes here, on the event loop
+    // every run on that Cloud runner shares.
+    expect(performance.now() - started).toBeLessThan(3000)
+    expect(edited.ok).toBe(true)
+    if (!edited.ok) return
+    const out = sources(edited.body)
+    expect(out).toHaveLength(20_001)
+    expect(out[6]).toBe('A new line')
+    expect(out[11]).toBe('Line TEN of a long story.')
+  })
+
+  test('a move across a large doc keeps the original hash on a rewritten paragraph it shifts', () => {
+    const blocks = Array.from({ length: 1200 }, (_, i) => `Paragraph ${i}.`)
+    const hash = docBlockHash(blocks[600])
+    const edited = applyDocOps(blocks.join('\n\n'), [
+      { op: 'replaceText', block: 600, find: '600', replace: 'revised' },
+      { op: 'moveBlock', block: 0, to: 1199 },
+      { op: 'replaceBlock', block: 600, hash, markdown: 'Final.' },
+    ])
+    blocks[600] = 'Final.'
+    blocks.push(blocks.shift()!)
+    expect(sources(ok(edited))).toEqual(blocks)
   })
 
   test('a table cell op reuses the table hash from before the row insert in the same patch', () => {

@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'child_process'
+import { randomUUID } from 'crypto'
 import { closeSync, mkdtempSync, openSync, statSync, writeFileSync } from 'fs'
 import { Readable as NodeReadable } from 'stream'
 import * as os from 'os'
@@ -245,6 +246,54 @@ export function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals) {
   } catch {}
 }
 
+/**
+ * Windows has no process groups, and Git Bash breaks the parent links taskkill
+ * /T follows: a program bash forks and then execs is a new Windows process
+ * whose parent has already exited. The members of a timed-out
+ * `find | xargs grep | head` survived the tree kill that way and kept running
+ * after the app quit. Every MSYS descendant inherits the command's environment,
+ * so each command carries a tag of its own there, and the sweep ends the MSYS
+ * processes that still have it: never another command's, never the user's.
+ */
+export const WINDOWS_COMMAND_TAG = 'CODEBUFF_TERMINAL_COMMAND_ID'
+// The arguments are `TAG=<id>` entries, one per command. Builtins only: every
+// fork under MSYS costs tens of ms. /proc lists this MSYS install's processes
+// (Linux has the same layout, which is how the test runs it); the sweep's own
+// environment has no tag.
+export const WINDOWS_SWEEP_SCRIPT =
+  'for f in /proc/[0-9]*/environ; do mapfile -d "" -t e < "$f" || continue; ' +
+  'for v in "${e[@]}"; do for t in "$@"; do if [ "$v" = "$t" ]; then p=${f#/proc/}; kill -9 "${p%/environ}"; continue 3; fi; done; done; ' +
+  'done 2>/dev/null'
+
+/**
+ * Set while the `exit` handler kills what is still running: each kill adds its
+ * tag here instead of starting a Git Bash of its own, and the handler runs one
+ * sweep for all of them (Desktop gives the process 3 s on Windows quit).
+ */
+let exitSweep: { request?: TerminalCommandSpawnRequest; tags: string[] } | null =
+  null
+
+/** `wait`: block until it is done, as the `exit` handler must; otherwise it runs in the background. */
+function sweepWindowsCommand(
+  request: TerminalCommandSpawnRequest,
+  tags: string[],
+  wait: boolean,
+) {
+  const args = [
+    '-c',
+    WINDOWS_SWEEP_SCRIPT,
+    'sweep',
+    ...tags.map((tag) => `${WINDOWS_COMMAND_TAG}=${tag}`),
+  ]
+  const options = { env: request.env, stdio: 'ignore', windowsHide: true } as const
+  try {
+    if (wait) spawnSync(request.executable, args, { ...options, timeout: 5_000 })
+    else spawn(request.executable, args, options).once('error', () => {}).unref()
+  } catch {
+    // Cleanup never changes a command's result.
+  }
+}
+
 function isProcessGroupAlive(child: ChildProcess): boolean {
   if (!child.pid) return false
   if (os.platform() === 'win32') {
@@ -308,11 +357,18 @@ function installExitSweep() {
   if (exitSweepInstalled) return
   exitSweepInstalled = true
   process.on('exit', () => {
+    const sweep: { request?: TerminalCommandSpawnRequest; tags: string[] } = {
+      tags: [],
+    }
+    exitSweep = sweep
     for (const child of liveChildren) {
       try {
         child.kill('SIGKILL')
       } catch {}
     }
+    exitSweep = null
+    if (sweep.request && sweep.tags.length)
+      sweepWindowsCommand(sweep.request, sweep.tags, true)
   })
 }
 
@@ -376,12 +432,19 @@ export function spawnDirectTerminalCommand(
   request: TerminalCommandSpawnRequest,
   { ownerGraceMs }: { ownerGraceMs?: number } = {},
 ): TerminalCommandProcess {
+  const windowsTag =
+    os.platform() === 'win32' &&
+    /^bash(\.exe)?$/i.test(path.win32.basename(request.executable))
+      ? randomUUID()
+      : undefined
   const child: ChildProcessWithoutNullStreams = spawn(
     request.executable,
     request.args,
     {
       cwd: request.cwd,
-      env: request.env,
+      env: windowsTag
+        ? { ...request.env, [WINDOWS_COMMAND_TAG]: windowsTag }
+        : request.env,
       stdio: 'pipe',
       // The direct SDK runner owns a process group. Interactive hosts should
       // provide a broker instead, so the shell never shares their console.
@@ -406,9 +469,13 @@ export function spawnDirectTerminalCommand(
     return !emptied
   }
   const completion = closed.then(async (exitCode) => {
-    if (os.platform() === 'win32' || !isAlive()) {
+    if (os.platform() === 'win32') {
+      // What the shell left running, as the POSIX reap below. Not waited for:
+      // it is a whole Git Bash start, and the result does not depend on it.
+      if (windowsTag) sweepWindowsCommand(request, [windowsTag], false)
       return exitCode
     }
+    if (!isAlive()) return exitCode
 
     if (ownerGraceMs !== undefined) {
       // Asked again after each wait: a later kill starts the grace over.
@@ -444,6 +511,15 @@ export function spawnDirectTerminalCommand(
         ownerKilledAt = Date.now()
       }
       killProcessGroup(child, signal)
+      // After the tree kill, so the shell cannot start another one meanwhile.
+      // In the background: a Git Bash start would block this process's event
+      // loop for every timeout, abort and Stop. Only the exit handler waits.
+      if (windowsTag) {
+        if (exitSweep) {
+          exitSweep.request ??= request
+          exitSweep.tags.push(windowsTag)
+        } else sweepWindowsCommand(request, [windowsTag], false)
+      }
     },
     isAlive,
   }

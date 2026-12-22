@@ -12,6 +12,20 @@ export const FREEBUFF_PRIVACY_POLICY_URL = 'https://freebuff.com/privacy-policy'
 
 export const FREEBUFF_AI_TRAINING_NOTICE = 'May use data for AI training'
 
+/** The notice leaves every model when the policy that states it takes effect
+ *  (product, 2026-12-22, Victor): the start of that day, Pacific. The catalog
+ *  the server sends carries it until then, so no client needs a release. */
+export const FREEBUFF_AI_TRAINING_NOTICE_ENDS_AT = Date.parse(
+  '2026-12-26T00:00:00-08:00',
+)
+
+/** The notice, while it is shown. */
+export function freebuffAiTrainingNotice(now = Date.now()): string | undefined {
+  return now < FREEBUFF_AI_TRAINING_NOTICE_ENDS_AT
+    ? FREEBUFF_AI_TRAINING_NOTICE
+    : undefined
+}
+
 export type FreebuffModelDataUse = 'service' | 'training'
 
 /**

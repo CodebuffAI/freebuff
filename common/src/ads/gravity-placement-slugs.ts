@@ -86,3 +86,54 @@ export function gravityPlacementForClient(
   const source = canonicalPlacementId(desktopPlacementSource(id))
   return HOSTED_DESKTOP_GRAVITY_SOURCES.has(source) ? source : id
 }
+
+/**
+ * Gravity's per-slot body cap overrides the dashboard. Only set one for
+ * known text units. The short tier is Gravity's minimum and leaves room
+ * for the inline disclosure or the CLI dock's side-by-side button.
+ * https://docs.trygravity.com/engine/contextual-ads
+ */
+function gravityBodyLimit(id: string): 50 | 60 | undefined {
+  switch (canonicalPlacementId(id)) {
+    case 'Above-Input-CLI':
+    case 'Inline-Link-After-Agent-Desktop':
+    case 'Inline-Link-After-Agent-Web':
+    case 'Inline-Link-After-Agent-iOS':
+    case 'Inline-Link-After-Agent-Android':
+      return 50
+    case 'Above-Input-Desktop':
+    case 'Above-Input-Web':
+    case 'Above-Input-Mobile':
+    case 'Chat-Assistant-Above-Input-SR':
+    case 'Inline-After-Agent-Desktop':
+    case 'Inline-After-Agent-Web':
+    case 'Inline-After-Agent-CLI':
+    case 'Inline-After-Agent-iOS':
+    case 'Inline-After-Agent-Android':
+    case 'iOS-Chat-After-Assistant-Message':
+    case 'Android-Chat-After-Assistant-Message':
+    case 'Legacy-Inline-After-User-Web':
+    case 'Legacy-Inline-After-Agent-Web':
+    case BUFFY_WEB_PLACEMENT_ID:
+    case 'Inline-After-Buffy-Desktop':
+    case 'Inline-After-Buffy-iOS':
+    case 'Inline-After-Buffy-Android':
+      return 60
+    default:
+      // Older CLI versions request eight numbered transcript slots.
+      return /^CLI-Chat-Inline-[1-8]$/.test(id) ? 60 : undefined
+  }
+}
+
+/** Build the provider fields together so both ad routes send identical limits. */
+export function gravityRequestPlacement(
+  id: string,
+  client: AdTargetingClient = 'browser',
+) {
+  const source = gravityPlacementForClient(id, client)
+  const placement_id = toGravitySlug(source)
+  const max_ad_text_chars = gravityBodyLimit(source)
+  return max_ad_text_chars === undefined
+    ? { placement_id }
+    : { placement_id, max_ad_text_chars }
+}

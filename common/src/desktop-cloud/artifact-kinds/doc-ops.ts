@@ -11,12 +11,13 @@
  */
 
 import { canonicalizePatchOp } from '../artifact-patch-op'
-import { docBlockIds, hasKeptBlockId, carryDocBlockIds, pruneBlockIds } from './doc-block-ids'
+import { carryDocBlockIds, docBlockIds, hasKeptBlockId, MAX_PAIR_CELLS, pairDocBlocks, pruneBlockIds } from './doc-block-ids'
 import {
   applyDocBodyEdit,
   docBlockHash,
   docBlockKind,
   docBodyLayout,
+  fenceAfter,
   type DocBlockRange,
 } from './doc-blocks'
 import {
@@ -33,7 +34,6 @@ import {
 } from './doc-suggestions'
 import { whitespaceFlexibleMatches } from './doc-text-match'
 import {
-  addTab,
   deleteTab,
   docTabs,
   moveTab,
@@ -71,7 +71,6 @@ const allowed: Record<string, readonly string[]> = {
   insertTableColumn: ['block', 'id', 'hash', 'at', 'header', 'cells'],
   deleteTableColumn: ['block', 'id', 'hash', 'column'],
   setTableCell: ['block', 'id', 'hash', 'row', 'column', 'text'],
-  addTab: ['name', 'markdown'],
   renameTab: ['tab', 'name'],
   deleteTab: ['tab'],
   moveTab: ['tab', 'to'],
@@ -114,9 +113,8 @@ type Ctx = {
 /** A refusal; without a code it is `bad_op` (the op itself is wrong). */
 const fail = (error: string, code: DocRefusalCode = 'bad_op'): DocOpResult => ({ ok: false, error: `${code}: ${error}` })
 
-function markdownField(op: Fields, key = 'markdown', required = true): string | DocOpResult {
+function markdownField(op: Fields, key = 'markdown'): string | DocOpResult {
   const value = op[key]
-  if (value === undefined && !required) return ''
   if (typeof value !== 'string') return fail(`${key} is a Markdown string`)
   if (value.length > MAX_MARKDOWN) return fail(`${key} is over ${MAX_MARKDOWN} characters; send the full body instead`, 'limit')
   if (value.includes('\u0000')) return fail(`${key} cannot contain NUL characters`)
@@ -284,14 +282,8 @@ function propose(ctx: Ctx, op: Fields, record: Omit<DocProposalRecord, 'id' | 'b
   return { ok: true, body: joinDocSuggestions(ctx.content, [...ctx.records, next]) }
 }
 
-/** An unclosed ``` fence: the layout would swallow the following blocks rather than end the block. */
-function fenceIsOpen(source: string): boolean {
-  let open = false
-  for (const line of source.split('\n')) {
-    if (line.trimStart().startsWith('```')) open = !open
-  }
-  return open
-}
+/** An unclosed code fence: the layout would swallow the following blocks rather than end the block. */
+const fenceIsOpen = (source: string) => source.split('\n').reduce<string | null>(fenceAfter, null) !== null
 
 /**
  * `after` with its open fence closed. A fence that starts the replacement is the new block, so
@@ -302,12 +294,12 @@ function closeOpenFence(after: string, before: string): string {
   const base = after.replace(/\n+$/, '')
   const lines = base.split('\n')
   let openAt = -1
-  let open = false
-  lines.forEach((line, index) => {
-    if (!line.trimStart().startsWith('```')) return
-    open = !open
-    openAt = open ? index : -1
-  })
+  let fence: string | null = null
+  for (const [index, line] of lines.entries()) {
+    const next = fenceAfter(fence, line)
+    if (next !== fence) openAt = next === null ? -1 : index
+    fence = next
+  }
   let peel = lines.length
   if (openAt > 0) {
     for (let index = openAt + 1; index < lines.length; index++) {
@@ -318,7 +310,7 @@ function closeOpenFence(after: string, before: string): string {
       }
     }
   }
-  const closed = `${lines.slice(0, peel).join('\n')}\n\`\`\``
+  const closed = `${lines.slice(0, peel).join('\n')}\n${fence}`
   const suffix = lines.slice(peel).join('\n')
   return suffix ? `${closed}\n\n${suffix}` : closed
 }
@@ -380,7 +372,7 @@ function insertAt(ctx: Ctx, op: Fields, at: number, markdown: string): DocOpResu
   return edited(ctx, { index: at, span: 0, before: '', after: markdown })
 }
 
-function tabChange(ctx: Ctx, change: TabChange, extra?: (body: string) => DocOpResult): DocOpResult {
+function tabChange(ctx: Ctx, change: TabChange): DocOpResult {
   if ('error' in change) return fail(change.error)
   let content = ctx.content
   let records = ctx.records
@@ -390,8 +382,7 @@ function tabChange(ctx: Ctx, change: TabChange, extra?: (body: string) => DocOpR
     records = applied.records
     content = applied.content
   }
-  const body = joinDocSuggestions(content, records)
-  return extra ? extra(body) : { ok: true, body }
+  return { ok: true, body: joinDocSuggestions(content, records) }
 }
 
 const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
@@ -725,19 +716,6 @@ const OPS: Record<string, (ctx: Ctx, op: Fields) => DocOpResult> = {
     table.rows[row][column] = cleanCell(op.text)
     return null
   }),
-  addTab(ctx, op) {
-    if (typeof op.name !== 'string' || !op.name.trim()) return fail('name is the new tab’s name')
-    const markdown = markdownField(op, 'markdown', false)
-    if (isResult(markdown)) return markdown
-    return tabChange(ctx, addTab(ctx.blocks.map((block) => block.source), op.name), (body) => {
-      if (!markdown.trim()) return { ok: true, body }
-      const split = splitDocSuggestions(body)
-      const edit = { index: docBodyLayout(split.content).length, span: 0, before: '', after: markdown }
-      const applied = applyCarried(split.content, split.suggestions, edit)
-      if (isResult(applied)) return applied
-      return { ok: true, body: joinDocSuggestions(applied.content, applied.records) }
-    })
-  },
   renameTab(ctx, op) {
     const tab = findTab(ctx, op.tab)
     if (isResult(tab)) return tab
@@ -934,48 +912,44 @@ function initialTracks(sources: readonly string[], ids: readonly string[]): Trac
   })
 }
 
-/** Pair blocks that kept their text, so a rewritten block keeps the hashes that named it. */
+/** Pair unchanged ends directly and carry earlier hashes through edits in the middle. */
 function realign(before: readonly string[], after: readonly string[], tracks: readonly Track[]): Track[] {
   if (tracks.length !== before.length) return initialTracks(after, [])
   const n = before.length
   const m = after.length
-  const dp: number[][] = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0))
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      dp[i][j] = before[i] === after[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1])
-    }
+  let head = 0
+  while (head < n && head < m && before[head] === after[head]) head++
+  let tail = 0
+  while (tail < n - head && tail < m - head && before[n - 1 - tail] === after[m - 1 - tail]) tail++
+  const rows = n - head - tail
+  const cols = m - head - tail
+  const old = before.slice(head, n - tail)
+  const changed = after.slice(head, m - tail)
+  let middle: Track[]
+  if (rows * cols > MAX_PAIR_CELLS) {
+    // After trimming the ends, a single move shifts all intervening blocks by one.
+    // Recognize either direction in linear time. As in the LCS, skip the old block
+    // first on a tie. For other wide changes keep the existing fresh-hash fallback.
+    if (rows === cols && changed.every((source, i) => source === old[(i + 1) % rows]))
+      middle = [...tracks.slice(head + 1, n - tail), freshTrack(changed[cols - 1])]
+    else if (rows === cols && old.every((source, i) => source === changed[(i + 1) % cols]))
+      middle = [freshTrack(changed[0]), ...tracks.slice(head, n - tail - 1)]
+    else middle = changed.map(freshTrack)
+  } else {
+    middle = pairDocBlocks(old, changed).map((from, index) => {
+      const source = changed[index]
+      if (from === undefined) return freshTrack(source)
+      const track = tracks[head + from]
+      if (old[from] === source) return track
+      const hash = docBlockHash(source)
+      const accepted = new Set(track.accepted)
+      accepted.add(hash)
+      const aliases = new Set(track.aliases)
+      aliases.add(`b-${hash}`)
+      return { accepted, aliases }
+    })
   }
-  const pairs: Array<[number, number]> = []
-  for (let i = 0, j = 0; i < n && j < m; ) {
-    if (before[i] === after[j] && dp[i][j] === dp[i + 1][j + 1] + 1) {
-      pairs.push([i, j])
-      i++
-      j++
-    } else if (dp[i + 1][j] >= dp[i][j + 1]) i++
-    else j++
-  }
-  const next: Track[] = []
-  let prevI = 0
-  let prevJ = 0
-  const inherit = (oldAt: number, source: string): Track => {
-    const hash = docBlockHash(source)
-    const accepted = new Set(tracks[oldAt].accepted)
-    accepted.add(hash)
-    const aliases = new Set(tracks[oldAt].aliases)
-    aliases.add(`b-${hash}`)
-    return { accepted, aliases }
-  }
-  for (const [atI, atJ] of [...pairs, [n, m] as [number, number]]) {
-    const removed = atI - prevI
-    const added = atJ - prevJ
-    const paired = Math.min(removed, added)
-    for (let k = 0; k < paired; k++) next.push(inherit(prevI + k, after[prevJ + k]))
-    for (let k = paired; k < added; k++) next.push(freshTrack(after[prevJ + k]))
-    if (atI < n) next.push(tracks[atI])
-    prevI = atI + 1
-    prevJ = atJ + 1
-  }
-  return next
+  return [...tracks.slice(0, head), ...middle, ...tracks.slice(n - tail)]
 }
 
 /**
@@ -991,7 +965,8 @@ export function applyDocOps(body: string, ops: readonly Fields[], now = new Date
     const op = canonicalizePatchOp(raw, names)
     const result = applyDocOp(doc, op, now, batch)
     if (!result.ok) return { ...result, index }
-    if (result.body !== doc) {
+    // The hash history only serves a later op.
+    if (result.body !== doc && index < ops.length - 1) {
       batch.tracks = realign(contentSources(doc), contentSources(result.body), batch.tracks)
       const next = splitDocSuggestions(result.body)
       const ids = docBlockIds(next.content, next.suggestions)

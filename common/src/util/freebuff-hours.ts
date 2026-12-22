@@ -210,11 +210,9 @@ export function freebucksShortfallLine(params: {
   const model = params.modelName ?? 'this model'
   const cheaperModelFits = params.balance >= FREEBUCKS_PER_HOUR
   const pick = params.usage ? 'another model' : 'a model with a lower multiplier'
-  const suggestion = !cheaperModelFits
-    ? ''
-    : params.modelPickerHidden
-      ? ` To keep going, turn on Legacy mode in Settings → General and pick ${pick}.`
-      : ` Pick ${pick} to keep going.`
+  const suggestion = cheaperModelFits && !params.modelPickerHidden
+    ? ` Pick ${pick} to keep going.`
+    : ''
   if (params.sharedDevice) {
     return {
       line:

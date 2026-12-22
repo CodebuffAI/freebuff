@@ -955,3 +955,20 @@ export function isArtifactAudioAssetContentType(value: string): value is Artifac
 export function isArtifactSeekableAssetContentType(value: string): boolean {
   return value === 'application/pdf' || isArtifactVideoAssetContentType(value) || isArtifactAudioAssetContentType(value)
 }
+
+/**
+ * A doc's body without a first heading that only says its title again. A doc's title is drawn
+ * above its body (DocBody's title block), and a body an agent wrote often opened with
+ * `# <title>` too, so the shared page showed the title twice (2026-12-18). Only a heading that
+ * is the body's very first line and matches the title (case, spacing and inline marks aside)
+ * goes; any other heading is the body's own.
+ */
+export function withoutTitleHeading(body: string, title: string): string {
+  const first = /^[ \t]*#{1,6}[ \t]+(.*?)[ \t]*#*[ \t]*(?:\r?\n|$)/.exec(body)
+  if (!first || !plainTitle(title) || plainTitle(first[1]!) !== plainTitle(title)) return body
+  return body.slice(first[0].length).replace(/^(?:[ \t]*\r?\n)+/, '')
+}
+
+function plainTitle(text: string): string {
+  return text.normalize('NFKC').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+}

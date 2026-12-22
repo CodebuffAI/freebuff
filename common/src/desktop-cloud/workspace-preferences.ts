@@ -5,6 +5,7 @@ const shortcuts = z.record(z.string().max(80), z.string().max(120).nullable())
 
 /** Account preferences only. Open tabs, drafts and running terminals belong to a device session. */
 export const workspacePreferencesSchema = z.object({
+  /** Always false on read. Older clients require this field. */
   advancedMode: z.boolean(),
   injectAgentsMd: z.boolean(),
   /** Settings → Notifications → Desktop: play completion and alert sounds.
@@ -18,9 +19,7 @@ export const workspacePreferencesSchema = z.object({
    *  hour runs out (web/src/server/desktop-cloud/cloud-session-renewal.ts).
    *  Absent means on. Never defaulted, for the same reason as `notificationSounds`. */
   autoStartSessions: z.boolean().optional(),
-  /** The hybrid model picker's Powerful switch is off: the account picks its
-   *  own models (freebuff/web's model-picker-lock.ts). Absent means on. Never
-   *  defaulted, for the same reason as `notificationSounds`. */
+  /** Accepted and ignored from old clients. */
   manualModels: z.boolean().optional(),
   /** The streak day whose milestone share dialog this
    *  account was last shown, as that day's `nextResetAt`: the dialog opens once

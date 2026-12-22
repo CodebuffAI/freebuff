@@ -47,7 +47,7 @@ import {
  * No cost or budget wording. Users quoted Flash thinking "my budget is
  * limited" before a cheap partial fix (2026-10-31, 11-02); this section's
  * "costs less" was one of the two places our prompts suggested it (the other
- * was the server's DEEPSEEK_BREVITY_NUDGE). The "never about doing less" line
+ * was a server prompt, since removed). The "never about doing less" line
  * is what fixed the same failure for a lean row (lean-context.ts).
  */
 const BATCHING_GUIDANCE = `# Work in batches

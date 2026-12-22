@@ -1,9 +1,15 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod/v4'
+import { gzipOnePass } from '../util/zlib-one-pass'
 import {
   isSiteAssetConfig,
   sha256Hex,
   SITE_FILE_CHANGED_MESSAGE,
+  SITE_INLINE_TOO_LARGE_MESSAGE,
+  SITE_MAX_INLINE_BYTES,
+  SITE_UPLOAD_MAX_EXPANSION,
+  siteMissingAssetChunks,
   siteUploadChunks,
   type SiteAssetEntry,
 } from './assets'
@@ -17,7 +23,7 @@ import { prepareNextSite } from './next-prepare'
 import { prepareRealtimeSite } from './realtime-prepare'
 import { SITE_ARGS } from './tools'
 
-import { SitesClientError } from './errors'
+import { shouldRetrySitesGet, SitesClientError } from './errors'
 export { SitesClientError } from './errors'
 // The SAME objects the tools publish as their input schemas, so a constraint
 // cannot be enforced here without the model being shown it. See `SITE_ARGS`.
@@ -93,18 +99,54 @@ async function preparing<T>(
   }
 }
 /**
- * A deploy whose static files total at most this is sent whole, in one body,
- * as before uploads existed: one Cloudflare upload session, none extra.
- * Larger sites check which files hosting lacks and upload only those.
+ * Send up to this much static content whole when the complete deploy fits
+ * inline. Otherwise check which files hosting lacks and upload only those.
  */
 export const SITE_WHOLE_DEPLOY_BYTES = 8 * 1024 * 1024
+
+const LARGE_UPLOAD_BYTES = 1024 * 1024
+
+// Large modules and static files cross the uplink as base64 JSON. Keep the
+// same JSON for hashing and for backends that only accept plain uploads.
+async function compressUpload(json: string) {
+  const bytes = Buffer.byteLength(json)
+  if (bytes < LARGE_UPLOAD_BYTES) return
+  // Bun's level 1 barely shrinks base64 of already compressed media.
+  const wire = await gzipOnePass(Buffer.from(json), { level: 2 })
+  return wire.length < bytes && wire.length * SITE_UPLOAD_MAX_EXPANSION >= bytes
+    ? wire
+    : undefined
+}
+
+// The final deploy can carry more bytes than a separate asset upload.
+// Give large bodies the same time on a slow uplink, without replaying a
+// mutation whose response never arrived.
+export function siteRequestTimeoutMs(path: string, method: string, body?: string) {
+  const upload =
+    method === 'POST' &&
+    (path.endsWith('/assets/upload') ||
+      (path.endsWith('/deployments') &&
+        body !== undefined &&
+        Buffer.byteLength(body) >= LARGE_UPLOAD_BYTES))
+  return upload ? 5 * 60_000 : 120_000
+}
+
 /** Upload attempts per request, for a busy, rate-limited or dropped one. */
 const UPLOAD_ATTEMPTS = 4
 const UPLOAD_RETRY_MS = [2_000, 5_000, 15_000]
 /** A rate-limit wait longer than this fails the deploy instead. */
 const MAX_UPLOAD_WAIT_MS = 60_000
-/** Transient upstream statuses safe to retry once on idempotent GET reads. */
-const TRANSIENT_GET_STATUSES = new Set([502, 503, 504])
+// A second throttle can move an in-flight Publish past its first two-minute
+// window. Allow one more minute of total waiting, never a longer single delay.
+const PUBLISH_USAGE_WAIT_BUDGET_MS = 180_000
+// A usage check can defer a publish for a minute plus up to a minute of
+// per-owner jitter. Only extend the wait for that explicit pre-write refusal
+// when the caller can still cancel. Never retry an ambiguous write.
+function maxRetryWaitMs(status: number, code?: string, signal?: AbortSignal) {
+  return signal && status === 503 && code === 'sites_usage_unavailable'
+    ? 120_000
+    : MAX_UPLOAD_WAIT_MS
+}
 const DEFAULT_GET_RETRY_DELAY_MS = 300
 /**
  * Server 503 error codes rejected before any route or provider write starts.
@@ -143,6 +185,9 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
     signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
+// Only these writes converge on the state asked for, so running one again under
+// a new key cannot add a second resource. Every other keyed write keeps its refusal.
+const CONVERGING_WRITE_PATH = /\/environments\/[^/]+\/(deployments|publication)$/
 const planSchema = z.object({
   missing: z.array(z.string()),
   inline: z.array(z.string()),
@@ -162,7 +207,14 @@ export type SiteRequestContext = {
 }
 
 export class SitesClient {
-  private context = new AsyncLocalStorage<SiteRequestContext>()
+  private context = new AsyncLocalStorage<{
+    origin?: SiteRequestContext
+    forPublish?: boolean
+  }>()
+  // A Desktop Publish may wait across a change of account or checkout.
+  // Keep its live grant out of the serialized product context and isolate
+  // it from concurrent operations on the same client.
+  protected readonly requestGuard = new AsyncLocalStorage<() => void>()
   constructor(
     private options: {
       getToken: () => string | null | undefined
@@ -186,7 +238,7 @@ export class SitesClient {
     body?: unknown,
     idempotencyKey?: string,
     signal?: AbortSignal,
-    timeoutMs = 120_000,
+    timeoutMs?: number,
   ): Promise<unknown> {
     const token = this.options.getToken()
     if (!token)
@@ -199,8 +251,26 @@ export class SitesClient {
     const canRetryGet = method === 'GET'
     const retryDelayMs =
       this.options.getRetryDelayMs ?? DEFAULT_GET_RETRY_DELAY_MS
+    let requestKey = idempotencyKey
+    let remainingUsageWaitMs = 0
+    let encoded: string | undefined
+    try {
+      encoded = body === undefined ? undefined : JSON.stringify(body)
+    } catch {
+      throw invalid(
+        'Could not prepare the Sites request. Check arguments and workspace files.',
+      )
+    }
+    let compressed =
+      method === 'POST' &&
+      encoded &&
+      (path.endsWith('/deployments') || path.endsWith('/assets/upload'))
+        ? await compressUpload(encoded).catch(() => undefined)
+        : undefined
     // All callers construct a relative path from validated ids; no redirects may receive the bearer.
     for (let attempt = 0; ; attempt++) {
+      if (signal?.aborted) throw callerAbortError(signal)
+      this.requestGuard.getStore()?.()
       let response: Response
       try {
         response = await (this.options.fetcher ?? fetch)(
@@ -209,19 +279,21 @@ export class SitesClient {
             method,
             redirect: 'error',
             signal: AbortSignal.any([
-              AbortSignal.timeout(timeoutMs),
+              AbortSignal.timeout(
+                timeoutMs ?? siteRequestTimeoutMs(path, method, encoded),
+              ),
               ...(signal ? [signal] : []),
             ]),
             headers: {
               Authorization: `Bearer ${token}`,
-              'Content-Type': 'application/json',
+              'Content-Type': compressed ? 'application/gzip' : 'application/json',
               'X-Freebuff-Product-Context': JSON.stringify({
                 originApp: this.options.originApp,
-                ...this.context.getStore(),
+                ...this.context.getStore()?.origin,
               }),
-              ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+              ...(requestKey ? { 'Idempotency-Key': requestKey } : {}),
             },
-            body: body === undefined ? undefined : JSON.stringify(body),
+            body: compressed ?? encoded,
           },
         )
       } catch (error) {
@@ -246,7 +318,7 @@ export class SitesClient {
         canRetryGet &&
         attempt === 0 &&
         !signal?.aborted &&
-        TRANSIENT_GET_STATUSES.has(response.status)
+        shouldRetrySitesGet(path, response, retryDelayMs)
       ) {
         await response.body?.cancel().catch(() => {})
         try {
@@ -292,11 +364,36 @@ export class SitesClient {
         data = {}
       }
       if (!response.ok && !data.operation) {
+        // The older API refuses this media type before parsing the body or
+        // reserving an operation. Never resend an ambiguous deployment.
+        if (
+          compressed &&
+          response.status === 415 &&
+          data.error === 'invalid_content_type'
+        ) {
+          compressed = undefined
+          attempt--
+          continue
+        }
         const retryAfter = Number(response.headers.get('retry-after'))
         const retryAfterMs =
           Number.isFinite(retryAfter) && retryAfter > 0
             ? retryAfter * 1000
             : undefined
+        // The key names an earlier, different request, so Sites refused this one
+        // before starting it. Agents choose their own request ids and reuse them
+        // for the next change; for a deploy or publication change a new key runs
+        // the change that was asked for.
+        if (
+          data.error === 'idempotency_conflict' &&
+          idempotencyKey !== undefined &&
+          requestKey === idempotencyKey &&
+          CONVERGING_WRITE_PATH.test(path) &&
+          !signal?.aborted
+        ) {
+          requestKey = randomUUID()
+          continue
+        }
         // Pre-mutation 503s rejected before any route or provider write starts.
         const preMutationDelays =
           !canRetryGet &&
@@ -305,12 +402,26 @@ export class SitesClient {
           typeof data.error === 'string'
             ? PRE_MUTATION_RETRY_DELAYS_MS[data.error]
             : undefined
+        // Another owner can trigger a new shared cooldown while we wait.
+        // Honor one renewal only if both refusals specified a delay and
+        // the two waits together fit the cancellable wait budget.
+        const maxWaitMs = maxRetryWaitMs(response.status, data.error, signal)
+        const usageCooldown =
+          data.error === 'sites_usage_unavailable' && retryAfterMs !== undefined
+        const renewedCooldown =
+          attempt === 1 && usageCooldown && retryAfterMs <= remainingUsageWaitMs
         if (
           preMutationDelays &&
-          attempt < preMutationDelays.length &&
+          (attempt < preMutationDelays.length || renewedCooldown) &&
           !signal?.aborted &&
-          (retryAfterMs === undefined || retryAfterMs <= MAX_UPLOAD_WAIT_MS)
+          (retryAfterMs === undefined || retryAfterMs <= maxWaitMs)
         ) {
+          if (attempt === 0 && signal && usageCooldown) {
+            const budget = this.context.getStore()?.forPublish
+              ? PUBLISH_USAGE_WAIT_BUDGET_MS
+              : maxWaitMs
+            remainingUsageWaitMs = budget - retryAfterMs
+          }
           const waitMs =
             this.options.preMutationRetryDelayMs ??
             retryAfterMs ??
@@ -345,7 +456,11 @@ export class SitesClient {
             'Each site environment includes one database and one storage bucket. Reuse the existing binding.',
           variable_limit:
             'This project has reached its limit of 25 environment variables across Preview and Production. Replace or delete an existing variable.',
-          deploy_required: 'Deploy this environment first.',
+          // Four server sentences name what needed the deploy (secrets,
+          // publishing, a domain). Keep them: the fixed one is for an older
+          // server and says the least of the five.
+          deploy_required:
+            data.message ?? 'Deploy this environment first.',
           site_content_refused:
             data.message ??
             'This site was not published because it appears to break the Freebuff hosting rules. If you think this is a mistake, contact support@freebuff.com.',
@@ -355,6 +470,36 @@ export class SitesClient {
           binding_exists:
             'That name is already used by a database or storage binding.',
           secret_not_found: 'This variable no longer exists. Refresh the list.',
+          // A 404 that names something the owner owns. Without an entry here
+          // the server's own sentence is dropped and the generic 404 text
+          // below is shown instead — "Sites is not enabled on this backend, or
+          // this site was not found" — which is wrong twice over: Sites is
+          // enabled, and for `environment_not_found` the site exists too.
+          // 2026-12-21: `environment_not_found` alone refused 1,053 requests
+          // from 149 owners in three days, almost all of them `GET environment`
+          // and `GET operations` polls, and every one of those owners read that
+          // sentence. Both environments are created with the site, so this code
+          // means the site is gone or belongs to another account, never that a
+          // deploy is missing.
+          environment_not_found:
+            'Freebuff could not find that site environment on your account. The site may have been deleted, or this project is pointing at a site from another account. Open Sites and reconnect the project.',
+          site_not_found:
+            'Freebuff could not find that site on your account. It may have been deleted. Open Sites to see your sites.',
+          operation_not_found:
+            'That deployment is no longer on record for this environment. Open Sites to see its latest deployment.',
+          binding_not_found:
+            'That database or storage binding no longer exists on this environment. Refresh the list and try again.',
+          table_not_found:
+            'That table no longer exists in this database. Refresh the list and try again.',
+          // The server names the domain's own next step.
+          domain_not_found:
+            data.message ??
+            'That domain is no longer connected to this environment. Refresh the list and try again.',
+          // A 502, so the generic text asks for an immediate retry; the server
+          // says what is still clearing and the deletion is already recorded.
+          site_deletion_failed:
+            data.message ??
+            'Deleting this site did not finish. Nothing of it was lost — try again in a few minutes.',
           // The server's refusal says which operation holds the environment and
           // what to do: wait for it, retry in so many minutes, or ask support.
           environment_busy:
@@ -364,18 +509,34 @@ export class SitesClient {
             data.message ??
             'An earlier operation on this site never reported its result, so deletion is held until it is reconciled. Contact support@freebuff.com to have the site removed.',
           site_deleting: 'This site is being deleted.',
+          site_deletion_delayed:
+            data.message ??
+            'An unfinished upload is still clearing from this site’s storage. Delete it again in a day.',
           subdomain_taken: 'This subdomain is already taken. Try another name.',
           subdomain_unavailable: "That name isn't available. Choose a different domain.",
           invalid_subdomain: data.message ?? 'Use 1–63 letters, numbers or hyphens. Start and end with a letter or number. Some names are reserved.',
           production_subdomain_only: 'Switch to Production to customize your Freebuff address.',
           invalid_domain: 'Enter a subdomain such as www.example.com, without a URL or path. Root domains and platform domains are not supported.',
-          domain_claimed: 'This domain is already connected or being verified. Remove it from the other site or contact support to recover access.',
+          // The server names the site when it is one of the owner's own.
+          domain_claimed:
+            data.message ??
+            'This domain is already connected or being verified. Remove it from the other site, or contact support to recover access.',
           domain_limit: 'Remove the existing domain before connecting another.',
           domain_not_ready: 'Wait for DNS and HTTPS verification before making this domain primary.',
           domain_dns_unavailable: 'DNS could not be checked. Try again shortly.',
-          domain_dns_changed: 'Restore the active domain’s DNS or remove it to return to the Freebuff URL.',
+          domain_dns_changed: data.message ?? 'Restore the active domain’s DNS or remove it to return to the Freebuff URL.',
+          domain_dns_proxied:
+            data.message ??
+            'This domain is proxied by Cloudflare, which hides its CNAME. Set the record to DNS only (grey cloud), or use the TXT fallback. The site keeps serving on it.',
+          domain_registration_not_ready:
+            'The DNS is right; this domain’s HTTPS registration is still settling. The site keeps serving on it — check again in a few minutes.',
+          domain_registration_replacing:
+            data.message ??
+            'Cloudflare has not released this address from its previous HTTPS registration yet. That can take days; your DNS is not the problem, and the check runs again on its own.',
           domain_reconciliation_required: 'A provider registration needs reconciliation. Contact support before retrying.',
           domains_not_configured: 'Custom-domain hosting is not configured for this deployment.',
+          // Names the field that failed, so the deploy can be corrected.
+          invalid_request: data.message ?? 'Sites rejected this request as invalid.',
           // Our own limit refusals name the limit; they carry no request value.
           site_too_large: data.message ?? 'This site is over a hosting size limit.',
           sites_upload_rate_limited:
@@ -407,11 +568,21 @@ export class SitesClient {
             'Auth registration was removed, disabled, or its callback changed. Enable auth again before deploying.',
           site_auth_disabled: 'This environment does not use Freebuff Auth.',
           sites_auth_not_configured: 'Sites auth is not configured on this backend.',
+          // Keep the server's sentence: it is the only one that knows when
+          // the cap frees. The cap counts the operations of the last rolling
+          // 24 hours, so "try again tomorrow" was wrong in both directions -
+          // a cap reached at 23:50 is still refused all through the next day.
+          // 2026-12-21: 992 refusals from 24 owners in a day, almost all
+          // `POST deployments`.
           operation_limit:
-            'This environment reached the daily Sites mutation limit (100 per day). Try again tomorrow.',
+            data.message ??
+            'This environment has used all 100 Sites changes allowed in any 24 hours. The window rolls rather than resetting at midnight, so the next change frees as the oldest of them passes 24 hours old.',
           idempotency_conflict:
-            'This project id or request id was already used with different parameters.',
-          project_id_unavailable: 'Choose a different site id.',
+            'This project id or request id was already used with different parameters. Check whether the earlier request went through. If this change is still needed, send it with a new id.',
+          // The server names a free site id, because the caller minted the
+          // taken one itself and has no other source of one.
+          project_id_unavailable:
+            data.message ?? 'Choose a different site id.',
           production_domain_only:
             'Custom domains connect to Production. Preview keeps its Freebuff URL.',
           domain_removing:
@@ -427,6 +598,12 @@ export class SitesClient {
           invalid_asset_config:
             'Asset headers and redirects must be valid UTF-8 text.',
           body_too_large: 'Request body exceeds the Sites limit.',
+          // Keep the server's sentence: the generic 502 text ("temporarily
+          // unavailable, try again shortly") asks for a retry that can never
+          // work, because the page is simply larger than Sites reads at once.
+          sites_data_too_large:
+            data.message ??
+            'This page of data is larger than the 2 MB Sites reads at once, so it cannot be shown here. Read the table from your own site, or keep its large values in a storage bucket instead.',
           account_suspended: 'Your account is suspended.',
           account_deleting: 'Account deletion is in progress.',
         }
@@ -531,6 +708,12 @@ export class SitesClient {
       )
     }
   }
+  publishReader(signal: AbortSignal, context?: SiteRequestContext) {
+    return (parts: string[]) => {
+      const read = () => this.read(parts, undefined, signal)
+      return context ? this.context.run({ origin: context }, read) : read()
+    }
+  }
   async read(
     parts: string[],
     query = new URLSearchParams(),
@@ -612,14 +795,12 @@ export class SitesClient {
   ) {
     for (let attempt = 1; ; attempt++) {
       try {
-        // A 16 MiB request on a slow uplink takes minutes.
         return await this.request(
           path + '/assets/upload',
           'POST',
           { files },
           undefined,
           signal,
-          5 * 60_000,
         )
       } catch (error) {
         signal?.throwIfAborted()
@@ -628,7 +809,8 @@ export class SitesClient {
           attempt >= UPLOAD_ATTEMPTS ||
           !(
             [429, 502, 503].includes(error.status) &&
-            (error.retryAfterMs ?? 0) <= MAX_UPLOAD_WAIT_MS
+            (error.retryAfterMs ?? 0) <=
+              maxRetryWaitMs(error.status, error.serverCode, signal)
           )
         )
           throw error
@@ -667,7 +849,26 @@ export class SitesClient {
     )
     if (!hashed.length || bundle.assetsDirectory === undefined)
       return deployment
+    // The server counts all decoded bytes in the deployment together. Worker
+    // modules, private cache and asset rules already occupy part of the body.
+    const fixedBytes = [
+      ...deployment.modules,
+      ...(deployment.cache ?? []),
+      ...deployment.assets!,
+    ].reduce(
+      (sum, file) =>
+        sum +
+        (file.contentBase64 === undefined
+          ? 0
+          : Buffer.byteLength(file.contentBase64, 'base64')),
+      0,
+    )
+    const remaining = SITE_MAX_INLINE_BYTES - fixedBytes
+    const assetBytes = (files: SiteAssetEntry[]) =>
+      files.reduce((sum, file) => sum + file.size, 0)
+    const total = assetBytes(hashed)
     const inlineAll = async () => {
+      if (total > remaining) throw invalid(SITE_INLINE_TOO_LARGE_MESSAGE)
       const read = new Map(
         (await this.readAssets(cwd, bundle, hashed))
           .flat()
@@ -683,10 +884,7 @@ export class SitesClient {
         }),
       }
     }
-    if (
-      hashed.reduce((sum, asset) => sum + asset.size, 0) <=
-      SITE_WHOLE_DEPLOY_BYTES
-    )
+    if (total <= SITE_WHOLE_DEPLOY_BYTES && total <= remaining)
       return inlineAll()
     let plan: z.infer<typeof planSchema>
     try {
@@ -716,12 +914,16 @@ export class SitesClient {
           throw invalid('Sites asked for a file this deployment does not have.')
         return asset ? [asset] : []
       })
-    for (const chunk of siteUploadChunks(listed(plan.missing))) {
+    // Content review needs these bytes even if hosting already has the files.
+    const required = listed(plan.inline)
+    if (assetBytes(required) > remaining)
+      throw invalid(SITE_INLINE_TOO_LARGE_MESSAGE)
+    for (const chunk of siteMissingAssetChunks(listed(plan.missing))) {
       const [files] = await this.readAssets(cwd, bundle, chunk)
       await this.uploadChunk(path, files, signal)
     }
     const inline = new Map(
-      (await this.readAssets(cwd, bundle, listed(plan.inline)))
+      (await this.readAssets(cwd, bundle, required))
         .flat()
         .map((file) => [file.path, file.contentBase64]),
     )
@@ -742,7 +944,7 @@ export class SitesClient {
     context?: SiteRequestContext,
   ) {
     const run = () => this.runTool(tool, raw, cwd, mode, signal)
-    return context ? this.context.run(context, run) : run()
+    return this.context.run({ origin: context, forPublish: mode === 'publish' }, run)
   }
   private async runTool(
     tool: string,
@@ -778,10 +980,14 @@ export class SitesClient {
           .strict()
           .parse(raw)
         const prepare = this.options.prepareNext ?? prepareNextSite
+        // The Publish button selects this mode. Tool arguments cannot
+        // opt out of preparing the cache for an explicit local preview.
+        const forPublish = mode === 'publish'
         return await preparing(() =>
-          args.realtime
+          args.realtime || forPublish
             ? prepare(cwd, args.projectDirectory ?? '.', signal, {
-                realtime: true,
+                realtime: args.realtime,
+                ...(forPublish ? { forPublish: true } : {}),
               })
             : prepare(cwd, args.projectDirectory ?? '.', signal),
         )

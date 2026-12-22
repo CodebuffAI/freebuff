@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   mkdir,
@@ -12,13 +13,19 @@ import {
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { SITE_MAX_INLINE_BYTES } from '../assets'
+import { SitesClient } from '../client'
 import { bundleSite } from '../local-files'
+import { sitePublishFailureReason } from '../publish-events'
 import { withNodeStdinProbe } from './node-transport-fixture'
 import {
   NEXT_ADAPTER_VERSION,
   NEXT_WRANGLER_VERSION,
   nextInstallInvocation,
   nextPreparationEnvironment,
+  nextPreparationScript,
+  parseNextBuildIssue,
+  parseNextPreparationError,
   prepareNextSite,
   stopPreparation,
 } from '../next-prepare'
@@ -57,7 +64,12 @@ test('Windows package shims use only fixed install words while native builds rem
   )
 })
 
-async function fixture() {
+async function fixture({
+  previewSeedExit = 0,
+  workerBytes = 0,
+  buildError = '',
+  buildScript = 'next build',
+} = {}) {
   const root = await mkdtemp(join(tmpdir(), 'next-prepare-'))
   roots.push(root)
   await writeFile(
@@ -65,7 +77,7 @@ async function fixture() {
     JSON.stringify({
       name: 'app',
       dependencies: { next: '16.4.1' },
-      scripts: { build: 'next build' },
+      scripts: { build: buildScript },
     }),
   )
   await writeFile(
@@ -101,7 +113,15 @@ async function fixture() {
     join(adapter, 'index.js'),
     `
     import {mkdir,writeFile} from 'node:fs/promises';
-    if(process.argv.includes('populateCache')) process.exit(0);
+    import {existsSync} from 'node:fs';
+    import {pathToFileURL} from 'node:url';
+    if(process.argv.includes('populateCache')) process.exit(${previewSeedExit});
+    if(${!!buildError} && process.argv.includes('freebuff.open-next.config.ts')) {
+      console.error(${JSON.stringify(buildError)});
+      process.exit(1);
+    }
+    // Like the pinned OpenNext adapter, require a config in the app directory.
+    if(!existsSync('next.config.ts')) await import(pathToFileURL('next.config.mjs').href);
     for(const path of ['.next','.open-next/assets/_next/static','.open-next/cache/build-123','.open-next/cache/__fetch/build-123']) await mkdir(path,{recursive:true});
     await writeFile('.next/BUILD_ID','build-123');
     await writeFile('.next/prerender-manifest.json',JSON.stringify({preview:{previewModeId:'a'.repeat(32)}}));
@@ -118,12 +138,15 @@ async function fixture() {
   await writeFile(
     join(wrangler, 'wrangler.js'),
     `
-    import {mkdir,copyFile,readFile} from 'node:fs/promises';
+    import {mkdir,copyFile,readFile,writeFile} from 'node:fs/promises';
     if(!process.argv.includes('--dry-run')) process.exit(9);
     const out=process.argv[process.argv.indexOf('--outdir')+1];
     await mkdir(out,{recursive:true});
     const config=JSON.parse(await readFile(process.argv[process.argv.indexOf('--config')+1],'utf8'));
-    await copyFile(config.main,out+'/deploy-entry.js');
+    if (${workerBytes} && !process.argv.includes('--minify')) {
+      const code = await readFile(config.main,'utf8');
+      await writeFile(out+'/deploy-entry.js',code.padEnd(${workerBytes}));
+    } else await copyFile(config.main,out+'/deploy-entry.js');
   `,
   )
   return root
@@ -142,6 +165,251 @@ test.skipIf(process.platform === 'win32')(
     expect((await bundleSite(root, result.manifestPath)).realtime).toBe(true)
   },
 )
+
+async function preparedConfig(root: string, file = 'freebuff.open-next.config.ts') {
+  // Load the generated config as the adapter would, including its overrides.
+  const adapter = join(root, 'node_modules/@opennextjs/cloudflare')
+  await writeFile(
+    join(adapter, 'package.json'),
+    JSON.stringify({
+      type: 'module',
+      exports: { '.': './index.js', './*': './dist/api/*.js' },
+    }),
+  )
+  await writeFile(
+    join(adapter, 'index.js'),
+    'export const defineCloudflareConfig = () => ({});',
+  )
+  await writeFile(
+    join(adapter, 'index.d.ts'),
+    'export function defineCloudflareConfig(options: unknown): { default: object; cloudflare: object };',
+  )
+  // The pinned adapter exposes these subpaths through package exports only.
+  for (const [dir, name] of [
+    ['incremental-cache', 'r2-incremental-cache'],
+    ['queue', 'do-queue'],
+    ['tag-cache', 'do-sharded-tag-cache'],
+  ] as const) {
+    const folder = join(adapter, 'dist/api/overrides', dir)
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, name + '.js'), 'export default () => ({});')
+    await writeFile(
+      join(folder, name + '.d.ts'),
+      'export default function override(options: unknown): object;',
+    )
+  }
+  const config = await import(pathToFileURL(join(root, file)).href)
+  return config.default
+}
+
+test.each(['ts', 'js', 'mjs'])(
+  'Publish loads open-next.config.%s under strict TypeScript settings',
+  async (ext) => {
+    const root = await fixture()
+    const pkg = join(root, 'package.json')
+    await writeFile(
+      pkg,
+      JSON.stringify({
+        ...JSON.parse(await readFile(pkg, 'utf8')),
+        type: 'module',
+      }),
+    )
+    const config = join(root, 'open-next.config.' + ext)
+    await writeFile(
+      config,
+      'export default { default: {}, buildCommand: "npm run custom" }',
+    )
+    await prepareNextSite(root, '.', undefined, { forPublish: true })
+
+    expect((await preparedConfig(root)).buildCommand).toBe('npm run custom')
+
+    // Next checks the generated wrapper along with the project's own .ts files.
+    const ts = await import('typescript')
+    // A tsc step before Next can still use the older node resolver.
+    for (const moduleResolution of [
+      ts.ModuleResolutionKind.Bundler,
+      ts.ModuleResolutionKind.Node10,
+      ts.ModuleResolutionKind.NodeNext,
+    ]) {
+      const program = ts.createProgram(
+        [join(root, 'freebuff.open-next.config.ts')],
+        {
+          module:
+            moduleResolution === ts.ModuleResolutionKind.NodeNext
+              ? ts.ModuleKind.NodeNext
+              : ts.ModuleKind.ESNext,
+          moduleResolution,
+          noEmit: true,
+          strict: true,
+          allowJs: false,
+          noPropertyAccessFromIndexSignature: true,
+          lib: ['lib.es5.d.ts'],
+          types: [],
+          skipLibCheck: true,
+        },
+      )
+      expect(
+        program.getSemanticDiagnostics().map((d) => d.messageText),
+      ).toEqual([])
+      if (ext === 'ts') expect(program.getSourceFile(config)).toBeDefined()
+    }
+  },
+)
+
+test('OpenNext does not invoke its own build script or replace a project build command', async () => {
+  const build = 'opennextjs-cloudflare build'
+  const prepare = async (scripts: Record<string, string>, command?: string) => {
+    const root = await fixture()
+    const pkg = join(root, 'package.json')
+    const original = JSON.stringify({
+      dependencies: { next: '16.4.1' },
+      scripts,
+    })
+    await writeFile(pkg, original)
+    if (command)
+      await writeFile(
+        join(root, 'open-next.config.ts'),
+        `export default { buildCommand: ${JSON.stringify(command)} }`,
+      )
+    await prepareNextSite(root, '.', undefined, { forPublish: true })
+    expect(await readFile(pkg, 'utf8')).toBe(original)
+
+    return (await preparedConfig(root)).buildCommand
+  }
+  const command = await prepare({ build })
+  expect(command).toMatch(
+    /^(?:node|bun --no-env-file) node_modules\/next\/dist\/bin\/next build$/,
+  )
+  for (const runner of ['npx', 'pnpm exec'])
+    expect(await prepare({ build: `${runner} ${build}` })).toBe(command)
+  expect(
+    await prepare({ build: `npx ${build} --config custom` }),
+  ).toBeUndefined()
+  expect(await prepare({ build }, 'npm run custom')).toBe('npm run custom')
+  expect(await prepare({ build, prebuild: 'npm run check' })).toBeUndefined()
+  expect(await prepare({ build, postbuild: 'npm run check' })).toBeUndefined()
+  expect(await prepare({ build: build + ' && npm run check' })).toBeUndefined()
+  expect(await prepare({ build: 'next build' })).toBeUndefined()
+
+  const legacy = 'next build --no-lint'
+  expect(await prepare({ build: legacy })).toBe(command)
+  expect(await prepare({ build: 'npx ' + legacy })).toBe(command)
+  expect(await prepare({ build: 'pnpm exec ' + legacy })).toBe(command)
+  expect(await prepare({ build: 'npx next@15 build --no-lint' })).toBeUndefined()
+  expect(await prepare({ build: 'npx ' + legacy + ' && npm run check' })).toBeUndefined()
+  expect(await prepare({ build: legacy }, 'npm run custom')).toBe('npm run custom')
+  expect(await prepare({ build: legacy, prebuild: 'npm run lint' })).toBeUndefined()
+  expect(await prepare({ build: 'eslint . && ' + legacy })).toBeUndefined()
+  expect(await prepare({ build: legacy + ' --debug' })).toBeUndefined()
+})
+
+test('Next 16 can use the configured webpack build without replaying custom scripts or ordinary failures', async () => {
+  const buildError =
+    'ERROR: This build is using Turbopack, with a `webpack` config and no `turbopack` config.'
+  const root = await fixture({ buildError })
+  const publish = (dir: string) =>
+    prepareNextSite(dir, '.', undefined, { forPublish: true })
+  const pkg = join(root, 'package.json')
+  const original = await readFile(pkg, 'utf8')
+  await publish(root)
+  expect(await readFile(pkg, 'utf8')).toBe(original)
+  const config = await preparedConfig(
+    root,
+    'freebuff-sites-build/webpack.config.mjs',
+  )
+  expect(config.buildCommand).toMatch(
+    /^(?:node|bun --no-env-file) node_modules\/next\/dist\/bin\/next build --webpack$/,
+  )
+
+  // A package runner can launch Next directly or via our OpenNext wrapper.
+  const buildScript = 'opennextjs-cloudflare build'
+  for (const build of [
+    buildScript,
+    'next build --no-lint',
+    'npx next build --no-lint',
+    'npx next build',
+    'npm exec -- next build',
+  ]) {
+    const project = await fixture({ buildError, buildScript: build })
+    await publish(project)
+    expect(
+      (await preparedConfig(project, 'freebuff-sites-build/webpack.config.mjs'))
+        .buildCommand,
+    ).toBe(config.buildCommand)
+  }
+
+  for (const build of [
+    'npx next build --debug',
+    'npx next build && npm run check',
+  ]) {
+    const project = await fixture({ buildError, buildScript: build })
+    await expect(publish(project)).rejects.toThrow('building Next.js')
+  }
+
+  // An explicit OpenNext command must never be replaced by the retry.
+  const override = await fixture({ buildError, buildScript })
+  await writeFile(
+    join(override, 'open-next.config.ts'),
+    'export default { buildCommand: "npm run custom" }',
+  )
+  await expect(publish(override)).rejects.toThrow('building Next.js')
+
+  const custom = await fixture({ buildError })
+  const project = JSON.parse(original)
+  project.scripts.prebuild = 'npm run generate'
+  await writeFile(join(custom, 'package.json'), JSON.stringify(project))
+  await expect(publish(custom)).rejects.toThrow('building Next.js')
+  const broken = await fixture({ buildError: 'Failed to compile' })
+  await expect(publish(broken)).rejects.toThrow('building Next.js')
+})
+
+test('Publish fits the Worker and private Next.js cache together without dropping entries', async () => {
+  // The ordinary Worker fits with either the rules or the private cache alone.
+  const root = await fixture({ workerBytes: SITE_MAX_INLINE_BYTES - 96 })
+  const result = await prepareNextSite(root, '.', undefined, { forPublish: true })
+  const bundle = await bundleSite(root, result.manifestPath)
+  expect(bundle.modules.map((m) => m.name)).toEqual(['deploy-entry.js'])
+  const entries = bundle.cache?.map((entry) =>
+    Buffer.from(entry.contentBase64, 'base64').toString(),
+  )
+  expect(entries?.sort()).toEqual([
+    '{"data":"private fetch cache"}',
+    '{"html":"private prerender"}',
+  ])
+  expect(bundle.assets?.map((asset) => asset.path)).toEqual([
+    '/_headers',
+    '/_next/static/app.js',
+  ])
+})
+
+test('Publish leaves room for pages and scripts required inline with the Worker', async () => {
+  // The Worker, cache and rules fit. Staging cannot remove a review page.
+  const root = await fixture({ workerBytes: SITE_MAX_INLINE_BYTES - 4096 })
+  const page = '<main>' + 'p'.repeat(8192) + '</main>'
+  await mkdir(join(root, '.open-next/assets'), { recursive: true })
+  await writeFile(join(root, '.open-next/assets/index.html'), page)
+  const result = await prepareNextSite(root, '.', undefined, { forPublish: true })
+  const bundle = await bundleSite(root, result.manifestPath)
+  const files = [...bundle.modules, ...bundle.cache!, ...bundle.assets!]
+  const bytes = files.reduce(
+    (sum, file) => sum + Buffer.from(file.contentBase64, 'base64').length,
+    0,
+  )
+  expect(bytes).toBeLessThanOrEqual(SITE_MAX_INLINE_BYTES)
+  expect(bundle.cache).toHaveLength(2)
+  const index = bundle.assets?.find((asset) => asset.path === '/index.html')
+  expect(index?.contentBase64).toBe(Buffer.from(page).toString('base64'))
+})
+
+test('a Next app using framework defaults can publish without keeping a config file', async () => {
+  const root = await fixture()
+  await rm(join(root, 'next.config.ts'))
+  const result = await prepareNextSite(root, '.', undefined, { forPublish: true })
+  expect((await bundleSite(root, result.manifestPath)).runtime).toBe('opennext')
+  await expect(readFile(join(root, 'next.config.mjs'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  })
+})
 
 test('prepares the same private cache and public artifact contract without replacing user configs', async () => {
   const root = await fixture()
@@ -245,6 +513,117 @@ test.skipIf(process.platform === 'win32')(
 // ~/.bun/bin, off the PATH Desktop started with. OpenNext's build then runs "bun run build" by
 // name, so finding Bun for the install alone is not enough.
 const node = Bun.which('node')
+
+// Real Node subprocesses exercise executable lookup with a different PATH
+// and restored bin links in each workspace, which can take over a second.
+test.skipIf(!node || process.platform === 'win32')(
+  'Publish can launch a plain, installed Next build without a package runner or bin link',
+  async () => {
+    const prepare = async (
+      missing: 'runner' | 'link' | 'execute-bit' | 'neither',
+      scripts: Record<string, string> = { build: 'next build' },
+      options: { preview?: boolean; customConfig?: boolean } = {},
+    ) => {
+      const root = await fixture()
+      const pkg = JSON.stringify({ dependencies: { next: '16.4.1' }, scripts })
+      await writeFile(join(root, 'package.json'), pkg)
+      await writeFile(join(root, 'yarn.lock'), '# yarn lockfile v1\n')
+      const cli = join(root, 'node_modules/next/dist/bin')
+      await mkdir(cli, { recursive: true })
+      await writeFile(join(cli, 'next'), 'process.exit(0)', {
+        mode: missing === 'execute-bit' ? 0o644 : 0o755,
+      })
+      const bin = join(root, 'node_modules/.bin')
+      await mkdir(bin)
+      if (missing !== 'link') await symlink(join(cli, 'next'), join(bin, 'next'))
+      const path = join(root, 'path')
+      await mkdir(path)
+      await symlink(node!, join(path, 'node'))
+      if (missing !== 'runner') await symlink(node!, join(path, 'yarn'))
+      if (options.customConfig)
+        await writeFile(join(root, 'open-next.config.ts'), 'export default {}')
+      const result = spawnSync(node!, ['--input-type=module', '-'], {
+        cwd: root,
+        input: nextPreparationScript(options.preview ? {} : { forPublish: true }),
+        encoding: 'utf8',
+        env: { ...nextPreparationEnvironment(process.env), PATH: path },
+      })
+      expect(result.status).toBe(0)
+      expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(pkg)
+      return (await preparedConfig(root)).buildCommand
+    }
+    const cli = 'node node_modules/next/dist/bin/next build'
+    expect(await prepare('runner')).toBe(cli)
+    expect(await prepare('link')).toBe(cli)
+    expect(await prepare('execute-bit')).toBe(cli)
+    for (const flag of ['--webpack', '--turbopack', '--turbo']) {
+      const build = 'next build ' + flag
+      expect(await prepare('link', { build })).toBe(cli + ' ' + flag)
+    }
+    expect(await prepare('link', { build: 'npx next build --webpack' })).toBe(
+      cli + ' --webpack',
+    )
+    expect(
+      await prepare('link', { build: 'npx next@15 build --webpack' }),
+    ).toBeUndefined()
+    expect(await prepare('link', { build: 'next build --webpack && verify' })).toBeUndefined()
+    expect(await prepare('neither')).toBeUndefined()
+    expect(
+      await prepare('runner', { build: 'next build', prebuild: 'check' }),
+    ).toBeUndefined()
+    expect(await prepare('link', { build: 'next build && verify' })).toBeUndefined()
+    expect(await prepare('link', undefined, { preview: true })).toBeUndefined()
+    expect(
+      await prepare('runner', undefined, { customConfig: true }),
+    ).toBeUndefined()
+  },
+)
+
+function failedBuild(root: string, publish: boolean) {
+  const result = spawnSync(node!, ['--input-type=module', '-'], {
+    cwd: root,
+    input: nextPreparationScript(publish ? { forPublish: true } : {}),
+    encoding: 'utf8',
+    env: nextPreparationEnvironment(process.env),
+  })
+  expect(result.status).toBe(1)
+  return result
+}
+
+test.skipIf(!node)('a failed Publish reports only a fixed category from the private Next build log', async () => {
+  const detail = 'private-module-name'
+  const root = await fixture({
+    buildError: "Module not found: Can't resolve '" + detail + "'\nFREEBUFF_NEXT_BUILD_ISSUE:" + detail,
+  })
+  for (const publish of [true, false]) {
+    const result = failedBuild(root, publish)
+    expect(result.stdout + result.stderr).not.toContain(detail)
+    expect(parseNextPreparationError(result.stdout)).toContain('building Next.js')
+    expect(parseNextBuildIssue(result.stdout)).toBe(publish ? 'module_missing' : undefined)
+  }
+  expect(parseNextBuildIssue('FREEBUFF_NEXT_BUILD_ISSUE:module_missing/' + detail)).toBeUndefined()
+  expect(parseNextBuildIssue('FREEBUFF_NEXT_BUILD_ISSUE:constructor')).toBeUndefined()
+})
+
+test.skipIf(!node)('Next diagnostics prefer the specific failure, then the last OpenNext phase', async () => {
+  const app = 'OpenNext — Building Next.js app'
+  const bundle = app + '\nOpenNext — Generating bundle'
+  for (const [log, issue] of [
+    [app, 'app_build'],
+    [bundle, 'bundle'],
+    [bundle + "\nENOENT: no such file or directory, open '/private-detail/.next/standalone/.next/server/pages-manifest.json'", 'standalone_manifest'],
+    [bundle + '\nModule not found: private-detail', 'module_missing'],
+    [app + "\nerror: unknown option '--private-detail'", 'cli_option'],
+    ['private-detail', 'other'],
+  ] as const) {
+    const root = await fixture({ buildError: log })
+    const result = failedBuild(root, true)
+    expect(result.stdout + result.stderr).not.toContain('private-detail')
+    expect(parseNextBuildIssue(result.stdout)).toBe(issue)
+    expect(sitePublishFailureReason(parseNextPreparationError(result.stdout)!)).toBe('next_failed_build')
+  }
+})
+
 test.skipIf(process.platform === 'win32' || !node)(
   'a Bun project installs and builds with a Bun that is in ~/.bun/bin but not on PATH',
   async () => {
@@ -360,6 +739,15 @@ test('refuses to overwrite an existing deployment config or unrelated output dir
   const second = await fixture()
   await mkdir(join(second, 'freebuff-sites-build'))
   await writeFile(join(second, 'freebuff-sites-build/notes.txt'), 'user notes')
+  const result = await prepareNextSite(second)
+  const config = JSON.parse((await readFile(join(second, result.localWranglerConfigPath), 'utf8')).split('\n').slice(1).join('\n'))
+  const local = await import(pathToFileURL(join(second, config.main)).href)
+  expect(local.DOQueueHandler).toBeDefined()
+  expect(await readFile(join(second, config.assets.directory, '_next/static/app.js'), 'utf8')).toContain('public')
+  expect((await bundleSite(second, result.manifestPath)).cache?.length).toBe(2)
+  expect(await readFile(join(second, 'freebuff-sites-build/notes.txt'), 'utf8')).toBe('user notes')
+  // An unmarked fallback also belongs to the person. Never take it over.
+  await rm(join(second, 'freebuff-publish/freebuff-sites-build/.freebuff-generated'))
   await expect(prepareNextSite(second)).rejects.toThrow(
     'not created by Freebuff',
   )
@@ -513,13 +901,40 @@ test('rejects projects outside the workspace and leaves credentials out of build
   })
 })
 
+test.skipIf(!node)('a fresh npm app with an unsupported Next pin gets the upgrade repair before installation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'next-pin-'))
+  roots.push(root)
+  const reason = async (next: string) => {
+    const pkg = JSON.stringify({ dependencies: { next } })
+    await writeFile(join(root, 'package.json'), pkg)
+    // Without npm on PATH, anything left to the resolver fails at installation.
+    const result = spawnSync(node!, ['--input-type=module', '-'], {
+      cwd: root,
+      input: nextPreparationScript({ forPublish: true }),
+      encoding: 'utf8',
+      env: { ...nextPreparationEnvironment(process.env), PATH: root },
+    })
+    expect(result.status).toBe(1)
+    expect(await readFile(join(root, 'package.json'), 'utf8')).toBe(pkg)
+    return sitePublishFailureReason(parseNextPreparationError(result.stdout)!)
+  }
+  expect(await reason('16.3.8')).toBe('next_version_unsupported')
+  expect(await reason('^16.3.8')).toBe('next_failed_install_adapter')
+  expect(await reason('16.4.1')).toBe('next_failed_install_adapter')
+})
+
 test('unsupported installed Next versions produce an upgrade error before installing or building', async () => {
   const root = await fixture()
-  await writeFile(
-    join(root, 'node_modules/next/package.json'),
-    JSON.stringify({ name: 'next', version: '14.2.0', main: 'index.js' }),
-  )
-  await expect(prepareNextSite(root)).rejects.toThrow('Update Next.js')
+  for (const version of ['14.2.0', '15.5.28', '15.6.0', '16.4.0', '17.0.0']) {
+    await writeFile(
+      join(root, 'node_modules/next/package.json'),
+      JSON.stringify({ name: 'next', version, main: 'index.js' }),
+    )
+    const result = await prepareNextSite(root).catch((error: Error) =>
+      sitePublishFailureReason(error.message),
+    )
+    expect(result).toBe('next_version_unsupported')
+  }
   expect(
     (
       JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
@@ -625,6 +1040,37 @@ test.skipIf(process.platform === 'win32')(
     }
   },
 )
+
+test('a broken local preview cache does not block Publish or drop its private cache records', async () => {
+  const root = await fixture({ previewSeedExit: 42 })
+  await expect(prepareNextSite(root)).rejects.toThrow(
+    'seeding the local preview cache',
+  )
+  const client = new SitesClient({
+    host: 'https://example.invalid',
+    originApp: 'desktop',
+    getToken: () => undefined,
+  })
+  const result = await client.runToolWithContext(
+    'sites_prepare_next',
+    {},
+    root,
+    'publish',
+  )
+  if (
+    !result ||
+    typeof result !== 'object' ||
+    !('manifestPath' in result) ||
+    typeof result.manifestPath !== 'string'
+  )
+    throw new Error('Missing Next.js manifest')
+  const bundle = await bundleSite(root, result.manifestPath)
+  expect(bundle.cache).toHaveLength(2)
+  expect(bundle.assets?.map((asset) => asset.path)).toEqual([
+    '/_headers',
+    '/_next/static/app.js',
+  ])
+})
 
 test('a Next.js build without an .open-next/cache directory succeeds with an empty cache manifest', async () => {
   const root = await fixture()

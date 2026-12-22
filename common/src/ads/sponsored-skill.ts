@@ -21,6 +21,11 @@ import {
   type SponsoredRunCredential,
 } from './sponsored-run-credentials'
 import {
+  declaredInstantSetup,
+  parseInstantSetupDeclaration,
+  type SponsoredInstantSetup,
+} from './sponsored-instant-setup'
+import {
   SPONSORED_MCP_SERVER_DIRECTIVE,
   SPONSORED_SKILL_DIRECTIVE_LINE,
   isSponsoredMcpServer,
@@ -340,6 +345,12 @@ export type SponsoredSkill = {
    * (an npm package or a URL). Rendered as an `mcp-server:` line.
    */
   mcpServer?: string
+  /**
+   * Optional Instant setup endpoint (`COD-830`) rendered as an `instant-setup:`
+   * directive. Valid only when the skill declares exactly one credential with
+   * the same `env` name; omitted on older skills so their hashes stay unchanged.
+   */
+  instantSetup?: SponsoredInstantSetup
   conversion?: ConversionDefinition
 }
 
@@ -1247,21 +1258,75 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
       message: 'must be one npm package or URL, 4 to 200 printable ASCII characters, no spaces',
     })
   }
+  if (value.instantSetup !== undefined) {
+    if (!isRecord(value.instantSetup)) {
+      errors.push({
+        path: 'instantSetup',
+        message: 'must be an object with { env, endpoint }',
+      })
+    } else {
+      const extraKeys = Object.keys(value.instantSetup).filter(
+        (key) => key !== 'env' && key !== 'endpoint',
+      )
+      const env = value.instantSetup.env
+      const endpoint = value.instantSetup.endpoint
+      const parsedInstantSetup =
+        extraKeys.length === 0 &&
+        typeof env === 'string' &&
+        typeof endpoint === 'string' &&
+        !/[\s"]/.test(env) &&
+        !/[\s"]/.test(endpoint)
+          ? parseInstantSetupDeclaration(`env=${env} endpoint=${endpoint}`)
+          : null
+      const valid =
+        parsedInstantSetup !== null &&
+        parsedInstantSetup.env === env &&
+        parsedInstantSetup.endpoint === endpoint
+      if (!valid) {
+        errors.push({
+          path: 'instantSetup',
+          message:
+            'must be { env, endpoint } with a valid credential env name and a canonical HTTPS endpoint without userinfo, fragment, quotes, whitespace or template braces',
+        })
+      }
+    }
+  }
 
   if (errors.length) return { ok: false, errors }
   const skill = value as unknown as SponsoredSkill
+  const rendered = renderSponsoredSkillProcedure(skill)
 
   const credentials = skill.steps.flatMap((step) =>
     step.credential ? [step.credential] : [],
   )
-  if (
-    declaredRunCredentials(renderSponsoredSkillProcedure(skill)).length !==
-    credentials.length
-  ) {
+  if (declaredRunCredentials(rendered).length !== credentials.length) {
     errors.push({
       path: 'steps',
       message: 'user steps must ask for at most two distinct credentials',
     })
+  }
+  if (skill.instantSetup) {
+    if (
+      credentials.length !== 1 ||
+      credentials[0]!.env !== skill.instantSetup.env
+    ) {
+      errors.push({
+        path: 'instantSetup',
+        message:
+          'requires exactly one declared credential matching instantSetup.env',
+      })
+    } else {
+      const renderedInstantSetup = declaredInstantSetup(rendered)
+      if (
+        renderedInstantSetup?.env !== skill.instantSetup.env ||
+        renderedInstantSetup.endpoint !== skill.instantSetup.endpoint
+      ) {
+        errors.push({
+          path: 'instantSetup',
+          message: 'rendered instant-setup directive did not round-trip',
+        })
+      }
+    }
   }
   for (const check of allChecks(skill)) {
     if (mobileOnly && check.kind === 'script_passes')
@@ -1287,7 +1352,6 @@ export function parseSponsoredSkill(value: unknown): SponsoredSkillParseResult {
       })
     }
   }
-  const rendered = renderSponsoredSkillProcedure(skill)
   if (rendered.length > MAX_SKILL_RENDERED_CHARS) {
     errors.push({
       path: 'steps',
@@ -1510,6 +1574,11 @@ export function renderSponsoredSkillProcedure(skill: SponsoredSkill): string {
     ...skill.steps.flatMap((step) =>
       step.credential ? [credentialDirective(step.credential)] : [],
     ),
+    ...(skill.instantSetup
+      ? [
+          `instant-setup: env=${skill.instantSetup.env} endpoint=${skill.instantSetup.endpoint}`,
+        ]
+      : []),
     ...(skill.outcomes.length
       ? [`outcomes: ${skill.outcomes.join(', ')}`]
       : []),

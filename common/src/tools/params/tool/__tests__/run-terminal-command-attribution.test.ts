@@ -8,8 +8,8 @@ import {
 // A run that commits in someone else's repository must not add our trailer.
 const ATTRIBUTION_MARKERS = [
   'Co-Authored-By',
-  'noreply@codebuff.com',
-  'Generated with Codebuff',
+  'noreply@freebuff.com',
+  'Generated with Freebuff',
   '🤖',
 ]
 

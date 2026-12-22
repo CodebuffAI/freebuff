@@ -1,16 +1,19 @@
 import { afterEach, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  SITE_INLINE_TOO_LARGE_MESSAGE,
+  SITE_MAX_INLINE_BYTES,
   SITE_UPLOAD_CHUNK_FILES,
   SITE_UPLOAD_CHUNK_PATH_BYTES,
   SITE_UPLOAD_TARGET_BYTES,
+  siteMissingAssetChunks,
   siteUploadChunks,
 } from '../assets'
-import { SitesClient } from '../client'
+import { siteRequestTimeoutMs, SitesClient } from '../client'
 import { bundleSiteFiles } from '../local-files'
 
 const MiB = 1024 * 1024
@@ -108,6 +111,18 @@ test('the bundle lists static files by hash and size, and carries asset rules in
   ])
 })
 
+test('large deploys get the upload deadline even when the whole site travels inline', () => {
+  const path = '/site/environments/production'
+  const body = 'a'.repeat(MiB)
+  const deploy = path + '/deployments'
+  expect(siteRequestTimeoutMs(deploy, 'POST', body)).toBe(300_000)
+  expect(siteRequestTimeoutMs(deploy, 'POST', body.slice(1))).toBe(120_000)
+  expect(siteRequestTimeoutMs(path + '/assets/upload', 'POST', '{}')).toBe(
+    300_000,
+  )
+  expect(siteRequestTimeoutMs(path + '/assets', 'POST', body)).toBe(120_000)
+})
+
 test('a small site is still sent whole, in one deploy request', async () => {
   const root = await site({ 'index.html': Buffer.from('<h1>hi</h1>') })
   const { calls, deploy } = hosting()
@@ -119,6 +134,49 @@ test('a small site is still sent whole, in one deploy request', async () => {
       contentBase64: Buffer.from('<h1>hi</h1>').toString('base64'),
     },
   ])
+})
+
+test('a small asset can go by hash when the Worker and required inline files fill the deploy body', async () => {
+  const html = Buffer.from('<title>Home</title>')
+  const headers = Buffer.from('/*\n  X-Frame-Options: DENY\n')
+  const binary = Buffer.from([42])
+  const root = await site({
+    'index.html': html,
+    _headers: headers,
+    'data.bin': binary,
+  })
+  const worker = join(root, 'worker.js')
+  const capacity = SITE_MAX_INLINE_BYTES - headers.length - html.length
+  await truncate(worker, capacity)
+  const { deploy, calls } = hosting(({ path }) =>
+    path === '/assets'
+      ? Response.json({ missing: [], inline: ['/index.html'] })
+      : Response.json({ operation: { id: 'receipt', state: 'succeeded' } }),
+  )
+  await deploy(root)
+  const body = calls.find((call) => call.path === '/deployments')!.body
+  expect(body.assets).toContainEqual({
+    path: '/data.bin',
+    hash: sha256(binary),
+    size: binary.length,
+  })
+  expect(body.assets).toContainEqual({
+    path: '/index.html',
+    hash: sha256(html),
+    size: html.length,
+    contentBase64: html.toString('base64'),
+  })
+  expect(body.assets).toContainEqual({
+    path: '/_headers',
+    contentBase64: headers.toString('base64'),
+  })
+
+  // The page required by content review can never be dropped to make room.
+  await truncate(worker, capacity + 1)
+  expect(await deploy(root)).toEqual({
+    error: 'invalid_site_request',
+    message: SITE_INLINE_TOO_LARGE_MESSAGE,
+  })
 })
 
 test('a large site uploads only the files hosting lacks, then deploys by hash with the inline files the server named', async () => {
@@ -243,6 +301,29 @@ test('a backend without uploads gets the site whole; a briefly rate-limited uplo
     '/assets/upload',
     '/deployments',
   ])
+})
+
+test('missing files fit around large assets without spending an upload per file', () => {
+  // In manifest order, eight images alternating with seven videos need
+  // 15 uploads plus a check, enough to hit the per-minute limit.
+  const files = Array.from({ length: 15 }, (_, i) => ({
+    path: '/media/' + i,
+    size: (i % 2 ? 17 : 1) * MiB,
+  }))
+  const chunks = siteMissingAssetChunks(Object.freeze(files))
+  expect(chunks).toHaveLength(8)
+  expect(chunks.filter((chunk) => chunk.length === 1)).toHaveLength(7)
+  expect(chunks.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
+    [...files].sort((a, b) => a.path.localeCompare(b.path)),
+  )
+  const mixed = [10, 10, 6, 6].map((size, i) => ({
+    path: '/f' + i,
+    size: size * MiB,
+  }))
+  expect(siteMissingAssetChunks(mixed)).toHaveLength(2)
+  // Preserve plan order if repacking cannot improve it.
+  const separate = mixed.slice(0, 2).concat({ path: '/f2', size: 9 * MiB })
+  expect(siteMissingAssetChunks(separate)).toEqual(separate.map((file) => [file]))
 })
 
 test('upload requests stay within their file, byte and path budgets', () => {

@@ -1,20 +1,27 @@
 import { afterEach, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { SITE_MAX_ASSET_BYTES, SITE_MAX_INLINE_BYTES } from '../assets'
 import { SitesClientError } from '../errors'
 import { bundleSite } from '../local-files'
+import { nextInstallInvocation } from '../next-prepare'
 import {
   operationFailureCode,
   operationFailureMessage,
   operationFailureReason,
   packageInvocation,
   parseSitePreparationOutput,
+  parseSiteProjectIssue,
   prepareSiteLocally,
   publishSite,
+  sitePreparationScript,
   type SitePreparationResult,
 } from '../publish'
+import { SitesClient } from '../client'
 import {
   readSitePublishStream,
   sitePublishFailureReason,
@@ -92,6 +99,32 @@ function fakeSites(
     },
   }
 }
+
+test('a published Next.js environment can fail at runtime after a successful receipt', async () => {
+  const run = async (kind: 'next' | 'static', environment: 'production' | 'preview') => {
+    const sites = fakeSites({ url: 'https://live.freebuff.site' })
+    return readSitePublishStream(sitePublishResponse(async (onEvent) => {
+      await publishSite({
+        environment,
+        tool: sites.tool,
+        prepare: async () => prepared({ kind }),
+        nextRootUnavailable: async (url) => url === 'https://live.freebuff.site',
+        onEvent,
+      })
+    }, new AbortController().signal))
+  }
+  const failure = await run('next', 'production')
+  expect(failure).toMatchObject({
+    type: 'error',
+    code: 'runtime_failed',
+    reason: 'next_root_502',
+  })
+  // The upload already committed. An automatic second deployment could
+  // create another site on a first publish.
+  expect(sitePublishAutoFixable(failure)).toBe(false)
+  expect((await run('next', 'preview')).type).toBe('done')
+  expect((await run('static', 'production')).type).toBe('done')
+})
 
 test('publishing a new project creates its site, then deploys it with no agent', async () => {
   const sites = fakeSites()
@@ -214,7 +247,228 @@ test('a failure reason names the step in Publish’s own messages and nothing el
   expect(sitePublishFailureReason('Next.js preparation needs Node.js 20.19 or newer in the workspace PATH.')).toBe('next_no_node')
   expect(sitePublishFailureReason("Error invoking remote method 'hosted-workspace:sites-publish': Error: Workspace closed during the request")).toBe('workspace_closed')
   expect(sitePublishFailureReason('Publishing failed while doing something new. Inspect freebuff-sites-build/build.log for the build error.')).toBe('failed_other_step')
-  expect(sitePublishFailureReason('Your free hosting allowance includes 20 published sites.')).toBe('other')
+  expect(sitePublishFailureReason('Something nobody has written yet.')).toBe('other')
+})
+
+test('a Sites refusal read from its message alone names the code publishSite would send', async () => {
+  // An installed Desktop's Electron drops `reason`, so the sentence the client
+  // writes for each code is all the page has: drive the client, not the strings.
+  const refusedBy = async (error: string, status: number, message?: string) => {
+    const client = new SitesClient({
+      getToken: () => 'token',
+      originApp: 'desktop',
+      host: 'https://sites.example',
+      fetcher: async () => Response.json({ error, message }, { status }),
+      getRetryDelayMs: 0,
+    })
+    const failure = await client
+      .setPublished(SITE, 'production', true, 'request-12345')
+      .then(() => null, (e: Error) => e.message)
+    return sitePublishFailureReason(failure!)
+  }
+  for (const [code, status, message] of [
+    ['sites_usage_limit', 429, 'Sites paused: free requests limit reached. Upgrade'],
+    ['published_site_limit', 429, 'Free plan: up to 20 published sites. Upgrade'],
+    ['published_site_limit', 429, undefined],
+    ['project_limit', 429, 'Free plan: up to 25 sites. Upgrade'],
+    ['project_limit', 429, undefined],
+    ['site_taken_down', 403, undefined],
+    ['site_content_refused', 403, undefined],
+    ['environment_busy', 409, 'An earlier deployment ended without Cloudflare confirming it.'],
+    ['environment_busy', 409, undefined],
+    ['operation_limit', 429, undefined],
+    // The server sentence a current client now passes on, which names the wait.
+    ['operation_limit', 429, 'This environment has used all 100 Sites changes allowed in any 24 hours. The window rolls rather than resetting at midnight: the next change frees in 3 hours.'],
+    ['opennext_manifest_required', 409, undefined],
+    ['idempotency_conflict', 409, undefined],
+    ['project_id_unavailable', 409, undefined],
+    // The server sentence a current client now passes on, which names a free
+    // site id, because the caller minted the taken one itself.
+    ['project_id_unavailable', 409, 'That site id is already held by another account, so it can never be used here. Create the site again with this id instead: 0199c0de-1111-4222-8333-444455556666'],
+    ['invalid_request', 400, 'Invalid Sites request. modules.0.type: no'],
+    ['invalid_request', 400, 'Invalid JSON body.'],
+    ['invalid_request', 400, undefined],
+    ['site_too_large', 400, undefined],
+    ['site_too_large', 400, 'Worker code may be at most 10 MiB compressed.'],
+    ['site_too_large', 400, 'Each site file may be at most 25 MiB.'],
+    ['binding_limit', 429, undefined],
+    ['variable_limit', 429, undefined],
+    ['deploy_required', 409, undefined],
+    ['binding_exists', 409, undefined],
+    ['site_deleting', 409, undefined],
+    ['sites_upload_rate_limited', 429, undefined],
+    ['site_files_not_inline', 400, undefined],
+    ['opennext_binding_conflict', 409, undefined],
+    ['opennext_cache_missing', 409, undefined],
+    ['opennext_serving_not_configured', 503, undefined],
+    ['realtime_binding_conflict', 409, undefined],
+    ['realtime_serving_not_configured', 503, undefined],
+    ['realtime_dispatcher_not_ready', 503, undefined],
+    ['auth_binding_conflict', 409, undefined],
+    ['auth_client_disabled', 409, undefined],
+    ['auth_issuer_changed', 409, undefined],
+    ['auth_registration_changed', 409, undefined],
+    ['sites_auth_not_configured', 503, undefined],
+    ['asset_config_not_inline', 400, undefined],
+    ['asset_config_too_large', 400, undefined],
+    ['invalid_asset_config', 400, undefined],
+    ['body_too_large', 413, undefined],
+    ['account_suspended', 403, undefined],
+    ['account_deleting', 403, undefined],
+  ] as const)
+    expect(await refusedBy(code, status, message)).toBe(
+      sitePublishReasonToken('sites', code.replace(/^sites_/, ''))!,
+    )
+})
+
+test('a failed deployment’s receipt names its cause from the sentence alone', () => {
+  // What an installed Desktop's Electron passes on: the sentence, no code or reason.
+  const receipt = (op: Parameters<typeof operationFailureMessage>[0]) =>
+    sitePublishFailureReason(operationFailureMessage(op))
+  const failed = (result: NonNullable<Parameters<typeof operationFailureMessage>[0]['result']>) =>
+    receipt({ id: 'a', state: 'failed', result })
+  expect(receipt({ id: 'a', state: 'unknown' })).toBe('op_unknown')
+  for (const error of ['cloudflare_outcome_unknown', 'request_interrupted', 'operation_deadline', 'sites_data_unavailable'])
+    expect(failed({ error })).toBe(`op_${error}`)
+  for (const code of [10021, 100324, 10068])
+    expect(failed({ error: 'cloudflare_rejected', provider: { stage: 'worker_upload', codes: [code], status: 400 } })).toBe(`cf_worker_upload_${code}`)
+  expect(failed({ error: 'cloudflare_rejected', provider: { status: 429 } })).toBe('cf_status_429')
+  expect(failed({ error: 'cloudflare_rejected', provider: { stage: 'assets_upload', status: 500 } })).toBe('cf_unavailable')
+  expect(failed({ error: 'opennext_manifest_required' })).toBe('sites_opennext_manifest_required')
+  expect(failed({ error: 'site_content_refused' })).toBe('sites_site_content_refused')
+  expect(failed({ error: 'cloudflare_rejected' })).toBe('cf_rejected')
+})
+
+test('a refused read of the build’s own files names the check that refused it', async () => {
+  const worker = 'export default {fetch:()=>new Response("ok")}'
+  const manifest = JSON.stringify({
+    entrypoint: 'index.js',
+    compatibilityDate: '2026-10-01',
+    modules: [{ name: 'index.js', type: 'esm', path: 'worker.js' }],
+    assetsDirectory: 'public',
+  })
+  const read = async (files: Record<string, string>, path = 'manifest.json') =>
+    bundleSite(await project(files), path).then(
+      () => 'bundled',
+      (error: Error) => sitePublishFailureReason(error.message),
+    )
+  expect(await read({ 'worker.js': worker, 'manifest.json': manifest, 'public/index.html': 'hi' })).toBe('bundled')
+  expect(await read({ 'worker.js': worker, 'manifest.json': manifest, 'public/app.js.map': '{}' })).toBe('files_private')
+  expect(await read({ 'manifest.json': manifest, 'public/index.html': 'hi' })).toBe('files_not_found')
+  expect(await read({ 'manifest.json': '{' })).toBe('manifest_invalid')
+  expect(await read({ 'manifest.json': '{}' })).toBe('manifest_invalid')
+  expect(await read({ 'manifest.json': manifest }, '../manifest.json')).toBe('files_outside_workspace')
+
+  // Desktop can send just the sentence. Keep the limit and discard the file name.
+  const root = await project({ 'manifest.json': manifest, 'worker.js': worker, 'public/private-name.bin': '' })
+  const sizeReason = () => bundleSite(root, 'manifest.json').then(
+    () => 'bundled',
+    (error: Error) => sitePublishFailureReason(error.message),
+  )
+  await truncate(join(root, 'public/private-name.bin'), SITE_MAX_ASSET_BYTES + 1)
+  expect(await sizeReason()).toBe('files_asset_bytes')
+  await truncate(join(root, 'public/private-name.bin'), 0)
+  await truncate(join(root, 'worker.js'), SITE_MAX_INLINE_BYTES + 1)
+  expect(await sizeReason()).toBe('files_inline_bytes')
+
+  // Cloud sends `reason` itself: the same check, where the code alone says only invalid_site_request.
+  const cloud = await publishSite({
+    environment: 'preview',
+    siteId: SITE,
+    tool: async (name) =>
+      name === 'sites_deploy'
+        ? { error: 'invalid_site_request', message: 'Assets must contain only public build output: no hidden files, source maps, private keys, dependencies, or symlinks: dist/app.js.map' }
+        : { environment: { url: 'https://env.freebuff.page', bindings: [] } },
+    prepare: async () => prepared(),
+    onEvent: () => {},
+  })
+  expect(cloud).toMatchObject({ code: 'deploy_rejected', reason: 'files_private' })
+  // A Sites refusal keeps its server's code even when its sentence is one of these.
+  const server = await publishSite({
+    environment: 'preview',
+    siteId: SITE,
+    tool: async (name) =>
+      name === 'sites_deploy'
+        ? { error: 'sites_request_failed', serverCode: 'site_too_large', message: 'Each site file may be at most 25 MiB.' }
+        : { environment: { url: 'https://env.freebuff.page', bindings: [] } },
+    prepare: async () => prepared(),
+    onEvent: () => {},
+  })
+  expect(server).toMatchObject({ code: 'deploy_rejected', reason: 'sites_site_too_large' })
+})
+
+test('each deploy_rejected failure publishSite decides itself names its own cause', () => {
+  // The exact strings publishSite builds; a Sites refusal keeps its `sites_*`
+  // token instead, and these three carried none, so all three read as `other`.
+  expect(sitePublishFailureReason('Could not create the database APP_DB. Check deployment activity in Manage site.')).toBe('storage_not_created')
+  expect(sitePublishFailureReason('Could not create the storage bucket FILES. Check deployment activity in Manage site.')).toBe('storage_not_created')
+  expect(sitePublishFailureReason('Publication was not confirmed. Check deployment activity in Manage site.')).toBe('publication_unconfirmed')
+  expect(sitePublishFailureReason('The deployment succeeded, but this environment is unpublished. Check Publication in Manage site.')).toBe('unpublished_after_deploy')
+  // The one beside them that already had a token keeps it.
+  expect(sitePublishFailureReason('The deployment is still running. Check deployment activity in Manage site.')).toBe('deploy_time_limit')
+})
+
+test('the message publishSite writes for each of those is the one the reason reads', async () => {
+  // The mapping is by message, so a reword that is not made here would quietly
+  // put the failure back in `other`: drive the real failures, not the strings.
+  const storage = fakeSites()
+  const refuseStorage = {
+    ...storage,
+    tool: async (name: string, args: Record<string, unknown>) =>
+      name === 'sites_add_storage'
+        ? { operation: { id: 's', state: 'failed' } }
+        : storage.tool(name, args),
+  }
+  const storageFailed = await publishSite({
+    environment: 'preview',
+    siteId: SITE,
+    tool: refuseStorage.tool,
+    prepare: async () => prepared({ storage: { d1: ['APP_DB'], r2: [] } }),
+    onEvent: () => {},
+    id: storage.id,
+  })
+  expect(storageFailed).toMatchObject({ type: 'error', code: 'deploy_rejected' })
+  expect(sitePublishFailureReason((storageFailed as { message: string }).message)).toBe('storage_not_created')
+
+  // `sites_set_published` answers, but the environment reads back unpublished.
+  const stuck = fakeSites({ unpublished_at: '2026-10-19T00:00:00Z' })
+  const neverPublished = {
+    ...stuck,
+    tool: async (name: string, args: Record<string, unknown>) =>
+      name === 'sites_set_published'
+        ? { operation: { id: 'publication', state: 'succeeded' } }
+        : stuck.tool(name, args),
+  }
+  const unpublished = await publishSite({
+    environment: 'production',
+    siteId: SITE,
+    tool: neverPublished.tool,
+    prepare: async () => prepared(),
+    onEvent: () => {},
+    id: stuck.id,
+  })
+  expect(unpublished).toMatchObject({ type: 'error', code: 'deploy_rejected' })
+  expect(sitePublishFailureReason((unpublished as { message: string }).message)).toBe('unpublished_after_deploy')
+
+  // The publication operation itself not succeeding.
+  const refusedPublication = fakeSites({ unpublished_at: '2026-10-19T00:00:00Z' })
+  const refuse = {
+    ...refusedPublication,
+    tool: async (name: string, args: Record<string, unknown>) =>
+      name === 'sites_set_published'
+        ? { operation: { id: 'publication', state: 'failed' } }
+        : refusedPublication.tool(name, args),
+  }
+  const unconfirmed = await publishSite({
+    environment: 'production',
+    siteId: SITE,
+    tool: refuse.tool,
+    prepare: async () => prepared(),
+    onEvent: () => {},
+    id: refusedPublication.id,
+  })
+  expect(unconfirmed).toMatchObject({ type: 'error', code: 'deploy_rejected' })
+  expect(sitePublishFailureReason((unconfirmed as { message: string }).message)).toBe('publication_unconfirmed')
 })
 
 test('a deployment still running is polled by its operation id', async () => {
@@ -240,6 +494,36 @@ test('a deployment still running is polled by its operation id', async () => {
     sleep: async () => {},
   })
   expect(result).toMatchObject({ type: 'done', url: 'https://done.page' })
+})
+
+test('Publish can finish a running deployment outside the recent activity page and still checks publication', async () => {
+  const op = crypto.randomUUID()
+  const deploy = async (published: boolean) => {
+    let deployed = false
+    return publishSite({
+      environment: 'preview',
+      siteId: SITE,
+      tool: async name => {
+        if (name === 'sites_deploy') {
+          deployed = true
+          return { operation: { id: op, state: 'running' } }
+        }
+        return { environment: { published: true }, activity: { operations: [] } }
+      },
+      read: async parts => {
+        const path = parts.join('/')
+        if (path === SITE + '/environments/preview/operations/' + op)
+          return { id: op, state: 'succeeded', result: { url: 'https://done.page' } }
+        if (path === SITE + '/environments/preview') return { published: !deployed || published }
+        throw new Error('Unexpected Sites read')
+      },
+      prepare: async () => prepared(),
+      onEvent: () => {},
+      sleep: async () => {},
+    })
+  }
+  expect(await deploy(true)).toMatchObject({ type: 'done', url: 'https://done.page' })
+  expect(await deploy(false)).toMatchObject({ type: 'error', code: 'deploy_rejected' })
 })
 
 test('publishing preserves a newer Unpublish made during the upload', async () => {
@@ -349,6 +633,51 @@ test('a failure Freebuff decided on its own is not reported as a Cloudflare reje
   ).toBe('cloudflare_startup_failed')
 })
 
+test('a Cloudflare 5xx is its own failure, not a verdict on the site', () => {
+  const failed = (
+    provider: NonNullable<
+      NonNullable<Parameters<typeof operationFailureCode>[0]['result']>['provider']
+    >,
+  ) => ({ id: 'a', state: 'failed' as const, result: { error: 'cloudflare_rejected', provider } })
+  // The stages a deploy actually fails at with a 5xx (2026-12-14, 7 days of
+  // `freebuff_site_operation`): R2 bucket reads, the assets session and upload,
+  // the cache upload, and the Worker upload itself.
+  for (const provider of [
+    { stage: 'resource', status: 500, codes: [10013] },
+    { stage: 'assets_session', status: 500, codes: [10013] },
+    { stage: 'assets_upload', status: 500, codes: [] },
+    { stage: 'cache_upload', status: 503, codes: [10043] },
+    { stage: 'worker_upload', status: 500, codes: [10013] },
+  ]) {
+    expect(operationFailureCode(failed(provider))).toBe('cloudflare_unavailable')
+    const message = operationFailureMessage(failed(provider))
+    expect(message).toContain('Publish again')
+    expect(message).not.toContain('rejected the deployment')
+  }
+  // A 4xx is still Cloudflare refusing, and the named causes keep their own
+  // message: a 5xx must not swallow them.
+  expect(operationFailureCode(failed({ stage: 'worker_upload', status: 400, codes: [10021] }))).toBe(
+    'cloudflare_startup_failed',
+  )
+  expect(operationFailureCode(failed({ stage: 'worker_upload', status: 429, codes: [] }))).toBe(
+    'cloudflare_rate_limited',
+  )
+  expect(operationFailureCode(failed({ stage: 'worker_upload', status: 400, codes: [100324] }))).toBe(
+    'cloudflare_rejected',
+  )
+  expect(operationFailureMessage(failed({ stage: 'worker_upload', status: 400, codes: [100324] }))).toContain(
+    '`_redirects`',
+  )
+  // An outcome Cloudflare never confirmed is still unconfirmed, not a 5xx.
+  expect(
+    operationFailureCode({
+      id: 'a',
+      state: 'failed',
+      result: { error: 'cloudflare_outcome_unknown', provider: { stage: 'worker_upload', status: 500 } },
+    }),
+  ).toBe('cloudflare_unconfirmed')
+})
+
 test('a content refusal says Freebuff refused it, naming no reason, not Cloudflare', () => {
   const message = operationFailureMessage({
     id: 'a',
@@ -417,6 +746,22 @@ test('failure messages come from receipt codes, never vendor prose', () => {
   ).toContain('`fetch` handler')
 })
 
+test('a Next.js environment refusing an ordinary build names the tool that fixes it', () => {
+  // The live refusal (client.ts) names `sites_prepare_next`; the receipt, which
+  // is what the owner reads in Manage site afterwards, said only "publish the
+  // Next.js project to it" and left a retry looking worth trying.
+  const message = operationFailureMessage({
+    id: 'a',
+    state: 'failed',
+    result: { error: 'opennext_manifest_required' },
+  })
+  expect(message).toContain('sites_prepare_next')
+  expect(message).toContain('only a Next.js build')
+  // It is not a transient: saying "publish again" would send 61 people a week
+  // back to the same refusal.
+  expect(message).not.toContain('Publish again')
+})
+
 test('a refused Worker startup says what to fix, from its label alone', () => {
   const startup = (label?: { cause?: string; nodeBuiltin?: string; moduleKind?: string }) =>
     operationFailureMessage({
@@ -431,6 +776,22 @@ test('a refused Worker startup says what to fix, from its label alone', () => {
     'imports the Node.js module "fs"',
   )
   expect(startup({ cause: 'missing_module', nodeBuiltin: 'fs/promises' })).toContain('"fs/promises"')
+  // Workers cannot run these whatever the flag says, so the fix stays "remove it".
+  for (const builtin of ['fs', 'fs/promises', 'child_process', 'worker_threads', 'vm'])
+    expect(startup({ cause: 'missing_module', nodeBuiltin: builtin })).toContain(
+      'which Workers cannot load',
+    )
+  // A builtin `nodejs_compat` provides is one flag away, not a rewrite: never
+  // tell the owner to delete an import Sites can simply turn on.
+  for (const builtin of ['stream', 'async_hooks', 'crypto', 'events', 'buffer', 'os', 'util/types'])
+    expect(startup({ cause: 'missing_module', nodeBuiltin: builtin })).toContain('`nodejs_compat`')
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'stream' })).toContain(
+    'imports the Node.js module "stream"',
+  )
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'stream' })).not.toContain(
+    'Workers cannot load',
+  )
+  expect(startup({ cause: 'missing_module', nodeBuiltin: 'stream' })).toContain('2024-09-23')
   expect(startup({ cause: 'missing_module' })).toContain('not in the bundle')
   // A missing non-builtin module gets the fix for its shape.
   expect(startup({ cause: 'missing_module', moduleKind: 'file' })).toContain('not uploaded with it')
@@ -456,7 +817,7 @@ test('a refused Worker startup says what to fix, from its label alone', () => {
 })
 
 test('Windows package shims use only fixed words', () => {
-  for (const action of ['install', 'build', 'wrangler'] as const) {
+  for (const action of ['install', 'installDev', 'build', 'wrangler'] as const) {
     const windows = packageInvocation('pnpm', action, 'win32')
     expect(windows.command).toBe('cmd.exe')
     expect(windows.args[3]).toMatch(/^[A-Za-z0-9@/_. -]+$/)
@@ -482,6 +843,35 @@ test('a static site is prepared from public files only and passes the upload che
   expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('/freebuff-sites-build/')
 })
 
+test('Publish works beside an unrelated build folder without writing or serving its files', async () => {
+  const root = await project({
+    'index.html': 'public',
+    'freebuff-sites-build/build.log': 'private notes',
+    'freebuff-sites-build/assets/internal.txt': 'private data',
+  })
+  for (let i = 0; i < 2; i++) {
+    const result = await prepareSiteLocally(root)
+    const bundle = await bundleSite(root, result.manifestPath!)
+    expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
+    expect(await readFile(join(root, 'freebuff-sites-build/build.log'), 'utf8')).toBe('private notes')
+    expect(await readFile(join(root, 'freebuff-sites-build/assets/internal.txt'), 'utf8')).toBe('private data')
+    expect(existsSync(join(root, 'freebuff-sites-build/.freebuff-generated'))).toBe(false)
+  }
+  const ignore = await readFile(join(root, '.gitignore'), 'utf8')
+  expect(ignore.trim()).toBe('/freebuff-publish/freebuff-sites-build/')
+})
+
+test.skipIf(process.platform === 'win32')('Publish never follows a link to a fallback build folder', async () => {
+  const root = await project({ 'index.html': 'public', 'freebuff-sites-build/notes': 'keep' })
+  const elsewhere = await project({
+    'freebuff-sites-build/.freebuff-generated': 'Freebuff Sites build output\n',
+    'freebuff-sites-build/build.log': 'keep',
+  })
+  await symlink(elsewhere, join(root, 'freebuff-publish'))
+  await expect(prepareSiteLocally(root)).rejects.toThrow('not created by Freebuff')
+  expect(await readFile(join(elsewhere, 'freebuff-sites-build/build.log'), 'utf8')).toBe('keep')
+})
+
 test('a Vite app runs its build script and publishes dist as a single-page app', async () => {
   const root = await project({
     'index.html': '<div id="app"></div>',
@@ -501,6 +891,306 @@ test('a Vite app runs its build script and publishes dist as a single-page app',
   expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
   expect(bundle.spa).toBe(true)
 })
+
+test('an older starter cannot clean a different project with a URL-encoded name', async () => {
+  const postbuild = (dir: string) => [
+    "import { rmSync } from 'node:fs'",
+    "import { join } from 'node:path'",
+    "import { fileURLToPath } from 'node:url'",
+    'function clean(dir) {',
+    "  rmSync(join(dir, 'test-output.map'), { force: true })",
+    '}',
+    'clean(' + dir + ')',
+  ].join('\n')
+  const root = await project({
+    'My Site/index.html': '<main>Source</main>',
+    'My Site/package.json': JSON.stringify({
+      name: 'starter',
+      devDependencies: { vite: 'file:./vendor/vite' },
+      scripts: { build: 'vite build && node scripts/postbuild.mjs' },
+    }),
+    'My Site/.npmrc': 'offline=true\naudit=false\nfund=false\n',
+    'My Site/vendor/vite/package.json': JSON.stringify({
+      name: 'vite', version: '6.0.0', bin: { vite: 'build.cjs' },
+    }),
+    'My Site/vendor/vite/build.cjs': [
+      '#!/usr/bin/env node',
+      "const fs = require('fs')",
+      "fs.mkdirSync('dist', { recursive: true })",
+      "fs.writeFileSync('dist/index.html', 'built')",
+      "fs.writeFileSync('dist/test-output.map', 'generated')",
+    ].join('\n'),
+    'My Site/scripts/postbuild.mjs': postbuild("new URL('../dist', import.meta.url).pathname"),
+    'My%20Site/dist/test-output.map': 'keep',
+  })
+  const site = join(root, 'My Site')
+  const sibling = join(root, 'My%20Site/dist/test-output.map')
+  const failure = await prepareSiteLocally(site).catch((error: Error) => sitePublishFailureReason(error.message))
+  expect(await readFile(sibling, 'utf8')).toBe('keep')
+  expect(failure).toBe('postbuild_path')
+
+  await writeFile(join(site, 'scripts/postbuild.mjs'), postbuild("fileURLToPath(new URL('../dist', import.meta.url))"))
+  expect((await prepareSiteLocally(site)).kind).toBe('static')
+  expect(existsSync(join(site, 'dist/test-output.map'))).toBe(false)
+  expect(await readFile(sibling, 'utf8')).toBe('keep')
+}, 20_000)
+
+// npm can report success after saving a dev dependency it never installed.
+// Keep each command's install options and supply a local package offline.
+test.skipIf(process.platform === 'win32')(
+  'npm installs the pinned build tools even when the project omits dev dependencies',
+  async () => {
+    for (const { command, args } of [
+      nextInstallInvocation('npm', process.platform),
+      packageInvocation('npm', 'wrangler', process.platform),
+    ]) {
+      const root = await project({
+        'package.json': JSON.stringify({ name: 'build-tools', private: true }),
+        '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
+        'tool/package.json': JSON.stringify({ name: 'wrangler', version: '1.0.0' }),
+      })
+      const options = args.filter((arg) => !arg.includes('@'))
+      execFileSync(command, [...options, 'file:./tool'], { cwd: root, timeout: 10_000 })
+      expect(existsSync(join(root, 'node_modules/wrangler/package.json'))).toBe(true)
+    }
+  },
+  30_000,
+)
+
+test('the parallel Vue build restores its runner and still checks the project before publishing dist', async () => {
+  const root = await project({
+    'index.html': '<main>Source</main>',
+    'dist/index.html': '<main>Stale</main>',
+    'node_modules/.keep': '',
+    '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
+    'vendor/vue/package.json': JSON.stringify({ name: 'vue', version: '3.5.0' }),
+    'vendor/vite/package.json': JSON.stringify({ name: 'vite', version: '8.0.0' }),
+    'vendor/runner/package.json': JSON.stringify({
+      name: 'npm-run-all2', version: '9.1.0', bin: { 'run-p': 'run.cjs' },
+    }),
+    'vendor/runner/run.cjs': '#!/usr/bin/env node\n',
+    'package.json': JSON.stringify({
+      dependencies: { vue: 'file:./vendor/vue', vite: 'file:./vendor/vite' },
+      devDependencies: { 'npm-run-all2': 'file:./vendor/runner' },
+      scripts: {
+        prebuild: 'node -e "process.exit(1)"',
+        build: 'run-p type-check "build-only {@}" --',
+        'build-only': 'vite build',
+        'type-check': 'vue-tsc --build',
+      },
+    }),
+  })
+  const result = await prepareSiteLocally(root).catch((error: Error) =>
+    sitePublishFailureReason(error.message),
+  )
+  expect(result).toBe('failed_build_script')
+  expect(existsSync(join(root, 'node_modules/npm-run-all2/package.json'))).toBe(true)
+})
+
+test.skipIf(process.platform === 'win32' || !Bun.which('node') || !Bun.which('npm'))(
+  'Publish builds a restored Vite app without an executable link, but never bypasses a project check',
+  async () => {
+    const pkg = { devDependencies: { vite: '^6' }, scripts: { build: 'vite build' } }
+    const root = await project({
+      'index.html': 'source',
+      'package.json': JSON.stringify(pkg),
+      'node_modules/vite/package.json': JSON.stringify({ name: 'vite', bin: { vite: 'bin/vite.js' } }),
+      'node_modules/vite/bin/vite.js': [
+        '#!/usr/bin/env node',
+        "if (process.argv[2] !== 'build') process.exit(1)",
+        "const fs = require('node:fs')",
+        "fs.mkdirSync('dist', { recursive: true })",
+        "fs.writeFileSync('dist/index.html', 'built')",
+      ].join('\n'),
+    })
+    // Keep any unrelated Vite on the test runner's PATH out of this checkout.
+    const bin = join(root, 'node_modules/.bin')
+    await mkdir(bin)
+    for (const tool of ['node', 'npm', 'sh'])
+      await symlink(Bun.which(tool)!, join(bin, tool))
+    await symlink('../vite/bin/vite.js', join(bin, 'vite'))
+    const prepare = () => execFileSync(Bun.which('node')!, ['--input-type=module', '-'], {
+      cwd: root,
+      input: sitePreparationScript(),
+      env: { HOME: root, PATH: bin },
+      encoding: 'utf8',
+      stdio: 'pipe',
+    })
+    const result = parseSitePreparationOutput(prepare())
+    const bundle = await bundleSite(root, result.manifestPath!)
+    expect(Buffer.from(bundle.assets![0]!.contentBase64, 'base64').toString()).toBe('built')
+    const prebuild = `node -e "require('fs').writeFileSync('check', 'failed'); process.exit(1)"`
+    await writeFile(join(root, 'package.json'), JSON.stringify({
+      ...pkg, scripts: { ...pkg.scripts, prebuild },
+    }))
+    expect(prepare).toThrow()
+    expect(await readFile(join(root, 'check'), 'utf8')).toBe('failed')
+
+    // The project template gates Vite on tsc. A restored checkout may
+    // have both packages but neither launcher, and a stale dist from before.
+    await writeFile(join(root, 'package.json'), JSON.stringify({
+      devDependencies: { ...pkg.devDependencies, typescript: '^5' },
+      scripts: { build: 'tsc -b && vite build' },
+    }))
+    const compiler = join(root, 'node_modules/typescript')
+    await mkdir(join(compiler, 'bin'), { recursive: true })
+    await writeFile(join(compiler, 'package.json'), JSON.stringify({
+      name: 'typescript', bin: { tsc: './bin/tsc' },
+    }))
+    await writeFile(join(compiler, 'bin/tsc'),
+      "if (process.argv[2] !== '-b' || !require('fs').existsSync('valid')) process.exit(1)")
+    expect(prepare).toThrow()
+    await writeFile(join(root, 'valid'), '')
+    await rm(join(root, 'dist'), { recursive: true })
+    expect(parseSitePreparationOutput(prepare()).kind).toBe('static')
+  },
+)
+
+// Bun must restore its own link and run the whole build, including cleanup.
+const starterBuilds = [
+  'vite build',
+  'vite build && bun scripts/build-worker.ts',
+  'vite build && bun scripts/build-worker.ts && vite build --config vite.worker.config.ts',
+]
+test.each(starterBuilds)('restored Bun starter without a Vite link runs %s and cleanup', async (build) => {
+  const worker = 'export default {fetch: (req, env) => env.ASSETS.fetch(req)}'
+  const root = await project({
+    'deploy.json': JSON.stringify({
+      entrypoint: 'index.js',
+      compatibilityDate: '2026-10-01',
+      modules: [{ name: 'index.js', type: 'esm', path: 'worker.js' }],
+      assetsDirectory: 'dist',
+    }),
+    ...(build === 'vite build'
+      ? { 'worker.js': worker }
+      : { 'scripts/build-worker.ts': `await Bun.write("worker.js", ${JSON.stringify(worker)})` }),
+    'package.json': JSON.stringify({
+      name: 'restored-starter',
+      devDependencies: { vite: 'file:./vendor/vite' },
+      scripts: { build: build + ' && node scripts/postbuild.mjs' },
+    }),
+    'vendor/vite/package.json': JSON.stringify({
+      name: 'vite', version: '8.3.0', bin: { vite: 'bin/vite.js' },
+    }),
+    'vendor/vite/bin/vite.js': [
+      '#!/usr/bin/env node',
+      "const fs = require('node:fs')",
+      "fs.mkdirSync('dist', { recursive: true })",
+      "fs.writeFileSync('dist/index.html', 'built')",
+      "fs.writeFileSync('dist/app.js.map', 'private')",
+    ].join('\n'),
+    'scripts/postbuild.mjs': "import { unlinkSync } from 'node:fs'; unlinkSync('dist/app.js.map')",
+  })
+  execFileSync('bun', ['install'], { cwd: root, stdio: 'pipe' })
+  const lock = await readFile(join(root, 'bun.lock'), 'utf8')
+  await rm(join(root, 'node_modules/.bin'), { recursive: true })
+  // A Vite on the test runner's PATH would mask the missing launcher.
+  await withoutInstalledBun(root, resolve(Bun.which('node')!, '..'), async () => {
+    const result = await prepareSiteLocally(root)
+    const bundle = await bundleSite(root, result.manifestPath!)
+    expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
+    expect(await readFile(join(root, 'bun.lock'), 'utf8')).toBe(lock)
+    await writeFile(join(root, 'scripts/postbuild.mjs'), 'process.exit(1)')
+    await rm(join(root, 'node_modules/.bin'), { recursive: true })
+    await expect(prepareSiteLocally(root)).rejects.toThrow('running the build script')
+  })
+})
+
+// Use the real package managers with an offline build executable to exercise
+// dev dependency selection and executable linking on a production-only checkout.
+test.each([
+  // pnpm isn't a prerequisite for the repo. Exercise its real lockfile where installed.
+  ...(process.platform !== 'win32' && Bun.which('pnpm')
+    ? [
+        ['pnpm', 'vite build'],
+        ['pnpm', 'pnpm exec vite build'],
+      ]
+    : []),
+  ['bun', 'vite build'],
+  ['npm', 'vite build'],
+  ['npm', 'npm exec -- vite build'],
+  ['npm', 'npm run build:client'],
+  ['npm', 'npm run build:web'],
+  ['npm', 'npm run build-only'],
+  ['npm', 'tsc -b && npm run build:client'],
+  ['npm', 'npx tsc -b && npm run build:client'],
+  ['npm', 'tsc -b && vite build'],
+  ['npm', 'tsc -b && npx vite build'],
+  ['npm', 'tsc -b&&vite build&&node --version'],
+  ['npm', 'tsc -b&&npm exec -- vite build&&node --version'],
+  ['npm', 'tsc --noEmit -p tsconfig.app.json && vite build'],
+  ['npm', 'vue-tsc --build --force && vite build'],
+])('Publish restores missing %s dev dependencies for %s', async (manager, build) => {
+  const vite = 'file:./vendor/vite'
+  // The type check can carry a package runner (`npx tsc -b && ...`), so read
+  // its name the way SITE_VITE_BUILD_SCRIPT and SITE_VITE_BUILD_ALIAS do.
+  const targets: Record<string, string> = {
+    'build:client': 'vite build',
+    'build:web': 'tsc -b && vite build',
+    'build-only': 'tsc -b && npm exec -- vite build',
+  }
+  const check = /^(?:(?:npx|npm\s+exec(?:\s+--)?|pnpm\s+exec|bunx)\s+)?(tsc|vue-tsc)\b/.exec(
+    targets[build.replace(/^npm run /, '')] ?? build,
+  )?.[1]
+  const compiler = check === 'vue-tsc' ? 'vue-tsc' : 'typescript'
+  const bin = compiler === 'typescript' ? 'tsc' : 'vue-tsc'
+  const root = await project({
+    'index.html': '<main>Source</main>',
+    ...(manager === 'bun'
+      ? { 'node_modules/.keep': '' }
+      : manager === 'pnpm'
+        ? { '.npmrc': 'offline=true\n' }
+        : {
+            '.npmrc': 'omit=dev\noffline=true\naudit=false\nfund=false\n',
+            'node_modules/.package-lock.json': '{}',
+          }),
+    'package.json': JSON.stringify({
+      name: 'partial-install',
+      ...(manager === 'bun' ? { packageManager: 'bun@1.3.14' } : {}),
+      ...(manager === 'pnpm'
+        ? { dependencies: { typescript: 'file:./vendor/typescript' } }
+        : {}),
+      ...(check
+        ? { dependencies: { vite }, devDependencies: { [compiler]: 'file:./vendor/typescript' } }
+        : { devDependencies: { vite } }),
+      scripts: { build, ...targets },
+    }),
+    'vendor/typescript/package.json': JSON.stringify({
+      name: compiler, version: '5.9.3', bin: { [bin]: 'tsc.cjs' },
+    }),
+    'vendor/typescript/tsc.cjs': '#!/usr/bin/env node\n',
+    'vendor/vite/package.json': JSON.stringify({
+      name: 'vite',
+      version: '6.0.0',
+      bin: { vite: 'build.cjs' },
+    }),
+    'vendor/vite/build.cjs': [
+      '#!/usr/bin/env node',
+      "const fs = require('node:fs')",
+      "fs.mkdirSync('dist', { recursive: true })",
+      "fs.writeFileSync('dist/index.html', '<main>Built</main>')",
+    ].join('\n'),
+  })
+  const lock = join(root, 'pnpm-lock.yaml')
+  let original: string | undefined
+  if (manager === 'pnpm') {
+    execFileSync('pnpm', ['install', '--prod', '--offline', '--no-frozen-lockfile'], {
+      cwd: root,
+      timeout: 10_000,
+    })
+    original = await readFile(lock, 'utf8')
+    expect(existsSync(join(root, 'node_modules/.bin/vite'))).toBe(false)
+  }
+  const result = await prepareSiteLocally(root)
+  const bundle = await bundleSite(root, result.manifestPath!)
+  if (original !== undefined) expect(await readFile(lock, 'utf8')).toBe(original)
+  expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
+  expect(
+    Buffer.from(bundle.assets![0]!.contentBase64, 'base64').toString(),
+  ).toBe('<main>Built</main>')
+  expect(existsSync(join(root, 'package-lock.json'))).toBe(false)
+  expect(existsSync(join(root, 'bun.lock'))).toBe(false)
+}, 30_000)
 
 test('a Wrangler Worker is bundled with its assets and declared storage', async () => {
   const root = await project({
@@ -526,6 +1216,13 @@ test('a Wrangler Worker is bundled with its assets and declared storage', async 
   expect(bundle.compatibilityFlags).toEqual(['nodejs_compat'])
   expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
 }, 60_000)
+
+test('unsupported project diagnostics accept only known labels from VM output', () => {
+  const marker = 'FREEBUFF_SITE_PROJECT_ISSUE:'
+  expect(parseSiteProjectIssue(marker + 'vite_alias\n')).toBe('vite_alias')
+  expect(parseSiteProjectIssue(marker + 'vite_alias/private/file')).toBeUndefined()
+  expect(parseSiteProjectIssue(marker + 'constructor')).toBeUndefined()
+})
 
 test('unsupported projects and Worker features are refused with a reason', async () => {
   await expect(
@@ -736,6 +1433,47 @@ async function withoutInstalledBun(home: string, path: string, run: () => Promis
   }
 }
 
+test('Publish uses Desktop’s selected baseline Bun even for nested build commands', async () => {
+  const root = await project({
+    'index.html': '',
+    'node_modules/.keep': '',
+    'package.json': JSON.stringify({
+      name: 'baseline-app', packageManager: 'bun@1.4.2', devDependencies: { vite: '6' },
+      scripts: { build: 'bun build-site.js vite build' },
+    }),
+    'build-site.js': `import { mkdirSync, writeFileSync } from 'node:fs'
+      mkdirSync('dist')
+      writeFileSync('dist/index.html', process.execPath)`,
+  })
+  const bin = await project({})
+  const ext = process.platform === 'win32' ? '.exe' : ''
+  const baseline = join(bin, 'bun-baseline' + ext)
+  await copyFile(process.execPath, baseline)
+  // On a CPU without AVX2 the sibling bun.exe cannot run.
+  await writeFile(join(bin, 'bun' + ext), 'incompatible')
+  // Use Node for the preparation script. Bun's stdin runner can put its own
+  // executable on PATH, hiding the failure when the build looks up Bun.
+  const node = Bun.which('node')!
+  const nodeBin = await project({})
+  const localNode = join(nodeBin, 'node' + ext)
+  if (process.platform === 'win32') await copyFile(node, localNode)
+  else await symlink(node, localNode)
+  const source = pathToFileURL(join(import.meta.dir, '../publish.ts')).href
+  const proc = Bun.spawn([
+    baseline, '--no-env-file', '-e',
+    `import { prepareSiteLocally } from ${JSON.stringify(source)}; await prepareSiteLocally(process.cwd())`,
+  ], {
+    cwd: root,
+    env: { SystemRoot: process.env.SystemRoot, TEMP: tmpdir(), HOME: root, USERPROFILE: root, PATH: nodeBin },
+    stderr: 'pipe',
+  })
+  const error = await new Response(proc.stderr).text()
+  expect(await proc.exited, error).toBe(0)
+  const builtWith = await readFile(join(root, 'freebuff-sites-build/assets/index.html'), 'utf8')
+  expect(builtWith).not.toBe(join(bin, 'bun' + ext))
+  expect(existsSync(builtWith), builtWith).toBe(false)
+}, 60_000)
+
 test.skipIf(process.platform === 'win32')(
   'with no Node.js, Desktop’s Bun installs and builds an npm project and leaves its package files alone',
   async () => {
@@ -822,3 +1560,36 @@ test('only the project’s own build or startup failing is handed to the agent t
   expect(sitePublishAutoFixable({ type: 'done', siteId: SITE, environment: 'preview', url: 'https://x.page' })).toBe(false)
 })
 
+
+test('a refusal for a missing deploy keeps the server sentence, and the funnel still reads it', async () => {
+  // The server writes four sentences for `deploy_required`, each naming what
+  // needed the deploy; the client's own fixed one names none of them. Passing
+  // the server's on is only safe if the publish funnel still resolves it, so
+  // both halves are asserted together.
+  const refusedWith = async (message: string) => {
+    const client = new SitesClient({
+      getToken: () => 'token',
+      originApp: 'desktop',
+      host: 'https://sites.example',
+      fetcher: async () =>
+        Response.json({ error: 'deploy_required', message }, { status: 409 }),
+      getRetryDelayMs: 0,
+    })
+    return await client
+      .setPublished(SITE, 'production', true, 'request-12345')
+      .then(() => null, (e: Error) => e.message)
+  }
+  for (const sentence of [
+    'Deploy this environment before setting secrets.',
+    'Deploy this environment before publishing it.',
+    'Deploy Production before connecting a domain.',
+    'Deploy Production first.',
+  ]) {
+    expect(await refusedWith(sentence)).toBe(sentence)
+    expect(sitePublishFailureReason(sentence)).toBe('sites_deploy_required')
+  }
+  // An older server sends no sentence, so the client's own one still stands.
+  expect(await refusedWith(undefined as unknown as string)).toBe(
+    'Deploy this environment first.',
+  )
+})

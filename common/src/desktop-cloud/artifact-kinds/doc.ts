@@ -4,7 +4,6 @@
  */
 
 import { CHART_LIMITS } from './chart'
-import { DOC_TAB_LIMITS, FIRST_TAB_NAME } from './doc-tabs'
 
 export const DOC_GUIDE = `Docs (kind "doc"): a Markdown document. Headings, lists, GitHub-flavored tables and task lists (- [ ] / - [x]) all render; raw HTML does not.
 
@@ -12,13 +11,13 @@ A code fence without a language uses Auto detection in the editor. An explicit \
 {"type": "bar" | "line" | "area", "title": "optional", "x": "<the row key on the x axis>", "series": [{"key": "<row key>", "label": "<legend text>"}], "data": [{"<x key>": "Jan", "<series key>": 12}]}
 It needs 1 to ${CHART_LIMITS.series} series with distinct keys other than x, and 1 to ${CHART_LIMITS.rows} rows; every row has the x key, every value is a string or a finite number, and series values are numbers. Any other key or shape shows the chart as an error.
 
-Tabs: a doc can have several named tabs, each read on its own. A tab starts at a line of its own, with a blank line before and after it:
+Sections: a doc reads as one page; split it with headings. An older doc may hold tab lines, each a line of its own:
 [//]: # "tab: Launch notes"
-(an invisible Markdown comment, so other readers show nothing). The name is one line of at most ${DOC_TAB_LIMITS.name} characters without quotes, parentheses or backslashes; tab names should be distinct. Everything before the first such line is the first tab ("${FIRST_TAB_NAME}" until it gets a line of its own); a doc without one is a single tab. To add a tab, append the line and its content; to rename one, replace its line; to delete one, remove its line and its content; to reorder, move a line together with the content up to the next tab line. Keep to at most ${DOC_TAB_LIMITS.tabs} tabs. A reader can link to a tab as #tab=<the name in lowercase, with runs of other characters as ->.
+The reader sees that name as a heading over what follows, up to the next tab line. Keep the ones a doc has, and never add one. Everything before the first is the tab "tab-1"; a doc without one is that single tab.
 
-Other blocks the editor draws: callouts as GitHub alerts (a quote whose first line is > [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING] or > [!CAUTION]); footnotes ([^1] in the text and a [^1]: definition block); a table of contents of the tab's headings from a block of its own: [//]: # "toc"; code fences with a language (\`\`\`ts); dividers (---); nested lists (indent two spaces). Inline, @handle is drawn as a mention chip and an ISO date (2026-11-16) as a date chip; both stay plain text. A link to #tab=<tab id> opens that tab.
+Other blocks the editor draws: callouts as GitHub alerts (a quote whose first line is > [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING] or > [!CAUTION]); footnotes ([^1] in the text and a [^1]: definition block); a table of contents of the doc's headings from a block of its own: [//]: # "toc"; code fences with a language (\`\`\`ts); dividers (---); nested lists (indent two spaces). Inline, @handle is drawn as a mention chip and an ISO date (2026-11-16) as a date chip; both stay plain text.
 
-Creating a long doc: create it immediately with its title and opening section, then add coherent section-sized batches with edit_artifact as you write. Use the revision each write returns. appendToTab with tab:"tab-1" adds Markdown to the default tab. When the structure is known, you can include headings and a pending block under each unfinished section, a line of its own:
+Creating a long doc: create it immediately with its title and opening section, then add coherent section-sized batches with edit_artifact as you write. Use the revision each write returns. appendToTab with tab:"tab-1" adds Markdown to the end of a doc without tab lines. When the structure is known, you can include headings and a pending block under each unfinished section, a line of its own:
 [//]: # "pending: <one line on what the section will say>"
 (the reader sees a "Writing…" placeholder there), then fill pending sections in coherent batches with replaceBlock on their ids, so the reader watches the doc fill. Put a byline under the title as its own line, an ISO date and who wrote it: *As of 2026-11-16 · Freebuff* (the date draws as a date chip).
 
@@ -39,7 +38,7 @@ Editing a stored doc: edit_artifact with one of
   {"op":"wrapBlock","block":3,"hash":"…","as":"quote"|"code"|"note"|"tip"|"important"|"warning"|"caution"}, {"op":"unwrapBlock","block":3,"hash":"…"}
   {"op":"setBlock","block":3,"hash":"…","level":2} (heading level, 0 for a paragraph), "list":"bullet"|"numbered"|"tasks", or "checked":true with an optional "item" index
   Tables (row 0 is the header): {"op":"insertTableRow","block":5,"hash":"…","at":1,"cells":["…"]}, {"op":"deleteTableRow",…,"row":2}, {"op":"insertTableColumn",…,"at":1,"header":"…","cells":["…"]}, {"op":"deleteTableColumn",…,"column":1}, {"op":"setTableCell",…,"row":1,"column":0,"text":"…"}
-  {"op":"addTab","name":"…","markdown":"…"}, {"op":"renameTab","tab":"…","name":"…"}, {"op":"deleteTab","tab":"…"}, {"op":"moveTab","tab":"…","to":0}
+  {"op":"renameTab","tab":"…","name":"…"}, {"op":"deleteTab","tab":"…"}, {"op":"moveTab","tab":"…","to":0}
   Batch independent block changes in one edit_artifact call, using ids to survive inserted or removed blocks. Ops apply in order to the result of the previous op, including its new hash. For several changes inside the same block, prefer one replaceBlock with that block’s final Markdown. A second guarded op needs the first op’s resulting hash. One failure changes nothing. The edit response lists changed blocks with current ids and hashes. Pass includeOutline:true for the full outline. A refusal starts with its code: guard_mismatch or not_found (read again), find_none or find_ambiguous (fix the find), bad_op or limit (fix the op).
 - edits, a list of {find, replace} whose find is copied from one block's source (the outline preview is not that source). Do not send body or json to rewrite the doc: a full replacement is refused when it would change block ids. Rewrite a block with replaceBlock, or one tab with setTab.
 

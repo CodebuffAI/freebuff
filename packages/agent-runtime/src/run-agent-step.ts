@@ -84,6 +84,7 @@ import {
 } from './project-profile'
 import { getAgentStreamFromTemplate } from './prompt-agent-stream'
 import { capToolResultImages } from './util/tool-images'
+import { capUserImageHistory } from './util/user-images'
 import { reviewTurn } from './turn-review'
 import {
   checkTask,
@@ -1465,8 +1466,15 @@ export async function loopAgentSteps(
       }
     : undefined
 
+  // Trim restored history before compaction and before recording which
+  // message objects belong to earlier turns. This also repairs text-only
+  // follow-ups to chats already over the model request's byte limit.
+  const priorMessages = capUserImageHistory(
+    initialAgentState.messageHistory,
+    userPromptMessage ? [userPromptMessage] : [],
+  )
   const initialMessages = buildArray<Message>(
-    ...initialAgentState.messageHistory,
+    ...priorMessages,
 
     hasUserMessage && [
       userPromptMessage,
@@ -1519,7 +1527,7 @@ export async function loopAgentSteps(
   // caller's shared reference (e.g. SDK's sessionState.mainAgentState) even if
   // an error is thrown before we return.
   // What earlier turns left; a USER_PROMPT not in it is this turn's own.
-  const earlierMessages = new Set(initialAgentState.messageHistory)
+  const earlierMessages = new Set(priorMessages)
   initialAgentState.messageHistory = initialMessages
   initialAgentState.systemPrompt = system
   initialAgentState.toolDefinitions = toolDefinitions
@@ -2601,10 +2609,18 @@ export async function loopAgentSteps(
           }),
         )
         assertUserContentSize(messages, agentTemplate)
-        currentAgentState.messageHistory = [
-          ...currentAgentState.messageHistory,
-          ...messages,
-        ]
+        const before = currentAgentState.messageHistory
+        const history = capUserImageHistory(before, messages)
+        // Preserve compaction's distinction between historical prompts and
+        // this turn's steering when detaching images replaces a message.
+        if (history !== before) {
+          for (const [index, previous] of before.entries()) {
+            const replacement = history[index]!
+            if (previous !== replacement && earlierMessages.delete(previous))
+              earlierMessages.add(replacement)
+          }
+        }
+        currentAgentState.messageHistory = [...history, ...messages]
         shouldEndTurn = false
         turnProgress.reset()
       } else {

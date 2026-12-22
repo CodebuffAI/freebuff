@@ -97,7 +97,7 @@ test('an unclosed fence is completed to a whole block and does not swallow its n
 })
 
 test('completing a fence does not reassign the surrounding blocks', () => {
-  const code = '```js\none\n\ntwo\n\nthree\n```'
+  const code = '````\none\n\ntwo\n\nthree\n````'
   const body = ['Alpha', code, 'End'].join('\n\n')
   const edit = { index: 0, before: 'Alpha', after: '```' }
   const next = applyDocBodyEdit(body, edit)!

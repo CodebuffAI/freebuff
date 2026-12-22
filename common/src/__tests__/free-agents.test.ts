@@ -1157,3 +1157,19 @@ describe('free tier helper agents (small-request exemption)', () => {
     }
   })
 })
+
+describe('Object member names are not free-mode agents', () => {
+  // A plain lookup read these as Object's own members, and the allowlist threw
+  // (a 500 with no refusal logged) instead of refusing.
+  test('the allowlist refuses them without throwing', () => {
+    const names = ['constructor', 'toString', '__proto__', 'hasOwnProperty']
+    for (const agentId of names) {
+      expect(
+        isFreeModeAllowedAgentModel(agentId, LIMITED_FREEBUFF_MODEL_ID),
+      ).toBe(false)
+      expect(isFreeModeAllowedAgentModel(`codebuff/${agentId}`, 'x')).toBe(
+        false,
+      )
+    }
+  })
+})

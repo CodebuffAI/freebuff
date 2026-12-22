@@ -21,10 +21,10 @@ test('a request never runs above the top open stop', () => {
 
 test('the popover names the stop and why', () => {
   expect(costLadderPopoverText('high', 'closed')).toBe(
-    'High limit hit for today to prevent excessive spend & model abuse. Upgrade to unlock more reasoning, speed, & more.',
+    'High rate limit hit for today. Come back tomorrow or upgrade.',
   )
   expect(costLadderPopoverText('efficient', 'closed')).toBe(
-    'Efficient limit hit for today to prevent excessive spend & model abuse. Upgrade to unlock more reasoning, speed, & more.',
+    'Efficient rate limit hit for today. Come back tomorrow or upgrade.',
   )
   expect(costLadderPopoverText('max', 'paid')).toBe('Max needs a paid plan.')
 })

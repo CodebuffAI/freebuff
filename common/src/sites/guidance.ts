@@ -19,6 +19,7 @@ Sites hosts a website on Cloudflare, with D1/R2 storage, realtime rooms and Sign
 - Check existing sites before you create one. Deploy to preview first. Production needs the user's OK. Preview URLs are public too.
 - Published status is per environment: read it with sites_list or sites_inspect. A saved URL, deploy time or receipt does not prove it.
 - To take a site offline, call sites_set_published with published=false. This keeps its data, secrets and URL. Never delete data for this.
+- Publish uses the first manifest in the project root (freebuff-site.json, sites.manifest.json, deploy.json), or builds from the root if none exists. To avoid publishing an old template over the live app, keep that manifest or root build in sync with what you deploy. For a subfolder app with a custom manifest, use the active root manifest or create deploy.json at the root. Resolve paths relative to the manifest.
 - At most 20 sites can be published. A site counts if either environment is published.
 - A running or unknown first deploy holds a slot. Check its receipt. To retry, reuse its requestId; do not switch environments.
 
@@ -29,6 +30,7 @@ ${runtime === 'desktop' ? `\n${DEV_SERVER_STARTUP_GUIDANCE}\n` : ''}
 - Prebuilt Worker fetch handlers (ES modules, optional WASM) and static assets. Static sites and Vite/React/Vue/Svelte work with a Worker that serves env.ASSETS.fetch(request). Hono works.
 - Not supported: building on the server, npm, Node or Bun servers, containers, Python, native addons, a persistent filesystem, daemons.
 - Next.js: call sites_prepare_next, then pass its manifestPath to sites_deploy. Do not upload a plain .next build or run OpenNext deploy. Do not bypass its version checks.
+- A new Next.js app starts on Next.js 16.4.1 or newer with React 19 (npm create next-app@latest). sites_prepare_next and the Publish button refuse older versions, and upgrading an app later rarely builds.
 
 ## Storage
 sites_add_storage adds D1 (SQL, env.DB) or R2 (files, env.FILES), separate for preview and production. Use them only on the server, with bound SQL parameters. Create the schema in server code and test it with local Wrangler first. Deploy after you add storage. Data in memory is lost.

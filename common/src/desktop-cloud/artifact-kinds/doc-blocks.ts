@@ -19,11 +19,24 @@ export type DocBlockRange = {
 
 const normalize = (text: string) => text.replace(/\r\n?/g, '\n')
 
+/**
+ * The code fence open after `line`, given the one open before it (null: none). A ``` or ~~~ run
+ * opens one, but a ``` run followed by more backticks is inline code (```npm i```); only a bare
+ * run of the same character, at least as long, closes it (CommonMark).
+ */
+export function fenceAfter(open: string | null, line: string): string | null {
+  const text = line.trim()
+  const [, run, info] = /^(`{3,}|~{3,})(.*)/.exec(text) ?? []
+  if (!run) return open
+  if (open === null) return run[0] === '`' && info.includes('`') ? null : run
+  return run === text && run[0] === open[0] && run.length >= open.length ? null : open
+}
+
 /** The body's top-level blocks, in order. */
 export function docBodyLayout(body: string): DocBlockRange[] {
   const blocks: DocBlockRange[] = []
   let current: { start: number; end: number } | null = null
-  let fenced = false
+  let fence: string | null = null
   let lineStart = 0
   const push = () => {
     if (current) blocks.push({ ...current, source: normalize(body.slice(current.start, current.end)) })
@@ -33,8 +46,8 @@ export function docBodyLayout(body: string): DocBlockRange[] {
     const newline = body.indexOf('\n', lineStart)
     const lineEnd = newline === -1 ? body.length : newline
     const line = body.slice(lineStart, lineEnd)
-    if (line.trimStart().startsWith('```')) fenced = !fenced
-    if (!fenced && line.trim() === '') push()
+    fence = fenceAfter(fence, line)
+    if (fence === null && line.trim() === '') push()
     else {
       const end = line.endsWith('\r') ? lineEnd - 1 : lineEnd
       if (current) current.end = end
