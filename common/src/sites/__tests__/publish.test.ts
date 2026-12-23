@@ -1247,6 +1247,46 @@ test('unsupported project diagnostics accept only known labels from VM output', 
   expect(parseSiteProjectIssue(marker + 'constructor')).toBeUndefined()
 })
 
+test('a project with nothing to publish at its root names the folder that holds the site', async () => {
+  const nested = await project({
+    'README.md': '# notes\n',
+    'web/package.json': JSON.stringify({ name: 'web', dependencies: { vite: '5' } }),
+    'web/index.html': '<h1>site</h1>',
+  })
+  await expect(prepareSiteLocally(nested)).rejects.toThrow(
+    'but web/ does: publish that folder instead',
+  )
+  const several = await project({
+    'README.md': '# notes\n',
+    'app/index.html': '<h1>app</h1>',
+    'web/package.json': JSON.stringify({ name: 'web' }),
+  })
+  await expect(prepareSiteLocally(several)).rejects.toThrow(
+    'These do: app/, web/ — publish one of them',
+  )
+  // The opening sentence is the wire token an installed Desktop passes on.
+  expect(
+    sitePublishFailureReason(
+      'Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects. This folder has no package.json and no index.html, but web/ does: publish that folder instead.',
+    ),
+  ).toBe('unsupported_project')
+}, 30_000)
+
+test('a project with nothing to publish anywhere says so without naming a folder', async () => {
+  const empty = await project({ 'README.md': '# notes\n', 'docs/notes.md': 'text\n' })
+  await expect(prepareSiteLocally(empty)).rejects.toThrow(
+    'This folder has no package.json and no index.html.',
+  )
+  // A folder name is the owner's own text: only a plain short name is echoed.
+  const odd = await project({ 'README.md': '# notes\n', 'my site!/index.html': '<h1>x</h1>' })
+  const refusal = await prepareSiteLocally(odd).then(
+    () => '',
+    (error: Error) => error.message,
+  )
+  expect(refusal).toContain('This folder has no package.json and no index.html.')
+  expect(refusal).not.toContain('publish that folder instead')
+}, 30_000)
+
 test('unsupported projects and Worker features are refused with a reason', async () => {
   await expect(
     prepareSiteLocally(await project({ 'package.json': JSON.stringify({ dependencies: { express: '4' } }) })),

@@ -821,6 +821,27 @@ try {
   const viteBuild = has('vite') && (vite !== null || /(?:^|\s)vite\s+build(?:\s|$)/.test(build));
   const hasIndex = await exists(join(project, 'index.html'));
   const staticSite = hasIndex && (!pkg || viteBuild);
+  // Nothing at the published folder's root to build from. The project usually
+  // has the site one folder down, and Publish already takes that folder, so
+  // name the folders that do hold a package.json or an index.html rather than
+  // only saying what is supported. A folder name is the owner's own text:
+  // only a plain, short name is echoed, and only back to them.
+  const rootEmptyDetail = async () => {
+    const plain = ' This folder has no package.json and no index.html.';
+    let entries;
+    try { entries = await readdir(project, { withFileTypes: true }); } catch (error) { return plain; }
+    const found = [];
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!entry.isDirectory() || privateName(entry.name)) continue;
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(entry.name)) continue;
+      const folder = join(project, entry.name);
+      if (await exists(join(folder, 'package.json')) || await exists(join(folder, 'index.html'))) found.push(entry.name + '/');
+      if (found.length === 3) break;
+    }
+    if (found.length === 0) return plain;
+    if (found.length === 1) return ' This folder has no package.json and no index.html, but ' + found[0] + ' does: publish that folder instead.';
+    return ' This folder has no package.json and no index.html. These do: ' + found.join(', ') + ' — publish one of them.';
+  };
   const kind = manifestFile ? 'manifest' : nextApp ? 'next' : wranglerFile || adapter ? 'worker' : staticSite ? 'static' : null;
   if (!kind) {
     const issue = !pkg ? 'no_package_or_index'
@@ -831,7 +852,7 @@ try {
       : !build.trim() ? 'vite_no_build'
       : alias ? 'vite_alias' : 'vite_command';
     process.stdout.write('${PROJECT_ISSUE_PREFIX}' + issue + '\n');
-    throw safeError('Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects.');
+    throw safeError('Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects.' + (issue === 'no_package_or_index' ? await rootEmptyDetail() : ''));
   }
 
   // Binding names only, from the user's own config; never provider ids or secrets.
