@@ -521,7 +521,13 @@ export class SitesClient {
           subdomain_unavailable: "That name isn't available. Choose a different domain.",
           invalid_subdomain: data.message ?? 'Use 1–63 letters, numbers or hyphens. Start and end with a letter or number. Some names are reserved.',
           production_subdomain_only: 'Switch to Production to customize your Freebuff address.',
-          invalid_domain: 'Enter a subdomain such as www.example.com, without a URL or path. Root domains and platform domains are not supported.',
+          // The server writes a sentence per cause, naming the owner's own
+          // hostname and what fixes it (a root domain needs a label in front;
+          // another provider's domain cannot be served at all). The fixed one
+          // below is for an older server and says none of that.
+          invalid_domain:
+            data.message ??
+            'Enter a subdomain such as www.example.com, without a URL or path. Root domains and platform domains are not supported.',
           // The server names the site when it is one of the owner's own.
           domain_claimed:
             data.message ??

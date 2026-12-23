@@ -1584,6 +1584,39 @@ test('only the project’s own build or startup failing is handed to the agent t
 })
 
 
+test('a refused custom domain keeps the server sentence that names the fix', async () => {
+  // `invalid_domain` refused 527 requests from 237 distinct owners in the week
+  // to 2026-12-23, every one `POST domains`, and the client dropped the
+  // server's sentence for one fixed line that told the two biggest causes
+  // (a root domain, another provider's domain) nothing they could act on.
+  const refusedWith = async (message?: string) => {
+    const client = new SitesClient({
+      getToken: () => 'token',
+      originApp: 'desktop',
+      host: 'https://sites.example',
+      fetcher: async () =>
+        Response.json(
+          { error: 'invalid_domain', ...(message ? { message } : {}) },
+          { status: 400 },
+        ),
+      getRetryDelayMs: 0,
+    })
+    return await client
+      .domainAction(SITE, 'production', { action: 'connect', hostname: 'example.com' }, 'request-12345')
+      .then(() => null, (e: Error) => e.message)
+  }
+  for (const sentence of [
+    'example.com is a root domain. Add a label in front of it, such as www.example.com.',
+    "github.io is another provider's domain, so Freebuff cannot serve a name under it. Connect a domain you own.",
+    'Enter the hostname on its own, such as www.example.com, with no https:// and no path.',
+  ])
+    expect(await refusedWith(sentence)).toBe(sentence)
+  // An older server sends no sentence, so the client's own one still stands.
+  expect(await refusedWith()).toBe(
+    'Enter a subdomain such as www.example.com, without a URL or path. Root domains and platform domains are not supported.',
+  )
+})
+
 test('a refusal for a missing deploy keeps the server sentence, and the funnel still reads it', async () => {
   // The server writes four sentences for `deploy_required`, each naming what
   // needed the deploy; the client's own fixed one names none of them. Passing
