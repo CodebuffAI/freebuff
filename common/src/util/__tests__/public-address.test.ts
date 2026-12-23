@@ -70,8 +70,46 @@ describe('PRIVATE_HOSTNAME', () => {
       expect(PRIVATE_HOSTNAME.test(host)).toBe(true)
   })
 
+  test('sees through other spellings of a private name', () => {
+    for (const host of [
+      'localhost.',
+      'localhost..',
+      'LOCALHOST',
+      'printer.local.',
+      'printer.LOCAL.',
+      // Wide letters, an ideographic full stop and percent-encoding.
+      'ｌｏｃａｌｈｏｓｔ',
+      'printer。local',
+      '%6Cocalhost',
+      ' localhost ',
+      ' LOCALHOST. ',
+    ])
+      expect(PRIVATE_HOSTNAME.test(host)).toBe(true)
+  })
+
   test('leaves public names alone', () => {
-    for (const host of ['example.com', 'localhost.example.com', 'lan.dev'])
+    for (const host of [
+      'example.com',
+      'example.com.',
+      'notlocalhost.com',
+      'localhost.example.com',
+      'lan.dev',
+    ])
       expect(PRIVATE_HOSTNAME.test(host)).toBe(false)
+  })
+
+  test('odd input does not throw or match', () => {
+    for (const host of ['', '.', '...', 'localhost#.example.com'])
+      expect(PRIVATE_HOSTNAME.test(host)).toBe(false)
+  })
+
+  // These are not bare hostnames, and matched before names were normalized.
+  test('input the URL reader is not given still matches as written', () => {
+    for (const host of ['a b.local', 'x#.local', 'user@printer.lan', '%.local'])
+      expect(PRIVATE_HOSTNAME.test(host)).toBe(true)
+  })
+
+  test('match gives the same answer as test', () => {
+    expect('LOCALHOST.'.match(PRIVATE_HOSTNAME)?.[1]).toBe('localhost')
   })
 })
