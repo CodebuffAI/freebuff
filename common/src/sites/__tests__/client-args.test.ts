@@ -389,9 +389,16 @@ describe('a rejected argument says which one', () => {
     )
     expect(named.message).toContain('server text')
 
-    // Every other provider-read failure keeps the generic 502 copy.
+    // Its sibling no longer falls through to the generic 502 copy either: a
+    // failed traffic, table or storage read is not Sites being down, and
+    // saying so told 127 owners in a week that their hosting had failed.
     const other = await read(client({ error: 'sites_data_unavailable' }))
-    expect(other.message).toContain('Try again shortly')
+    expect(other.message).not.toContain('Try again shortly')
+    expect(other.message).toContain('Your site is unaffected')
+
+    // Anything this map still does not name keeps the generic 502 copy.
+    const unknown = await read(client({ error: 'something_else_entirely' }))
+    expect(unknown.message).toContain('Try again shortly')
   })
 
   /**
@@ -929,6 +936,50 @@ test('a missing site, environment or record says what is missing, not that Sites
   ).rejects.toMatchObject({
     status: 404,
     message: 'Sites is not enabled on this backend, or this site was not found.',
+  })
+})
+
+/**
+ * `sites_data_unavailable` is the Traffic panel, a D1 table page or a storage
+ * listing failing to read. The client had no entry for it, so the server's
+ * sentence was dropped for the generic 502 text, "Sites is temporarily
+ * unavailable. Try again shortly." — which says the owner's hosting is down
+ * when the site is serving normally and only the figures failed to load.
+ * 1,721 refusals from 127 distinct owners in the seven days to 2026-12-23,
+ * 1,712 of them `GET analytics`.
+ */
+test('a failed hosting-data read keeps the sentence that says the site is unaffected', async () => {
+  const refusing = (body: unknown, status: number) =>
+    new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => Response.json(body, { status }),
+    })
+
+  const served =
+    'Hosting data is being rate limited right now, so this page could not load. Your site is unaffected and is still serving as usual. Try again in about 60 seconds.'
+  await expect(
+    refusing({ error: 'sites_data_unavailable', message: served }, 502).request(
+      '/11111111-1111-4111-8111-111111111111/environments/production/analytics',
+    ),
+  ).rejects.toMatchObject({
+    status: 502,
+    serverCode: 'sites_data_unavailable',
+    message: served,
+  })
+
+  // An older server sends the code with no sentence: the fallback still says
+  // the site is unaffected rather than that Sites is down.
+  await expect(
+    refusing({ error: 'sites_data_unavailable' }, 502).request(
+      '/11111111-1111-4111-8111-111111111111/environments/production/analytics',
+    ),
+  ).rejects.toMatchObject({
+    status: 502,
+    message:
+      'Freebuff could not load this page of hosting data just now. Your site is unaffected and is still serving as usual. Try again in a few minutes.',
   })
 })
 

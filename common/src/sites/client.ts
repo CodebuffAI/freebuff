@@ -615,6 +615,18 @@ export class SitesClient {
           sites_data_too_large:
             data.message ??
             'This page of data is larger than the 2 MB Sites reads at once, so it cannot be shown here. Read the table from your own site, or keep its large values in a storage bucket instead.',
+          // Its sibling, and the reason the one above needed an entry at all.
+          // Without this line the server's sentence is dropped for the generic
+          // 502, "Sites is temporarily unavailable. Try again shortly." — which
+          // an owner reads as their hosting being down, when only a traffic,
+          // table or storage read failed and the site is serving normally. In
+          // the seven days to 2026-12-23 that was 1,721 refusals across 127
+          // owners, 1,712 of them `GET analytics`. The server's sentence says
+          // the site is unaffected, and names the wait when the read was
+          // throttled; the fixed one is for an older server.
+          sites_data_unavailable:
+            data.message ??
+            'Freebuff could not load this page of hosting data just now. Your site is unaffected and is still serving as usual. Try again in a few minutes.',
           account_suspended: 'Your account is suspended.',
           account_deleting: 'Account deletion is in progress.',
         }
