@@ -467,7 +467,12 @@ export class SitesClient {
           site_taken_down:
             data.message ??
             'This site was taken down because it breaks the Freebuff hosting rules, so it can no longer be published or deployed. If you think this is a mistake, contact support@freebuff.com.',
+          // The server names the binding, what holds it, and whether the
+          // caller already has what it asked for — which it almost always
+          // does, because an environment gets one database and one bucket.
+          // The fixed sentence is for an older server and names neither.
           binding_exists:
+            data.message ??
             'That name is already used by a database or storage binding.',
           secret_not_found: 'This variable no longer exists. Refresh the list.',
           // A 404 that names something the owner owns. Without an entry here

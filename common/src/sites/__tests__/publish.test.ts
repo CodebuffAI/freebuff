@@ -295,6 +295,9 @@ test('a Sites refusal read from its message alone names the code publishSite wou
     ['variable_limit', 429, undefined],
     ['deploy_required', 409, undefined],
     ['binding_exists', 409, undefined],
+    // The server sentence a current client now passes on, which names the
+    // binding and what holds it.
+    ['binding_exists', 409, 'This environment already uses the name DB for a database. Use it rather than creating another.'],
     ['site_deleting', 409, undefined],
     ['sites_upload_rate_limited', 429, undefined],
     ['site_files_not_inline', 400, undefined],
@@ -319,6 +322,26 @@ test('a Sites refusal read from its message alone names the code publishSite wou
     expect(await refusedBy(code, status, message)).toBe(
       sitePublishReasonToken('sites', code.replace(/^sites_/, ''))!,
     )
+})
+
+test('the client passes on the server’s sentence for a taken binding name', async () => {
+  // The reason token alone proves nothing here: the old fixed sentence maps to
+  // `sites_binding_exists` too. Assert the sentence, then the token.
+  const sentence =
+    'This environment already uses the name DB for a database. Use it rather than creating another.'
+  const client = new SitesClient({
+    getToken: () => 'token',
+    originApp: 'desktop',
+    host: 'https://sites.example',
+    fetcher: async () =>
+      Response.json({ error: 'binding_exists', message: sentence }, { status: 409 }),
+    getRetryDelayMs: 0,
+  })
+  const failure = await client
+    .setPublished(SITE, 'production', true, 'request-12345')
+    .then(() => null, (e: Error) => e.message)
+  expect(failure).toBe(sentence)
+  expect(sitePublishFailureReason(failure!)).toBe('sites_binding_exists')
 })
 
 test('a failed deployment’s receipt names its cause from the sentence alone', () => {

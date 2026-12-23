@@ -219,7 +219,10 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Deploy this environment before', 'sites_deploy_required'],
   ['Deploy Production before connecting a domain', 'sites_deploy_required'],
   ['Deploy Production first', 'sites_deploy_required'],
+  // The client's own fixed sentence, which an installed Desktop still ships,
+  // and the server's, which names the binding and what holds it.
   ['That name is already used by a database', 'sites_binding_exists'],
+  ['This environment already uses the name ', 'sites_binding_exists'],
   ['This site is being deleted', 'sites_site_deleting'],
   ['Too many site file uploads', 'sites_upload_rate_limited'],
   ['Update Freebuff, then deploy again', 'sites_site_files_not_inline'],
