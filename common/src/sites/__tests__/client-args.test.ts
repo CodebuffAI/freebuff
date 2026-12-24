@@ -984,6 +984,48 @@ test('a failed hosting-data read keeps the sentence that says the site is unaffe
 })
 
 /**
+ * A deploy that hosting refused, or did not confirm, carries
+ * `cloudflare_rejected` / `cloudflare_outcome_unknown` on a 502. Neither code
+ * had an entry here, so the server's sentence was dropped for the generic 502
+ * text, "Sites is temporarily unavailable. Try again shortly." — which reads
+ * as an outage to an owner whose deploy was in fact rejected on its own
+ * merits. 58 `cloudflare_outcome_unknown` and 499 `cloudflare_rejected`
+ * operations failed in the seven days to 2026-12-24.
+ */
+test('a refused or unconfirmed deploy keeps the sentence saying what happened', async () => {
+  const refusing = (body: unknown) =>
+    new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'desktop',
+      getRetryDelayMs: 0,
+      fetcher: async () => Response.json(body, { status: 502 }),
+    })
+  const path =
+    '/11111111-1111-4111-8111-111111111111/environments/production/deployments'
+
+  const refused =
+    'Freebuff hosting refused this change. Its deployment status says what it was refused for; nothing in your account needs changing.'
+  await expect(
+    refusing({ error: 'cloudflare_rejected', message: refused }).request(path),
+  ).rejects.toMatchObject({
+    status: 502,
+    serverCode: 'cloudflare_rejected',
+    message: refused,
+  })
+
+  // An older server sends the code with no sentence: the fallback still says
+  // the change was refused rather than that Sites is down.
+  await expect(
+    refusing({ error: 'cloudflare_outcome_unknown' }).request(path),
+  ).rejects.toMatchObject({
+    status: 502,
+    message:
+      'Freebuff hosting did not confirm this change, so it may not have been applied. Check the deployment’s status before sending it again.',
+  })
+})
+
+/**
  * `sites_create` asks its caller to mint the site id, and an agent mints it
  * from a small memorised set, so the id it picks is often one another account
  * already holds: 595 refusals from 462 owners in the seven days to 2026-12-22.

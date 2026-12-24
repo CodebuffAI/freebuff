@@ -627,6 +627,17 @@ export class SitesClient {
           sites_data_unavailable:
             data.message ??
             'Freebuff could not load this page of hosting data just now. Your site is unaffected and is still serving as usual. Try again in a few minutes.',
+          // A 502 whose code already says what happened, and which had no
+          // entry here: the server's sentence was dropped for the generic 502
+          // line, "Sites is temporarily unavailable. Try again shortly." That
+          // reads as an outage when hosting in fact refused the change, or did
+          // not confirm it. The fixed sentences are for an older server.
+          cloudflare_rejected:
+            data.message ??
+            'Freebuff hosting refused this change. Open the deployment’s status to see what it was refused for.',
+          cloudflare_outcome_unknown:
+            data.message ??
+            'Freebuff hosting did not confirm this change, so it may not have been applied. Check the deployment’s status before sending it again.',
           account_suspended: 'Your account is suspended.',
           account_deleting: 'Account deletion is in progress.',
         }
