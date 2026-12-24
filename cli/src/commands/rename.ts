@@ -32,8 +32,9 @@ export function handleRenameCommand(
   const { messages, setChatTitle } = useChatStore.getState()
   const title = writeChatTitle(resolveCurrentChatDir(), args)
   // The footer draws the title only while the message it names still opens the
-  // chat, and a chat renamed before its first prompt has no such message yet;
-  // the saved file names it in `/history` either way.
+  // chat. A chat renamed before its first prompt has no such message yet; the
+  // send path attaches the saved title when that prompt arrives, and `/history`
+  // reads the file either way.
   const first = messages.find((message) => message.variant === 'user')
   if (title && first) setChatTitle({ messageId: first.id, title })
 

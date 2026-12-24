@@ -637,19 +637,26 @@ export const useSendMessage = ({
           finishPreflight()
           return
         }
-        // Named by the model, as on Desktop, which also leaves own-key
-        // chats untitled: their prompts are not ours to send to our model.
-        // A title that lands after the user has moved to another chat is
-        // still saved with its own chat.
-        if (firstPrompt && !shouldUseByok) {
+        // A chat named with /rename before its first prompt has no user
+        // message to attach the title to yet. Attach that saved title now.
+        // Otherwise name it with the model, as on Desktop, which also leaves
+        // own-key chats untitled: their prompts are not ours to send to our
+        // model. A title that lands after the user has moved to another chat
+        // is still saved with its own chat.
+        if (firstPrompt) {
           const messageId = userMessageId
-          void titleChat({ chatDir: runChatDir, prompt: content }).then(
-            (title) => {
-              if (title) {
-                useChatStore.getState().setChatTitle({ messageId, title })
-              }
-            },
-          )
+          const savedTitle = readChatTitle(runChatDir)
+          if (savedTitle) {
+            useChatStore.getState().setChatTitle({ messageId, title: savedTitle })
+          } else if (!shouldUseByok) {
+            void titleChat({ chatDir: runChatDir, prompt: content }).then(
+              (title) => {
+                if (title) {
+                  useChatStore.getState().setChatTitle({ messageId, title })
+                }
+              },
+            )
+          }
         }
       }
 

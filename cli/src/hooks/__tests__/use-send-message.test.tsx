@@ -643,4 +643,33 @@ describe('useSendMessage continuation state', () => {
       }
     },
   )
+
+  test('shows a title saved before the first prompt once that prompt is sent', async () => {
+    fs.writeFileSync(
+      path.join(testRoot, 'chat-title.txt'),
+      'Ticket ENG-1967 login loop',
+    )
+    const { setup, root } = await mountHost()
+    const run = sendMessageFromHost!({
+      content: 'fix the login redirect',
+      agentMode: 'LITE',
+    })
+
+    try {
+      await waitFor('SDK run', () => runCalls.length === 1)
+      const first = useChatStore
+        .getState()
+        .messages.find((message) => message.variant === 'user')
+      expect(first).toBeDefined()
+      expect(useChatStore.getState().chatTitle).toEqual({
+        messageId: first!.id,
+        title: 'Ticket ENG-1967 login loop',
+      })
+    } finally {
+      settlePendingRuns()
+      await run
+      flushSync(() => root.unmount())
+      setup.renderer.destroy()
+    }
+  })
 })
