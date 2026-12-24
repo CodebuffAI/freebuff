@@ -66,14 +66,10 @@ function plainHostname(host: string): string {
   return name.slice(0, end)
 }
 
-/** Matches the name as given or in its plain form. `test` and `match` both go through `exec`. */
-class HostnamePattern extends RegExp {
-  override exec(host: string): RegExpExecArray | null {
-    return super.exec(host) ?? super.exec(plainHostname(String(host)))
-  }
-}
-
 /** Hostnames that name a private network rather than a public site. */
-export const PRIVATE_HOSTNAME: RegExp = new HostnamePattern(
-  /(?:^|\.)(localhost|local|internal|lan|home\.arpa)$/,
-)
+const PRIVATE_HOSTNAME = /(?:^|\.)(localhost|local|internal|lan|home\.arpa)$/
+
+// Hosts with a port or userinfo (localhost:8080, evil.com@localhost) are deliberately not handled.
+export function isPrivateHostname(host: string): boolean {
+  return PRIVATE_HOSTNAME.test(plainHostname(host))
+}
