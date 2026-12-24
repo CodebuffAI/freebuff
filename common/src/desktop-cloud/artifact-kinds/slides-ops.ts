@@ -374,14 +374,19 @@ export function duplicateSlides(deck: Deck, ids: readonly string[]): { deck: Dec
  */
 export function moveSlides(deck: Deck, ids: readonly string[], direction: -1 | 1): Deck {
   const chosen = new Set(ids)
-  const indices = deck.slides.flatMap((slide, index) => (chosen.has(slide.id) ? [index] : []))
-  if (!indices.length) return deck
-  const block = indices.map((index) => deck.slides[index])
+  const first = deck.slides.findIndex((slide) => chosen.has(slide.id))
+  return first === -1 ? deck : moveSlidesTo(deck, ids, first + direction)
+}
+
+/**
+ * Move the slides with these ids, as a block in their deck order, so it starts at index `at`
+ * among the other slides. Unchanged when `at` is out of range or the order stays the same.
+ */
+export function moveSlidesTo(deck: Deck, ids: readonly string[], at: number): Deck {
+  const chosen = new Set(ids)
+  const block = deck.slides.filter((slide) => chosen.has(slide.id))
   const rest = deck.slides.filter((slide) => !chosen.has(slide.id))
-  // Where the block starts among the other slides, then one place along.
-  const before = deck.slides.slice(0, indices[0]).filter((slide) => !chosen.has(slide.id)).length
-  const at = before + direction
-  if (at < 0 || at > rest.length) return deck
+  if (!block.length || at < 0 || at > rest.length) return deck
   const slides = [...rest]
   slides.splice(at, 0, ...block)
   if (slides.every((slide, index) => slide === deck.slides[index])) return deck
