@@ -679,3 +679,226 @@ describe('BYOK tool schemas', () => {
     })
   }
 })
+
+describe('BYOK unsupported parameter retry', () => {
+  // Issue #1906: Pollinations `z-ai/glm-5.3` failed every start with
+  // "BYOK provider request failed (HTTP 400). Check the provider settings and
+  // retry." while `moonshotai/kimi-k3.1-pro` worked on the same provider. The
+  // reporter guessed a reasoning/structured-output field and asked for a body
+  // dump; the BYOK streaming body sends `stream_options`, which strict
+  // providers reject with `unsupported_parameter`.
+  const unsupported = (parameter: string) =>
+    Response.json(
+      {
+        status: 400,
+        success: false,
+        error: {
+          code: 'unsupported_parameter',
+          message: `Unsupported parameter: '${parameter}' is not supported with this model.`,
+        },
+      },
+      { status: 400 },
+    )
+
+  const okStream = () =>
+    new Response(
+      `data: ${JSON.stringify({ choices: [{ delta: { role: 'assistant', content: 'OK' }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+      { headers: { 'content-type': 'text/event-stream' } },
+    )
+
+  function model(
+    overrides: Partial<ResolvedByokConnection>,
+    answer: (body: Record<string, unknown>) => Response,
+  ) {
+    const bodies: Array<Record<string, unknown>> = []
+    globalThis.fetch = (async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      bodies.push(body)
+      return answer(body)
+    }) as typeof fetch
+    const languageModel = getModelForRequest({
+      apiKey: 'hosted-key-must-not-be-sent',
+      model: 'ignored',
+      byok: { ...connection, ...overrides },
+    }) as LanguageModelV2
+    return { languageModel, bodies }
+  }
+
+  async function stream(languageModel: LanguageModelV2) {
+    const result = await languageModel.doStream(options)
+    const reader = result.stream.getReader()
+    let text = ''
+    while (true) {
+      const next = await reader.read()
+      if (next.done) break
+      if (next.value.type === 'error') throw next.value.error
+      if (next.value.type === 'text-delta') text += next.value.delta
+    }
+    return text
+  }
+
+  const pollinations = {
+    baseUrl: 'https://gen.pollinations.ai/v1',
+    model: 'z-ai/glm-5.3',
+  }
+
+  test('a 400 naming stream_options is retried once without it, and remembered', async () => {
+    const { languageModel, bodies } = model(pollinations, (body) =>
+      'stream_options' in body ? unsupported('stream_options') : okStream(),
+    )
+    expect(await stream(languageModel)).toBe('OK')
+    expect(bodies).toHaveLength(2)
+    expect(bodies[0]!.stream_options).toEqual({ include_usage: true })
+    expect(bodies[1]).not.toHaveProperty('stream_options')
+    const { stream_options: _dropped, ...rest } = bodies[0]!
+    expect(bodies[1]).toEqual(rest)
+
+    expect(await stream(languageModel)).toBe('OK')
+    expect(bodies).toHaveLength(3)
+    expect(bodies[2]).not.toHaveProperty('stream_options')
+
+    // A new revision (an edited connection) asks afresh.
+    const edited = model({ ...pollinations, revision: 2 }, (body) =>
+      'stream_options' in body ? unsupported('stream_options') : okStream(),
+    )
+    expect(await stream(edited.languageModel)).toBe('OK')
+    expect(edited.bodies[0]!.stream_options).toEqual({ include_usage: true })
+    expect(edited.bodies[1]).not.toHaveProperty('stream_options')
+  })
+
+  test('a 400 naming a required field is not retried and keeps the sanitized message', async () => {
+    for (const field of ['tools', 'messages']) {
+      const { languageModel, bodies } = model(pollinations, () =>
+        unsupported(field),
+      )
+      const error = await stream(languageModel).catch((caught) => caught)
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]).toHaveProperty(field)
+      expect(String((error as Error).message)).toBe(
+        'BYOK provider request failed (HTTP 400). Check the provider settings and retry.',
+      )
+    }
+  })
+
+  test('a 400 naming an unknown field is not retried', async () => {
+    const { languageModel, bodies } = model(pollinations, () =>
+      unsupported('mystery_field'),
+    )
+    const error = await stream(languageModel).catch((caught) => caught)
+    expect(bodies).toHaveLength(1)
+    expect(String((error as Error).message)).toBe(
+      'BYOK provider request failed (HTTP 400). Check the provider settings and retry.',
+    )
+  })
+
+  test('a retry that still fails names the rejected parameter, never the provider body', async () => {
+    const { languageModel, bodies } = model(pollinations, () =>
+      unsupported('stream_options'),
+    )
+    const error = await stream(languageModel).catch((caught) => caught)
+    expect(bodies).toHaveLength(2)
+    expect(String((error as Error).message)).toBe(
+      'BYOK provider rejected the request parameter "stream_options" (HTTP 400).',
+    )
+  })
+
+  test('a later retry restarts the list so an earlier handler can run', async () => {
+    const { languageModel, bodies } = model(
+      {
+        baseUrl: 'https://api.anthropic.com/v1',
+        model: 'claude-sonnet-4-5',
+        reasoningEffort: 'high',
+      },
+      (body) => {
+        if ('stream_options' in body) return unsupported('stream_options')
+        if ('thinking' in body) {
+          return Response.json(
+            { error: { message: 'thinking: Extra inputs are not permitted' } },
+            { status: 400 },
+          )
+        }
+        return okStream()
+      },
+    )
+    expect(await stream(languageModel)).toBe('OK')
+    expect(bodies).toHaveLength(3)
+    expect(bodies[0]!.stream_options).toEqual({ include_usage: true })
+    expect(bodies[0]!.thinking).toEqual({
+      type: 'enabled',
+      budget_tokens: 16_384,
+    })
+    expect(bodies[1]).not.toHaveProperty('stream_options')
+    expect(bodies[1]!.thinking).toEqual({
+      type: 'enabled',
+      budget_tokens: 16_384,
+    })
+    expect(bodies[2]).not.toHaveProperty('stream_options')
+    expect(bodies[2]).not.toHaveProperty('thinking')
+    expect(bodies[2]!.max_tokens).toBe(4096)
+  })
+
+  test('classifies the confirmed unsupported-parameter bodies', async () => {
+    const { byokRejectedParameter } = await import('../byok-request')
+    const cases: Array<[string, string | undefined]> = [
+      [
+        '{"status":400,"success":false,"error":{"code":"unsupported_parameter","message":"Unsupported parameter: \'stream_options\' is not supported with this model."}}',
+        'stream_options',
+      ],
+      [
+        '{"error":{"message":"Unsupported parameter: \'stream_options\' is not supported with this model.","type":"invalid_request_error","param":"stream_options","code":"unsupported_parameter"}}',
+        'stream_options',
+      ],
+      [
+        '{"error":{"message":"Unsupported parameter: \'max_tokens\' is not supported with this model. Use \'max_completion_tokens\' instead.","type":"invalid_request_error","param":"max_tokens","code":"unsupported_parameter"}}',
+        'max_tokens',
+      ],
+      [
+        '{"error":{"message":"Unsupported parameter: \'stop\' is not supported with this model.","type":"invalid_request_error","param":"stop","code":"unsupported_parameter"}}',
+        'stop',
+      ],
+      [
+        '{"error":{"message":"Unsupported parameter: \'tools\' is not supported with this model."}}',
+        undefined,
+      ],
+      [
+        '{"error":{"message":"Unsupported parameter: \'response_format\' is not supported with this model."}}',
+        undefined,
+      ],
+    ]
+    for (const [body, expected] of cases) {
+      expect(byokRejectedParameter(body)).toBe(expected)
+    }
+  })
+
+  test('bounds remembered rejections', async () => {
+    const { byokStripRejectedParameters, byokUnsupportedParameterRetryBody } =
+      await import('../byok-request')
+    const body = '{"stream_options":{"include_usage":true}}'
+    const error = JSON.stringify({
+      status: 400,
+      success: false,
+      error: {
+        code: 'unsupported_parameter',
+        message:
+          "Unsupported parameter: 'stream_options' is not supported with this model.",
+      },
+    })
+    const makeConnection = (id: string) => ({ ...connection, id })
+    for (let index = 0; index < 65; index++) {
+      expect(
+        byokUnsupportedParameterRetryBody(
+          makeConnection(`bounded-${index}`),
+          body,
+          400,
+          error,
+        ),
+      ).toBe('{}')
+    }
+    expect(
+      byokStripRejectedParameters(makeConnection('bounded-0'), body),
+    ).toBeUndefined()
+    expect(
+      byokStripRejectedParameters(makeConnection('bounded-64'), body),
+    ).toBe('{}')
+  })
+})

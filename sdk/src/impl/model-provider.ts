@@ -28,7 +28,10 @@ import { APICallError } from 'ai'
 import {
   byokReasoningReplayRetryBody,
   byokReasoningRetryBody,
+  byokRejectedParameter,
   byokRequestTransform,
+  byokStripRejectedParameters,
+  byokUnsupportedParameterRetryBody,
 } from './byok-request'
 import {
   chatCompletionsJson,
@@ -269,12 +272,14 @@ function isOpenRouterSettingsRejection(baseUrl: string, body: string): boolean {
 /** A fixed, actionable message for a provider status. Never include upstream
  * response text: gateways commonly echo credential fragments in error bodies.
  * `modelRejected` is a classification of that text (isByokModelIdRejection),
- * and `model` is the connection's own configured id — both ours to show. */
+ * `rejectedParameter` is a classified parameter name (byokRejectedParameter),
+ * and `model` is the connection's own configured id — all ours to show. */
 export function getByokProviderErrorMessage(
   status: number,
   detail: {
     model?: string
     modelRejected?: boolean
+    rejectedParameter?: string
     openRouterSettingsRejected?: boolean
     /** The environment variable the key came from, a NAME and never a value. */
     credentialVariable?: string
@@ -290,6 +295,9 @@ export function getByokProviderErrorMessage(
     const model = (detail.model ?? '').slice(0, MAX_MODEL_ID_IN_MESSAGE)
     const named = model ? ` "${model}"` : ''
     return `BYOK provider does not recognise the model ID${named} (HTTP ${status}). Use the exact model name from the provider's API model list and retry.`
+  }
+  if (detail.rejectedParameter && (status === 400 || status === 422)) {
+    return `BYOK provider rejected the request parameter "${detail.rejectedParameter}" (HTTP ${status}).`
   }
   if (status === 401)
     return detail.credentialVariable
@@ -636,21 +644,33 @@ export function getModelForRequest({
         try {
           const send = (init: RequestInit | undefined) =>
             globalThis.fetch(args[0], { ...(init ?? {}), redirect: 'error' })
-          let response = await send(args[1])
           let body = args[1]?.body
+          const stripped = byokStripRejectedParameters(byok, body)
+          if (stripped !== undefined) body = stripped
+          let response = await send(
+            stripped === undefined ? args[1] : { ...(args[1] ?? {}), body },
+          )
           let errorText: string | undefined
-          // A provider or model that refuses the picked reasoning effort, or
-          // replayed reasoning on assistant messages, still answers the task:
-          // once per field, without it, remembered for the connection so
-          // later steps do not send it again.
-          for (const retry of [
+          const retries = [
             byokReasoningRetryBody,
             byokReasoningReplayRetryBody,
-          ]) {
+            byokUnsupportedParameterRetryBody,
+          ]
+          // A provider or model that refuses the picked reasoning effort,
+          // replayed reasoning on assistant messages, or an optional request
+          // parameter still answers the task: once per field, without it,
+          // remembered for the connection so later steps do not send it again.
+          // Restart the list after each retry so a later handler cannot hide
+          // an earlier one; the bound stops a provider that keeps refusing.
+          for (let attempt = 0; attempt < 4; attempt++) {
             if (response.status !== 400 && response.status !== 422) break
             errorText ??= await response.text().catch(() => '')
-            const retryBody = retry(byok, body, response.status, errorText)
-            if (retryBody === undefined) continue
+            let retryBody: string | undefined
+            for (const retry of retries) {
+              retryBody = retry(byok, body, response.status, errorText)
+              if (retryBody !== undefined) break
+            }
+            if (retryBody === undefined) break
             body = retryBody
             response = await send({ ...(args[1] ?? {}), body })
             errorText = undefined
@@ -665,6 +685,10 @@ export function getModelForRequest({
               response.status === 422
                 ? isByokModelIdRejection(errorText ?? '')
                 : false
+            const rejectedParameter =
+              response.status === 400 || response.status === 422
+                ? byokRejectedParameter(errorText ?? '')
+                : undefined
             const headers = new Headers({ 'content-type': 'application/json' })
             // Keep scheduling hints, but never copy arbitrary provider headers.
             for (const name of ['retry-after', 'retry-after-ms']) {
@@ -677,6 +701,7 @@ export function getModelForRequest({
                   message: getByokProviderErrorMessage(response.status, {
                     model: byok.model,
                     modelRejected,
+                    rejectedParameter,
                     openRouterSettingsRejected: response.status === 404 &&
                       isOpenRouterSettingsRejection(byokCompletionUrl(byok), errorText ?? ''),
                     credentialVariable: byokCredentialVariable(byok),
