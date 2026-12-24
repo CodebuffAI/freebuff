@@ -12,6 +12,15 @@ const url = z
     const parsed = new URL(value)
     return parsed.protocol === 'https:' && !parsed.username && !parsed.password
   })
+// Logos, heroes and cards use the public creative-image route. Keep its
+// opaque token shape in sync with handleCreativeImagePreview. A relative
+// path stays on the reading client's own origin, including on mobile.
+const imageUrl = z.union([
+  z
+    .string()
+    .regex(/^\/api\/ads\/first-party\/creative-image\/[0-9a-fA-F-]{36}$/),
+  url,
+])
 const trackingUrl = z.union([
   url,
   z
@@ -27,7 +36,7 @@ const placements = new Set<string>([
   ...Object.values(BUFFY_BUBBLE_WEB_PLACEMENTS),
 ])
 export const BUFFY_AD_BODY_MAX = 48 * 1024
-export const buffyHistoryAdInputSchema = z.object({
+const snapshot = z.object({
   placementId: z.string().refine((id) => placements.has(id)),
   provider: z.enum(['gravity', 'first_party', 'house']),
   title: z.string().max(300).default(''),
@@ -38,8 +47,8 @@ export const buffyHistoryAdInputSchema = z.object({
   url,
   clickUrl: trackingUrl.optional(),
   impUrl: trackingUrl.optional(),
-  favicon: url.optional(),
-  heroImageUrl: url.optional(),
+  favicon: imageUrl.optional(),
+  heroImageUrl: imageUrl.optional(),
   cards: z
     .array(
       z.object({
@@ -47,14 +56,24 @@ export const buffyHistoryAdInputSchema = z.object({
         title: z.string().max(300),
         url,
         clickUrl: trackingUrl.optional(),
-        imageUrl: url,
+        imageUrl,
       }),
     )
     .max(5)
     .optional(),
 })
+export const buffyHistoryAdInputSchema = snapshot.refine(
+  (ad) =>
+    ad.provider === 'first_party' ||
+    !(
+      ad.favicon?.startsWith('/') ||
+      ad.heroImageUrl?.startsWith('/') ||
+      ad.cards?.some((card) => card.imageUrl.startsWith('/'))
+    ),
+  'Only first-party ads may use local creative images',
+)
 export type BuffyHistoryAdInput = z.infer<typeof buffyHistoryAdInputSchema>
-export const buffyHistoryAdSchema = buffyHistoryAdInputSchema.extend({
+export const buffyHistoryAdSchema = buffyHistoryAdInputSchema.safeExtend({
   savedAt: z.number().finite(),
 })
 export type BuffyHistoryAd = z.infer<typeof buffyHistoryAdSchema>
