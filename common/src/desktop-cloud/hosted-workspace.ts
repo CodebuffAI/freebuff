@@ -43,6 +43,15 @@ export function isHostedWorkspaceOrigin(apiOrigin: string, authOrigin: string): 
 }
 
 
+/** A remote branch that could not be refreshed, so a worktree started from the copy already here. */
+export type StaleWorktreeSource = {
+  remote: string
+  branch: string
+  reason: 'sign-in' | 'failed'
+  /** The copy's newest commit (ms since the epoch); git does not record when it was fetched. */
+  committedAt: number
+}
+
 export type HostedRuntimeProgress = {
   /** Absent from Desktops that only reported downloads: read it as `to-local`. */
   direction?: 'to-local' | 'to-cloud'
@@ -672,6 +681,8 @@ export type HostedWorkspaceHost = {
      */
     supportsOpener?: boolean
     worktreeSourceBranch?: string | null
+    /** The new worktree was cut from the last-fetched copy of its branch: the page says so. */
+    staleSource?: StaleWorktreeSource
     progress?: HostedRuntimeProgress
     /**
      * A move goes on when its request is dropped (Electron main drops it at 5 minutes), and asking
