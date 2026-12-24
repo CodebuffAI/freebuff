@@ -6,7 +6,7 @@ export interface ParallelEnv {
   PARALLEL_API_KEY?: string
 }
 
-interface RequestOptions {
+export interface ParallelRequestOptions {
   logger: Logger
   fetch: typeof globalThis.fetch
   serverEnv: ParallelEnv
@@ -78,14 +78,38 @@ async function readJson(response: Response): Promise<unknown> {
   }
 }
 
+/** A failure's status, and for a request the provider refused as malformed, what it said was wrong. */
+export type ParallelFailure = { status: number | null; refused?: string }
+
 async function request<T>(
-  options: RequestOptions,
+  options: ParallelRequestOptions,
   operation: 'search' | 'extract',
   body: Record<string, unknown>,
   schema: z.ZodType<T>,
 ): Promise<T | null> {
+  const answer = await parallelRequest(
+    options,
+    { path: operation, name: operation, timeoutMs: REQUEST_TIMEOUT_MS },
+    { ...body, objective: options.objective },
+    schema,
+  )
+  return 'data' in answer ? answer.data : null
+}
+
+/**
+ * One POST to Parallel. `name` is how its log lines name the call, and
+ * `Completed Parallel <name>` is what its cost is counted from
+ * (packages/internal/src/vendor-cost-parallel.ts).
+ */
+export async function parallelRequest<T>(
+  options: Omit<ParallelRequestOptions, 'objective'>,
+  call: { path: string; name: string; timeoutMs: number },
+  body: Record<string, unknown>,
+  schema: z.ZodType<T>,
+): Promise<{ data: T } | ParallelFailure> {
   const { logger, serverEnv, signal } = options
-  const requestUrl = `https://api.parallel.ai/v1/${operation}`
+  const operation = call.name
+  const requestUrl = `https://api.parallel.ai/v1/${call.path}`
   const context = {
     provider: 'parallel',
     requestUrl,
@@ -93,9 +117,9 @@ async function request<T>(
   }
   if (!serverEnv.PARALLEL_API_KEY) {
     logger.error(context, 'Web tools require PARALLEL_API_KEY')
-    return null
+    return { status: null }
   }
-  const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+  const timeout = AbortSignal.timeout(call.timeoutMs)
   const startedAt = Date.now()
   try {
     const response = await options.fetch(requestUrl, {
@@ -108,7 +132,6 @@ async function request<T>(
       },
       body: JSON.stringify({
         ...body,
-        objective: options.objective,
         session_id: options.sessionId,
       }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -118,15 +141,18 @@ async function request<T>(
         { ...context, status: response.status },
         `Parallel ${operation} failed with ${response.status}`,
       )
+      // A malformed request's error names the field to fix. It is never logged.
+      if (response.status === 400 || response.status === 422)
+        return { status: response.status, refused: await refusal(response) }
       await response.body?.cancel()
-      return null
+      return { status: response.status }
     }
     const parsed = schema.parse(await readJson(response))
     logger.info(
       { ...context, totalDuration: Date.now() - startedAt },
       `Completed Parallel ${operation}`,
     )
-    return parsed
+    return { data: parsed }
   } catch (error) {
     // The error message, provider response and inputs can all contain user data.
     logger.error(
@@ -137,7 +163,17 @@ async function request<T>(
       },
       `Parallel ${operation} request or response failed`,
     )
-    return null
+    return { status: null }
+  }
+}
+
+const refusalSchema = z.object({ error: z.object({ message: z.string() }) })
+async function refusal(response: Response): Promise<string | undefined> {
+  try {
+    const parsed = refusalSchema.safeParse(await readJson(response))
+    return parsed.success ? parsed.data.error.message.slice(0, 300) : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -150,7 +186,7 @@ function pageMetadata(page: z.infer<typeof pageSchema>) {
 }
 
 export async function searchWeb(
-  options: RequestOptions & { searchQueries: string[] },
+  options: ParallelRequestOptions & { searchQueries: string[] },
 ) {
   const queries = options.searchQueries.map((query) => query.trim())
   if (
@@ -184,7 +220,7 @@ export async function searchWeb(
 }
 
 export async function fetchWeb(
-  options: RequestOptions & { url: string; maxChars?: number },
+  options: ParallelRequestOptions & { url: string; maxChars?: number },
 ) {
   if (!httpUrl.safeParse(options.url).success) return null
   const limit = Math.min(50_000, Math.max(1_000, options.maxChars ?? 20_000))

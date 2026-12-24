@@ -144,6 +144,10 @@ export enum AnalyticsEvent {
   WEB_FETCH_VALIDATION_ERROR = 'api.web_fetch_validation_error',
   WEB_FETCH_ERROR = 'api.web_fetch_error',
 
+  LISTINGS_AUTH_ERROR = 'api.listings_auth_error',
+  LISTINGS_RATE_LIMITED = 'api.listings_rate_limited',
+  LISTINGS_VALIDATION_ERROR = 'api.listings_validation_error',
+
   DOCS_SEARCH_REQUEST = 'api.docs_search_request',
   DOCS_SEARCH_AUTH_ERROR = 'api.docs_search_auth_error',
   DOCS_SEARCH_VALIDATION_ERROR = 'api.docs_search_validation_error',
