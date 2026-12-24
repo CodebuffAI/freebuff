@@ -85,6 +85,9 @@ export type CloudHistoryRun = {
    *  background task finished (web device-execution/background-wake.ts): no message opens it.
    *  Absent from older servers. */
   backgroundWake?: boolean
+  /** True when this turn was a sponsored run whose model was fixed by the sponsor's grant rather
+   *  than chosen by the user. Absent from older servers. */
+  sponsored?: boolean
 }
 /** A chat's `title` while it has neither a title nor a first run to name it (history-store.ts). */
 export const UNTITLED_CLOUD_CHAT_TITLE = 'Cloud chat'
