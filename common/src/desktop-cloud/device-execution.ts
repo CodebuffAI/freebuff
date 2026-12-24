@@ -100,6 +100,8 @@ export const deviceExecutionContext = z
     sideParentScope: z.literal(true).optional(),
     /** Honours `harness_start`'s `cloudTools`: a native turn may call tools Cloud runs (cloud-tools.ts). */
     cloudTools: z.literal(true).optional(),
+    /** Answers the `send_file` tool: sends a file in the project folder straight to a storage link, piece by piece. */
+    sendFile: z.literal(true).optional(),
     /** Runs `harness_start` with `harness: 'antigravity'` (Google's agy CLI over ACP). */
     antigravityHarness: z.literal(true).optional(),
     /** Branches Antigravity sessions via ACP `session/fork` (chat forks, side chats, turn reviews). */
@@ -802,6 +804,7 @@ export const deviceCapabilities = z
     presenceBatch: z.literal(true).optional(),
     sideParentScope: z.literal(true).optional(),
     cloudTools: z.literal(true).optional(),
+    sendFile: z.literal(true).optional(),
     codexServiceTier: z.literal(true).optional(),
     antigravityHarness: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),

@@ -1,11 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 
-import { mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
+import { mergeArtifact, mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
 import { docBlockIds } from './artifact-kinds/doc-block-ids'
 import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } from './artifact-kinds/doc-suggestions'
 import { tabMarker } from './artifact-kinds/doc-tabs'
-import { EMPTY_VIDEO_PROJECT, videoProjectSchema, type VideoProject } from './artifact-kinds/video'
-import { applyVideoEditOps, type VideoEditOp } from './artifact-kinds/video-ops'
 
 import type { ArtifactKind } from './artifacts'
 
@@ -29,61 +27,57 @@ function conflicts(result: ArtifactMergeResult): string[] {
   return result.conflicts
 }
 
-test('Video source removal conflicts with a new placement and both resolutions preserve independent edits', () => {
-  const assetRef = '/_asset/12345678-1234-1234-1234-123456789abc'
-  const otherClip = {
-    id: 'photo', kind: 'image' as const, assetRef: '/_asset/22345678-1234-1234-1234-123456789abc',
-    name: 'Still', sourceInFrame: 0, sourceOutFrame: 30, muted: false,
-  }
-  const video = { kind: 'video' as const, assetRef, name: 'Source', sourceDurationFrames: 90 }
-  const audio = { ...video, kind: 'audio' as const }
-  const cue = { id: 'cue', assetRef, text: 'An existing caption', sourceInFrame: 15, sourceOutFrame: 30 }
-  const edit = (project: VideoProject, ...ops: VideoEditOp[]) => {
-    const result = applyVideoEditOps(project, ops)
-    if (!result.ok) throw new Error(result.error)
-    return result.project
-  }
+// A video's body is its code. The shared vectors (fixtures/artifact-merge-vectors/video.json) hold
+// the cases by class; these are the properties a line merge must keep whatever the code is.
+describe('video code', () => {
+  const code = (...lines: string[]) => ['<stage>', '  <scene id="s1">', ...lines.map((line) => `    ${line}`), '  </scene>', '</stage>', ''].join('\n')
+  const A = '<text id="a" x={10}>One</text>'
+  const B = '<text id="b" x={20}>Two</text>'
+  const C = '<text id="c" x={30}>Three</text>'
+  const video = (base: string, mine: string, theirs: string, options = {}) => mergeArtifactBodies('video', base, mine, theirs, options)
 
-  for (const source of [video, audio]) {
-    const base: VideoProject = { ...EMPTY_VIDEO_PROJECT, media: [source], captions: source.kind === 'video' ? [cue] : [] }
-    const remove = { ...edit(base, { op: 'removeMedia', assetRef }), aspect: 'portrait' as const }
-    const placement: VideoEditOp = source.kind === 'video'
-      ? { op: 'addClip', clip: { ...source, id: 'source-clip', sourceInFrame: 10, sourceOutFrame: 40, muted: false } }
-      : { op: 'setAudioTrack', track: {
-        id: 'music', assetRef, name: source.name, sourceDurationFrames: 90, sourceInFrame: 10,
-        sourceOutFrame: 40, startFrame: 0, volume: 1, fadeInFrames: 0, fadeOutFrames: 0,
-      } }
-    const otherEdit = edit(base, { op: 'addClip', clip: otherClip })
-    const placed = edit(otherEdit, placement)
-    expect(merged(merge('video', base, remove, otherEdit))).toMatchObject({ media: [], clips: [otherClip], aspect: 'portrait' })
-    for (const [mine, theirs] of [[remove, placed], [placed, remove]]) {
-      const collision = merge('video', base, mine, theirs)
-      if (collision.ok) throw new Error('simultaneous source removal and placement must conflict')
-      expect(collision.units).toHaveLength(1)
-      for (const side of ['mine', 'theirs'] as const) {
-        const removed = (side === 'mine' ? mine : theirs) === remove
-        const result = videoProjectSchema.parse(merged(mergeArtifactBodies('video', json(base), json(mine), json(theirs), {
-          resolve: { [collision.units[0]!.key]: side },
-        })))
-        expect(result).toEqual({
-          ...(removed ? remove : placed), clips: removed ? [otherClip] : placed.clips, aspect: 'portrait',
-        })
-      }
-    }
-    if (source.kind === 'video') {
-      const withClip = edit(base, placement)
-      const deleted = edit(withClip, { op: 'removeClip', clipId: 'source-clip' }, { op: 'removeMedia', assetRef })
-      const reordered = edit(withClip, { op: 'addClip', clip: otherClip }, {
-        op: 'moveClip', clipId: 'source-clip', beforeClipId: null,
-      })
-      const collision = merge('video', withClip, deleted, reordered)
-      if (collision.ok) throw new Error('a coalesced removal must conflict with a concurrent reorder')
-      expect(collision.units).toHaveLength(1)
-      expect(merged(mergeArtifactBodies('video', json(withClip), json(deleted), json(reordered), {
-        resolve: { [collision.units[0]!.key]: 'mine' },
-      }))).toMatchObject({ media: [], captions: [], clips: [otherClip] })
-    }
-  }
+  test('a side that changed nothing, or the same thing, gives the other side as it is', () => {
+    const [base, mine, theirs] = [code(A, B), code(A.replace('10', '11'), B), code(A, B.replace('20', '21'))]
+    expect(video(base, base, theirs)).toEqual({ ok: true, body: theirs })
+    expect(video(base, mine, base)).toEqual({ ok: true, body: mine })
+    expect(video(base, mine, mine)).toEqual({ ok: true, body: mine })
+  })
+
+  test('lines one side removed leave no blank line when that side is kept', () => {
+    const base = code(A, B, C)
+    const mine = code(A, C)
+    const theirs = code(A, B.replace('20', '21'), C)
+    const clash = video(base, mine, theirs)
+    expect(clash.ok).toBe(false)
+    expect(video(base, mine, theirs, { resolve: 'mine' })).toMatchObject({ ok: true, body: mine })
+    expect(video(base, mine, theirs, { resolve: 'theirs' })).toMatchObject({ ok: true, body: theirs })
+  })
+
+  test('new lines next to a line the other side changed are both kept', () => {
+    const base = code(A, C)
+    const mine = code(A, B, C)
+    const theirs = code(A.replace('10', '11'), C.replace('30', '31'))
+    expect(video(base, mine, theirs)).toEqual({ ok: true, body: code(A.replace('10', '11'), B, C.replace('30', '31')) })
+  })
+
+  test('an element one side moved and the other changed is never in the merged code twice', () => {
+    const base = code(A, B, C)
+    const mine = code(C, A, B)
+    const theirs = code(A, B, C.replace('30', '31'))
+    // Taking the edit where it was would keep the moved copy too: the merge fails as a whole.
+    const kept = mergeArtifact('video', base, mine, theirs, { resolve: (conflict) => (conflict.scope === 'unit' ? 'theirs' : null) })
+    expect(kept).toMatchObject({ ok: false, whole: true, conflicts: [{ reason: 'invalid_merge' }] })
+    expect(video(base, mine, theirs, { resolve: 'mine' })).toMatchObject({ ok: true, body: mine })
+  })
+
+  test('a merged body the kind refuses is a whole-body conflict, and a side taken whole is not asked about', () => {
+    const base = code(A, B)
+    const mine = code(A.replace('10', '11'), B)
+    const theirs = code(A, B.replace('20', '21'))
+    const refused = mergeArtifact('video', base, mine, theirs, { accepts: () => false })
+    expect(refused).toMatchObject({ ok: false, whole: true, conflicts: [{ key: 'body', class: 'whole_body', reason: 'invalid_merge' }] })
+    expect(mergeArtifact('video', base, base, theirs, { accepts: () => false })).toMatchObject({ ok: true, body: theirs })
+  })
 })
 
 // ---------------------------------------------------------------------------------------------

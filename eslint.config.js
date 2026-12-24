@@ -15,6 +15,7 @@ export default tseslint.config(
       '**/node_modules/*',
       // Vendored Plunk: upstream code, linted upstream.
       'freebuff/plunk/**',
+      'packages/video-engine/vendor/**',
     ],
   },
 

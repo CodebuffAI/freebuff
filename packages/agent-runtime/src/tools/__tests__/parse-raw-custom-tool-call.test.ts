@@ -80,3 +80,23 @@ describe('parseRawCustomToolCall: schema-guided repair of string-encoded union m
     expect((result as { input: { code: unknown } }).input.code).toBe('{"looks": "like json"}')
   })
 })
+
+test('a cut-off edit through call_tool says to send smaller edits, not that its arguments are malformed', () => {
+  const customToolDefs = {
+    call_tool: { description: 'Runs a loaded tool.', inputSchema: { type: 'object' } as never, endsAgentStep: false },
+  }
+  const parse = (input: string) =>
+    parseRawCustomToolCall({ customToolDefs, rawToolCall: { toolName: 'call_tool', toolCallId: 'cut-1', input } }) as {
+      truncated?: true
+      error: string
+    }
+
+  const cut = parse('{"name":"video_edit","input":{"id":"v1","edits":[{"old":"<text>","new":"<text wid')
+  expect(cut.truncated).toBe(true)
+  expect(cut.error).toBe(
+    'Your video_edit call was cut off, most likely because it was too long, so it was not run. Send smaller edits.',
+  )
+
+  // Wrong, not cut off: the ordinary answer.
+  expect(parse('{"name":"video_edit","input":{]}').truncated).toBeUndefined()
+})

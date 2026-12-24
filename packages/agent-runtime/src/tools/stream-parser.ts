@@ -102,12 +102,13 @@ export const FOLLOWUP_SUGGESTION_LIMIT_MESSAGE = `Your previous response was cut
  * response fans out to a few dozen calls at most.
  */
 export const MAX_TOOL_CALLS_PER_RESPONSE = 100
-/** Read-only tools adjacent calls of which run at once; the rest run in order. */
+/** Tools adjacent calls of which run at once, as none changes the workspace; the rest run in order. */
 export const CONCURRENT_READ_TOOLS: ReadonlySet<string> = new Set([
   'read_files',
   'code_search',
   'glob',
   'list_directory',
+  'generate_image',
 ])
 export const MAX_CONCURRENT_READS = 8
 export const TOOL_CALL_LIMIT_TAG = 'TOOL_CALL_LIMIT'

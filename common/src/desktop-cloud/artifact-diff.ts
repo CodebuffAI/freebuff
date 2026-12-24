@@ -241,6 +241,10 @@ function compute(kind: ArtifactKind, before: string, after: string, ctx: Ctx): C
       diffDoc(before, after, c)
       return { ok: true, entries: c.entries }
     }
+    if (kind === 'video') {
+      diffVideoCode(before, after, c)
+      return { ok: true, entries: c.entries }
+    }
     const b = parseObject(before)
     const a = parseObject(after)
     if (!b || !a) return wholeBody(before, after, 'one version is not valid JSON')
@@ -1801,34 +1805,44 @@ const diffPdf: JsonDiff = (b, a, c) => {
   }
 }
 
-const diffVideo: JsonDiff = (before, after, collector) => {
-  topLevel(before, after, ['clips', 'titles'], collector)
-  for (const { key, noun, labelKey } of [
-    { key: 'clips', noun: 'Clip', labelKey: 'name' },
-    { key: 'titles', noun: 'Title', labelKey: 'text' },
-  ]) {
-    const changes = diffKeyed(before[key], after[key], {})
-    if (!changes) throw new NotComparable()
-    const beforeIds = idsOf(before[key])
-    const list = rootList(key, noun)
-    for (const change of changes) {
-      const name = (change.after ?? change.before)?.[labelKey]
+/**
+ * A video's body is code, so two versions differ by lines. Each run of lines that changed is one
+ * change: lines only in the old code were removed, lines only in the new one added, both where
+ * the code was rewritten in place. Line numbers are the new code's (the old code's for a removal).
+ */
+function diffVideoCode(before: string, after: string, collector: Collector) {
+  const old = before.split('\n')
+  const now = after.split('\n')
+  // Lines compare without their indentation or end spaces: a reindented block did not change.
+  const key = (line: string) => line.trim()
+  const pairs = lcsPairs(old.map(key), now.map(key), ALIGN_LCS_CELLS)
+  if (!pairs) throw new NotComparable()
+  const range = (from: number, count: number) => (count === 1 ? `Line ${from + 1}` : `Lines ${from + 1} to ${from + count}`)
+  let o = 0
+  let n = 0
+  for (const [io, in_] of [...pairs, [old.length, now.length] as [number, number]]) {
+    const removed = old.slice(o, io).filter((line) => line.trim())
+    const added = now.slice(n, in_).filter((line) => line.trim())
+    if (removed.length || added.length) {
+      const op = !added.length ? 'removed' : !removed.length ? 'added' : 'changed'
       collector.add({
-        id: `${key}:${change.id}`, unit: 'element', op: change.op,
-        label: `${noun}${quoted(typeof name === 'string' ? name : change.id)}`,
-        ...itemFields(change),
-        ...itemText(change),
-      }, jsonRestorer((root) => restoreKeyed(root, list, change, beforeIds)))
+        id: `code:${op === 'removed' ? `-${o}` : n}`,
+        unit: 'code block',
+        op,
+        label: op === 'removed' ? `${range(o, io - o)} of the old code` : range(n, in_ - n),
+        ...textual(removed.length ? removed.join('\n') : undefined, added.length ? added.join('\n') : undefined),
+      })
     }
+    o = io + 1
+    n = in_ + 1
   }
 }
 
-const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc'>, JsonDiff> = {
+const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc' | 'video'>, JsonDiff> = {
   sheet: diffSheet,
   slides: diffSlides,
   data: diffData,
   whiteboard: diffWhiteboard,
   design: diffDesign,
   pdf: diffPdf,
-  video: diffVideo,
 }

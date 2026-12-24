@@ -266,7 +266,7 @@ export function lintDesign(design: Design): LintIssue[] {
         boardId: board.id,
         nodeId: stored.id,
         message: `${label(stored)} is hotlinked from another site; it will not show on shared links and may change or vanish.`,
-        fix: `Import the picture of ${label(stored)} with import_artifact_image and use its /_asset/ ref as the src.`,
+        fix: `Import the picture of ${label(stored)} into this design and use its /_asset/ ref as the src.`,
       })
     }
   }

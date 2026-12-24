@@ -375,8 +375,8 @@ export function pdfOutline(body: PdfBody) {
 
 export const PDF_GUIDE = [
   'A PDF artifact stores an immutable source PDF and a list of edits. An attached source file is required. Open an existing PDF artifact to work on it.',
-  'Use read_artifact with pdfPages {start,end?,offset?} for text in the current page order, or pdfFields:true for exact form field names, types, values and choices. A scan without a text layer needs OCR outside this editor.',
-  'Use edit_artifact with expectedRevision and typed patch operations. "markText" takes page (a 1-based displayed page number or stable page id), text, kind (highlight, underline, strike), optional colour and optional note. Use an exact, unique excerpt from that page. The server resolves its geometry. If it refuses a repeated excerpt, read the page and supply a longer, unique quote.',
+  'Use pdf_read with pdfPages {start,end?,offset?} for text in the current page order, or pdfFields:true for exact form field names, types, values and choices. A scan without a text layer needs OCR outside this editor.',
+  'Use pdf_edit with the revision you read and typed patch operations. "markText" takes page (a 1-based displayed page number or stable page id), text, kind (highlight, underline, strike), optional colour and optional note. Use an exact, unique excerpt from that page. The server resolves its geometry. If it refuses a repeated excerpt, read the page and supply a longer, unique quote.',
   'Mark colors accept yellow, green, blue, pink, or a six-digit hex color such as #315cc4.',
   'Supported patch ops: "markText", "addMark", "updateMark", "removeMark", "setFields", "movePages", "rotatePages", "removePages", "duplicatePages", "insertPages", and "setFlatten". For page changes, use stable page ids from the outline. Use "setFields" with a fields object; use the exact key from pdfFields, including any source ID prefix. A null value clears a staged edit.',
   'Mark rectangles, ink and shapes use PDF points from the top-left of the unrotated visible page. Use markText for text highlights; never infer coordinates from screen pixels or a text read. A drawn or typed signature is a visual mark only.',

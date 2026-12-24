@@ -23,6 +23,7 @@ import { capToolResult } from '../util/tool-output-cap'
 import {
   extractPathFromPartialArguments,
   isTruncatedJsonPrefix,
+  truncatedCustomToolCallMessage,
   truncatedToolCallMessage,
 } from '../util/truncated-write-guard'
 
@@ -359,6 +360,35 @@ export type ExecuteToolCallParams<T extends string = ToolName> = {
 } & AgentRuntimeDeps &
   AgentRuntimeScopedDeps
 
+/** Answers a call that was cut off mid-generation, and logs it. */
+async function refuseTruncatedCall(params: {
+  toolName: string
+  input: unknown
+  error: string
+  agentTemplate: AgentTemplate
+  runId: ExecuteToolCallParams['runId']
+  logger: Logger
+  onResponseChunk: ExecuteToolCallParams['onResponseChunk']
+}): Promise<void> {
+  const { toolName, input, error, agentTemplate, runId, logger } = params
+  // No "Original tool call input" echo: for a file write that is the head of
+  // the file's content, which reads to the model like the file itself.
+  await params.onResponseChunk({ type: 'error', message: error })
+  logger.warn(
+    {
+      axiomEvent: FILE_WRITE_GUARD_EVENT,
+      metric: 'truncated_tool_call_refused',
+      toolName,
+      model: agentTemplate.model,
+      agentId: agentTemplate.id,
+      runId,
+      // Typed as an object, but a cut-off call arrives as its raw text.
+      receivedChars: typeof input === 'string' ? input.length : undefined,
+    },
+    'Refused a tool call whose arguments were cut off mid-generation',
+  )
+}
+
 export async function executeToolCall<T extends ToolName>(
   params: ExecuteToolCallParams<T>,
 ): Promise<void> {
@@ -435,25 +465,15 @@ export async function executeToolCall<T extends ToolName>(
   if ('error' in toolCall && !fromHandleSteps) countTurnBadToolCall(agentState)
 
   if ('error' in toolCall && toolCall.truncated) {
-    // No "Original tool call input" echo: for a file write that is the head of
-    // the file's content, which reads to the model like the file itself.
-    await onResponseChunk({ type: 'error', message: toolCall.error })
-    logger.warn(
-      {
-        axiomEvent: FILE_WRITE_GUARD_EVENT,
-        metric: 'truncated_tool_call_refused',
-        toolName,
-        model: agentTemplate.model,
-        agentId: agentTemplate.id,
-        runId: params.runId,
-        // Typed as an object, but a cut-off call arrives as its raw text.
-        receivedChars:
-          typeof (input as unknown) === 'string'
-            ? (input as unknown as string).length
-            : undefined,
-      },
-      'Refused a tool call whose arguments were cut off mid-generation',
-    )
+    await refuseTruncatedCall({
+      toolName,
+      input,
+      error: toolCall.error,
+      agentTemplate,
+      runId: params.runId,
+      logger,
+      onResponseChunk,
+    })
     return previousToolCallFinished
   }
 
@@ -725,6 +745,18 @@ export function parseRawCustomToolCall(params: {
   const parsedInput = parseStringifiedToolInput(rawToolCall.input, toolName)
 
   if (typeof parsedInput.input === 'string') {
+    if (
+      parsedInput.parseError !== undefined &&
+      isTruncatedJsonPrefix(parsedInput.input)
+    ) {
+      return {
+        toolName,
+        toolCallId: rawToolCall.toolCallId,
+        input: {},
+        truncated: true,
+        error: truncatedCustomToolCallMessage(toolName, parsedInput.input),
+      }
+    }
     return stringInputError(
       toolName,
       rawToolCall.toolCallId,
@@ -852,6 +884,18 @@ export async function executeCustomToolCall(
 
   if ('error' in toolCall) {
     if (!fromHandleSteps) countTurnBadToolCall(agentState)
+    if (toolCall.truncated) {
+      await refuseTruncatedCall({
+        toolName,
+        input,
+        error: toolCall.error,
+        agentTemplate,
+        runId: params.runId,
+        logger,
+        onResponseChunk,
+      })
+      return previousToolCallFinished
+    }
     const formattedInput = formatValueForError(input)
     await onResponseChunk({
       type: 'error',

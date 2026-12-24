@@ -2,7 +2,7 @@ import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } fro
 import { docBlockHash, docBodyLayout } from './artifact-kinds/doc-blocks'
 import { docTabs, splitBlocks, tabOfBlock } from './artifact-kinds/doc-tabs'
 import { docBlockIds, keepBlockId } from './artifact-kinds/doc-block-ids'
-import { mergeText } from './artifact-merge-text'
+import { mergeLines, mergeText } from './artifact-merge-text'
 import { SHEET_LIMITS, tabCols, tabRows, type SheetTab, type Workbook } from './artifact-kinds/sheet'
 import { parseAddress, parseRange, toAddress, type CellRect } from './artifact-kinds/sheet-address'
 import { applyRemap, deleteRemap, insertRemap, moveRemap, type Axis, type AxisRemap } from './artifact-kinds/sheet-structure'
@@ -40,7 +40,7 @@ import type { ArtifactKind } from './artifacts'
  * A sheet's protections settle by who saves the merge (`mineIsOwner`), as the store checks it.
  *
  * A doc block both sides rewrote is merged on its text (artifact-merge-text.ts) and keeps its id;
- * a video's clips, titles, captions and media are each keyed by id.
+ * a video's code merges by lines, then by words where both sides changed the same lines.
  *
  * Two entry points: `mergeArtifactBodies` (labels and keys, as the web clients use it) and
  * `mergeArtifact` (per conflict its class and each side's value, whole-body conflicts with their
@@ -76,6 +76,13 @@ export type ArtifactMergeOptions = {
    * `mine` is a non-owner's draft and `theirs` holds the protections that stand.
    */
   mineIsOwner?: boolean
+  /**
+   * Video: whether the kind takes a merged body (its code compiles). The merge joins lines of
+   * text, so two changes that each compile can join into code that does not; a merged body this
+   * refuses is one whole-body `invalid_merge` conflict, never a kept body. Not asked about a
+   * body taken whole from one side.
+   */
+  accepts?: (body: string) => boolean
 }
 
 export type ArtifactMergeResult =
@@ -272,6 +279,14 @@ function runMerge(
   try {
     if ([base, mine, theirs].some(overCap)) return whole(ctx, 'too_large')
     if (kind === 'doc') return finish(ctx, mergeDoc(base, mine, theirs, ctx), authors)
+    if (kind === 'video') {
+      const merged = mergeVideoCode(base, mine, theirs, ctx)
+      if (merged === null) return whole(ctx, 'too_large')
+      const joined = ctx.unresolved.length === 0 && merged !== mine && merged !== theirs
+      if (joined && (videoMergeDuplicatedElement(merged, mine, theirs) || (options.accepts && !options.accepts(merged))))
+        return whole(make(), 'invalid_merge')
+      return finish(ctx, merged, authors)
+    }
     const parsed = [base, mine, theirs].map(parseObject)
     const [b, m, t] = parsed
     if (!b || !m || !t) return whole(ctx, 'unparseable')
@@ -1901,107 +1916,55 @@ const mergePdf: JsonMerger = (b, m, t, ctx) => {
   return merged
 }
 
-const videoRows = (value: unknown): unknown[] => Array.isArray(value) ? value : []
-const videoAssetOf = (row: unknown): string | null => isObj(row) && typeof row.assetRef === 'string' ? row.assetRef : null
-const videoPlacements = (body: Obj) => [...videoRows(body.clips), body.audio]
-/** Every row of a body that uses one source (media, clips, captions, audio): a source conflict's value. */
-const sourceRows = (body: Obj, assetRef: string) =>
-  [...videoRows(body.media), ...videoPlacements(body), ...videoRows(body.captions)].filter((row) => videoAssetOf(row) === assetRef)
-
-/** Reset only the conflicting source on the losing side so the field merge keeps its other edits. */
-function resetVideoSource(side: Obj, original: Obj, assetRef: string): Obj {
-  const reset = { ...side }
-  const matches = (row: unknown) => videoAssetOf(row) === assetRef
-  for (const key of ['media', 'clips', 'captions']) {
-    const before = videoRows(original[key])
-    const now = videoRows(side[key])
-    if (deepEqual(before.filter(matches), now.filter(matches))) continue
-    const rows = now.filter((row) => !matches(row))
-    const keyOf = key === 'media' ? videoAssetOf : idOf
-    // Reinsert before the next surviving original row, keeping unrelated rows in their edited order.
-    for (let index = before.length - 1; index >= 0; index--) {
-      const row = before[index]
-      if (!matches(row)) continue
-      const later = new Set(before.slice(index + 1).map(keyOf))
-      const next = rows.findIndex((item) => later.has(keyOf(item)))
-      rows.splice(next === -1 ? rows.length : next, 0, row)
-    }
-    if (rows.length || has(original, key)) reset[key] = rows
-    else delete reset[key]
-  }
-  if (matches(side.audio) || (matches(original.audio) && !has(side, 'audio'))) {
-    if (has(original, 'audio')) reset.audio = original.audio
-    else delete reset.audio
-  }
-  return reset
-}
-
-function mergeVideo(base: Obj, mine: Obj, theirs: Obj, ctx: MergeContext): Obj {
-  let baseToMerge = base
-  let mineToMerge = mine
-  let theirsToMerge = theirs
-  const sources = new Map<string, string>()
-  for (const row of [...videoPlacements(base), ...videoRows(base.media)]) {
-    const assetRef = videoAssetOf(row)
-    if (assetRef && isObj(row)) sources.set(assetRef, typeof row.name === 'string' ? row.name : 'source')
-  }
-  for (const [assetRef, name] of sources) {
-    const matches = (row: unknown) => videoAssetOf(row) === assetRef
-    const baseUses = videoPlacements(base).filter(matches)
-    const removed = (body: Obj) => !videoRows(body.media).some(matches) && !videoPlacements(body).some(matches)
-    const changedUse = (body: Obj) => {
-      const uses = videoPlacements(body).filter(matches)
-      // A changed timeline can still carry an existing placement with unchanged clip fields.
-      return uses.length > 0 && (!deepEqual(uses, baseUses) ||
-        (videoRows(body.clips).some(matches) && !deepEqual(body.clips, base.clips)))
-    }
-    const mineRemoved = removed(mine)
-    if (!(mineRemoved && changedUse(theirs)) && !(removed(theirs) && changedUse(mine))) continue
-    const winner = ctx.conflict(unit(`video-source:${assetRef}`, `video source ${quote(name)} was removed and used on the timeline`), {
-      base: sourceRows(base, assetRef),
-      ...(mineRemoved ? {} : { mine: sourceRows(mine, assetRef) }),
-      ...(mineRemoved ? { theirs: sourceRows(theirs, assetRef) } : {}),
-      cls: 'delete_vs_edit',
+/**
+ * A video's body is its code, merged by lines (`mergeLines`). A stretch of lines both sides
+ * rewrote differently is one unit, named by its first line in the base. The result is text: the
+ * store compiles it before it is kept (save-merge.ts), and one that does not compile is a
+ * whole-body conflict there.
+ */
+function mergeVideoCode(base: string, mine: string, theirs: string, ctx: MergeContext): string | null {
+  return mergeLines(base, mine, theirs, (clash) => {
+    ctx.tick(256)
+    const label = clash.end - clash.start <= 1
+      ? `line ${clash.start + 1} of the code`
+      : `lines ${clash.start + 1} to ${clash.end} of the code`
+    // A side that removed the lines lacks the unit (delete versus edit).
+    const side = ctx.conflict(unit(`code:${clash.start + 1}`, label), {
+      base: clash.base,
+      ...(clash.mine === null ? {} : { mine: clash.mine }),
+      ...(clash.theirs === null ? {} : { theirs: clash.theirs }),
     })
-    const removalWon = winner === 'theirs' ? !mineRemoved : mineRemoved
-    const resolvedSource = removalWon ? (mineRemoved ? mine : theirs) : base
-    if (removalWon) baseToMerge = resetVideoSource(baseToMerge, resolvedSource, assetRef)
-    if (winner === 'theirs') mineToMerge = resetVideoSource(mineToMerge, resolvedSource, assetRef)
-    else theirsToMerge = resetVideoSource(theirsToMerge, resolvedSource, assetRef)
-  }
-  // Clips (whose order is the timeline), titles, captions and media are each keyed by id (media
-  // by its asset), each item merged key by key: a trim on one clip and a new title elsewhere, or
-  // two people editing two captions, both land.
-  const titleText = (id: string) => {
-    for (const side of [theirsToMerge, mineToMerge, baseToMerge]) {
-      const row = videoRows(side.titles).find((item) => idOf(item) === id)
-      if (isObj(row) && typeof row.text === 'string' && row.text.trim()) return quote(row.text.trim().slice(0, 40))
-    }
-    return quote(id)
-  }
-  const rows = (field: string, noun: (id: string) => string, key?: (item: unknown) => string | null) =>
-    keyedListField({
-      ...(key ? { key } : {}),
-      item: (id) => unit(`${field}/${id}`, noun(id)),
-      order: unit(`${field}:order`, `video ${field} order`),
-      whole: unit(field, `video ${field}`),
-    })
-  return mergeFields(baseToMerge, mineToMerge, theirsToMerge, ctx, (key) => unit(key, `video ${key}`), {
-    clips: rows('clips', (id) => `clip ${quote(id)}`),
-    titles: rows('titles', (id) => `title ${titleText(id)}`),
-    captions: rows('captions', (id) => `caption ${quote(id)}`),
-    media: rows('media', (id) => `media ${quote(id)}`, videoAssetOf),
+    return pickSide(side, clash.mine, clash.theirs)
   })
 }
 
-const JSON_MERGERS: Record<Exclude<ArtifactKind, 'doc'>, JsonMerger> = {
+/**
+ * Element ids (`id="…"`, written into the code on every save) that the merged code holds more
+ * often than either side does: the merge kept an element one side moved in both places. Read
+ * as text, so a string that only looks like an id can ask for a choice the merge did not need,
+ * never the reverse.
+ */
+function videoMergeDuplicatedElement(merged: string, mine: string, theirs: string): boolean {
+  const count = (code: string) => {
+    const ids = new Map<string, number>()
+    for (const match of code.matchAll(/\bid=(?:"([^"\n]+)"|'([^'\n]+)')/g)) {
+      const id = match[1] ?? match[2]!
+      ids.set(id, (ids.get(id) ?? 0) + 1)
+    }
+    return ids
+  }
+  const [inMerged, inMine, inTheirs] = [merged, mine, theirs].map(count) as [Map<string, number>, Map<string, number>, Map<string, number>]
+  for (const [id, n] of inMerged) if (n > 1 && n > (inMine.get(id) ?? 0) && n > (inTheirs.get(id) ?? 0)) return true
+  return false
+}
+
+const JSON_MERGERS: Record<Exclude<ArtifactKind, 'doc' | 'video'>, JsonMerger> = {
   sheet: (b, m, t, ctx) => mergeSheet(b, m, t, ctx).merged,
   slides: mergeSlides,
   whiteboard: mergeWhiteboard,
   data: mergeData,
   design: mergeDesign,
   pdf: mergePdf,
-  video: mergeVideo,
 }
 
 // ---------------------------------------------------------------------------------------------

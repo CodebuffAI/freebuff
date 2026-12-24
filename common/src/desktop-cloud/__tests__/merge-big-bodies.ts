@@ -121,20 +121,17 @@ export function bigBodies(kind: ArtifactKind): Sides {
       )
     }
     case 'video': {
-      // A real project is far smaller (600 captions at most); long caption texts make it 1 MiB.
-      const asset = '/_asset/11111111-1234-1234-1234-123456789abc'
-      return jsonSides(
-        (i) => ({ id: `k${i}`, assetRef: asset, text: sentence(i, 1600), sourceInFrame: i, sourceOutFrame: i + 10 }),
-        600,
-        (captions) => ({
-          version: 1, title: 'Cut', fps: 30, aspect: 'landscape',
-          media: [{ kind: 'video', assetRef: asset, name: 'Source', sourceDurationFrames: 9000 }],
-          clips: [{ id: 'c1', kind: 'video', assetRef: asset, name: 'Source', sourceInFrame: 0, sourceOutFrame: 9000, muted: false, sourceDurationFrames: 9000 }],
-          titles: [],
-          captions,
-        }),
-        (caption: any, side) => (side === 'mine' ? { ...caption, sourceOutFrame: caption.sourceOutFrame + 1 } : { ...caption, text: `${caption.text} edited` }),
-      )
+      // A video is its code, merged by lines. The store takes far less (120,000 characters): this
+      // is the merge's own bound, with an edit every few dozen lines from top to bottom.
+      const count = fill(150)
+      const lines = Array.from({ length: count }, (_, i) => `        <text id="t${i}" x={${i % 1900}} y={${i % 1000}} color="#ffffff">${sentence(i, 80)}</text>`)
+      const side = (every: number, change: (line: string) => string) => lines.map((line, i) => (i % every === 0 ? change(line) : line))
+      const join = (list: string[]) => ['export default function Video() {', '  return (', '    <stage>', '      <scene id="s1" width={1920} height={1080}>', ...list, '      </scene>', '    </stage>', '  )', '}', ''].join('\n')
+      return {
+        base: join(lines),
+        mine: join(side(37, (line) => line.replace(' x={', ' opacity={50} x={'))),
+        theirs: join(side(41, (line) => line.replace(/\.<\/text>$/, '!</text>'))),
+      }
     }
     default:
       throw new Error(`no big body for ${kind}`)

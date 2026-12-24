@@ -13,13 +13,13 @@ import type { ArtifactKind } from './artifacts'
  * server merge (MP 09) and client sync (MP 11), in plain JSON so the iOS and Android ports run
  * the same files. Format `artifact-merge-vectors/1`, one file per kind:
  *
- * - `base`, `mine`, `theirs`: a doc's Markdown as a string; any other kind's body as a JSON value
+ * - `base`, `mine`, `theirs`: a doc's Markdown or a video's code as a string; any other kind's body as a JSON value
  *   (a port stringifies it), or `{ "$raw": "…" }` for a body sent as that exact text.
  * - `options`: `resolve` (a side, or `{ key: side }`), `authors` (`{ mine?, theirs? }`, each
  *   `person` or `buffy`), `mineIsOwner`, and `active` (the unit the user is in,
  *   artifact-merge-units.ts).
  * - `expect`: `{ ok: true, body, merged?, resolved?, anchors? }`, where `body` compares as JSON
- *   (exact text for a doc), `merged` lists the keys of units both sides changed and both kept
+ *   (exact text for a doc or a video), `merged` lists the keys of units both sides changed and both kept
  *   (class `disjoint`); or `{ ok: false, whole, conflicts }`, each conflict with `key`, `class`,
  *   `scope`, `settleable`, `reason` (whole-body), `blockIds` (doc), each side's value when it holds the unit (left out on a whole-body
  *   conflict), and `inActiveUnit` when `options.active` is set.
@@ -61,12 +61,14 @@ type VectorFile = { format: string; kind: ArtifactKind; vectors: Vector[] }
 const DIR = join(import.meta.dir, 'fixtures', 'artifact-merge-vectors')
 const files = readdirSync(DIR).filter((name) => name.endsWith('.json')).sort()
 
+/** The kinds whose body is text as it is (a doc's Markdown, a video's code), not JSON. */
+const isText = (kind: ArtifactKind) => kind === 'doc' || kind === 'video'
 const text = (kind: ArtifactKind, body: Body): string => {
-  if (kind === 'doc') return body as string
+  if (isText(kind)) return body as string
   if (body !== null && typeof body === 'object' && '$raw' in body) return (body as { $raw: string }).$raw
   return JSON.stringify(body)
 }
-const value = (kind: ArtifactKind, body: string): unknown => (kind === 'doc' ? body : JSON.parse(body))
+const value = (kind: ArtifactKind, body: string): unknown => (isText(kind) ? body : JSON.parse(body))
 
 /** The scenario classes every kind's file must cover (Buffy versus a person is its own scenario). */
 const SCENARIOS = ['disjoint', 'competing_replacement', 'delete_vs_edit', 'reorder_vs_edit', 'buffy_vs_person']
@@ -96,7 +98,7 @@ for (const file of files) {
         })
         expect(report.ok).toBe(vector.expect.ok)
         if (report.ok && vector.expect.ok) {
-          if (kind === 'doc') expect(report.body).toBe(vector.expect.body as string)
+          if (isText(kind)) expect(report.body).toBe(vector.expect.body as string)
           else expect(value(kind, report.body)).toEqual(vector.expect.body)
           if (vector.expect.merged) expect(report.merged.map((u) => u.key)).toEqual(vector.expect.merged)
           if (vector.expect.resolved) expect(report.resolved.map((u) => ({ key: u.key, class: u.class, side: u.side }))).toEqual(vector.expect.resolved)

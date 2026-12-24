@@ -759,6 +759,33 @@ describe('runAgentStep - set_output tool', () => {
       expect(notes(result.agentState.messageHistory)).toHaveLength(0)
     })
 
+    it('asks for the answer after a button alone, not after a button with text', async () => {
+      const button = {
+        type: 'tool-call' as const,
+        toolName: 'render_ui',
+        toolCallId: 'button',
+        input: { widget: { type: 'button', text: 'Download', link: 'https://freebuff.com/file' } },
+      }
+      for (const [text, ends] of [['', false], ['Your video is ready.', true]] as const) {
+        const agent = createAgent('test-empty-reply-agent', { toolNames: ['render_ui', 'end_turn'] })
+        runAgentStepBaseParams.promptAiSdkStream = async function* () {
+          if (text) yield { type: 'text' as const, text }
+          yield button
+          return promptSuccess('mock-message-id')
+        }
+        const result = await runAgentStep({
+          ...runAgentStepBaseParams,
+          agentType: agent.id,
+          localAgentTemplates: { [agent.id]: agent },
+          agentTemplate: agent,
+          agentState: getInitialSessionState(mockFileContext).mainAgentState,
+          prompt: 'Make the video',
+        })
+        expect(result.shouldEndTurn).toBe(ends)
+        expect(notes(result.agentState.messageHistory)).toHaveLength(ends ? 0 : 1)
+      }
+    })
+
     it('leaves a subagent alone', async () => {
       const result = await step('', [], 'parent-run')
       expect(result.shouldEndTurn).toBe(true)
