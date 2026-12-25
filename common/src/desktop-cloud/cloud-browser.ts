@@ -69,6 +69,8 @@ export type CloudBrowserSession = CloudBrowserSnapshot & {
   sessionId: string
   liveViewUrl: string
   viewport: CloudBrowserViewport
+  /** Current sizing device for a session with native touch. */
+  viewportClient?: 'ios' | 'desktop'
   /** When the agent last drove this browser, for the panel's idle pause. */
   agentActiveAt: number | null
   /** Server-observed browser input, never extended by status polling. */
@@ -267,6 +269,18 @@ export function isCloudBrowserStatus(value: unknown): value is CloudBrowserStatu
   )
 }
 
+// Steel streams the entire fixed display. Chrome lays out the page at the
+// top left, and the viewer clips the unused part of the stream.
+export const STEEL_DISPLAY = { width: 1920, height: 1080 } as const
+
+export function isSteelLiveViewUrl(value: string) {
+  if (!URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.origin === 'https://api.steel.dev' && !url.username && !url.password && !url.hash &&
+    /^\/v1\/sessions\/[a-f0-9-]{36}\/player\/[\w.-]+$/.test(url.pathname) &&
+    (!url.search || url.search === '?hideInteractionDialog=true')
+}
+
 /** Only the providers' live-view hosts may be framed, and only over HTTPS. */
 export function isCloudBrowserLiveViewUrl(value: unknown): value is string {
   if (typeof value !== 'string') return false
@@ -277,7 +291,7 @@ export function isCloudBrowserLiveViewUrl(value: unknown): value is string {
       !url.username && !url.password &&
       (((url.hostname.endsWith('.kernel.sh') || url.hostname.endsWith('.onkernel.com')) &&
         url.pathname.startsWith('/browser/live')) ||
-        (url.hostname === 'live.browser-use.com' && !url.port))
+        (url.hostname === 'live.browser-use.com' && !url.port) || isSteelLiveViewUrl(value))
     )
   } catch {
     return false
