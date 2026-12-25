@@ -65,6 +65,15 @@ export type SitePublishResult =
       siteId: string
       environment: 'preview' | 'production'
       url: string
+      /**
+       * The deploy landed, but its own address answers 404: the upload has no
+       * `/index.html` and no `_redirects`, and its entrypoint is the stock
+       * assets passthrough, so nothing else can answer `/`
+       * (`deployWithoutRootDocument` in web `contracts.ts`). Absent from older
+       * servers, and never set for the larger "might not answer" half of that
+       * signal, where most sites do answer.
+       */
+      rootDocumentMissing?: true
     }
   | {
       type: 'error'
@@ -426,7 +435,15 @@ function parseEvent(line: string): SitePublishEvent | null {
       typeof value.url === 'string' &&
       ['preview', 'production'].includes(value.environment)
     )
-      return value
+      return {
+        type: 'done',
+        siteId: value.siteId,
+        environment: value.environment,
+        url: value.url,
+        ...(value.rootDocumentMissing === true
+          ? { rootDocumentMissing: true as const }
+          : {}),
+      }
     if (value.type === 'error' && typeof value.message === 'string') {
       const replace = value.replace
       return {

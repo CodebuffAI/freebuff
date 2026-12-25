@@ -301,6 +301,8 @@ type Operation = {
   state: 'running' | 'succeeded' | 'failed' | 'unknown'
   result?: {
     url?: string
+    /** The deploy landed with nothing that can answer `/` (web handler.ts). */
+    rootDocumentMissing?: boolean
     error?: string
     provider?: {
       codes?: number[]
@@ -720,6 +722,11 @@ export async function publishSite(options: {
       siteId,
       environment,
       url: operation.result?.url ?? details.url,
+      // The deploy succeeded, so this is not a failure; but the address just
+      // handed over answers 404, and nothing else says so.
+      ...(operation.result?.rootDocumentMissing
+        ? { rootDocumentMissing: true as const }
+        : {}),
     }
     options.onEvent(event)
     return event

@@ -519,6 +519,46 @@ test('a deployment still running is polled by its operation id', async () => {
   expect(result).toMatchObject({ type: 'done', url: 'https://done.page' })
 })
 
+// The deploy succeeds and hands over an address that answers 404 (web
+// handler.ts sets this only where nothing else can answer `/`). Carrying it on
+// the result is the only way anything downstream can say so.
+test('a deploy whose upload has no document for the root carries that on its result', async () => {
+  const deploy = async (result: Record<string, unknown>) =>
+    publishSite({
+      environment: 'preview',
+      siteId: SITE,
+      tool: async (name) => {
+        if (name === 'sites_deploy')
+          return { operation: { id: 'op', state: 'succeeded', result } }
+        if (name === 'sites_inspect')
+          return {
+            environment: { url: 'https://env.freebuff.page', bindings: [], published: true },
+            activity: { operations: [{ id: 'op', state: 'succeeded', result }] },
+          }
+        return {}
+      },
+      prepare: async () => prepared(),
+      onEvent: () => {},
+      sleep: async () => {},
+    })
+  expect(
+    await deploy({ url: 'https://done.page', rootDocumentMissing: true }),
+  ).toEqual({
+    type: 'done',
+    siteId: SITE,
+    environment: 'preview',
+    url: 'https://done.page',
+    rootDocumentMissing: true,
+  })
+  // An older server sends no such field, and the result keeps its old shape.
+  expect(await deploy({ url: 'https://done.page' })).toEqual({
+    type: 'done',
+    siteId: SITE,
+    environment: 'preview',
+    url: 'https://done.page',
+  })
+})
+
 test('Publish can finish a running deployment outside the recent activity page and still checks publication', async () => {
   const op = crypto.randomUUID()
   const deploy = async (published: boolean) => {
