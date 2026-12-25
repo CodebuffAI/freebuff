@@ -29,9 +29,24 @@ export const PROJECTS = [
   { id: 'subscriptions', name: 'Subscriptions', owner: 'Victor' },
   { id: 'net_income', name: 'Net income driven', owner: 'Victor' },
   { id: 'seo_geo', name: 'SEO & GEO', owner: 'Victor' },
-  { id: 'agent_harness', name: 'Agent harness', owner: 'Obada' },
-  { id: 'ui_latency', name: 'UI latency', owner: 'Obada' },
-  { id: 'video_artifacts', name: 'Video artifacts', owner: 'Obada' },
+  {
+    id: 'agent_harness',
+    name: 'Agent harness',
+    owner: 'Obada',
+    fullDaysOnly: true,
+  },
+  {
+    id: 'ui_latency',
+    name: 'UI latency',
+    owner: 'Obada',
+    fullDaysOnly: true,
+  },
+  {
+    id: 'video_artifacts',
+    name: 'Video artifacts',
+    owner: 'Obada',
+    fullDaysOnly: true,
+  },
   { id: 'buffy', name: 'Buffy', owner: 'Sam' },
   { id: 'ios', name: 'iOS', owner: 'Josh' },
   { id: 'android', name: 'Android', owner: 'Josh' },
@@ -47,6 +62,9 @@ export type ProjectInfo = {
   name: string
   /** Who answers for the numbers. */
   owner: string
+  /** The owner's choice: the card on `/web/admin/kpis` stops at the last full
+   *  day and never shows a figure for today. */
+  fullDaysOnly?: boolean
 }
 
 export type ProjectId = (typeof PROJECTS)[number]['id']
