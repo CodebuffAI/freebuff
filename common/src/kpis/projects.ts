@@ -47,6 +47,7 @@ export const PROJECTS = [
     owner: 'Obada',
     fullDaysOnly: true,
   },
+  { id: 'pdf_editor', name: 'PDF editor', owner: 'Obada', fullDaysOnly: true },
   { id: 'buffy', name: 'Buffy', owner: 'Sam' },
   { id: 'ios', name: 'iOS', owner: 'Josh' },
   { id: 'android', name: 'Android', owner: 'Josh' },
