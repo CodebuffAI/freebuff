@@ -39,10 +39,17 @@ export type ToolCallMarkupFilterState = {
   buffer: string
   /** Whether we are suppressing a foreign tool-call block. */
   insideBlock: boolean
+  /**
+   * Text held back from a stray closing control tag onward. A run of stray
+   * closing tags is only dropped when it ends the reply or directly follows a
+   * removed block, so text the user asked for (for example an example of the
+   * XML format) is never deleted.
+   */
+  pendingStray: string
 }
 
 export function createToolCallMarkupFilterState(): ToolCallMarkupFilterState {
-  return { buffer: '', insideBlock: false }
+  return { buffer: '', insideBlock: false, pendingStray: '' }
 }
 
 /**
@@ -57,6 +64,10 @@ export function filterToolCallMarkup(
 ): string {
   let text = state.buffer + chunk
   state.buffer = ''
+  if (state.pendingStray) {
+    text = state.pendingStray + text
+    state.pendingStray = ''
+  }
   let output = ''
 
   while (text.length > 0) {
@@ -65,6 +76,12 @@ export function filterToolCallMarkup(
       if (close) {
         text = text.slice(close.index + close.tag.length)
         state.insideBlock = false
+        // A leaked reply usually continues with stray closing tags right
+        // after the block, so drop that run too.
+        const run = scanStrayRun(text)
+        if (run.tags > 0 && !run.partial && run.end < text.length) {
+          text = text.slice(run.end)
+        }
         continue
       }
 
@@ -81,19 +98,35 @@ export function filterToolCallMarkup(
 
     const open = findEarliestTag(text, BLOCK_OPEN_TAGS)
     const strayClose = findEarliestTag(text, STRAY_CONTROL_CLOSE_TAGS)
-    const next =
-      open && (!strayClose || open.index <= strayClose.index)
-        ? ({ kind: 'open', ...open } as const)
-        : strayClose
-          ? ({ kind: 'close', ...strayClose } as const)
-          : null
 
-    if (next) {
-      output += text.slice(0, next.index)
-      text = text.slice(next.index + next.tag.length)
-      if (next.kind === 'open') {
-        state.insideBlock = true
+    if (strayClose && (!open || strayClose.index < open.index)) {
+      output += text.slice(0, strayClose.index)
+      const rest = text.slice(strayClose.index)
+      const run = scanStrayRun(rest)
+      const atEnd = run.partial || run.end >= rest.length
+
+      if (run.tags > 0 && atEnd) {
+        if (final) {
+          // The reply ends inside the run: this is the leaked trailing
+          // markup, so drop all of it.
+          text = ''
+        } else {
+          state.pendingStray = rest
+          text = ''
+        }
+        break
       }
+
+      // Real text follows the run, so it is part of the answer: keep it.
+      output += rest.slice(0, run.end)
+      text = rest.slice(run.end)
+      continue
+    }
+
+    if (open) {
+      output += text.slice(0, open.index)
+      text = text.slice(open.index + open.tag.length)
+      state.insideBlock = true
       continue
     }
 
@@ -113,6 +146,65 @@ export function filterToolCallMarkup(
   }
 
   return output
+}
+
+/**
+ * Walks a run of stray closing control tags, each of which may be preceded by
+ * whitespace. Returns where the run ends and whether the text ran out (or
+ * ended in a partial tag) instead of reaching other content.
+ */
+function scanStrayRun(
+  text: string,
+): { tags: number; end: number; partial: boolean } {
+  let pos = 0
+  let tags = 0
+  while (true) {
+    let afterWhitespace = pos
+    while (afterWhitespace < text.length && /\s/.test(text[afterWhitespace]!)) {
+      afterWhitespace++
+    }
+
+    const tag = findTagAt(text, afterWhitespace, STRAY_CONTROL_CLOSE_TAGS)
+    if (tag) {
+      tags++
+      pos = afterWhitespace + tag.length
+      continue
+    }
+
+    if (
+      afterWhitespace >= text.length ||
+      isPartialTagAt(text, afterWhitespace, STRAY_CONTROL_CLOSE_TAGS)
+    ) {
+      return { tags, end: pos, partial: true }
+    }
+
+    return { tags, end: pos, partial: false }
+  }
+}
+
+function findTagAt(
+  text: string,
+  index: number,
+  tags: readonly string[],
+): string | null {
+  let found: string | null = null
+  for (const tag of tags) {
+    if (!text.startsWith(tag, index)) continue
+    if (!found || tag.length > found.length) {
+      found = tag
+    }
+  }
+  return found
+}
+
+function isPartialTagAt(
+  text: string,
+  index: number,
+  tags: readonly string[],
+): boolean {
+  const rest = text.slice(index)
+  if (rest.length === 0) return false
+  return tags.some((tag) => tag.length > rest.length && tag.startsWith(rest))
 }
 
 function findEarliestTag(

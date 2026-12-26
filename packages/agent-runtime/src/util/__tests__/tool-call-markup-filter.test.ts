@@ -94,6 +94,58 @@ describe('filterToolCallMarkup', () => {
     expect(output).toBe('ABC')
   })
 
+  it('keeps a control tag the user asked to see', () => {
+    const state = createToolCallMarkupFilterState()
+    const input =
+      'To close a call write `</invoke>` on its own line, and nothing else.'
+    const output = filterToolCallMarkup(input, state, true)
+
+    expect(output).toBe(input)
+  })
+
+  it('keeps an example of stray control tags followed by more text', () => {
+    const state = createToolCallMarkupFilterState()
+    const input = [
+      'The format is:',
+      '',
+      '</parameter>',
+      '</invoke>',
+      '',
+      'Use it once per call.',
+    ].join('\n')
+    const output = filterToolCallMarkup(input, state, true)
+
+    expect(output).toBe(input)
+  })
+
+  it('keeps an example and still drops a leaked run at the end', () => {
+    const state = createToolCallMarkupFilterState()
+    const output = filterToolCallMarkup(
+      'Answer text.</parameter></invoke></tool_calls>',
+      state,
+      true,
+    )
+    expect(output).toBe('Answer text.')
+
+    const example = createToolCallMarkupFilterState()
+    expect(
+      filterToolCallMarkup('Write `</invoke>` then stop.', example, true),
+    ).toBe('Write `</invoke>` then stop.')
+  })
+
+  it('keeps a requested example split at every chunk boundary', () => {
+    const input = 'A `</invoke>` B </parameter> C'
+    for (let size = 1; size <= 12; size++) {
+      const state = createToolCallMarkupFilterState()
+      let output = ''
+      for (let i = 0; i < input.length; i += size) {
+        output += filterToolCallMarkup(input.slice(i, i + size), state)
+      }
+      output += filterToolCallMarkup('', state, true)
+      expect(output).toBe(input)
+    }
+  })
+
   it('leaves ordinary comparison text unchanged', () => {
     const state = createToolCallMarkupFilterState()
     const output = filterToolCallMarkup('1 < 2 and 3 > 2', state, true)
