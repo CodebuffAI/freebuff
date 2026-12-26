@@ -141,7 +141,7 @@ export type ArtifactLiveHello = {
   v: 1
   /** The stored revision when the stream opened: a tab behind it reconciles at once. */
   revision: number
-  /** This tab's own peer id (its entry is left out of `presence` frames it receives). */
+  /** This tab's own peer id (its account's entries are left out of `presence` frames it receives). */
   you: string | null
 }
 
