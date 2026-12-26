@@ -60,6 +60,45 @@ describe('video code', () => {
     expect(video(base, mine, theirs)).toEqual({ ok: true, body: code(A.replace('10', '11'), B, C.replace('30', '31')) })
   })
 
+  test('a line inserted inside a group the other side replaced conflicts', () => {
+    const base = '<group>\n</group>'
+    const mine = '<group>\n<rect id="r" />\n</group>'
+    const theirs = '<text id="t">Hi</text>'
+
+    expect(conflicts(video(base, mine, theirs))).toEqual([
+      'lines 1 to 2 of the code',
+    ])
+    expect(video(base, mine, theirs, { resolve: 'mine' })).toMatchObject({
+      ok: true,
+      body: mine,
+    })
+    expect(video(base, mine, theirs, { resolve: 'theirs' })).toMatchObject({
+      ok: true,
+      body: theirs,
+    })
+  })
+
+  test('matching changes to repeated lines are kept once despite different alignments', () => {
+    const intro = '<text>Intro</text>'
+    const rect = '<rect />'
+    const base = code(intro, A, B, rect, rect, rect)
+    const mine = code(intro, A, B, rect)
+    const theirs = code(A, B, rect)
+
+    expect(video(base, mine, theirs)).toEqual({ ok: true, body: theirs })
+  })
+
+  test('edits to different properties on the same line still merge', () => {
+    const base = '<rect id="r" x={10} y={20} />'
+    const mine = base.replace('10', '11')
+    const theirs = base.replace('20', '21')
+
+    expect(video(base, mine, theirs)).toEqual({
+      ok: true,
+      body: '<rect id="r" x={11} y={21} />',
+    })
+  })
+
   test('an element one side moved and the other changed is never in the merged code twice', () => {
     const base = code(A, B, C)
     const mine = code(C, A, B)

@@ -83,7 +83,7 @@ export type LineClash = { start: number; end: number; base: string; mine: string
  * touch (one side's new lines next to lines the other changed) are both taken. Where both sides
  * changed the same lines, in this order: the same change is taken once; new lines both sides put
  * at one spot are both kept, theirs first (two people each adding an element); changes to
- * different words of those lines are merged by words (`mergeText`); anything else is a clash, and
+ * different words of one line are merged by words (`mergeText`); anything else is a clash, and
  * `settle` gives the lines to use (null: none). Null past the alignment cap.
  *
  * The result is text, not checked code: the caller checks it before it is kept.
@@ -145,6 +145,13 @@ export function mergeLines(
     }
     const mineLines = applied(m, start, end)
     const theirLines = applied(t, start, end)
+    if (
+      mineLines.length === theirLines.length &&
+      mineLines.every((line, i) => line === theirLines[i])
+    ) {
+      out.push(...mineLines)
+      continue
+    }
     const clash: LineClash = {
       start,
       end,
@@ -152,8 +159,10 @@ export function mergeLines(
       mine: mineLines.length ? mineLines.join('\n') : null,
       theirs: theirLines.length ? theirLines.join('\n') : null,
     }
-    // A side that removed the lines changed no word of them: that is the caller's to settle.
-    const words = clash.mine === null || clash.theirs === null ? null : mergeText(clash.base, clash.mine, clash.theirs)
+    const words =
+      end - start === 1 && mineLines.length === 1 && theirLines.length === 1
+        ? mergeText(clash.base, mineLines[0]!, theirLines[0]!)
+        : null
     const lines = words?.ok ? words.text : settle(clash)
     if (lines !== null) out.push(...lines.split('\n'))
   }
