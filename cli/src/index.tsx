@@ -32,7 +32,12 @@ import { App } from './app'
 import { loadPackageVersion, parseArgs } from './cli-args'
 import { runPlainLogin } from './login/plain-login'
 import { initializeApp } from './init/init-app'
-import { getProjectRoot, setProjectRoot } from './project-files'
+import {
+  getCurrentChatId,
+  getProjectRoot,
+  setProjectRoot,
+  tryGetProjectRoot,
+} from './project-files'
 import { trackEvent } from './utils/analytics'
 import { captureCliFunnel } from './utils/cli-product-funnel'
 import { installAiSdkWarningLogger } from './utils/ai-sdk-warnings'
@@ -55,6 +60,9 @@ import {
   REFUSE_FOREIGN_PRELOAD,
 } from './utils/preload-guard'
 import { getCliEnv } from './utils/env'
+import { getHerdrClient } from './utils/herdr'
+import { getProgramStatusReporter } from './utils/program-status'
+import { herdrSessionReportOptions } from './utils/herdr-state'
 import { getConfigDir, tightenConfigDirMode } from './utils/config-dir'
 import { isDoctorInvocation, runDoctorCommand } from './doctor'
 import {
@@ -77,6 +85,7 @@ import {
   exitAfterTerminalGone,
   exitCliWithFatalError,
   installProcessCleanupHandlers,
+  processCleanupHandlersInstalled,
 } from './utils/renderer-cleanup'
 import { isTerminalGoneError } from './utils/terminal-gone'
 import { startWindowsMachineProcessCensus } from './utils/helper-process-telemetry'
@@ -295,7 +304,8 @@ async function main(): Promise<void> {
         version: loadPackageVersion(),
         configDir: getConfigDir(),
         apiUrl: getWebsiteUrl(),
-        launcherVersion: getCliEnv().CODEBUFF_LAUNCHER_VERSION?.slice(0, 32) ?? null,
+        launcherVersion:
+          getCliEnv().CODEBUFF_LAUNCHER_VERSION?.slice(0, 32) ?? null,
       }),
     )
   }
@@ -323,8 +333,16 @@ async function main(): Promise<void> {
   // sequence to the tty ('CON' on win32) and toggles stdin raw mode for a
   // reply that cannot come. That branch resolves the same env/fallback
   // evidence the query path fell back to, without touching stdin.
+  // --version/--help exit inside parseArgs below, before the probe can
+  // settle: querying anyway leaves the terminal's OSC 11 reply to land
+  // on the shell prompt as stray typed characters after exit.
+  const exitsBeforeRender = process.argv
+    .slice(2)
+    .some((arg) => ['-v', '--version', '-h', '--help'].includes(arg))
   const oscQuerySupported =
-    process.stdin.isTTY === true && process.platform !== 'win32'
+    !exitsBeforeRender &&
+    process.stdin.isTTY === true &&
+    process.platform !== 'win32'
   const oscThemePromise: Promise<'dark' | 'light' | null> = oscQuerySupported
     ? detectTerminalTheme()
     : Promise.resolve(detectOscEvidenceTheme())
@@ -389,6 +407,50 @@ async function main(): Promise<void> {
   void settleOscDetection()
 
   const isLoginCommand = command === 'login'
+
+  // Startup itself reports nothing: no working claim before the app
+  // mounts, so a fresh login goes silence -> blocked and a logged-in
+  // start goes silence -> idle, never through a
+  // starting/running phase. Only the pre-renderer trust prompt below
+  // reports (blocked, while it waits). The app's surface subscription
+  // takes over once it mounts, and the session identity rides its
+  // first report — the --continue id when given, a fresh chat id
+  // otherwise, none for a bare --continue until its load names the
+  // chat.
+  const herdrInitialChatId = continueChat
+    ? continueId
+    : isLoginCommand
+      ? null
+      : getCurrentChatId()
+  const herdrSessionOptions = () =>
+    herdrSessionReportOptions(
+      herdrInitialChatId,
+      tryGetProjectRoot() ?? cwd ?? process.cwd(),
+    )
+  if (!isLoginCommand) {
+    // Pre-renderer exits (Ctrl-C at the trust prompt, SIGTERM during
+    // startup) bypass exitCliCleanly: release the pane, then exit with
+    // the conventional 128+signal code. Once the renderer's own handlers
+    // are installed they own signals and this steps aside (release is
+    // idempotent either way). The 'exit' hook is the last chance for
+    // process.exit() paths that skip the funnel; releaseNow spawns
+    // synchronously, so the child still runs after we are gone.
+    for (const [signal, code] of [
+      ['SIGINT', 130],
+      ['SIGTERM', 143],
+      ['SIGHUP', 129],
+    ] as const) {
+      process.on(signal, () => {
+        if (processCleanupHandlersInstalled()) return
+        void getHerdrClient().releaseNow()
+        process.exit(code)
+      })
+    }
+    process.on('exit', () => {
+      getProgramStatusReporter().clear()
+      void getHerdrClient().releaseNow()
+    })
+  }
 
   await initializeApp({ cwd })
 
@@ -475,7 +537,22 @@ async function main(): Promise<void> {
     trustAll:
       trustAgents || isTruthyOptIn(getCliEnv().CODEBUFF_TRUST_AGENT_DIRS),
     storePath: getTrustStorePath(),
-    prompt: promptForAgentDirTrust,
+    // The trust prompt is a plain readline question before the TUI exists;
+    // report blocked while it waits for an answer, then back to startup
+    // silence until the app's first real surface reports.
+    prompt: async (inventory) => {
+      getProgramStatusReporter().report('blocked', 'permission')
+      getHerdrClient().reportState('blocked', {
+        message: 'Waiting for repository trust confirmation',
+        ...herdrSessionOptions(),
+      })
+      try {
+        return await promptForAgentDirTrust(inventory)
+      } finally {
+        getProgramStatusReporter().clear()
+        void getHerdrClient().release()
+      }
+    },
     notify: (message) => {
       console.log(yellow(message))
     },

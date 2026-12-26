@@ -1,5 +1,14 @@
 import { closeSync, constants, openSync, writeSync } from 'fs'
 
+import { getCliEnv } from './env'
+
+/** Environment fields that decide how to reach the outer terminal. */
+export type MultiplexerEnv = {
+  TMUX?: string | undefined
+  STY?: string | undefined
+  TERM?: string | undefined
+}
+
 /** Write every byte to an already-open file descriptor before returning. */
 export function writeFileDescriptorSync(fd: number, value: string): boolean {
   try {
@@ -55,6 +64,20 @@ function stringifyFatalValue(value: unknown): string | undefined {
   } catch {
     return undefined
   }
+}
+
+/** Wrap a control sequence so tmux/screen forward it to the terminal. */
+export function wrapForMultiplexer(
+  sequence: string,
+  env: MultiplexerEnv = getCliEnv(),
+): string {
+  if (env.TMUX) {
+    return `\x1bPtmux;${sequence.replace(/\x1b/g, '\x1b\x1b')}\x1b\\`
+  }
+  if (env.STY || (env.TERM ?? '').startsWith('screen')) {
+    return `\x1bP${sequence}\x1b\\`
+  }
+  return sequence
 }
 
 /**

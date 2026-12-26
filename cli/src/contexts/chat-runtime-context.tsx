@@ -29,6 +29,10 @@ import {
 } from '../hooks/use-message-queue'
 import { useSendMessage } from '../hooks/use-send-message'
 import { useChatStore } from '../state/chat-store'
+import {
+  emptyHerdrQueueSnapshot,
+  sharedHerdrQueueTracker,
+} from '../utils/herdr-state'
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import {
   sponsoredTurnHoldsQueue,
@@ -182,6 +186,7 @@ export const ChatRuntimeProvider = ({
     isChainInProgressRef,
     activeAgentStreamsRef,
     {
+      onQueueChange: (snapshot) => sharedHerdrQueueTracker.publish(snapshot),
       sendBlocked,
       wakes: {
         send: (wakes) => {
@@ -213,6 +218,11 @@ export const ChatRuntimeProvider = ({
   // The module-level stop entry point keeps this callback for the runtime's
   // lifetime. Read controls through a ref so cancellation always uses the
   // latest queue rather than the render that installed the handler.
+  useEffect(
+    () => () => sharedHerdrQueueTracker.publish(emptyHerdrQueueSnapshot),
+    [],
+  )
+
   const queueControls: ActiveRunQueueControls = {
     pauseQueueIfPending: queue.pauseQueueIfPending,
     discardQueue: queue.discardQueue,

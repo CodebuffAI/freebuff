@@ -27,6 +27,12 @@ export const getCliEnv = (): CliEnv => ({
   TERM: process.env.TERM,
   TMUX: process.env.TMUX,
   STY: process.env.STY,
+
+  // herdr pane detection (utils/herdr.ts native state reporting)
+  HERDR_ENV: process.env.HERDR_ENV,
+  HERDR_PANE_ID: process.env.HERDR_PANE_ID,
+  HERDR_BIN_PATH: process.env.HERDR_BIN_PATH,
+  HERDR_SOCKET_PATH: process.env.HERDR_SOCKET_PATH,
   // Per-terminal theme fallbacks (terminal-color-detection.ts)
   TERM_PROGRAM_VERSION: process.env.TERM_PROGRAM_VERSION,
   XTERM_VERSION: process.env.XTERM_VERSION,
