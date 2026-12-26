@@ -43,51 +43,56 @@ function loadSkillFromFile(
 
 /**
  * Discovers skills from a skills directory.
- * Looks for <skillsDir>/<skill-name>/SKILL.md files.
+ * Searches grouping directories breadth-first, stopping at each SKILL.md.
+ * Direct skills take precedence over nested duplicates; real paths prevent cycles.
  */
 function discoverSkillsFromDirectory(
   skillsDir: string,
   verbose: boolean,
 ): SkillsMap {
   const skills: SkillsMap = {}
+  const directories = [skillsDir]
+  const visited = new Set<string>()
 
-  let entries: string[]
-  try {
-    entries = fs.readdirSync(skillsDir)
-  } catch {
-    return skills
-  }
-
-  for (const entry of entries) {
-    const skillDir = path.join(skillsDir, entry)
-
-    // Skip non-directories and invalid skill names
+  for (const directory of directories) {
+    let entries: string[]
     try {
-      const stat = fs.statSync(skillDir)
-      if (!stat.isDirectory()) continue
+      const realPath = fs.realpathSync(directory)
+      if (visited.has(realPath)) continue
+      visited.add(realPath)
+      entries = fs.readdirSync(directory).sort()
     } catch {
       continue
     }
 
-    if (!isValidSkillName(entry)) {
-      if (verbose) {
-        console.warn(`Skipping invalid skill directory name: ${entry}`)
+    for (const entry of entries) {
+      const skillDir = path.join(directory, entry)
+
+      try {
+        if (!fs.statSync(skillDir).isDirectory()) continue
+      } catch {
+        continue
       }
-      continue
-    }
 
-    const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
+      if (!isValidSkillName(entry)) {
+        if (verbose) {
+          console.warn(`Skipping invalid skill directory name: ${entry}`)
+        }
+        continue
+      }
 
-    // Check if SKILL.md exists
-    try {
-      fs.statSync(skillFilePath)
-    } catch {
-      continue
-    }
+      const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
+      try {
+        fs.statSync(skillFilePath)
+      } catch {
+        directories.push(skillDir)
+        continue
+      }
 
-    const skill = loadSkillFromFile(skillDir, skillFilePath, verbose)
-    if (skill) {
-      skills[skill.name] = skill
+      const skill = loadSkillFromFile(skillDir, skillFilePath, verbose)
+      if (skill && !Object.hasOwn(skills, skill.name)) {
+        skills[skill.name] = skill
+      }
     }
   }
 
