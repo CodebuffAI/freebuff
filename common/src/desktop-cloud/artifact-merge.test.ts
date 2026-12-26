@@ -60,6 +60,23 @@ describe('video code', () => {
     expect(video(base, mine, theirs)).toEqual({ ok: true, body: code(A.replace('10', '11'), B, C.replace('30', '31')) })
   })
 
+  test('an added line inside lines the other side rewrote conflicts instead of splicing into them', () => {
+    const base = '<group>\n</group>'
+    const mine = '<group>\n<rect id="r" />\n</group>'
+    const theirs = '<text id="t">Hi</text>'
+    const clash = video(base, mine, theirs)
+    expect(clash).toMatchObject({ ok: false, conflicts: ['lines 1 to 2 of the code'] })
+    expect(video(base, mine, theirs, { resolve: 'mine' })).toMatchObject({ ok: true, body: mine })
+    expect(video(base, mine, theirs, { resolve: 'theirs' })).toMatchObject({ ok: true, body: theirs })
+  })
+
+  test('edits to different words of one line still merge by words', () => {
+    const base = '<text id="a">One two three</text>'
+    const mine = '<text id="a">One 2 three</text>'
+    const theirs = '<text id="a">One two 3</text>'
+    expect(video(base, mine, theirs)).toEqual({ ok: true, body: '<text id="a">One 2 3</text>' })
+  })
+
   test('an element one side moved and the other changed is never in the merged code twice', () => {
     const base = code(A, B, C)
     const mine = code(C, A, B)

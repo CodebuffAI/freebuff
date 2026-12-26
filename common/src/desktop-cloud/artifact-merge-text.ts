@@ -153,7 +153,16 @@ export function mergeLines(
       theirs: theirLines.length ? theirLines.join('\n') : null,
     }
     // A side that removed the lines changed no word of them: that is the caller's to settle.
-    const words = clash.mine === null || clash.theirs === null ? null : mergeText(clash.base, clash.mine, clash.theirs)
+    // Word merge needs the same lines on both sides; an added or removed line is a line-level
+    // change, and merging its words across line boundaries can splice two lines together.
+    const lineCount = clash.base.split('\n').length
+    const words =
+      clash.mine === null ||
+      clash.theirs === null ||
+      clash.mine.split('\n').length !== lineCount ||
+      clash.theirs.split('\n').length !== lineCount
+        ? null
+        : mergeText(clash.base, clash.mine, clash.theirs)
     const lines = words?.ok ? words.text : settle(clash)
     if (lines !== null) out.push(...lines.split('\n'))
   }
