@@ -1,6 +1,7 @@
-import { describe, expect, test } from 'bun:test'
+import path from 'node:path'
 
 import { createMockFs } from '@codebuff/common/testing/mocks/filesystem'
+import { describe, expect, test } from 'bun:test'
 
 import { applyPatchTool } from '../tools/apply-patch'
 
@@ -185,6 +186,31 @@ describe('applyPatchTool', () => {
 
     const updated = await fs.readFile('/repo/src/file.ts', 'utf-8')
     expect(updated).toBe(['before', 'target', 'inserted', 'after', ''].join('\n'))
+  })
+
+  test('rejects a missing anchor without editing matching context elsewhere', async () => {
+    const original = 'function other() {\n  return false\n}\n'
+    const cwd = path.resolve('/repo')
+    const file = path.join(cwd, 'src/file.ts')
+    const fs = createMockFs({ files: { [file]: original } })
+
+    const result = await applyPatchTool({
+      parameters: {
+        operation: {
+          type: 'update_file',
+          path: 'src/file.ts',
+          diff: '@@ function missing() {\n-  return false\n+  return true\n',
+        },
+      },
+      cwd,
+      fs,
+    })
+
+    expect(result[0]).toMatchObject({
+      type: 'json',
+      value: { errorMessage: expect.stringContaining('function missing() {') },
+    })
+    expect(await fs.readFile(file, 'utf-8')).toBe(original)
   })
 
   test('applies update patch when file has CRLF line endings', async () => {
