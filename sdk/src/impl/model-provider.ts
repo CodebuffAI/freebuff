@@ -476,19 +476,6 @@ function fetchWithRetryableNetworkErrors(
   )
 }
 
-function plainHeaders(headers: HeadersInit | undefined): Record<string, string> {
-  if (!headers) return {}
-  if (headers instanceof Headers) {
-    const out: Record<string, string> = {}
-    headers.forEach((value, key) => {
-      out[key] = value
-    })
-    return out
-  }
-  if (Array.isArray(headers)) return Object.fromEntries(headers)
-  return { ...(headers as Record<string, string>) }
-}
-
 /** `send`, with the host's extra headers merged in per request. */
 export function withCodebuffRequestHeaders(
   provider: CodebuffRequestHeadersProvider,
@@ -511,10 +498,9 @@ export function withCodebuffRequestHeaders(
       extra = undefined
     }
     if (!extra || Object.keys(extra).length === 0) return send(input, init)
-    return send(input, {
-      ...init,
-      headers: { ...plainHeaders(init?.headers), ...extra },
-    })
+    const headers = new Headers(init?.headers)
+    for (const [name, value] of Object.entries(extra)) headers.set(name, value)
+    return send(input, { ...init, headers })
   }
 }
 
