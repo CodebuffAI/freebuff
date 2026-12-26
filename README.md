@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-**The largest free AI coding agent, used by over a million developers.** Free unlimited usage of powerful coding models funded by ads — no subscription, credit card, or API key required.
+**The largest free AI coding agent, used by over a million developers.** Free usage of powerful coding models funded by ads: unlimited messages per session, and a daily model-time allowance that depends on your country and connection ([How it is free](https://freebuff.com/docs/free)). No subscription, credit card, or API key required.
 
 [Freebuff](https://freebuff.com) brings specialized coding agents, full-stack web deployment, and frontier-level models (including DeepSeek V4.1 Flash, performing at Claude Opus 5 level on benchmarks) to your desktop, browser, terminal, and phone — alongside [Buffy](https://freebuff.com/buffy), Freebuff's free unlimited personal AI assistant. Built by the team behind [Codebuff](https://codebuff.com) and backed by Y Combinator.
 
@@ -35,7 +35,7 @@ Then describe what you want. Freebuff finds the relevant files, makes changes, a
 
 | Capability | Freebuff | Subscription IDE / CLI agents (Cursor, Claude Code, GitHub Copilot) | BYOK open-source CLI agents (Cline, OpenCode, Aider) | Hosted app builders (Bolt.new, Lovable, Replit) |
 | --- | --- | --- | --- | --- |
-| **Included coding models** | Free unlimited usage funded by ads — no credit card or API key | Monthly per-seat subscription or usage metering | Bring your own API key or local model | Monthly subscription or message caps |
+| **Included coding models** | Free usage funded by ads — unlimited messages per session; daily model time depends on your country and connection ([docs](https://freebuff.com/docs/free)) — no credit card or API key | Monthly per-seat subscription or usage metering | Bring your own API key or local model | Monthly subscription or message caps |
 | **Surfaces** | Desktop (macOS, Windows, Linux), terminal CLI, browser workspace, iOS & Android | IDE or terminal only | IDE extension or terminal only | Browser only |
 | **Full-stack hosting & deploy** | Built-in preview, production deploy, domains, auth, and database ([publish docs](https://freebuff.com/docs/publish)) | External hosting required | External hosting required | Built-in hosting behind paid tiers |
 | **Parallel agents & isolation** | Native git worktrees, cloud VMs, and cloud browsers | Varies by tool | Manual setup | Cloud workspace |
@@ -43,16 +43,18 @@ Then describe what you want. Freebuff finds the relevant files, makes changes, a
 
 ## Models
 
-Freebuff includes a curated catalog of leading coding models for free unlimited use in the regular picker:
+Freebuff includes a curated catalog of leading coding models for free use in the regular picker, within your daily model-time allowance:
 
 | Model | Access | Best for |
 | --- | --- | --- |
-| **DeepSeek V4.1 Flash Fast** | Free unlimited | DeepSeek V4.1 Flash at full speed, 1M context; performs at Claude Opus 5 level on benchmarks |
-| **DeepSeek V4.1 Flash** | Free unlimited | The same DeepSeek model at a steady speed, 1M context |
-| **DeepSeek V4.1 Flash Efficient** | Free unlimited | The same DeepSeek model in efficient mode; default in Chat mode |
-| **Solar Pro 4** | Free unlimited | Upstage's larger, stronger model; 500K context, text only |
-| **Solar Mini 4.5** | Free unlimited | Upstage's fast, compact model; 500K context, text only |
-| **Beam 1.0**, **Glyph Cluster**, and **Nemotron 3.5 Lightning** | Free unlimited | Free experimental models; 256K context |
+| **DeepSeek V4.1 Flash Fast** | Free | DeepSeek V4.1 Flash at full speed, 1M context; performs at Claude Opus 5 level on benchmarks |
+| **DeepSeek V4.1 Flash** | Free | The same DeepSeek model at a steady speed, 1M context |
+| **DeepSeek V4.1 Flash Efficient** | Free | The same DeepSeek model in efficient mode; default in Chat mode |
+| **Solar Pro 4** | Free | Upstage's larger, stronger model; 500K context, text only |
+| **Solar Mini 4.5** | Free | Upstage's fast, compact model; 500K context, text only |
+| **Beam 1.0**, **Glyph Cluster**, and **Nemotron 3.5 Lightning** | Free | Free experimental models; 256K context |
+
+All models draw from the same daily model-time allowance, which depends on your country and connection. Your own allowance is shown in the app under Daily hours.
 
 **Gemini 3.1 Flash Lite** powers specialist tasks such as file finding and research behind the scenes rather than appearing in the main picker. Models may serve from a quantized (`Q8_0`) build.
 
@@ -68,9 +70,9 @@ Freebuff uses 9 specialized subagents instead of sending every task through one 
 - **Parallel local work** — Desktop isolates concurrent agents in separate git worktrees.
 - **Built-in hosting** — The browser workspace and website builder provide sandboxes, live previews, and one-click publishing with auth and database support.
 
-## Free unlimited access
+## Free access
 
-Freebuff is completely free and unlimited in every country, funded by ads inside the app: no subscription, credit card, or API key is required.
+Freebuff is free in every country, funded by ads inside the app: no subscription, credit card, or API key is required. Message count is unlimited in every session. Model time has a daily allowance that depends on your country and connection: from 30 hours a day in the United States to 5 hours a day in other regions, and 4 hours a day on a VPN or proxy. Your own allowance is shown in the app under Daily hours.
 
 Freebuff shows any model-specific data-use notice in the picker before you start.
 
