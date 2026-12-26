@@ -189,6 +189,13 @@ interface MultilineInputProps {
   onTypedText?: (text: string) => void
   placeholder?: string
   focused?: boolean
+  /**
+   * Whether the keyboard handler accepts input. Defaults to `focused`.
+   * Terminal focus loss (CSI O) should only stop cursor rendering, not
+   * drop keys: a multiplexer can still deliver synthetic input (paste +
+   * Enter) to an unfocused pane, and that Enter must submit.
+   */
+  keyboardEnabled?: boolean
   shouldBlinkCursor?: boolean
   maxHeight?: number
   minHeight?: number
@@ -213,6 +220,7 @@ export const MultilineInput = forwardRef<
     onTypedText,
     placeholder = '',
     focused = true,
+    keyboardEnabled,
     shouldBlinkCursor,
     maxHeight = 5,
     minHeight = 1,
@@ -227,6 +235,7 @@ export const MultilineInput = forwardRef<
   const { keyHandler } = useAppContext()
   const hookBlinkValue = useChatStore((state) => state.isFocusSupported)
   const effectiveShouldBlinkCursor = shouldBlinkCursor ?? hookBlinkValue
+  const acceptsKeyboard = keyboardEnabled ?? focused
 
   const scrollBoxRef = useRef<ScrollBoxRenderable | null>(null)
   const [lastActivity, setLastActivity] = useState(Date.now())
@@ -1120,7 +1129,7 @@ export const MultilineInput = forwardRef<
   useKeyboard(
     useCallback(
       (key: KeyEvent) => {
-        if (!focused) return
+        if (!acceptsKeyboard) return
 
         if (onKeyIntercept) {
           const handled = onKeyIntercept(key)
@@ -1148,7 +1157,7 @@ export const MultilineInput = forwardRef<
         }
       },
       [
-        focused,
+        acceptsKeyboard,
         onKeyIntercept,
         handleEnterKeys,
         handleDeletionKeys,
