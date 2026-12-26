@@ -19,28 +19,23 @@
 // `process.execPath` plus a relative file lookup gets us the wasm with
 // zero bundler involvement.
 
-import { existsSync, readFileSync } from 'fs'
-import { dirname, isAbsolute, join, resolve } from 'path'
+import { readFileSync } from 'fs'
 
-// Where to look for the sibling tree-sitter.wasm. We can't just use
-// `dirname(process.execPath)`: at pre-init time inside a bun --compile
-// binary on Windows, `process.execPath` returns the *bunfs* internal
-// path (`B:\~BUN\root\<binary>.exe`) rather than the on-disk path of
-// the .exe the user invoked. By the time main() runs it switches to
-// the disk path, but pre-init has long since bailed out.
-//
-// Try several sources in order; the first whose sibling .wasm exists
-// wins. argv[0] is normally the path the binary was invoked with —
-// always a real disk path, never bunfs. execPath is kept as a fallback
-// for environments where argv[0] is something exotic.
-const candidates = (
-  [process.argv[0], process.execPath] as Array<string | undefined>
-)
-  .filter((p): p is string => typeof p === 'string' && p.length > 0)
-  .map((p) => (isAbsolute(p) ? p : resolve(p)))
-  .map((p) => join(dirname(p), 'tree-sitter.wasm'))
+import {
+  resolveTreeSitterWasmSibling,
+  treeSitterWasmCandidates,
+} from './tree-sitter-wasm-sibling'
 
-const siblingPath = candidates.find((p) => existsSync(p))
+// Where to look for the sibling tree-sitter.wasm. See
+// tree-sitter-wasm-sibling.ts for the candidate order: launcher-provided
+// FREEBUFF_BINARY_PATH first, then argv[0], then execPath.
+const candidateInput = {
+  envBinaryPath: process.env.FREEBUFF_BINARY_PATH,
+  argv0: process.argv[0],
+  execPath: process.execPath,
+}
+const candidates = treeSitterWasmCandidates(candidateInput)
+const siblingPath = resolveTreeSitterWasmSibling(candidateInput)
 
 // Pre-init diagnostic — only fires when --smoke-tree-sitter is set so we
 // don't spam every run. We need to see what argv[0] / execPath looked
