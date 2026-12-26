@@ -1,5 +1,10 @@
-/** Presentation only. Never persisted, used as context, or treated as a response receipt. */
-export type CloudPreviewPart = { kind: 'text' | 'reasoning'; text: string }
+/** Presentation only. Never persisted, used as context, or treated as a response receipt.
+ *  `agentId` is set for a subagent's text or reasoning. */
+export type CloudPreviewPart = {
+  kind: 'text' | 'reasoning'
+  text: string
+  agentId?: string
+}
 /** A tool call the model is still writing: its streamed name and argument
  *  text so far. Display only, like the parts; the call's durable `tool_call`
  *  event replaces it. `agentId` is set for a subagent's call. */
@@ -51,7 +56,8 @@ function validPreviewParts(parts: unknown): parts is CloudPreviewPart[] {
       (part) =>
         part &&
         ['text', 'reasoning'].includes(part.kind) &&
-        typeof part.text === 'string',
+        typeof part.text === 'string' &&
+        (part.agentId === undefined || typeof part.agentId === 'string'),
     ) &&
     parts.reduce((n, part) => n + part.text.length, 0) <= CLOUD_PREVIEW_MAX_CHARS
   )
