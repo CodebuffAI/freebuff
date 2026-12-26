@@ -29,7 +29,7 @@ cd ~/my-project
 freebuff
 ```
 
-然后描述你想完成的任务。Freebuff 会找到相关文件、进行修改，并运行适合该项目的检查。完整文档请参阅 [Freebuff 文档](https://freebuff.com/docs)（[文档镜像](https://docs.freebuff.page/)）。
+然后描述你想完成的任务。Freebuff 会找到相关文件、进行修改，并运行适合该项目的检查。完整文档请参阅 [Freebuff 文档](https://freebuff.com/docs)。
 
 ## 模型
 
@@ -98,7 +98,7 @@ Freebuff 运行在本仓库中的开放多智能体框架之上。该框架负�
 ## 链接
 
 - [官网](https://freebuff.com)
-- [文档](https://freebuff.com/docs)（[docs.freebuff.page](https://docs.freebuff.page/)）
+- [文档](https://freebuff.com/docs)
 - [Freebuff Code](https://freebuff.com/code)
 - [Freebuff 网站构建器](https://freebuff.com/website-builder)
 - [Buffy 个人 AI 助手](https://freebuff.com/buffy)
