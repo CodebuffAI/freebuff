@@ -47,5 +47,29 @@ export function isPublicAddress(address: string): boolean {
         !blockedV6.check(address, 'ipv6')
 }
 
+/** The plain form of a hostname: lowercase, as the URL reader spells it, no trailing dots. */
+function plainHostname(host: string): string {
+  const trimmed = host.trim()
+  let name = trimmed
+  // Anything else could make the URL reader take only part of the input as the host.
+  if (!/[/\\@:?#\s]/.test(trimmed)) {
+    try {
+      name = new URL(`http://${trimmed}`).hostname
+    } catch {
+      // Not a hostname the reader accepts.
+    }
+  }
+  name = name.toLowerCase()
+  // A loop, because /\.+$/ is quadratic on a long run of dots followed by a letter.
+  let end = name.length
+  while (name[end - 1] === '.') end--
+  return name.slice(0, end)
+}
+
 /** Hostnames that name a private network rather than a public site. */
-export const PRIVATE_HOSTNAME = /(?:^|\.)(localhost|local|internal|lan|home\.arpa)$/
+const PRIVATE_HOSTNAME = /(?:^|\.)(localhost|local|internal|lan|home\.arpa)$/
+
+// Hosts with a port or userinfo (localhost:8080, evil.com@localhost) are deliberately not handled.
+export function isPrivateHostname(host: string): boolean {
+  return PRIVATE_HOSTNAME.test(plainHostname(host))
+}
