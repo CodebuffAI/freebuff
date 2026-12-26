@@ -242,24 +242,18 @@ export function useChatMessages({
     }, 0)
   }, [setMessages])
 
-  // Build message tree from flat messages array. A row that exists only to
-  // HOLD a sponsored proposal's state is not drawn: the proposal renders in
-  // the dock above the composer, one slot for one ad, and a second copy in the
-  // transcript would be an ad scrolling past twice.
+  // Build message tree from flat messages array, reusing unchanged entries
+  // from the previous snapshot so a streamed chunk does not filter or rebuild
+  // the whole transcript.
+  const messageTreeSnapshotRef = useRef<ReturnType<
+    typeof buildMessageTree
+  > | null>(null)
   const { tree: messageTree, topLevelMessages } = useMemo(
     () =>
-      buildMessageTree(
-        messages.filter(
-          (message) =>
-            !(
-              message.content === '' &&
-              message.blocks?.length &&
-              message.blocks.every(
-                (block) => block.type === 'sponsored-proposal',
-              )
-            ),
-        ),
-      ),
+      (messageTreeSnapshotRef.current = buildMessageTree(
+        messages,
+        messageTreeSnapshotRef.current ?? undefined,
+      )),
     [messages],
   )
 
