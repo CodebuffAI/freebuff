@@ -199,7 +199,7 @@ describe('sheet anchors follow the same remap as cells', () => {
 })
 
 describe(`cost bound: two 1 MiB bodies merge within ${ARTIFACT_MERGE_BUDGET_MS} ms`, () => {
-  for (const kind of ['doc', 'sheet', 'slides', 'whiteboard', 'data', 'design', 'pdf', 'video'] as ArtifactKind[]) {
+  for (const kind of ['doc', 'sheet', 'slides', 'whiteboard', 'data', 'design', 'video'] as const) {
     test(
       kind,
       () => {
@@ -214,7 +214,7 @@ describe(`cost bound: two 1 MiB bodies merge within ${ARTIFACT_MERGE_BUDGET_MS} 
         const ms = Math.min(...runs.map((run) => run.ms))
         console.log(`merge ${kind} ${(Math.max(mine.length, theirs.length) / 1024 / 1024).toFixed(2)} MiB: ${ms.toFixed(0)} ms`)
         expect(ms).toBeLessThan(ARTIFACT_MERGE_BUDGET_MS)
-        // A clean merge, or unit conflicts (a PDF mark is one unit), never whole-body.
+        // A clean merge, or unit conflicts, never whole-body.
         const report = runs[0]!.report
         expect(report.ok || !report.whole).toBe(true)
       },

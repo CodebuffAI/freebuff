@@ -17,7 +17,7 @@ import type { ArtifactKind } from './artifacts'
  * | whiteboard | `elementIds`                        | `elements/<id>`                                                 |
  * | data       | `blockId`                           | `blocks/<blockId>`                                              |
  * | design     | `nodeId` and/or `boardId`           | `nodes/<nodeId>` (and `:parent`, `:children`, `:cycle`); `boards/<boardId>` |
- * | pdf        | `pageId`, `markId`, `fieldName`     | `pages/<pageId>`, `marks/<markId>`, `fields/<fieldName>`         |
+ * | pdf        | `pageId`, `markId`, `fieldName`     | none: a PDF never merges                                        |
  * | video      | `clipId`, `titleId`, `captionId`    | `clips/<id>`, `titles/<id>`, `captions/<id>`                     |
  *
  * A key "under" a prefix is the prefix itself or the prefix followed by `/` or `:`. A whole-body
@@ -37,6 +37,7 @@ export type ArtifactActiveUnit =
 export function artifactMergeKeysForUnit(unit: ArtifactActiveUnit): string[] {
   switch (unit.kind) {
     case 'doc':
+    case 'pdf':
       return []
     case 'sheet':
       return [`tabs/${unit.tabId}`]
@@ -50,12 +51,6 @@ export function artifactMergeKeysForUnit(unit: ArtifactActiveUnit): string[] {
       return [`blocks/${unit.blockId}`]
     case 'design':
       return [...(unit.nodeId ? [`nodes/${unit.nodeId}`] : []), ...(unit.boardId && !unit.nodeId ? [`boards/${unit.boardId}`] : [])]
-    case 'pdf':
-      return [
-        ...(unit.pageId ? [`pages/${unit.pageId}`] : []),
-        ...(unit.markId ? [`marks/${unit.markId}`] : []),
-        ...(unit.fieldName ? [`fields/${unit.fieldName}`] : []),
-      ]
     case 'video':
       return [
         ...(unit.clipId ? [`clips/${unit.clipId}`] : []),

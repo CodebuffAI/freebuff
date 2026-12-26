@@ -133,7 +133,7 @@ export type ArtifactPeer = {
   pointer: ArtifactPresencePointer[] | null
   /** Epoch ms the server last heard from it. */
   at: number
-  /** The agent (drawn with Buffy's head); never sent by the server, added by the client. */
+  /** The agent (drawn with Buffy's head): the server's own entry while it edits, else added by the client. */
   agent?: boolean
 }
 

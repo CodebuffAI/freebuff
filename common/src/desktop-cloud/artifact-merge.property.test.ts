@@ -32,7 +32,6 @@ import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } fro
 import { parseBoard } from './artifact-kinds/whiteboard'
 import { parseDashboard } from './artifact-kinds/data'
 import { validateDesign } from './artifact-kinds/design'
-import { pdfSourceBodySchema } from './artifact-pdf-source'
 import { parseDeck } from './artifact-kinds/slides'
 import { parseWorkbook } from './artifact-kinds/sheet'
 
@@ -44,12 +43,11 @@ import type { ArtifactKind } from './artifacts'
 const CASES = 250
 const SEED = 0x5eed
 
-const VALID: Record<Exclude<ArtifactKind, 'doc' | 'video'>, (value: unknown) => boolean> = {
+const VALID: Record<Exclude<ArtifactKind, 'doc' | 'video' | 'pdf'>, (value: unknown) => boolean> = {
   slides: (v) => parseDeck(v).ok,
   whiteboard: (v) => parseBoard(v).ok,
   data: (v) => parseDashboard(v).ok,
   design: (v) => validateDesign(v).ok,
-  pdf: (v) => pdfSourceBodySchema.safeParse(v).success,
   sheet: (v) => parseWorkbook(v).ok,
 }
 

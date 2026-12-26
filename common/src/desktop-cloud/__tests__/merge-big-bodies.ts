@@ -26,7 +26,7 @@ function jsonSides<T>(make: (i: number) => T, count: number, wrap: (items: T[]) 
   return { base: JSON.stringify(wrap(items)), mine: JSON.stringify(wrap(side('mine', 37, 0))), theirs: JSON.stringify(wrap(side('theirs', 41, 0))) }
 }
 
-export function bigBodies(kind: ArtifactKind): Sides {
+export function bigBodies(kind: Exclude<ArtifactKind, 'pdf'>): Sides {
   switch (kind) {
     case 'doc': {
       const count = fill(210)
@@ -101,24 +101,6 @@ export function bigBodies(kind: ArtifactKind): Sides {
         mine: JSON.stringify(tree((node, f, l) => ((f * per + l) % 37 === 0 ? { ...node, style: 'title' } : node))),
         theirs: JSON.stringify(tree((node, f, l) => ((f * per + l) % 41 === 0 ? { ...node, text: `${node.text} edited` } : node))),
       }
-    }
-    case 'pdf': {
-      const asset = '00000000-0000-0000-0000-000000000001'
-      const pages = 50
-      return jsonSides(
-        // At the kind's cap of 2,000 marks; long notes make it 1 MiB.
-        (i) => ({ id: `m${i}`, pageId: `p${i % pages}`, author: 'user', color: 'yellow', kind: 'highlight', rects: [{ x: 12, y: 15, width: 20, height: 10 }], text: sentence(i, 400) }),
-        1900,
-        (marks) => ({
-          version: 1,
-          sources: [{ assetId: asset, pageCount: pages, byteSize: 1024, pageDimensions: Array.from({ length: pages }, () => ({ width: 612, height: 792 })) }],
-          pages: Array.from({ length: pages }, (_, p) => ({ id: `p${p}`, sourceAssetId: asset, sourcePageIndex: p, rotation: 0 })),
-          marks,
-          fields: {},
-          flatten: false,
-        }),
-        (mark: any, side) => (side === 'mine' ? { ...mark, color: 'green' } : { ...mark, text: `${mark.text} edited` }),
-      )
     }
     case 'video': {
       // A video is its code, merged by lines. The store takes far less (120,000 characters): this

@@ -72,22 +72,13 @@ export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
 export const artifactKindSchema = z.enum(ARTIFACT_KINDS)
 
 /**
- * Artifact kinds offered for creation. PDF needs account access. The iOS and Android apps cannot
- * open a video, so a message sent from one is not offered it.
+ * Artifact kinds offered for creation. The iOS and Android apps cannot open a PDF artifact or a
+ * video, so a message sent from one is not offered them.
  */
-export function workspaceArtifactKinds(
-  isAdmin?: boolean | null,
-  clientPlatform?: WorkspaceClientPlatform,
-): readonly ArtifactKind[] {
-  return ARTIFACT_KINDS.filter((kind) => {
-    if (kind === 'pdf') return canCreatePdfArtifact(isAdmin)
-    if (kind === 'video') return !mobileClientPlatform(clientPlatform)
-    return true
-  })
-}
-
-export function canCreatePdfArtifact(isAdmin: boolean | null | undefined): boolean {
-  return isAdmin === true
+export function workspaceArtifactKinds(clientPlatform?: WorkspaceClientPlatform): readonly ArtifactKind[] {
+  return mobileClientPlatform(clientPlatform)
+    ? ARTIFACT_KINDS.filter((kind) => kind !== 'pdf' && kind !== 'video')
+    : ARTIFACT_KINDS
 }
 
 /** Design authoring, and its compact canvas, are available wherever artifacts are. */
@@ -167,7 +158,7 @@ export const artifactCreateRequestSchema = z
   .object({
     kind: artifactKindSchema,
     title,
-    body: artifactEncodedBodySchema,
+    body: artifactEncodedBodySchema.optional(),
     chatId: optionalId,
     projectId: optionalId,
     /** Made from another artifact the creator can open (a duplicate): recorded for "Made from …". */
@@ -175,12 +166,14 @@ export const artifactCreateRequestSchema = z
     sourceLinkToken: z.string().max(64).optional(),
   })
   .strict()
+  .refine(({ kind, body }) => kind === 'pdf' || body !== undefined, { path: ['body'], error: 'Required' })
 export type ArtifactCreateRequest = z.infer<typeof artifactCreateRequestSchema>
 
 export const artifactPdfCreateQuerySchema = z.object({
   title,
   chatId: optionalId,
   projectId: optionalId,
+  runId: optionalId,
 }).strict()
 
 /** A link's editor saves or renames by presenting the link token. */
@@ -527,6 +520,13 @@ const anchorId = z.string().min(1).max(200)
 /** Elements one whiteboard comment anchor names at most (a multi-selection). */
 export const ARTIFACT_ANCHOR_MAX_ELEMENTS = 50
 const coord = z.number().finite().min(-1e6).max(1e6)
+export const ARTIFACT_ANCHOR_MAX_LINES = 200
+const pdfAnchorRect = z.object({
+  x: coord.nonnegative(),
+  y: coord.nonnegative(),
+  width: coord.positive(),
+  height: coord.positive(),
+}).strict()
 /**
  * A doc block's stable id (doc-block-ids.ts: `b-<hash>` derived, or a kept one), as the sidecar
  * holds it. A doc anchor and a doc view selection carry it beside the block index: an anchor
@@ -576,12 +576,9 @@ export const artifactCommentAnchorSchemas = {
   pdf: z.object({
     kind: z.literal('pdf'),
     pageId: anchorId,
-    rect: z.object({
-      x: coord.nonnegative(),
-      y: coord.nonnegative(),
-      width: coord.positive(),
-      height: coord.positive(),
-    }).strict(),
+    rect: pdfAnchorRect,
+    /** The lines of text it is on. The words are read from the file, never kept. */
+    lines: z.array(pdfAnchorRect).min(1).max(ARTIFACT_ANCHOR_MAX_LINES).optional(),
   }).strict(),
   video: videoCommentAnchorSchema,
 } satisfies Record<ArtifactKind, z.ZodType>
@@ -808,8 +805,134 @@ export type ArtifactVideoContentType = (typeof ARTIFACT_VIDEO_CONTENT_TYPES)[num
 export type ArtifactAudioContentType = (typeof ARTIFACT_AUDIO_CONTENT_TYPES)[number]
 /** One picture. */
 export const ARTIFACT_ASSET_MAX_BYTES = 20 * 1024 * 1024
-export const ARTIFACT_PDF_MAX_BYTES = 20 * 1024 * 1024
+export const ARTIFACT_PDF_MAX_BYTES = 25 * 1024 * 1024
 export const ARTIFACT_PDF_MAX_PAGES = 500
+
+export const ARTIFACT_PDF_ERROR_CODES = [
+  'pdf_stale',
+  'pdf_refused',
+  'pdf_history_full',
+  'pdf_nothing_to_undo',
+  'pdf_not_your_edit',
+  'pdf_version_gone',
+  'pdf_rate_limited',
+  'pdf_too_large',
+  'pdf_busy',
+  'pdf_timeout',
+  'pdf_old_client',
+] as const
+export type ArtifactPdfErrorCode = (typeof ARTIFACT_PDF_ERROR_CODES)[number]
+
+export const ARTIFACT_PDF_STEP_REQUEST_MAX_BYTES = 160 * 1024
+export const artifactPdfCheckpointRequestSchema = z
+  .object({
+    saveId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+    expectedRevision: z.number().int().min(1),
+    linkToken,
+  })
+  .strict()
+export const artifactPdfMoveRequestSchema = artifactPdfCheckpointRequestSchema.extend({
+  stepId: z.string().min(1).max(64),
+  through: z.string().min(1).max(64).optional(),
+})
+export const artifactPdfStepRequestSchema = artifactPdfCheckpointRequestSchema.extend({
+  step: z.looseObject({}),
+})
+/** The most edits one request saves. */
+export const ARTIFACT_PDF_STEPS_MAX = 30
+export const artifactPdfStepsRequestSchema = artifactPdfCheckpointRequestSchema.extend({
+  after: z.string().max(64).optional(),
+  steps: z.array(z.looseObject({ id: z.string() })).min(1).max(ARTIFACT_PDF_STEPS_MAX),
+})
+
+export const ARTIFACT_PDF_WORDS_REQUEST_MAX_BYTES = 4 * 1024 * 1024
+export const ARTIFACT_PDF_WORDS_MAX_BYTES = 24 * 1024 * 1024
+export const ARTIFACT_PDF_WORDS_REQUEST_MAX_PAGES = 20
+const pdfPoint = z.tuple([z.number(), z.number()])
+export const artifactPdfWordsRequestSchema = z
+  .object({
+    linkToken,
+    source: z.string().regex(/^([0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/),
+    pages: z
+      .array(
+        z
+          .object({
+            page: z.number().int().min(1).max(ARTIFACT_PDF_MAX_PAGES),
+            state: z.enum(['read', 'partly', 'empty', 'unreadable']),
+            words: z
+              .array(
+                z
+                  .object({
+                    text: z.string().min(1).max(200),
+                    quad: z.tuple([pdfPoint, pdfPoint, pdfPoint, pdfPoint]),
+                  })
+                  .strict(),
+              )
+              .max(20_000),
+          })
+          .strict()
+          .refine(({ state, words }) => (state === 'read' || state === 'partly') === words.length > 0),
+      )
+      .min(1)
+      .max(ARTIFACT_PDF_WORDS_REQUEST_MAX_PAGES)
+      .refine((pages) => new Set(pages.map(({ page }) => page)).size === pages.length),
+  })
+  .strict()
+export type PdfReadPage = z.infer<typeof artifactPdfWordsRequestSchema>['pages'][number]
+export type PdfPageReadState = PdfReadPage['state'] | 'unread'
+export type PdfReadingPage = { page: number; state: PdfPageReadState }
+
+export type PdfReading = {
+  source: string
+  words: string | null
+  pages: PdfReadingPage[]
+}
+
+export type PdfPermissions = {
+  modify: boolean
+  annotate: boolean
+  fillForms: boolean
+  assemble: boolean
+  copy: boolean
+  print: boolean
+}
+
+/** What may be done to a PDF after these steps: an unlock step lifts what its owner forbade. */
+export const pdfPermissionsAfter = (
+  permissions: PdfPermissions,
+  steps: readonly { actions: readonly { type: string }[] }[],
+): PdfPermissions =>
+  steps.some(({ actions }) => actions.some(({ type }) => type === 'unlock'))
+    ? {
+        modify: true,
+        annotate: true,
+        fillForms: true,
+        assemble: true,
+        copy: true,
+        print: true,
+      }
+    : permissions
+
+export type PdfSync<Page, Step> = {
+  revision: number
+  baseId: string
+  order: string[]
+  applied: number
+  steps: Step[]
+  pages: Page[]
+  basePageIds: string[]
+  signed: boolean
+  permissions: PdfPermissions
+  holdsRemovedContent: boolean
+  reading: PdfReading[]
+}
+
+export type PdfSaveResult<Page, Step, Report> =
+  | { status: 'saved'; sync: PdfSync<Page, Step>; report: Report | null; undoCleared?: true }
+  | { status: 'duplicate'; sync: PdfSync<Page, Step> }
+  /** `step` is the place in the request of the one that changed nothing. */
+  | { status: 'nothing'; report: Report; step?: number }
+
 /**
  * One video or sound file that travels THROUGH our servers whole (the upload route's raw body),
  * which hold it in memory: only where storage takes no pieces. Everywhere else a file goes in

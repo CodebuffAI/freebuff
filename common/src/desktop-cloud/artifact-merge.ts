@@ -7,7 +7,6 @@ import { SHEET_LIMITS, tabCols, tabRows, type SheetTab, type Workbook } from './
 import { parseAddress, parseRange, toAddress, type CellRect } from './artifact-kinds/sheet-address'
 import { applyRemap, deleteRemap, insertRemap, moveRemap, type Axis, type AxisRemap } from './artifact-kinds/sheet-structure'
 import { protectionRefusal } from './artifact-kinds/sheet-guard'
-import { pdfBodySchema } from './artifact-kinds/pdf'
 
 import type { ArtifactKind } from './artifacts'
 
@@ -118,9 +117,9 @@ export const ARTIFACT_MERGE_CONFLICT_CLASSES: readonly ArtifactMergeConflictClas
  * Why a merge is one whole-body conflict, never a guess:
  * `unparseable` (a side is not the kind's JSON), `too_large` (a side over
  * `ARTIFACT_MERGE_MAX_BYTES`, or a doc over `MAX_LCS_CELLS`), `over_budget` (past `budgetMs`),
- * `unkeyable` (a design tree that cannot be flattened, or doc block identities that cannot be
- * told apart), `invalid_merge` (the units merged but the result is not a valid body, a PDF page
- * removed under a new mark), `internal_error` (the merge threw).
+ * `unkeyable` (a design tree that cannot be flattened, doc block identities that cannot be told
+ * apart, or a PDF), `invalid_merge` (the units merged but the result is not a valid body),
+ * `internal_error` (the merge threw).
  */
 export type ArtifactMergeWholeReason = 'unparseable' | 'too_large' | 'over_budget' | 'unkeyable' | 'invalid_merge' | 'internal_error'
 
@@ -133,8 +132,7 @@ export type ArtifactMergeAuthorKind = 'person' | 'buffy'
  * a `:lines` conflict, a list of ids for an `:order` conflict, a design node as
  * `{ props, kids, parent }` (the node without its children, their ids, its parent), a doc block
  * run's Markdown. A property left out means the side does not hold the unit (deleted, or never
- * added). On a whole-body conflict they are the three bodies as given (parsed for a design or
- * PDF one).
+ * added). On a whole-body conflict they are the three bodies as given (parsed for a design).
  */
 export type ArtifactMergeConflict = ArtifactMergeUnit & {
   class: Exclude<ArtifactMergeConflictClass, 'disjoint'>
@@ -303,6 +301,7 @@ function runMerge(
     if (deepEqual(b, m)) return clean(theirs)
     if (deepEqual(b, t)) return clean(mine)
     if (deepEqual(m, t)) return clean(mine)
+    if (kind === 'pdf') return whole(ctx, 'unkeyable')
     if (kind === 'sheet') {
       const settled = mergeSheetBodies(b, m, t, make, options.mineIsOwner === true)
       return finish(settled.ctx, JSON.stringify(settled.workbook), { ...authors, anchors: settled.anchors })
@@ -1886,36 +1885,6 @@ const mergeDesign: JsonMerger = (base, mine, theirs, ctx) => {
   return { ...top, boards: built }
 }
 
-const mergePdf: JsonMerger = (b, m, t, ctx) => {
-  const markUnit = (id: string) => unit(`marks/${id}`, `PDF mark ${quote(id)}`)
-  const merged = mergeFields(b, m, t, ctx, (key) => unit(key, key), {
-    sources: keyedListField({
-      key: (item) => isObj(item) && typeof item.assetId === 'string' ? item.assetId : null,
-      item: (id) => unit(`sources/${id}`, 'PDF source'),
-      order: unit('sources:order', 'PDF source order'),
-      whole: unit('sources', 'PDF sources'),
-    }),
-    pages: keyedListField({
-      item: (id) => unit(`pages/${id}`, `PDF page ${quote(id)}`),
-      order: unit('pages:order', 'PDF page order'),
-      whole: unit('pages', 'PDF pages'),
-    }),
-    marks: keyedListField({
-      item: markUnit,
-      inner: (id) => (base, mine, theirs, context) => mergeUnit(base, mine, theirs, markUnit(id), context),
-      order: unit('marks:order', 'PDF mark order'),
-      whole: unit('marks', 'PDF marks'),
-    }),
-    fields: recordField((name) => unit(`fields/${name}`, `PDF field ${quote(name)}`)),
-  })
-  if (pdfBodySchema.safeParse(merged).success) return merged
-  // A page removed on one side may have a new mark on the other. Each whole version is valid, but
-  // taking one drops all of the other's edits, so no side choice settles it here: the merge fails,
-  // and the session asks the reader which whole document to keep.
-  ctx.unsettled(unit('pdf:document', 'PDF pages and edits'), { base: b, mine: m, theirs: t, cls: 'whole_body', reason: 'invalid_merge' })
-  return merged
-}
-
 /**
  * A video's body is its code, merged by lines (`mergeLines`). A stretch of lines both sides
  * rewrote differently is one unit, named by its first line in the base. The result is text: the
@@ -1958,13 +1927,12 @@ function videoMergeDuplicatedElement(merged: string, mine: string, theirs: strin
   return false
 }
 
-const JSON_MERGERS: Record<Exclude<ArtifactKind, 'doc' | 'video'>, JsonMerger> = {
+const JSON_MERGERS: Record<Exclude<ArtifactKind, 'doc' | 'video' | 'pdf'>, JsonMerger> = {
   sheet: (b, m, t, ctx) => mergeSheet(b, m, t, ctx).merged,
   slides: mergeSlides,
   whiteboard: mergeWhiteboard,
   data: mergeData,
   design: mergeDesign,
-  pdf: mergePdf,
 }
 
 // ---------------------------------------------------------------------------------------------

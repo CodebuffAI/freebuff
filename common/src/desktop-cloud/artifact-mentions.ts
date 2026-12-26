@@ -42,10 +42,14 @@ export function artifactMention(kind: ArtifactKind): string {
   return `@[${ARTIFACT_MENTION_LABELS[kind]}](artifact:${kind})`
 }
 
-/** An existing Video reference. The title is display text and the ID grants no access. */
-export function videoArtifactMention({ id, title }: { id: string; title: string }): string {
-  const label = title.replace(/[\\\[\]\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Video'
-  return `@[${label}](artifact:video:${id})`
+/** The kinds whose existing artifacts can be mentioned, by id. */
+export type MentionableKind = 'video' | 'pdf'
+const MENTIONABLE: ReadonlySet<string> = new Set<MentionableKind>(['video', 'pdf'])
+
+/** An existing artifact's reference. The title is display text and the ID grants no access. */
+export function existingArtifactMention(kind: MentionableKind, { id, title }: { id: string; title: string }): string {
+  const label = title.replace(/[\\\[\]\r\n]+/g, ' ').replace(/\s+/g, ' ').trim() || ARTIFACT_MENTION_LABELS[kind]
+  return `@[${label}](artifact:${kind}:${id})`
 }
 
 /** Raw token ranges for composer and message chips. Tokens do not grant artifact access. */
@@ -54,7 +58,7 @@ export function readArtifactMentions(text: string): ArtifactMention[] {
   for (const match of text.matchAll(/@\[([^\[\]\r\n]+)\]\(artifact:(doc|slides|sheet|data|whiteboard|design|pdf|video)(?::([0-9a-f-]{36}))?\)/g)) {
     const kind = match[2] as ArtifactKind
     const id = match[3]
-    if (id ? kind !== 'video' || !ARTIFACT_ID_PATTERN.test(id) : match[1] !== ARTIFACT_MENTION_LABELS[kind]) continue
+    if (id ? !MENTIONABLE.has(kind) || !ARTIFACT_ID_PATTERN.test(id) : match[1] !== ARTIFACT_MENTION_LABELS[kind]) continue
     mentions.push({ start: match.index, end: match.index + match[0].length, text: match[0], kind, label: match[1], ...(id ? { id } : {}) })
   }
   return mentions

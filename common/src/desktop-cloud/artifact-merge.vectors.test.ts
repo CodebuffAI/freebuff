@@ -74,7 +74,7 @@ const value = (kind: ArtifactKind, body: string): unknown => (isText(kind) ? bod
 const SCENARIOS = ['disjoint', 'competing_replacement', 'delete_vs_edit', 'reorder_vs_edit', 'buffy_vs_person']
 
 test('a vector file per kind', () => {
-  expect(files.map((name) => name.replace(/\.json$/, ''))).toEqual(['data', 'design', 'doc', 'pdf', 'sheet', 'slides', 'video', 'whiteboard'])
+  expect(files.map((name) => name.replace(/\.json$/, ''))).toEqual(['data', 'design', 'doc', 'sheet', 'slides', 'video', 'whiteboard'])
 })
 
 for (const file of files) {

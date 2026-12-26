@@ -55,7 +55,7 @@ export type Ent = Record<string, string | number | boolean>
 export type KeyedModel = { order: string[]; ents: Record<string, Ent> }
 
 export type KeyedSpec = {
-  kind: Exclude<ArtifactKind, 'doc' | 'video'>
+  kind: Exclude<ArtifactKind, 'doc' | 'video' | 'pdf'>
   /** The test's name when one kind has several specs (a list per round-5 field). */
   name?: string
   /** Fields an edit may change (a design leaf's `parent` is a move). */

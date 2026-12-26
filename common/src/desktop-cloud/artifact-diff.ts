@@ -3,7 +3,6 @@ import { carryDocBlockIds, docBlockIds } from './artifact-kinds/doc-block-ids'
 import { applyDocBodyEdit } from './artifact-kinds/doc-blocks'
 import { docTabs, parseTabMarker, splitBlocks, tabOfBlock, type DocBlockEdit, type DocTab } from './artifact-kinds/doc-tabs'
 import { colName, parseAddress, toAddress } from './artifact-kinds/sheet-address'
-import { pdfBodySchema } from './artifact-kinds/pdf'
 
 import type { ArtifactKind } from './artifacts'
 import { boundId, deepEqual, has, idOf, isObj, keyed, parseObject, withoutBoundTo } from './artifact-merge'
@@ -249,6 +248,7 @@ function compute(kind: ArtifactKind, before: string, after: string, ctx: Ctx): C
     const a = parseObject(after)
     if (!b || !a) return wholeBody(before, after, 'one version is not valid JSON')
     if (before === after || deepEqual(b, a)) return { ok: true, entries: [] }
+    if (kind === 'pdf') return wholeBody(before, after, 'a PDF has no versions to compare')
     JSON_DIFFS[kind](b, a, c, ctx)
     return { ok: true, entries: c.entries }
   } catch {
@@ -1764,47 +1764,6 @@ const diffDesign: JsonDiff = (b, a, c) => {
   }
 }
 
-const diffPdf: JsonDiff = (b, a, c) => {
-  topLevel(b, a, ['sources', 'pages', 'marks', 'fields'], c)
-  if (!deepEqual(b.sources, a.sources)) {
-    const before = Array.isArray(b.sources) ? b.sources.length : 0
-    const after = Array.isArray(a.sources) ? a.sources.length : 0
-    c.add({
-      id: 'sources', unit: 'source', op: 'changed', label: 'PDF source files',
-      ...textual(String(before), String(after)),
-    })
-  }
-  for (const key of ['pages', 'marks'] as const) {
-    const diffs = diffKeyed(b[key], a[key])
-    if (!diffs) throw new NotComparable()
-    const unit = key === 'pages' ? 'page' : 'mark'
-    for (const d of diffs) {
-      const item = d.after ?? d.before
-      const label = key === 'pages'
-        ? `Page ${(d.afterIndex < 0 ? d.beforeIndex : d.afterIndex) + 1}`
-        : capitalise(typeof item?.kind === 'string' ? item.kind : 'Mark')
-      c.add(
-        { id: `${unit}:${d.id}`, unit, op: d.op, label, ...itemFields(d), ...itemText(d) },
-        jsonRestorer((root) => {
-          const refusal = restoreKeyed(root, rootList(key, label), d, idsOf(b[key]), key === 'pages' ? { min: 1 } : {})
-          if (refusal) return refusal
-          return pdfBodySchema.safeParse(root).success ? null : 'Other PDF edits depend on this change'
-        }),
-      )
-    }
-  }
-  const bf = isObj(b.fields) ? b.fields : {}
-  const af = isObj(a.fields) ? a.fields : {}
-  for (const name of new Set([...Object.keys(bf), ...Object.keys(af)])) {
-    if (deepEqual(bf[name], af[name])) continue
-    c.add({
-      id: `field:${name}`, unit: 'field', op: !has(bf, name) ? 'added' : !has(af, name) ? 'removed' : 'changed',
-      label: name,
-      ...textual(has(bf, name) ? show(bf[name]) : undefined, has(af, name) ? show(af[name]) : undefined),
-    })
-  }
-}
-
 /**
  * A video's body is code, so two versions differ by lines. Each run of lines that changed is one
  * change: lines only in the old code were removed, lines only in the new one added, both where
@@ -1838,11 +1797,10 @@ function diffVideoCode(before: string, after: string, collector: Collector) {
   }
 }
 
-const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc' | 'video'>, JsonDiff> = {
+const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc' | 'video' | 'pdf'>, JsonDiff> = {
   sheet: diffSheet,
   slides: diffSlides,
   data: diffData,
   whiteboard: diffWhiteboard,
   design: diffDesign,
-  pdf: diffPdf,
 }
