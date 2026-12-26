@@ -59,6 +59,7 @@ import {
   getDockPanelLayout,
 } from '@codebuff/common/ads/inline-ad-layout'
 import { ChatInputBar } from './components/chat-input-bar'
+import { FocusLayer, KeyboardFocusProvider } from './focus/focus-react'
 import { AdReportPrompt, useAdReportPrompt } from './components/ad-report-prompt'
 import { adReports } from './ads/ad-reports'
 import { ChatHeader } from './components/chat-header'
@@ -165,19 +166,7 @@ import type { UseMutationResult } from '@tanstack/react-query'
 import type { SponsoredProposalContentBlock } from './types/chat'
 import type { Dispatch, SetStateAction } from 'react'
 
-export const Chat = ({
-  fileTree,
-  inputRef,
-  setIsAuthenticated,
-  setUser,
-  logoutMutation,
-  authStatus,
-  gitRoot,
-  onSwitchToGitRoot,
-  freebuffSession,
-  freebuffLastRefund = null,
-  freebuffRefundPending = false,
-}: {
+interface ChatProps {
   fileTree: FileTreeNode[]
   inputRef: React.MutableRefObject<MultilineInputHandle | null>
   setIsAuthenticated: Dispatch<SetStateAction<boolean | null>>
@@ -190,6 +179,28 @@ export const Chat = ({
   /** The ended hour's Freebucks receipt, shown in the Freebuff panel. */
   freebuffLastRefund?: number | null
   freebuffRefundPending?: boolean
+}
+
+export const Chat: React.FC<ChatProps> = (props) => (
+  <KeyboardFocusProvider>
+    <FocusLayer id="chat">
+      <ChatInner {...props} />
+    </FocusLayer>
+  </KeyboardFocusProvider>
+)
+
+const ChatInner: React.FC<ChatProps> = ({
+  fileTree,
+  inputRef,
+  setIsAuthenticated,
+  setUser,
+  logoutMutation,
+  authStatus,
+  gitRoot,
+  onSwitchToGitRoot,
+  freebuffSession,
+  freebuffLastRefund = null,
+  freebuffRefundPending = false,
 }) => {
   const [forceFileOnlyMentions, setForceFileOnlyMentions] = useState(false)
   const headerRef = useRef<BoxRenderable | null>(null)

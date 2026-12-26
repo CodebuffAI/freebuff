@@ -6,6 +6,7 @@ import { Button } from './button'
 import { MultilineInput } from './multiline-input'
 import { SelectableList } from './selectable-list'
 import { TerminalLink } from './terminal-link'
+import { FocusLayer, useFocusable } from '../focus/focus-react'
 import { useDirectoryBrowser } from '../hooks/use-directory-browser'
 import { useLogo } from '../hooks/use-logo'
 import { usePathTabCompletion } from '../hooks/use-path-tab-completion'
@@ -58,10 +59,19 @@ interface ProjectPickerScreenProps {
   initialPath?: string
 }
 
-export const ProjectPickerScreen: React.FC<ProjectPickerScreenProps> = ({
+export const ProjectPickerScreen: React.FC<ProjectPickerScreenProps> = (
+  props,
+) => (
+  <FocusLayer id="project-picker" modal>
+    <ProjectPickerScreenInner {...props} />
+  </FocusLayer>
+)
+
+const ProjectPickerScreenInner: React.FC<ProjectPickerScreenProps> = ({
   onSelectProject,
   initialPath,
 }) => {
+  const searchInput = useFocusable('search', { autoFocus: true })
   const theme = useTheme()
   useEffect(() => {
     captureCliFunnel('context', 'shown', { project_kind: 'folder' })
@@ -370,7 +380,7 @@ export const ProjectPickerScreen: React.FC<ProjectPickerScreenProps> = ({
             onPaste={() => {}} // Paste not needed for path input
             onKeyIntercept={handleSearchKeyIntercept}
             placeholder="Select project directory..."
-            focused={true}
+            focused={searchInput.isKeyboardOwner}
             maxHeight={1}
             minHeight={1}
             cursorPosition={searchQuery.length}

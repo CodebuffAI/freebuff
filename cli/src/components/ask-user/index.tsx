@@ -19,6 +19,11 @@ import { useChatStore } from '../../state/chat-store'
 import { isPlainEnterKey } from '../../utils/terminal-enter-detection'
 import { BORDER_CHARS } from '../../utils/ui-constants'
 import { Button } from '../button'
+import {
+  FocusLayer,
+  useFocusable,
+  useKeyboardOwner,
+} from '../../focus/focus-react'
 
 import type { AskUserQuestion } from '../../types/store'
 import type { KeyEvent } from '@opentui/core'
@@ -29,7 +34,19 @@ export interface MultipleChoiceFormProps {
   onSkip: () => void
 }
 
-export const MultipleChoiceForm: React.FC<MultipleChoiceFormProps> = ({
+/**
+ * The form is a modal focus layer above the chat layer. Inside it,
+ * the options list is one composite element with internal arrow-key
+ * navigation, the custom answer inputs register themselves, and the
+ * Submit button is the last element in Tab order.
+ */
+export const MultipleChoiceForm: React.FC<MultipleChoiceFormProps> = (props) => (
+  <FocusLayer id="ask-user" modal>
+    <MultipleChoiceFormInner {...props} />
+  </FocusLayer>
+)
+
+const MultipleChoiceFormInner: React.FC<MultipleChoiceFormProps> = ({
   questions,
   onSubmit,
   onSkip,
@@ -70,6 +87,21 @@ export const MultipleChoiceForm: React.FC<MultipleChoiceFormProps> = ({
 
   // Track if user is typing in "Custom" text input
   const [isTypingCustom, setIsTypingCustom] = useState<boolean>(false)
+
+  const optionsElement = useFocusable('options', {
+    order: 0,
+    autoFocus: true,
+  })
+  const submitElement = useFocusable('submit', { order: 2 })
+  const keyboardOwner = useKeyboardOwner()
+
+  // Keep manager ownership in step with the form's internal focus
+  // state. A custom answer input claims ownership itself while the
+  // user is typing in it.
+  useEffect(() => {
+    if (submitFocused) submitElement.claim()
+    else if (!isTypingCustom) optionsElement.claim()
+  }, [submitFocused, isTypingCustom, submitElement, optionsElement])
 
   // Track cursor position for "Custom" text input (per question)
   const [customCursorPositions, setCustomCursorPositions] = useState<Map<number, number>>(
@@ -307,6 +339,8 @@ export const MultipleChoiceForm: React.FC<MultipleChoiceFormProps> = ({
   useKeyboard(
     useCallback(
       (key: KeyEvent) => {
+        // A layer above this form owns the keyboard; stay silent.
+        if (keyboardOwner && keyboardOwner.layerId !== 'ask-user') return
         // Helper to prevent default behavior
         const preventDefault = () => {
           if ('preventDefault' in key && typeof key.preventDefault === 'function') {
@@ -478,6 +512,7 @@ export const MultipleChoiceForm: React.FC<MultipleChoiceFormProps> = ({
         onSkip,
         openQuestion,
         focusSubmit,
+        keyboardOwner,
       ],
     ),
   )
@@ -570,7 +605,10 @@ export const MultipleChoiceForm: React.FC<MultipleChoiceFormProps> = ({
       >
         <box style={{ flexShrink: 0 }}>
           <Button
-            onClick={handleSubmit}
+            onClick={() => {
+              submitElement.claim()
+              handleSubmit()
+            }}
             onMouseOver={() => {
               if (!terminalFocused) return
               setSubmitHovered(true)
