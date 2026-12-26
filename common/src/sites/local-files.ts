@@ -2,6 +2,10 @@ import { realpath, readdir, open } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, dirname, extname, sep } from 'node:path'
 import { z } from 'zod/v4'
 import {
+  normalizeWindowsDriveRoot,
+  realpathNormalized,
+} from '../desktop-cloud/windows-drive-root'
+import {
   isSiteAssetConfig,
   sha256Hex,
   SITE_FILE_CHANGED_MESSAGE,
@@ -178,19 +182,34 @@ const missing = (error: unknown) =>
   (error as NodeJS.ErrnoException)?.code === 'ENOENT' ||
   (error as NodeJS.ErrnoException)?.code === 'ENOTDIR'
 
+/**
+ * Canonical workspace root for every site file check. On Windows, Bun's async
+ * realpath returns the drive-relative `C:` for `realpath('C:\\')`, so normalize
+ * it back to `C:\\` before it is used as a containment root.
+ */
+export async function siteWorkspaceRoot(
+  cwd: string,
+  resolveRealpath: (path: string) => Promise<string> = realpath,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string> {
+  return realpathNormalized(resolveRealpath, cwd, platform)
+}
+
 async function localPath(root: string, path: string) {
   const requested = resolve(root, path)
-  const absolute = await realpath(requested).catch((error: unknown) => {
-    // realpath fails before containment can be checked. Name only a path
-    // inside the workspace, relative, so the agent can fix it.
-    const rel = relative(root, requested)
-    if (!missing(error)) throw error
-    if (outside(rel))
-      throw invalid('Site files must be inside this thread’s workspace.')
-    throw invalid(
-      `Site file not found in this chat’s workspace: ${rel.split(sep).join('/')}`,
-    )
-  })
+  const absolute = normalizeWindowsDriveRoot(
+    await realpath(requested).catch((error: unknown) => {
+      // realpath fails before containment can be checked. Name only a path
+      // inside the workspace, relative, so the agent can fix it.
+      const rel = relative(root, requested)
+      if (!missing(error)) throw error
+      if (outside(rel))
+        throw invalid('Site files must be inside this thread’s workspace.')
+      throw invalid(
+        `Site file not found in this chat’s workspace: ${rel.split(sep).join('/')}`,
+      )
+    }),
+  )
   if (outside(relative(root, absolute)))
     throw invalid('Site files must be inside this thread’s workspace.')
   return absolute
@@ -274,7 +293,7 @@ export async function bundleSiteFiles(
   cwd: string,
   manifestPath: string,
 ): Promise<SiteBundle> {
-  const root = await realpath(cwd)
+  const root = await siteWorkspaceRoot(cwd)
   const path = await localPath(root, manifestPath)
   let input: unknown
   try {
@@ -410,7 +429,7 @@ export async function readSiteFiles(
   assetsDirectory: string,
   paths: readonly string[],
 ): Promise<{ path: string; contentBase64: string }[]> {
-  const root = await realpath(cwd)
+  const root = await siteWorkspaceRoot(cwd)
   const directory = await localPath(root, assetsDirectory)
   const files = []
   for (const assetPath of paths) {
@@ -485,7 +504,7 @@ export async function bundleSite(
 }
 
 export async function readSiteSecret(cwd: string, path: string) {
-  const root = await realpath(cwd)
+  const root = await siteWorkspaceRoot(cwd)
   const file = await localPath(root, path)
   const value = (await readBounded(file, 5120))
     .toString('utf8')

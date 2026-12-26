@@ -794,11 +794,12 @@ const within = (root, path) => { const rel = relative(root, path); return rel !=
 const exists = async (path) => { try { await lstat(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } };
 const json = async (path) => JSON.parse(await readFile(path, 'utf8'));
 const slash = (path) => path.split(sep).join('/');
+const normalizeWindowsDriveRoot = (value) => process.platform === 'win32' && /^[a-zA-Z]:$/.test(value) ? value + sep : value;
 const record = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const bindingName = (value) => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
 const privateName = (part) => part.startsWith('.') || part === 'node_modules' || part === 'freebuff-sites-build' || part === 'freebuff-realtime' || /\.(map|pem|key|p12|pfx)$/i.test(part);
 try {
-  const root = await realpath(process.cwd());
+  const root = normalizeWindowsDriveRoot(await realpath(process.cwd()));
   const project = root;
   const pkgPath = join(project, 'package.json');
   const pkg = await exists(pkgPath) ? await json(pkgPath) : null;
