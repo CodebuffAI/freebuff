@@ -29,7 +29,7 @@ cd ~/my-project
 freebuff
 ```
 
-Then describe what you want. Freebuff finds the relevant files, makes changes, and runs the checks that matter for your project. See the full [Freebuff documentation](https://freebuff.com/docs) ([docs mirror](https://docs.freebuff.page/)) for desktop, CLI, GitHub, skills, MCP servers, and deployment guides.
+Then describe what you want. Freebuff finds the relevant files, makes changes, and runs the checks that matter for your project. See the full [Freebuff documentation](https://freebuff.com/docs) for desktop, CLI, GitHub, skills, MCP servers, and deployment guides.
 
 ## How Freebuff compares
 
@@ -115,7 +115,7 @@ Freebuff runs on the open multi-agent framework in this repository. The framewor
 ## Links
 
 - [Website](https://freebuff.com)
-- [Documentation](https://freebuff.com/docs) ([docs.freebuff.page](https://docs.freebuff.page/))
+- [Documentation](https://freebuff.com/docs)
 - [Freebuff Code](https://freebuff.com/code)
 - [Freebuff Website Builder](https://freebuff.com/website-builder)
 - [Buffy Personal AI Assistant](https://freebuff.com/buffy)
