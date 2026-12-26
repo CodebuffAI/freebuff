@@ -51,6 +51,7 @@ export const getCliEnv = (): CliEnv => ({
   ZED_TERM: process.env.ZED_TERM,
   ZED_SHELL: process.env.ZED_SHELL,
   COLORTERM: process.env.COLORTERM,
+  NO_COLOR: process.env.NO_COLOR,
 
   // VS Code family detection
   VSCODE_THEME_KIND: process.env.VSCODE_THEME_KIND,
