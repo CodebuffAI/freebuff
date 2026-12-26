@@ -21,8 +21,10 @@ export const SITE_MAX_INLINE_CONTENT_BYTES = 8 * 1024 * 1024
 export const SITE_MAX_COMPRESSED_MODULE_BYTES = 10 * 1024 * 1024
 /** Decoded bytes in one upload request; one file of SITE_MAX_ASSET_BYTES always fits. */
 export const SITE_UPLOAD_CHUNK_BYTES = SITE_MAX_ASSET_BYTES
-/** What a client packs into one request; a larger file goes alone. */
+/** Target for one file read. A larger file is read on its own. */
 export const SITE_UPLOAD_TARGET_BYTES = 16 * 1024 * 1024
+/** 32 MiB of base64 plus padding, file names and JSON fit the 36 MiB body. */
+const COMBINED_UPLOAD_BYTES = 24 * 1024 * 1024
 export const SITE_UPLOAD_CHUNK_FILES = 1_000
 /**
  * UTF-8 bytes of paths in one upload request. Cloud reads a request's files
@@ -59,7 +61,7 @@ export const isSiteAssetConfig = (path: string) =>
   (SITE_ASSET_CONFIG_PATHS as readonly string[]).includes(path)
 
 /**
- * Groups files into upload requests in their order: each request holds at
+ * Groups files into reads in their order. Each read holds at
  * most SITE_UPLOAD_CHUNK_FILES files and SITE_UPLOAD_CHUNK_PATH_BYTES of
  * paths, and SITE_UPLOAD_TARGET_BYTES decoded unless one file alone is larger.
  */
@@ -97,7 +99,7 @@ export function siteUploadChunks<T extends { path: string; size: number }>(
  * Only the staging order is flexible. Keep the manifest and inline reads
  * in their original order and never add a request to an existing plan.
  */
-export function siteMissingAssetChunks<T extends { path: string; size: number }>(
+function missingAssetReads<T extends { path: string; size: number }>(
   files: readonly T[],
 ): T[][] {
   const ordered = siteUploadChunks(files)
@@ -122,4 +124,43 @@ export function siteMissingAssetChunks<T extends { path: string; size: number }>
   // Apply the same path, count and decoded byte limits to both candidates.
   const candidate = siteUploadChunks(packed)
   return candidate.length < ordered.length ? candidate : ordered
+}
+
+/**
+ * Each upload opens a separate hosting session. Combine adjacent reads when
+ * they fit in one upload, keeping the same order and VM read budgets.
+ * Files over 24 MiB still travel alone.
+ */
+export function siteMissingAssetChunks<T extends { path: string; size: number }>(
+  files: readonly T[],
+): T[][] {
+  const reads = missingAssetReads(files)
+  if (reads.length < 2) return reads
+
+  const uploads: T[][] = []
+  let bytes = 0
+  let pathBytes = 0
+  for (const read of reads) {
+    const size = read.reduce((sum, file) => sum + file.size, 0)
+    const paths = read.reduce(
+      (sum, file) => sum + Buffer.byteLength(file.path),
+      0,
+    )
+    const last = uploads.at(-1)
+    if (
+      last &&
+      bytes + size <= COMBINED_UPLOAD_BYTES &&
+      last.length + read.length <= SITE_UPLOAD_CHUNK_FILES &&
+      pathBytes + paths <= SITE_UPLOAD_CHUNK_PATH_BYTES
+    ) {
+      last.push(...read)
+      bytes += size
+      pathBytes += paths
+    } else {
+      uploads.push(read)
+      bytes = size
+      pathBytes = paths
+    }
+  }
+  return uploads
 }

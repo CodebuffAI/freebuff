@@ -202,8 +202,7 @@ test('a large site uploads only the files hosting lacks, then deploys by hash wi
   expect(JSON.stringify(await deploy(root))).toContain('receipt')
   expect(calls.map((call) => call.path)).toEqual([
     '/assets',
-    // 6 MiB each: a 16 MiB request holds two.
-    '/assets/upload',
+    // All three files travel together, including the second read's bytes.
     '/assets/upload',
     '/deployments',
   ])
@@ -222,7 +221,7 @@ test('a large site uploads only the files hosting lacks, then deploys by hash wi
     files['c.bin'],
   )
   // Neither the check nor an upload is an operation.
-  expect(calls.slice(0, 3).every((call) => call.key === null)).toBe(true)
+  expect(calls.slice(0, -1).every((call) => call.key === null)).toBe(true)
   const deployment = calls.at(-1)!
   expect(deployment.key).toBe('request-1234')
   const assets = Object.fromEntries(
@@ -321,8 +320,19 @@ test('missing files fit around large assets without spending an upload per file'
     size: size * MiB,
   }))
   expect(siteMissingAssetChunks(mixed)).toHaveLength(2)
+  // Fourteen 12 MiB files plus the check used to spend all 15 requests.
+  const paired = Array.from({ length: 14 }, (_, i) => ({
+    path: '/video' + i,
+    size: 12 * MiB,
+  }))
+  expect(siteMissingAssetChunks(paired)).toEqual(
+    Array.from({ length: 7 }, (_, i) => paired.slice(2 * i, 2 * i + 2)),
+  )
   // Preserve plan order if repacking cannot improve it.
-  const separate = mixed.slice(0, 2).concat({ path: '/f2', size: 9 * MiB })
+  const separate = paired.slice(0, 3).map((file) => ({
+    ...file,
+    size: 12 * MiB + 1,
+  }))
   expect(siteMissingAssetChunks(separate)).toEqual(separate.map((file) => [file]))
 })
 
@@ -337,13 +347,13 @@ test('upload requests stay within their file, byte and path budgets', () => {
       { path: '/b', size: 1 },
     ]).map((chunk) => chunk.map((file) => file.path)),
   ).toEqual([['/a'], ['/big'], ['/b']])
-  for (const chunk of siteUploadChunks(files(2_500, 1)))
+  for (const chunk of siteMissingAssetChunks(files(2_500, 1)))
     expect(chunk.length).toBeLessThanOrEqual(SITE_UPLOAD_CHUNK_FILES)
   for (const chunk of siteUploadChunks(files(40, MiB)))
     expect(chunk.reduce((sum, file) => sum + file.size, 0)).toBeLessThanOrEqual(
       SITE_UPLOAD_TARGET_BYTES,
     )
-  const long = siteUploadChunks(
+  const long = siteMissingAssetChunks(
     files(400, 1, (i) => `/${'長'.repeat(100)}${i}`),
   )
   expect(long.length).toBeGreaterThan(1)

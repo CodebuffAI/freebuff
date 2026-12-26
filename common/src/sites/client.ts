@@ -953,8 +953,8 @@ export class SitesClient {
     if (assetBytes(required) > remaining)
       throw invalid(SITE_INLINE_TOO_LARGE_MESSAGE)
     for (const chunk of siteMissingAssetChunks(listed(plan.missing))) {
-      const [files] = await this.readAssets(cwd, bundle, chunk)
-      await this.uploadChunk(path, files, signal)
+      const reads = await this.readAssets(cwd, bundle, chunk)
+      await this.uploadChunk(path, reads.flat(), signal)
     }
     const inline = new Map(
       (await this.readAssets(cwd, bundle, required))
