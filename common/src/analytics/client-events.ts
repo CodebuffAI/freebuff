@@ -44,6 +44,24 @@ const symbolName = (max: number) =>
     .max(max)
     .regex(/^[A-Za-z0-9_$.:<>\-[\]]+$/)
 
+/**
+ * iOS names a crash by its Mach exception and signal (`EXC_BAD_ACCESS/SIGSEGV`,
+ * CrashReports.swift `machName`). Only that shape may hold a slash.
+ */
+const crashTypeName = z.union([
+  symbolName(100),
+  z.string().max(100).regex(/^EXC_[A-Z0-9_]+\/SIG[A-Z0-9_]+$/),
+])
+
+/** iOS sends an unsymbolicated frame, `<binary>+0x<offset>` (`topFrame`). */
+const crashFrameName = z.union([
+  symbolName(CLIENT_EVENT_MAX_STRING_LENGTH),
+  z
+    .string()
+    .max(CLIENT_EVENT_MAX_STRING_LENGTH)
+    .regex(/^[A-Za-z0-9_.-]+\+0x[0-9a-f]+$/),
+])
+
 const shortVersion = z
   .string()
   .min(1)
@@ -111,13 +129,13 @@ export const CLIENT_EVENT_PROP_SCHEMAS = {
   },
   'mobile.crash_report': {
     kind: z.enum(['crash', 'hang', 'exception']),
-    /** Class name only (`NullPointerException`), never the message. */
-    exceptionType: symbolName(100),
+    /** Class name (`NullPointerException`) or Mach exception, never the message. */
+    exceptionType: crashTypeName,
     appVersion: shortVersion,
     osVersion: shortVersion,
     ageSec: z.number().finite().nonnegative(),
-    /** Function name only, never a file path or line. */
-    topFrame: symbolName(CLIENT_EVENT_MAX_STRING_LENGTH).optional(),
+    /** Function name, or a binary and offset; never a file path or line. */
+    topFrame: crashFrameName.optional(),
   },
 } as const satisfies Record<string, Record<string, z.ZodType>>
 
