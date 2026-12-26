@@ -6,3 +6,5 @@ export const COMPUTER_SETUP_PROGRESS = 'computer_setup'
  * value names one in `waiting` while Desktop waits for the user to turn it on. */
 export const COMPUTER_PERMISSIONS = { accessibility: 'Accessibility', screen_recording: 'Screen Recording' } as const
 export type ComputerPermission = keyof typeof COMPUTER_PERMISSIONS
+/** The driver tools that act on the computer, rather than read it. */
+export const COMPUTER_ACTIONS: ReadonlySet<string> = new Set(['click', 'type_text', 'press_key', 'hotkey', 'scroll', 'set_value', 'drag'])
