@@ -79,7 +79,12 @@ export const hasSignificantDeepChanges = <T extends object>(
     if (typeof currValue === 'number' && typeof partialValue === 'number') {
       return Math.abs(currValue - partialValue) > epsilonForNumbers
     }
-    if (typeof currValue === 'object' && typeof partialValue === 'object') {
+    if (
+      typeof currValue === 'object' &&
+      currValue !== null &&
+      typeof partialValue === 'object' &&
+      partialValue !== null
+    ) {
       return hasSignificantDeepChanges(
         currValue,
         partialValue,
