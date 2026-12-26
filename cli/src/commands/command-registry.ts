@@ -42,9 +42,14 @@ import { stopActiveRun } from '../utils/active-run'
 import { useFeedbackStore } from '../state/feedback-store'
 import { useLoginStore } from '../state/login-store'
 import { END_SESSION_MESSAGE } from '../utils/constants'
+import { showClipboardMessage } from '../utils/clipboard'
 import { exitCliCleanly } from '../utils/exit-cleanly'
 import { getSystemMessage, getUserMessage } from '../utils/message-history'
-import { capturePendingAttachments } from '../utils/pending-attachments'
+import {
+  capturePendingAttachments,
+  hasProcessingFiles,
+  hasProcessingImages,
+} from '../utils/pending-attachments'
 import { getSkillByName } from '../utils/skill-registry'
 
 import type { MultilineInputHandle } from '../components/multiline-input'
@@ -604,15 +609,25 @@ export const COMMAND_REGISTRY: CommandDefinition[] = [
       return { openReviewScreen: true }
     },
   }),
-  defineCommand({
+  defineCommandWithArgs({
     // No `/q` alias: that one already quits the CLI, and a queue editor is not
     // worth the chance of a mis-fired exit.
     name: 'queue',
     aliases: ['queued'],
-    handler: (params) => {
+    handler: (params, args) => {
+      const message = args.trim()
+      if (message && (hasProcessingImages() || hasProcessingFiles())) {
+        showClipboardMessage('processing attachments...', { durationMs: 2000 })
+        return undefined
+      }
       params.saveToHistory(params.inputValue.trim())
       clearInput(params)
-      return { openQueuePanel: true }
+      if (!message) return { openQueuePanel: true }
+      // Sent right away when nothing is running: the queue drains itself.
+      params.addToQueue(message, capturePendingAttachments())
+      params.setInputFocused(true)
+      params.inputRef.current?.focus()
+      return undefined
     },
   }),
   defineCommand({

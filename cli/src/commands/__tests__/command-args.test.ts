@@ -47,6 +47,16 @@ describe('command factory pattern', () => {
       ...overrides,
     }) as RouterParams
 
+  test('/queue <text> queues the text, and a bare /queue opens the editor', () => {
+    const queue = COMMAND_REGISTRY.find((command) => command.name === 'queue')!
+    const addToQueue = mock(() => {})
+    const params = createMockParams({ addToQueue, isStreaming: true })
+    expect(queue.handler(params, 'then run\nthe tests')).toBeUndefined()
+    expect(addToQueue).toHaveBeenCalledWith('then run\nthe tests', [])
+    expect(queue.handler(params, '')).toEqual({ openQueuePanel: true })
+    expect(addToQueue).toHaveBeenCalledTimes(1)
+  })
+
   describe('defineCommand (gracefully ignores args)', () => {
     test('calls handler when no args provided', () => {
       const handler = mock(() => {})

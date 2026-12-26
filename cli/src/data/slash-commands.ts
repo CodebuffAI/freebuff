@@ -65,7 +65,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   {
     id: 'queue',
     label: 'queue',
-    description: 'Edit, reorder, or delete the messages waiting to be sent',
+    description: 'Queue a message, or edit, reorder, or delete the ones waiting',
     aliases: ['queued'],
   },
   {
