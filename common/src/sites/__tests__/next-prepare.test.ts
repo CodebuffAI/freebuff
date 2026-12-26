@@ -730,9 +730,11 @@ test('refuses to overwrite an existing deployment config or unrelated output dir
     join(root, 'freebuff.open-next.config.ts'),
     'export default {custom: true}',
   )
-  await expect(prepareNextSite(root)).rejects.toThrow(
-    'already exists and is not generated',
-  )
+  const preparation = prepareNextSite(root)
+  await expect(preparation).rejects.toThrow('already exists and is not generated')
+  expect(
+    await preparation.catch((error: Error) => sitePublishFailureReason(error.message)),
+  ).toBe('opennext_config_taken')
   expect(
     await readFile(join(root, 'freebuff.open-next.config.ts'), 'utf8'),
   ).toBe('export default {custom: true}')

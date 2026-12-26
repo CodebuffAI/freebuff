@@ -1327,6 +1327,27 @@ test('a project with nothing to publish anywhere says so without naming a folder
   expect(refusal).not.toContain('publish that folder instead')
 }, 30_000)
 
+test.skipIf(process.platform === 'win32')('Publish distinguishes a linked gitignore from a missing Worker package before deployment', async () => {
+  const site = await project({ 'index.html': 'home', 'owner.txt': 'keep' })
+  await symlink('owner.txt', join(site, '.gitignore'))
+  const worker = await project({ 'wrangler.json': '{}' })
+  for (const [root, reason] of [
+    [site, 'gitignore_symlink'],
+    [worker, 'worker_missing_package'],
+  ] as const) {
+    const result = await publishSite({
+      environment: 'preview',
+      prepare: () => prepareSiteLocally(root),
+      tool: async () => { throw new Error('Unexpected deployment') },
+      onEvent: () => {},
+    })
+    expect(result).toMatchObject({ type: 'error', code: 'precheck_failed' })
+    if (result.type !== 'error') throw new Error('Expected a precheck failure')
+    expect(result.reason ?? sitePublishFailureReason(result.message)).toBe(reason)
+  }
+  expect(await readFile(join(site, 'owner.txt'), 'utf8')).toBe('keep')
+})
+
 test('unsupported projects and Worker features are refused with a reason', async () => {
   await expect(
     prepareSiteLocally(await project({ 'package.json': JSON.stringify({ dependencies: { express: '4' } }) })),
