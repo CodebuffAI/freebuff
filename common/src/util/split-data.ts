@@ -168,10 +168,6 @@ function splitArray(params: { arr: any[]; maxSize: number }): Chunk<any[]>[] {
     }
 
     if (standaloneEntry.length > maxSize) {
-      if (currentChunk.length > 2) {
-        chunks.push(currentChunk)
-      }
-
       const items = splitDataWithLengths({
         data: element,
         maxChunkSize: maxSize - 2,
@@ -183,17 +179,24 @@ function splitArray(params: { arr: any[]; maxSize: number }): Chunk<any[]>[] {
           const candidateChunkLength =
             currentChunk.length +
             item.length +
-            (currentChunk.length === 2 ? 1 : 0)
+            (currentChunk.length === 2 ? 0 : 1)
           if (candidateChunkLength <= maxSize) {
             currentChunk.data.push(item.data)
             currentChunk.length = candidateChunkLength
             continue
           }
 
+          if (currentChunk.length > 2) {
+            chunks.push(currentChunk)
+            currentChunk = { data: [], length: 2 }
+          }
           chunks.push({ data: [item.data], length: item.length + 2 })
           continue
         }
 
+        if (currentChunk.length > 2) {
+          chunks.push(currentChunk)
+        }
         currentChunk = { data: [item.data], length: item.length + 2 }
       }
       continue
@@ -202,7 +205,7 @@ function splitArray(params: { arr: any[]; maxSize: number }): Chunk<any[]>[] {
     const candidateChunkLength =
       currentChunk.length +
       standaloneEntry.length -
-      (currentChunk.length === 2 ? 1 : 2)
+      (currentChunk.length === 2 ? 2 : 1)
 
     if (candidateChunkLength <= maxSize) {
       currentChunk.data.push(element)
