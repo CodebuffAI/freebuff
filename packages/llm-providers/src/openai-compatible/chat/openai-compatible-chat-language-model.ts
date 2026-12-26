@@ -677,7 +677,7 @@ export class OpenAICompatibleChatLanguageModel implements LanguageModelV2 {
                 controller.enqueue({
                   type: 'tool-input-delta',
                   id: toolCall.id,
-                  delta: toolCallDelta.function.arguments ?? '',
+                  delta: toolCallDelta.function?.arguments ?? '',
                 })
 
                 // check if tool call is complete
@@ -841,7 +841,7 @@ export function inferToolCallIndex(
     | { id: string; function: { name: string }; hasFinished: boolean }
     | undefined
   >,
-  delta: { id?: string | null; function: { name?: string | null } },
+  delta: { id?: string | null; function?: { name?: string | null } | null },
 ): number {
   if (delta.id != null) {
     const existing = toolCalls.findIndex((call) => call?.id === delta.id)
@@ -852,10 +852,11 @@ export function inferToolCallIndex(
   if (
     last &&
     !last.hasFinished &&
-    (delta.function.name == null || delta.function.name === last.function.name)
+    (delta.function?.name == null ||
+      delta.function?.name === last.function.name)
   )
     return lastIndex
-  return delta.function.name == null && last ? lastIndex : toolCalls.length
+  return delta.function?.name == null && last ? lastIndex : toolCalls.length
 }
 
 const openaiCompatibleTokenUsageSchema = z
@@ -957,10 +958,12 @@ const createOpenAICompatibleChatChunkSchema = <
                     // the whole chunk, so the tool call was silently lost.
                     index: z.number().nullish(),
                     id: z.string().nullish(),
-                    function: z.object({
-                      name: z.string().nullish(),
-                      arguments: z.string().nullish(),
-                    }),
+                    function: z
+                      .object({
+                        name: z.string().nullish(),
+                        arguments: z.string().nullish(),
+                      })
+                      .nullish(),
                     extra_content: z.unknown().nullish(),
                   }),
                 )
