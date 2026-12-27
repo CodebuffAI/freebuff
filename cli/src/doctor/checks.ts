@@ -28,6 +28,7 @@ const lastChanged = (now: number, mtimeMs: number) => {
   const days = Math.floor(Math.max(0, now - mtimeMs) / 86_400_000)
   return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`
 }
+/** Human name for the history files known today; anything else falls back to its file name (best effort). */
 const historyFileName = (name: string) => name === 'chat-messages.json' ? 'message log' : name === 'run-state.json' ? 'run state' : name === 'log.jsonl' ? 'log' : name
 
 export function compareVersions(a: string, b: string) {
