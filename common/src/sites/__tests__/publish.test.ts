@@ -1404,6 +1404,35 @@ test('a project with nothing to publish anywhere says so without naming a folder
   expect(refusal).not.toContain('publish that folder instead')
 }, 30_000)
 
+test('every other unsupported shape names the one thing to change', async () => {
+  // The opening sentence is the wire token (sitePublishFailureReason); the
+  // detail after it is what tells the owner which of the shapes they are in.
+  for (const [files, detail] of [
+    [{ 'index.html': '<h1>x</h1>', 'package.json': JSON.stringify({ name: 'x', scripts: { build: 'tsc' } }) },
+      'has an index.html, but its package.json has no vite build'],
+    [{ 'package.json': JSON.stringify({ name: 'x', dependencies: { lodash: '4' } }) },
+      'no Vite, Next.js or Cloudflare Workers setup, and no index.html beside it'],
+    [{ 'package.json': JSON.stringify({ name: 'x', dependencies: { express: '4' } }) },
+      'runs its own Node server (express)'],
+    [{ 'package.json': JSON.stringify({ name: 'x', dependencies: { next: '15' }, scripts: { build: 'tsc' } }) },
+      'neither its build nor its dev script runs next build'],
+    [{ 'package.json': JSON.stringify({ name: 'x', devDependencies: { vite: '5' }, scripts: { build: 'vite build' } }) },
+      'no index.html at this folder root for it to build from'],
+    [{ 'index.html': '<h1>x</h1>', 'package.json': JSON.stringify({ name: 'x', devDependencies: { vite: '5' } }) },
+      'package.json has no build script. Add "build": "vite build"'],
+    [{ 'index.html': '<h1>x</h1>', 'package.json': JSON.stringify({ name: 'x', devDependencies: { vite: '5' }, scripts: { build: 'webpack' } }) },
+      'the build script does not run vite build'],
+  ] as const) {
+    const refusal = await prepareSiteLocally(await project({ ...files })).then(
+      () => '',
+      (error: Error) => error.message,
+    )
+    expect(refusal).toContain('Freebuff could not find a supported website in this project.')
+    expect(sitePublishFailureReason(refusal)).toBe('unsupported_project')
+    expect(refusal).toContain(detail)
+  }
+}, 60_000)
+
 test.skipIf(process.platform === 'win32')('Publish distinguishes a linked gitignore from a missing Worker package before deployment', async () => {
   const site = await project({ 'index.html': 'home', 'owner.txt': 'keep' })
   await symlink('owner.txt', join(site, '.gitignore'))

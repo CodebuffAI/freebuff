@@ -853,6 +853,22 @@ try {
     if (found.length === 1) return ' This folder has no package.json and no index.html, but ' + found[0] + ' does: publish that folder instead.';
     return ' This folder has no package.json and no index.html. These do: ' + found.join(', ') + ' — publish one of them.';
   };
+  // Eight shapes refuse here and seven of them said only what Publish supports,
+  // which never names the one thing to change: of 210 such refusals in the week
+  // to 2026-12-27, 97 were a shape with no detail at all (html_with_package 35,
+  // other_package 30, server_framework 20, the Vite three 12). One sentence
+  // each, from what the checks above already read, with no extra filesystem
+  // work. The package name echoed is one of our own list, never owner text.
+  const issueDetail = (issue) => {
+    const server = input.serverPackages.find(has);
+    if (issue === 'next_command') return ' This project depends on Next.js, but neither its build nor its dev script runs next build. Add one and publish again.';
+    if (issue === 'server_framework') return ' This project runs its own Node server' + (server ? ' (' + server + ')' : '') + '. Publish serves static files, Vite builds, Next.js apps and Cloudflare Workers, so build the site and publish that instead.';
+    if (issue === 'html_with_package') return ' This folder has an index.html, but its package.json has no vite build, so it is not taken as a finished static site. Remove the package.json, or give it a build script that runs vite build.';
+    if (issue === 'other_package') return ' This folder has a package.json with no Vite, Next.js or Cloudflare Workers setup, and no index.html beside it.';
+    if (issue === 'vite_no_index') return ' Vite is set up here, but there is no index.html at this folder root for it to build from.';
+    if (issue === 'vite_no_build') return ' Vite is set up and index.html is here, but package.json has no build script. Add "build": "vite build".';
+    return ' Vite is set up here, but the build script does not run vite build.';
+  };
   const kind = manifestFile ? 'manifest' : nextApp ? 'next' : wranglerFile || adapter ? 'worker' : staticSite ? 'static' : null;
   if (!kind) {
     const issue = !pkg ? 'no_package_or_index'
@@ -863,7 +879,7 @@ try {
       : !build.trim() ? 'vite_no_build'
       : alias ? 'vite_alias' : 'vite_command';
     process.stdout.write('${PROJECT_ISSUE_PREFIX}' + issue + '\n');
-    throw safeError('Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects.' + (issue === 'no_package_or_index' ? await rootEmptyDetail() : ''));
+    throw safeError('Freebuff could not find a supported website in this project. Publish supports static sites, Vite apps, Next.js and Cloudflare Workers projects.' + (issue === 'no_package_or_index' ? await rootEmptyDetail() : issueDetail(issue)));
   }
 
   // Binding names only, from the user's own config; never provider ids or secrets.
