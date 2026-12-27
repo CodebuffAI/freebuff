@@ -32,8 +32,15 @@ const BUILD_ISSUES = {
   compile: ['failed to compile', 'turbopack build failed'],
   cli_option: ['error: unknown option '],
   standalone_manifest: ['/.next/standalone/.next/server/pages-manifest.json'],
+  middleware_manifest: ['/.next/server/middleware-manifest.json'],
+  edge_runtime: ['opennext requires edge runtime function to be defined in a separate function.'],
   // When there is no specific cause, report the furthest phase visible
-  // in the bounded tail. Both banners can appear in the same attempt.
+  // in the bounded tail. The adapter prints these in reverse list order.
+  bundle_worker: ['bundling the opennext server...'],
+  bundle_server: ['building server function: default...'],
+  bundle_cache: ['bundling cache assets...'],
+  bundle_assets: ['bundling static assets...'],
+  bundle_middleware: ['bundling middleware function...'],
   bundle: ['opennext — generating bundle'],
   app_build: ['opennext — building next.js app'],
   other: [],
@@ -646,10 +653,19 @@ ${SITE_BUILD_LAUNCHER}
         const diagnostic = tail.toLowerCase().replaceAll('\\', '/');
         const issues = ${JSON.stringify(BUILD_ISSUES)};
         buildIssue = Object.keys(issues).find(key => issues[key].some(fragment => diagnostic.includes(fragment))) || 'other';
+        // The adapter can fail after Next has built the app. Keep the route,
+        // filesystem paths and adapter output in the private log.
+        const failure = 'Next.js preparation failed while building Next.js for Workers. Inspect ' + logPath + ' for the build error. ';
+        if (buildIssue === 'edge_runtime') {
+          throw safeError(failure + 'OpenNext requires a separate function for this Edge route. Check whether the route can use the Node.js runtime.');
+        }
+        if (buildIssue === 'middleware_manifest' && diagnostic.includes('enoent') && diagnostic.includes('loadmiddlewaremanifest')) {
+          throw safeError(failure + 'OpenNext could not find the middleware manifest. Check whether distDir in the Next.js config sends the build outside .next.');
+        }
         // A successful static export can still fail in OpenNext's bundler.
         // Never substitute the export directory or change the project's config.
         if (buildIssue === 'standalone_manifest' && diagnostic.includes('enoent')) {
-          throw safeError('Next.js preparation failed while building Next.js for Workers. Inspect ' + logPath + ' for the build error. OpenNext could not find the standalone server manifest. Check whether the Next.js config sets output to "export", which produces a static site instead.');
+          throw safeError(failure + 'OpenNext could not find the standalone server manifest. Check whether the Next.js config sets output to "export", which produces a static site instead.');
         }
       }
       throw error;

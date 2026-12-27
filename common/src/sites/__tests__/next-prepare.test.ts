@@ -608,11 +608,15 @@ test.skipIf(!node)('a failed Publish reports only a fixed category from the priv
 test.skipIf(!node)('Next diagnostics prefer the specific failure, then the last OpenNext phase', async () => {
   const app = 'OpenNext — Building Next.js app'
   const bundle = app + '\nOpenNext — Generating bundle'
+  const server = bundle + '\nBundling cache assets...\nBuilding server function: default...'
   for (const [log, issue] of [
     [app, 'app_build'],
     [bundle, 'bundle'],
+    [server + '\nprivate-detail cannot use the edge runtime.\nOpenNext requires edge runtime function to be defined in a separate function.', 'edge_runtime'],
+    [app + "\nENOENT: no such file or directory, open 'C:\\private-detail\\.next\\server\\middleware-manifest.json'\n    at loadMiddlewareManifest", 'middleware_manifest'],
+    [server + '\nBundling the OpenNext server...\nprivate-detail', 'bundle_worker'],
     [bundle + "\nENOENT: no such file or directory, open '/private-detail/.next/standalone/.next/server/pages-manifest.json'", 'standalone_manifest'],
-    [bundle + '\nModule not found: private-detail', 'module_missing'],
+    [server + '\nModule not found: private-detail', 'module_missing'],
     [app + "\nerror: unknown option '--private-detail'", 'cli_option'],
     ['private-detail', 'other'],
   ] as const) {
