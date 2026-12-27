@@ -889,6 +889,39 @@ test('Windows package shims use only fixed words', () => {
   expect(packageInvocation('yarn', 'build', 'linux').args).toEqual(['run', 'build'])
 })
 
+test.skipIf(process.platform === 'win32' || !Bun.which('node') || !Bun.which('npm'))(
+  'Windows Publish can install and build with an exe-only package manager',
+  async () => {
+    // Run real, offline npm under the name of a native Windows launcher.
+    // Only the preparation program sees win32. The child processes run normally.
+    const root = await project({
+      'deploy.json': '{}',
+      'package.json': JSON.stringify({
+        name: 'native-launcher',
+        dependencies: { tool: 'file:./tool' },
+        scripts: { build: 'node build.cjs' },
+      }),
+      '.npmrc': 'offline=true\naudit=false\n',
+      'tool/package.json': JSON.stringify({ name: 'tool', version: '1.0.0' }),
+      'build.cjs': "require('fs').writeFileSync('built', require('tool/package.json').version)",
+    })
+    const bin = join(root, 'Tools & Apps')
+    await mkdir(bin)
+    for (const tool of ['node', 'sh', 'npm']) {
+      await symlink(Bun.which(tool)!, join(bin, tool === 'npm' ? 'npm.exe' : tool))
+    }
+    execFileSync(Bun.which('node')!, ['--input-type=module', '-'], {
+      cwd: root,
+      input: "const process = Object.create(globalThis.process, { platform: { value: 'win32' } });\n" + sitePreparationScript(),
+      env: { HOME: root, PATH: bin },
+      timeout: 10_000,
+      stdio: 'pipe',
+    })
+    expect(await readFile(join(root, 'built'), 'utf8')).toBe('1.0.0')
+  },
+  15_000,
+)
+
 test('a static site is prepared from public files only and passes the upload checks', async () => {
   const root = await project({
     'index.html': '<h1>hi</h1>',

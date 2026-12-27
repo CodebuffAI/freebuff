@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { SITE_BUILD_DIRECTORY } from './build-directory'
-import { SITE_BUILD_LAUNCHER } from './build-launcher'
+import { SITE_BUILD_LAUNCHER, SITE_PACKAGE_LAUNCHER } from './build-launcher'
 import { SitesClientError } from './errors'
 import {
   NEXT_WRANGLER_VERSION,
@@ -949,9 +949,10 @@ ${SITE_BUILD_DIRECTORY}
       childEnv.PATH = childEnv.PATH ? childEnv.PATH + delimiter + dirname(found) : dirname(found);
     }
   }
+${SITE_PACKAGE_LAUNCHER}
   const packageManager = async (action) => {
-    const invocation = input.commands[process.platform === 'win32' ? 'win32' : 'posix'][manager][action];
-    const command = invocation.command === 'cmd.exe' ? (childEnv.ComSpec || 'cmd.exe') : invocation.command === 'bun' ? bun : invocation.command;
+    const invocation = input.commands[commandPlatform][manager][action];
+    const command = packageCommand(invocation);
     // A Bun checkout can already have a production-only install. Restore
     // its build tools without rewriting the project's package or lockfile.
     const noSave = (standIn && action !== 'build') || (manager === 'bun' && action === 'installDev');

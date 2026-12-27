@@ -4,7 +4,7 @@ import {
   SITE_MAX_INLINE_CONTENT_BYTES,
 } from './assets'
 import { SITE_BUILD_DIRECTORY } from './build-directory'
-import { SITE_BUILD_LAUNCHER } from './build-launcher'
+import { SITE_BUILD_LAUNCHER, SITE_PACKAGE_LAUNCHER } from './build-launcher'
 import { SitesClientError } from './errors'
 import {
   REALTIME_LOCAL_BINDING,
@@ -471,9 +471,9 @@ ${SITE_BUILD_DIRECTORY}
     }
   }
   if (installed('@opennextjs/cloudflare') !== input.adapterVersion || installed('wrangler') !== input.wranglerVersion || !installedNext) {
-    const invocation=input.installCommands[process.platform==='win32'?'win32':'posix'][manager];
-    const command=invocation.command==='cmd.exe'?(childEnv.ComSpec||'cmd.exe'):invocation.command==='bun'?bun:invocation.command;
-    await run(command, invocation.args, invocation.windowsVerbatimArguments);
+${SITE_PACKAGE_LAUNCHER}
+    const invocation = input.installCommands[commandPlatform][manager];
+    await run(packageCommand(invocation), invocation.args, invocation.windowsVerbatimArguments);
   }
   const currentPackage = await json(pkgPath);
   if (!currentPackage.scripts?.build) {
