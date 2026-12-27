@@ -872,12 +872,15 @@ try {
         const blocks = text.split(/^\s*\[\[/m).filter((block) => block.startsWith(section + ']]'));
         for (const block of blocks) { const match = /^\s*binding\s*=\s*["']([A-Z][A-Z0-9_]{0,63})["']/m.exec(block); if (match) list.push(match[1]); }
       }
-      return storage;
+    } else {
+      let config = {};
+      try { config = JSON.parse(text.replace(/\/\*[\s\S]*?\*\/|("(?:\\.|[^"\\])*")|\/\/[^\n]*/g, (match, string) => string ?? '').replace(/,(\s*[}\]])/g, '$1')); } catch { return storage; }
+      storage.d1 = (Array.isArray(config.d1_databases) ? config.d1_databases : []).map((b) => b?.binding).filter(bindingName);
+      storage.r2 = (Array.isArray(config.r2_buckets) ? config.r2_buckets : []).map((b) => b?.binding).filter(bindingName);
     }
-    let config = {};
-    try { config = JSON.parse(text.replace(/\/\*[\s\S]*?\*\/|("(?:\\.|[^"\\])*")|\/\/[^\n]*/g, (match, string) => string ?? '').replace(/,(\s*[}\]])/g, '$1')); } catch { return storage; }
-    storage.d1 = (Array.isArray(config.d1_databases) ? config.d1_databases : []).map((b) => b?.binding).filter(bindingName);
-    storage.r2 = (Array.isArray(config.r2_buckets) ? config.r2_buckets : []).map((b) => b?.binding).filter((name) => bindingName(name) && name !== 'NEXT_INC_CACHE_R2_BUCKET');
+    // Sites provisions the OpenNext cache. Asking sites_add_storage for
+    // this reserved binding would stop a first publish before deployment.
+    storage.r2 = storage.r2.filter((name) => name !== 'NEXT_INC_CACHE_R2_BUCKET');
     return storage;
   };
   const emit = (result) => process.stdout.write('FREEBUFF_SITE_RESULT:' + JSON.stringify({ usesAuth, name: typeof pkg?.name === 'string' ? pkg.name.replace(/^@[^/]+\//, '') : undefined, ...result }) + '\n');

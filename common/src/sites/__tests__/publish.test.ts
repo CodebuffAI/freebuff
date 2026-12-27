@@ -1462,7 +1462,15 @@ test('automatic Worker publishing includes only the managed realtime binding and
 test('Next.js is left to sites_prepare_next with its declared storage', async () => {
   const root = await project({
     'package.json': JSON.stringify({ name: 'n', dependencies: { next: '16.4.1' }, scripts: { build: 'next build' } }),
-    'wrangler.toml': 'name = "n"\n[[d1_databases]]\nbinding = "DB"\n[[r2_buckets]]\nbinding = "FILES"\n',
+    'wrangler.toml': [
+      'name = "n"',
+      '[[d1_databases]]',
+      'binding = "DB"',
+      '[[r2_buckets]]',
+      'binding = "NEXT_INC_CACHE_R2_BUCKET"',
+      '[[r2_buckets]]',
+      'binding = "FILES"',
+    ].join('\n'),
   })
   expect(await prepareSiteLocally(root)).toMatchObject({
     kind: 'next',
@@ -1476,7 +1484,11 @@ test('Next.js is left to sites_prepare_next with its declared storage', async ()
       dependencies: { next: '16.4.1', '@opennextjs/cloudflare': '^1' },
       scripts: { build: 'opennextjs-cloudflare build' },
     }),
-    'wrangler.jsonc': '{"name":"n-opennext","d1_databases":[{"binding":"DB"}]}',
+    'wrangler.jsonc': JSON.stringify({
+      name: 'n-opennext',
+      d1_databases: [{ binding: 'DB' }],
+      r2_buckets: [{ binding: 'NEXT_INC_CACHE_R2_BUCKET' }],
+    }),
   })
   expect(await prepareSiteLocally(openNextScript)).toMatchObject({
     kind: 'next',
