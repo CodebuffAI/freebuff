@@ -36,6 +36,17 @@ export const DEVICE_FRAME_BYTES = 512 * 1024
 export const DEVICE_EXEC_OUTPUT_BYTES = 16 * 1024 * 1024
 export const DEVICE_EXEC_FRAME_BYTES = 24 * 1024 * 1024
 export const DEVICE_EXEC_MS = 5 * 60_000
+/** What an upload may average before it is given up: 64 kbit/s, a slow mobile uplink's share. */
+const DEVICE_RESULT_BYTES_PER_SECOND = 8 * 1024
+/**
+ * How long the computer may take to send one result: 10 s, plus the time its size needs on a slow
+ * uplink. Cloud hands an unanswered operation out again every heartbeat, and each time the computer
+ * reads the file and uploads it from the first byte. At a flat 10 s a picture the connection needed
+ * 15 s for was started over until the step timed out at DEVICE_EXEC_MS.
+ */
+export function deviceResultMs(bytes: number): number {
+  return Math.min(10_000 + (bytes / DEVICE_RESULT_BYTES_PER_SECOND) * 1000, DEVICE_EXEC_MS - 60_000)
+}
 /** How long Desktop's `request_elevation` card waits for the user to approve it (elevation.ts). */
 export const DEVICE_ELEVATION_APPROVAL_MS = 10 * 60_000
 /** How long an approved elevated command may run before Desktop gives up on it (elevation.ts). */
