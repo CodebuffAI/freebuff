@@ -2,9 +2,9 @@
 
 [English](./README.md) | 简体中文
 
-**全球用户规模最大的免费 AI 编程智能体，已有超过 100 万名开发者使用。** 由广告资助，免费无限量使用强大编程模型，无需订阅、信用卡或 API 密钥。
+**全球用户规模最大、融资最雄厚的免费 AI 编程智能体，已有超过 110 万名开发者使用。** 由广告资助，免费无限量使用强大编程模型，无需信用卡或 API 密钥。
 
-[Freebuff](https://freebuff.com) 将专业化编程智能体、全栈应用部署与前沿水准模型（包括基准测试达到 Claude Opus 5 水平的 DeepSeek V4.1 Flash）带到你的桌面、浏览器、终端和手机端，同时内置免费无限量个人 AI 助手 [Buffy](https://freebuff.com/buffy)。由 [Codebuff](https://codebuff.com) 团队打造，获 Y Combinator 支持。
+[Freebuff](https://freebuff.com) 将专业化编程智能体、全栈应用部署与前沿水准模型（包括基准测试达到 Claude Opus 5 水平的 DeepSeek V4.1 Flash）带到你的桌面、浏览器、终端和手机端，同时内置免费无限量个人 AI 助手 [Buffy](https://freebuff.com/buffy)。由旧金山的 [Codebuff](https://codebuff.com) 团队（含五位 Y Combinator 创始人）打造，累计融资 1500 万美元（含由 Standard Capital 的 Dalton Caldwell 领投、Y Combinator、Vercel 与 Pioneer 参投的 [1330 万美元 A 轮融资](https://freebuff.com/blog/we-raised-15m-to-keep-ai-free)），年化营收运行率达 700 万美元（92% 来自广告），获 [TechCrunch](https://techcrunch.com/2026/12/15/freebuff-raises-15m-as-it-bets-ads-can-pay-for-free-ai-tools/) 报道，并作为付费赞助合作方亮相知名开发者频道 [Fireship 视频](https://www.youtube.com/watch?v=I0wufgGa6VI)（48 小时播放量突破 150 万）。
 
 ## 选择适合你的 Freebuff
 
