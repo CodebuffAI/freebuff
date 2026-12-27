@@ -2,6 +2,7 @@
 // have to recognize. A layout missing from here is a Windows user for whom the app reports no bash
 // while bash sits on their disk — which is indistinguishable, from their side, from a broken app.
 
+import { spawnSync } from 'child_process'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -13,6 +14,7 @@ import {
   parseRegistryPath,
   resetTranslationCache,
   translateGitBashPath,
+  windowsBashArgs,
   windowsBashCandidates,
 } from '../tools/windows-bash'
 
@@ -407,5 +409,38 @@ describe('Git Bash path translation', () => {
         spawnCygpath: () => ({ status: 0, stdout: '' }),
       }),
     ).toBe('/tmp/file.txt')
+  })
+})
+
+describe('windowsBashArgs', () => {
+  // The real shell of whichever system runs this: Git Bash on the Windows runner.
+  const bash = process.platform === 'win32' ? findWindowsBash(process.env)! : 'bash'
+
+  it('passes an ordinary command as it is', () => {
+    expect(windowsBashArgs(bash, 'echo hi', root).args).toEqual(['-c', 'echo hi'])
+    expect(fs.readdirSync(root)).toEqual([])
+  })
+
+  it('runs a command over the Windows command-line limit from a file it leaves nothing of', () => {
+    const line = `"it's" \\ é 你好 $HOME`
+    const body = Array.from({ length: 1_400 }, (_, i) => `${i} ${line}`).join('\n')
+    const command = `cat <<'EOF'\n${body}\nEOF\necho "$0|$#|\${_freebuff_command-unset}"\nexit 3`
+    expect(command.length).toBeGreaterThan(32_767)
+    const { args } = windowsBashArgs(bash, command, root)
+    expect(args.join(' ').length).toBeLessThan(1_000)
+    expect(fs.readdirSync(root)).toHaveLength(1)
+
+    const ran = spawnSync(bash, args, { encoding: 'utf8', windowsHide: true })
+    expect(ran.stderr).toBe('')
+    expect(ran.stdout).toBe(`${body}\nbash|0|unset\n`)
+    expect(ran.status).toBe(3)
+    expect(fs.readdirSync(root)).toEqual([])
+  })
+
+  it('removes the file of a command whose shell never started', () => {
+    const { discard } = windowsBashArgs(bash, 'x'.repeat(40_000), root)
+    expect(fs.readdirSync(root)).toHaveLength(1)
+    discard()
+    expect(fs.readdirSync(root)).toEqual([])
   })
 })

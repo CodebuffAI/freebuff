@@ -16,7 +16,11 @@ import { TERMINAL_COMMAND_TIMING_EVENT } from '../../../common/src/util/axiom-on
 import { shellMismatchHint } from '../../../common/src/util/shell-mismatch-hint'
 import { stripColors } from '../../../common/src/util/string'
 import { getSystemProcessEnv } from '../env'
-import { createWindowsBashNotFoundError, findWindowsBash } from './windows-bash'
+import {
+  createWindowsBashNotFoundError,
+  findWindowsBash,
+  windowsBashArgs,
+} from './windows-bash'
 
 import type { CodebuffToolOutput } from '../../../common/src/tools/list'
 import type { Logger } from '../../../common/src/types/contracts/logger'
@@ -120,6 +124,8 @@ export type TerminalCommandTiming = {
   process_type: 'SYNC' | 'BACKGROUND'
   outcome: 'exit' | 'started' | 'timeout' | 'abort' | 'start_error' | 'error'
   exit_code?: number
+  /** Why it did not start or run, as the system's error code (`ENAMETOOLONG`). Never a message. */
+  error_code?: string
   /** Entry to just before the shell is started: env merge, scrub, shell lookup. */
   prep_ms?: number
   /** The synchronous start call (spawn or broker.start). */
@@ -128,6 +134,14 @@ export type TerminalCommandTiming = {
   first_output_ms?: number
   /** Entry to the result. */
   total_ms: number
+}
+
+/** The errno name of a failed start (`ENOENT`), from the error or, through a broker, its message. */
+function systemErrorCode(error: unknown): string | undefined {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
+  const text = typeof code === 'string' ? code : error instanceof Error ? error.message : ''
+  // Known names only, so no other word of a message is ever logged.
+  return text.match(/\bE[A-Z0-9]+\b/g)?.find((name) => name in os.constants.errno)
 }
 
 /** An `onTiming` that logs the record as the allowlisted Axiom-only event. */
@@ -625,6 +639,7 @@ export function runTerminalCommand({
     const sendTiming = (
       outcome: TerminalCommandTiming['outcome'],
       exitCode?: number | null,
+      error?: unknown,
     ) => {
       if (timingSent || !onTiming) return
       timingSent = true
@@ -637,6 +652,7 @@ export function runTerminalCommand({
           process_type,
           outcome,
           ...(typeof exitCode === 'number' ? { exit_code: exitCode } : {}),
+          ...(systemErrorCode(error) ? { error_code: systemErrorCode(error) } : {}),
           ...(startCalledAt !== undefined
             ? { prep_ms: ms(enteredAt, startCalledAt) }
             : {}),
@@ -696,6 +712,8 @@ export function runTerminalCommand({
 
     let shell: string
     let shellArgs: string[]
+    // Removes the temp file a long Windows command travels in, when no shell ran to do it.
+    let discardCommandFile = () => {}
 
     if (brokerOwnsShell) {
       // The broker picks the shell and gets the command text itself. Nothing
@@ -712,10 +730,12 @@ export function runTerminalCommand({
         return
       }
       shell = bashPath
-      shellArgs = ['-c']
+      const bash = windowsBashArgs(bashPath, command)
+      shellArgs = bash.args
+      discardCommandFile = bash.discard
     } else {
       shell = 'bash'
-      shellArgs = ['-c']
+      shellArgs = ['-c', command]
     }
 
     // Resolve cwd to absolute path
@@ -740,7 +760,7 @@ export function runTerminalCommand({
           }
         : {
             executable: shell,
-            args: [...shellArgs, command],
+            args: shellArgs,
             cwd: resolvedCwd,
             env: processEnv,
           }
@@ -759,7 +779,8 @@ export function runTerminalCommand({
             resolve(output)
           },
           (error) => {
-            sendTiming('start_error')
+            discardCommandFile()
+            sendTiming('start_error', null, error)
             const missing = missingCwd(error)
             reject(missing ? new Error(missing) : error)
           },
@@ -771,7 +792,8 @@ export function runTerminalCommand({
         : spawnDirectTerminalCommand(request)
       startReturnedAt = performance.now()
     } catch (error) {
-      sendTiming('start_error')
+      discardCommandFile()
+      sendTiming('start_error', null, error)
       reject(
         spawnFailure(
           error,
@@ -948,7 +970,8 @@ export function runTerminalCommand({
 
         if (wasFinished) return
 
-        sendTiming('error')
+        discardCommandFile()
+        sendTiming('error', null, error)
         reject(
           spawnFailure(
             error,

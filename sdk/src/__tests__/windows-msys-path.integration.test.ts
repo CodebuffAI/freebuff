@@ -5,6 +5,7 @@ import { spawnSync } from 'child_process'
 
 import { getSystemProcessEnv } from '../env'
 import { getFiles } from '../tools/read-files'
+import { runTerminalCommand } from '../tools/run-terminal-command'
 import { findWindowsBash, translateGitBashPath } from '../tools/windows-bash'
 
 const windowsTest = process.platform === 'win32' ? test : test.skip
@@ -43,3 +44,14 @@ windowsTest(
     }
   },
 )
+
+windowsTest('runs a command longer than Windows allows on a command line', async () => {
+  const lines = Array.from({ length: 2_000 }, (_, i) => `line ${i} "it's" 你好`)
+  const [output] = await runTerminalCommand({
+    command: `cat <<'EOF' | tail -n 1\n${lines.join('\n')}\nEOF`,
+    process_type: 'SYNC',
+    cwd: process.cwd(),
+    timeout_seconds: 60,
+  })
+  expect(output.value).toMatchObject({ exitCode: 0, stdout: `${lines.at(-1)}\n` })
+}, 60_000)

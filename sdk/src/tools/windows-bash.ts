@@ -12,7 +12,9 @@
 // the only conclusion available to them is that the app is broken.
 
 import { spawnSync } from 'child_process'
+import { randomUUID } from 'crypto'
 import * as fs from 'fs'
+import * as os from 'os'
 import * as path from 'path'
 
 import { getSystemProcessEnv } from '../env'
@@ -383,4 +385,50 @@ us at it directly by setting CODEBUFF_GIT_BASH_PATH to its bash.exe. Example:
 Every command runs through that bash, so retrying fails the same way until Git
 is installed. Files can still be read and edited without it.`,
   )
+}
+
+/** CreateProcess takes no command line over this many UTF-16 units, its closing NUL included. */
+const WINDOWS_COMMAND_LINE_LIMIT = 32_767
+
+/** The most `arg` can add to a command line: quoted, a space before it, every quote and backslash escaped. */
+const quotedLength = (arg: string) =>
+  arg.length + 3 + (arg.match(/["\\]/g)?.length ?? 0)
+
+// Reads the whole command before running it, so the file is gone even if the command never ends.
+// `eval` runs it as `-c` would: same shell, same exit code, `$0` still "bash".
+export const LONG_COMMAND_LOADER =
+  '_freebuff_command=$(<"$1") || exit 1; rm -f -- "$1"; shift; eval "unset -v _freebuff_command; $_freebuff_command"'
+
+/**
+ * The arguments that make bash run `command`. Windows starts no program whose command line is
+ * over 32,767 characters (ENAMETOOLONG), and a heredoc writing a file passes that easily: such a
+ * command goes through a private temp file instead. `discard` removes the file if bash never ran.
+ */
+export function windowsBashArgs(
+  bash: string,
+  command: string,
+  directory = os.tmpdir(),
+): { args: string[]; discard: () => void } {
+  const direct = { args: ['-c', command], discard: () => {} }
+  const length = [bash, ...direct.args].reduce((sum, arg) => sum + quotedLength(arg), 0)
+  if (length < WINDOWS_COMMAND_LINE_LIMIT) return direct
+  const file = path.join(directory, `freebuff-command-${randomUUID()}.sh`)
+  const discard = () => {
+    try {
+      fs.rmSync(file, { force: true })
+    } catch {
+      // An antivirus can hold a new file for a moment; it never changes the command's result.
+    }
+  }
+  try {
+    fs.writeFileSync(file, command, { flag: 'wx', mode: 0o600 })
+  } catch {
+    // No room or no access: the start then fails with the reason it always had.
+    discard()
+    return direct
+  }
+  return {
+    args: ['-c', LONG_COMMAND_LOADER, 'bash', file.replaceAll('\\', '/')],
+    discard,
+  }
 }

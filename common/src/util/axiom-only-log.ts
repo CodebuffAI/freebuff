@@ -436,6 +436,8 @@ const TERMINAL_COMMAND_TIMING_FIELDS = {
   /** `exit`, `started` (BACKGROUND), `timeout`, `abort`, `start_error` or `error`. */
   outcome: 'string',
   exit_code: 'number',
+  /** The errno name of a `start_error` or `error`, e.g. `ENAMETOOLONG`. */
+  error_code: 'string',
   /** Entry to just before the shell is started: env merge, scrub, shell lookup. */
   prep_ms: 'number',
   /** The synchronous start call (spawn or broker.start). */

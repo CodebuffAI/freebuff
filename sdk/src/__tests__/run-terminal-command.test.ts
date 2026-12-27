@@ -907,6 +907,22 @@ describe('terminal command timing', () => {
     expect('stdout' in value ? value.stdout : '').toBe('ok')
   })
 
+  test('a command that never started says why, as a code only', async () => {
+    const timings: TerminalCommandTiming[] = []
+    const cwd = join(tmpdir(), 'EXAMPLE-not-here')
+    await expect(
+      runTerminalCommand({
+        command: 'true',
+        process_type: 'SYNC',
+        cwd,
+        timeout_seconds: 10,
+        onTiming: (timing) => timings.push(timing),
+      }),
+    ).rejects.toThrow('does not exist')
+    expect(timings).toHaveLength(1)
+    expect(timings[0]!.error_code).toBe('ENOENT')
+  })
+
   test('the logged record survives the Axiom allowlist with no command text', () => {
     const logged: unknown[] = []
     const report = logTerminalCommandTiming({
@@ -919,6 +935,7 @@ describe('terminal command timing', () => {
       process_type: 'SYNC',
       outcome: 'exit',
       exit_code: 1,
+      error_code: 'ENAMETOOLONG',
       prep_ms: 12,
       start_ms: 3,
       first_output_ms: 140,
