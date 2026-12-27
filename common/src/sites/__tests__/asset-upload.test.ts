@@ -328,6 +328,21 @@ test('missing files fit around large assets without spending an upload per file'
   expect(siteMissingAssetChunks(paired)).toEqual(
     Array.from({ length: 7 }, (_, i) => paired.slice(2 * i, 2 * i + 2)),
   )
+  // No two neighbors fit. Pairing the smaller reads gets the check plus
+  // all uploads under the 15-request minute without making a larger read.
+  const alternating = Array.from({ length: 16 }, (_, i) => ({
+    path: '/asset' + i,
+    size: (i % 2 ? 15 : 10) * MiB,
+  }))
+  const uploads = siteMissingAssetChunks(alternating)
+  expect(uploads).toHaveLength(12)
+  expect(uploads.flat().map((file) => file.path).sort()).toEqual(
+    alternating.map((file) => file.path).sort(),
+  )
+  for (const upload of uploads)
+    expect(upload.reduce((sum, file) => sum + file.size, 0)).toBeLessThanOrEqual(
+      24 * MiB,
+    )
   // Preserve plan order if repacking cannot improve it.
   const separate = paired.slice(0, 3).map((file) => ({
     ...file,

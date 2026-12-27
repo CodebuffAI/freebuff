@@ -105,31 +105,39 @@ function missingAssetReads<T extends { path: string; size: number }>(
   const ordered = siteUploadChunks(files)
   if (ordered.length < 3) return ordered
 
-  // Start with the largest remaining file, filling the space with smaller
-  // ones. Sorting once and taking from either end bounds work for 20k files.
-  const bySize = [...files].sort((a, b) => a.size - b.size)
+  // Apply the same path, count and decoded byte limits to both candidates.
+  const candidate = siteUploadChunks(packBySize(files, SITE_UPLOAD_TARGET_BYTES))
+  return candidate.length < ordered.length ? candidate : ordered
+}
+
+// Start with the largest remaining item and fill the space with smaller
+// ones. Sorting once and taking from either end bounds work for 20k files.
+// The caller checks the count and path budgets before accepting this order.
+function packBySize<T extends { size: number }>(
+  items: readonly T[],
+  limit: number,
+): T[] {
+  const bySize = [...items].sort((a, b) => a.size - b.size)
   const packed: T[] = []
   let low = 0
   let high = bySize.length - 1
   while (low <= high) {
     const largest = bySize[high--]!
     packed.push(largest)
-    let room = SITE_UPLOAD_TARGET_BYTES - largest.size
+    let room = limit - largest.size
     while (low <= high && bySize[low]!.size <= room) {
       const next = bySize[high]!.size <= room ? bySize[high--]! : bySize[low++]!
       packed.push(next)
       room -= next.size
     }
   }
-  // Apply the same path, count and decoded byte limits to both candidates.
-  const candidate = siteUploadChunks(packed)
-  return candidate.length < ordered.length ? candidate : ordered
+  return packed
 }
 
 /**
- * Each upload opens a separate hosting session. Combine adjacent reads when
- * they fit in one upload, keeping the same order and VM read budgets.
- * Files over 24 MiB still travel alone.
+ * Each upload opens a separate hosting session. Combine whole reads up to
+ * 24 MiB. When a large read separates two that fit together, try packing
+ * the reads by size too. Keep the existing order unless it costs a request.
  */
 export function siteMissingAssetChunks<T extends { path: string; size: number }>(
   files: readonly T[],
@@ -137,27 +145,37 @@ export function siteMissingAssetChunks<T extends { path: string; size: number }>
   const reads = missingAssetReads(files)
   if (reads.length < 2) return reads
 
+  const groups = reads.map((read) => ({
+    files: read,
+    size: read.reduce((sum, file) => sum + file.size, 0),
+    paths: read.reduce((sum, file) => sum + Buffer.byteLength(file.path), 0),
+  }))
+  const adjacent = combineReads(groups)
+  // If all reads could fit together, the first pass would already do it.
+  if (adjacent.length < 3) return adjacent
+  const packed = combineReads(packBySize(groups, COMBINED_UPLOAD_BYTES))
+  return packed.length < adjacent.length ? packed : adjacent
+}
+
+function combineReads<T>(
+  reads: readonly { files: T[]; size: number; paths: number }[],
+): T[][] {
   const uploads: T[][] = []
   let bytes = 0
   let pathBytes = 0
-  for (const read of reads) {
-    const size = read.reduce((sum, file) => sum + file.size, 0)
-    const paths = read.reduce(
-      (sum, file) => sum + Buffer.byteLength(file.path),
-      0,
-    )
+  for (const { files, size, paths } of reads) {
     const last = uploads.at(-1)
     if (
       last &&
       bytes + size <= COMBINED_UPLOAD_BYTES &&
-      last.length + read.length <= SITE_UPLOAD_CHUNK_FILES &&
+      last.length + files.length <= SITE_UPLOAD_CHUNK_FILES &&
       pathBytes + paths <= SITE_UPLOAD_CHUNK_PATH_BYTES
     ) {
-      last.push(...read)
+      last.push(...files)
       bytes += size
       pathBytes += paths
     } else {
-      uploads.push(read)
+      uploads.push([...files])
       bytes = size
       pathBytes = paths
     }
