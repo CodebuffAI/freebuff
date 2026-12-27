@@ -1,5 +1,7 @@
 import { z } from 'zod/v4'
 
+import { CLOUD_PROMPT_MAX_CHARS } from './runtime-move'
+
 /** Older servers ignore this header; older clients never receive a blocking tool. */
 export const CLOUD_QUESTIONS_HEADER = 'x-freebuff-cloud-questions'
 
@@ -59,9 +61,15 @@ export const cloudQuestionAnswerSchema = z.discriminatedUnion('skipped', [
   z.object({
     skipped: z.literal(false),
     answers: z
-      .array(z.array(z.string().trim().min(1).max(10_000)).max(7))
+      .array(z.array(z.string().trim().min(1)).max(7))
       .min(1)
-      .max(20),
+      .max(20)
+      // As much as a message holds: people paste logs and briefs into a card's own-answer box.
+      .refine(
+        (answers) =>
+          answers.flat().reduce((total, answer) => total + answer.length, 0) <=
+          CLOUD_PROMPT_MAX_CHARS,
+      ),
   }),
 ])
 export type CloudQuestionAnswer = z.infer<typeof cloudQuestionAnswerSchema>
