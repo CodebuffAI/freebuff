@@ -1060,6 +1060,7 @@ ${SITE_BUILD_LAUNCHER}
     await rm(target, { recursive: true, force: true });
     await mkdir(target, { recursive: true });
     let count = 0;
+    let hasRoot = false;
     const walk = async (folder, depth) => {
       if (depth > 20) throw safeError('The site files are nested too deeply.');
       for (const entry of (await readdir(folder, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
@@ -1071,10 +1072,16 @@ ${SITE_BUILD_LAUNCHER}
         const destination = join(target, relative(source, path));
         await mkdir(dirname(destination), { recursive: true });
         await copyFile(path, destination);
+        if (depth === 0 && (entry.name === 'index.html' || entry.name === '_redirects')) hasRoot = true;
       }
     };
     await walk(source, 0);
     if (!count) throw safeError('The build produced no website files.');
+    // A link or directory passed the initial existence check but cannot
+    // serve /. Only plain static and Vite builds require a root page.
+    if (kind === 'static' && !hasRoot) {
+      throw safeError('The published files need a regular file named ' + (pkg ? 'dist/index.html' : 'index.html') + '. Check the spelling and capitalization. Publish skips symbolic links.');
+    }
   };
   const staticWorker = async (assetsSource, spa) => {
     stage = 'collecting the website files';

@@ -145,6 +145,7 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['The project .gitignore must be a regular file.', 'gitignore_symlink'],
   ['The site files are nested too deeply.', 'files_too_deep'],
   ['The build did not produce dist/index.html', 'no_dist_index'],
+  ['The published files need a regular file named ', 'no_static_index'],
   ['The build produced no website files', 'no_site_files'],
   ['A site may contain at most 20,000 files', 'too_many_files'],
   // Preparation can stop before Sites receives a request. Match only the

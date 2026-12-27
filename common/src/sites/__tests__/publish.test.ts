@@ -939,6 +939,27 @@ test('a static site is prepared from public files only and passes the upload che
   expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('/freebuff-sites-build/')
 })
 
+test.skipIf(process.platform === 'win32')('a skipped home page cannot produce a successful static publish', async () => {
+  const root = await project({ 'guide/index.html': 'public', '.private': 'private' })
+  await symlink('.private', join(root, 'index.html'))
+  const result = await publishSite({
+    environment: 'production',
+    prepare: () => prepareSiteLocally(root),
+    tool: async () => { throw new Error('Unexpected deployment') },
+    onEvent: () => {},
+  })
+  expect(result).toMatchObject({ type: 'error', code: 'precheck_failed' })
+  if (result.type !== 'error') throw new Error('Expected a precheck failure')
+  expect(result.reason ?? sitePublishFailureReason(result.message)).toBe('no_static_index')
+  expect(existsSync(join(root, 'freebuff-sites-build/manifest.json'))).toBe(false)
+
+  // A real redirect file can route / without exposing the linked file.
+  await writeFile(join(root, '_redirects'), '/ /guide/ 302\n')
+  const prepared = await prepareSiteLocally(root)
+  const bundle = await bundleSite(root, prepared.manifestPath!)
+  expect(bundle.assets?.map((asset) => asset.path).sort()).toEqual(['/_redirects', '/guide/index.html'])
+})
+
 test('Publish works beside an unrelated build folder without writing or serving its files', async () => {
   const root = await project({
     'index.html': 'public',
