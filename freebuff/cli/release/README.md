@@ -64,7 +64,7 @@ See the [Privacy Policy](https://freebuff.com/privacy-policy) for complete detai
 ## Links
 
 - [Website](https://freebuff.com)
-- [Documentation](https://freebuff.com/docs) ([docs.freebuff.page](https://docs.freebuff.page/))
+- [Documentation](https://freebuff.com/docs)
 - [Freebuff Code](https://freebuff.com/code)
 - [Freebuff Website Builder](https://freebuff.com/website-builder)
 - [Buffy Personal AI Assistant](https://freebuff.com/buffy)
