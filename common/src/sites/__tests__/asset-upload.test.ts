@@ -71,7 +71,7 @@ function hosting(
       return answer(call)
     },
   })
-  const deploy = (root: string) =>
+  const deploy = (root: string, mode = 'build') =>
     client.runToolWithContext(
       'sites_deploy',
       {
@@ -81,7 +81,7 @@ function hosting(
         manifestPath: 'manifest.json',
       },
       root,
-      'build',
+      mode,
     )
   return { calls, deploy }
 }
@@ -300,6 +300,94 @@ test('a backend without uploads gets the site whole; a briefly rate-limited uplo
     '/assets/upload',
     '/deployments',
   ])
+})
+
+test('Publish recovers a timed-out staging batch on a slow link without resending accepted files', async () => {
+  const files = {
+    'a.bin': Buffer.alloc(2 * MiB, 'a'),
+    'b.bin': Buffer.alloc(5 * MiB, 'b'),
+    'c.bin': Buffer.alloc(3 * MiB, 'c'),
+  }
+  const root = await site(files)
+  const staged = new Map<string, string>()
+  let interrupted = false
+  let busy = true
+  const { deploy } = hosting(({ path, body }) => {
+    if (path === '/assets')
+      return Response.json({
+        missing: ['/a.bin', '/b.bin', '/c.bin'],
+        inline: [],
+      })
+    if (path === '/assets/upload') {
+      const batch: { path: string; bytes: Buffer }[] = body.files.map(
+        (file: { path: string; contentBase64: string }) => ({
+          path: file.path,
+          bytes: Buffer.from(file.contentBase64, 'base64'),
+        }),
+      )
+      const size = batch.reduce((sum, file) => sum + file.bytes.length, 0)
+      if (size > 5 * MiB) {
+        if (interrupted)
+          return Response.json({ error: 'body_too_large' }, { status: 413 })
+        interrupted = true
+        throw new DOMException('timed out', 'TimeoutError')
+      }
+      if (staged.size && busy) {
+        busy = false
+        return Response.json(
+          { error: 'sites_busy' },
+          { status: 503, headers: { 'Retry-After': '0.01' } },
+        )
+      }
+      for (const file of batch) {
+        if (staged.has(file.path))
+          return Response.json({ error: 'duplicate' }, { status: 409 })
+        staged.set(file.path, sha256(file.bytes))
+      }
+      return Response.json({ uploaded: batch.length })
+    }
+    const complete = body.assets.every(
+      (file: { path: string; hash: string }) =>
+        staged.get(file.path) === file.hash,
+    )
+    return Response.json({
+      operation: { state: complete ? 'succeeded' : 'failed' },
+    })
+  })
+  expect(await deploy(root, 'publish')).toMatchObject({
+    operation: { state: 'succeeded' },
+  })
+  expect(interrupted).toBe(true)
+  expect(staged.size).toBe(3)
+})
+
+test('a cut-off staging request shares the retry budget across both parts and never deploys a partial site', async () => {
+  const root = await site({
+    'a.bin': Buffer.alloc(5 * MiB, 'a'),
+    'b.bin': Buffer.alloc(5 * MiB, 'b'),
+  })
+  const { deploy, calls } = hosting(({ path, body }) => {
+    if (path === '/assets')
+      return Response.json({ missing: ['/a.bin', '/b.bin'], inline: [] })
+    if (path !== '/assets/upload')
+      return Response.json({ operation: { state: 'succeeded' } })
+    const headers = { 'Retry-After': '0.01' }
+    if (body.files.length > 1)
+      return Response.json(
+        {
+          error: 'invalid_request',
+          message: 'The upload was cut off before it finished. Try again.',
+        },
+        { status: 400, headers },
+      )
+    if (body.files[0].path === '/a.bin') return Response.json({ uploaded: 1 })
+    return Response.json({ error: 'sites_busy' }, { status: 503, headers })
+  })
+  expect(await deploy(root, 'publish')).toMatchObject({
+    serverCode: 'sites_busy',
+  })
+  expect(calls.filter((call) => call.path === '/assets/upload')).toHaveLength(4)
+  expect(calls.some((call) => call.path === '/deployments')).toBe(false)
 })
 
 test('missing files fit around large assets without spending an upload per file', () => {

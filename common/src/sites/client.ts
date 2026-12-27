@@ -134,6 +134,29 @@ export function siteRequestTimeoutMs(path: string, method: string, body?: string
 /** Upload attempts per request, for a busy, rate-limited or dropped one. */
 const UPLOAD_ATTEMPTS = 4
 const UPLOAD_RETRY_MS = [2_000, 5_000, 15_000]
+class AssetUploadTimeout extends SitesClientError {}
+type UploadFile = { path: string; contentBase64: string }
+
+// A slow uplink may never finish the original batch within one request's
+// deadline. Balance by encoded bytes, keeping whole, already verified files.
+// Skip the extra hosting session if either part is under 1 MiB of base64.
+function splitStalledUpload(
+  files: UploadFile[],
+): [UploadFile[], UploadFile[]] | undefined {
+  if (files.length < 2) return
+  const parts: [UploadFile[], UploadFile[]] = [[], []]
+  const bytes: [number, number] = [0, 0]
+  const largestFirst = [...files].sort(
+    (a, b) => b.contentBase64.length - a.contentBase64.length,
+  )
+  for (const file of largestFirst) {
+    const part = bytes[0] <= bytes[1] ? 0 : 1
+    parts[part].push(file)
+    bytes[part] += file.contentBase64.length
+  }
+  return Math.min(...bytes) >= LARGE_UPLOAD_BYTES ? parts : undefined
+}
+
 /** A rate-limit wait longer than this fails the deploy instead. */
 const MAX_UPLOAD_WAIT_MS = 60_000
 // A second throttle can move an in-flight Publish past its first two-minute
@@ -307,7 +330,11 @@ export class SitesClient {
             if (signal?.aborted) throw callerAbortError(signal)
           }
         }
-        throw new SitesClientError(
+        const Failure =
+          isTimeout && path.endsWith('/assets/upload')
+            ? AssetUploadTimeout
+            : SitesClientError
+        throw new Failure(
           502,
           'sites_connection_failed',
           'Couldn’t reach Sites. Check your connection and try again.',
@@ -821,45 +848,54 @@ export class SitesClient {
     }
     return files
   }
-  /** One upload request, retried while Sites is busy or briefly rate-limited. */
+  /** Only the content-addressed staging route can split an interrupted upload. */
   private async uploadChunk(
     path: string,
-    files: { path: string; contentBase64: string }[],
+    files: UploadFile[],
     signal?: AbortSignal,
   ) {
+    let remaining: UploadFile[] | undefined
     for (let attempt = 1; ; attempt++) {
       try {
-        return await this.request(
+        await this.request(
           path + '/assets/upload',
           'POST',
           { files },
           undefined,
           signal,
         )
+        if (!remaining) return
+        files = remaining
+        remaining = undefined
       } catch (error) {
         signal?.throwIfAborted()
+        // Share the original four attempts. Reserve one for the second
+        // part and never resend a part that has already succeeded.
         if (
           !(error instanceof SitesClientError) ||
-          attempt >= UPLOAD_ATTEMPTS ||
-          !(
-            [429, 502, 503].includes(error.status) &&
-            (error.retryAfterMs ?? 0) <=
-              maxRetryWaitMs(error.status, error.serverCode, signal)
-          )
+          attempt >= UPLOAD_ATTEMPTS - (remaining ? 1 : 0) ||
+          (error.retryAfterMs ?? 0) >
+            maxRetryWaitMs(error.status, error.serverCode, signal)
         )
           throw error
-        const wait = error.retryAfterMs ?? UPLOAD_RETRY_MS[attempt - 1]
-        await new Promise<void>((resolve, reject) => {
-          const abort = () => {
-            clearTimeout(timer)
-            reject(signal!.reason)
-          }
-          const timer = setTimeout(() => {
-            signal?.removeEventListener('abort', abort)
-            resolve()
-          }, wait)
-          signal?.addEventListener('abort', abort, { once: true })
-        })
+        // readJson distinguishes a truncated request from a complete but
+        // invalid one. The latter still fails immediately.
+        const interrupted =
+          error instanceof AssetUploadTimeout ||
+          (error.status === 400 &&
+            error.serverCode === 'invalid_request' &&
+            error.message ===
+              'The upload was cut off before it finished. Try again.')
+        const split =
+          interrupted && attempt === 1 && this.context.getStore()?.forPublish
+            ? splitStalledUpload(files)
+            : undefined
+        if (split) [files, remaining] = split
+        else if (![429, 502, 503].includes(error.status)) throw error
+        await waitForRetry(
+          error.retryAfterMs ?? UPLOAD_RETRY_MS[attempt - 1]!,
+          signal,
+        )
       }
     }
   }
