@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'child_process'
+import { execFile, spawn, spawnSync } from 'child_process'
 import { randomUUID } from 'crypto'
 import { closeSync, mkdtempSync, openSync, statSync, writeFileSync } from 'fs'
 import { Readable as NodeReadable } from 'stream'
@@ -213,26 +213,21 @@ export class BoundedOutputBuffer {
   }
 }
 
-/** Ends a shell and everything it started: its process group, or on Windows its tree (taskkill /T). */
-export function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals) {
+/**
+ * Ends a shell and everything it started: its process group, or on Windows its tree (taskkill /T).
+ * On Windows the tree is still being ended when this returns; `afterTree` runs once it is.
+ */
+export function killProcessGroup(
+  child: ChildProcess,
+  signal: NodeJS.Signals,
+  afterTree?: () => void,
+) {
   if (os.platform() === 'win32' && child.pid) {
-    // Node's child.kill() only terminates the direct process on Windows. Since
-    // the direct process is Git Bash, killing it first can orphan Bun/Node
-    // grandchildren before the later SIGKILL escalation has a tree to find.
-    // taskkill snapshots and force-terminates the complete descendant tree.
-    const result = spawnSync(
-      'taskkill.exe',
-      ['/pid', String(child.pid), '/t', '/f'],
-      {
-        stdio: 'ignore',
-        windowsHide: true,
-        timeout: 5_000,
-      },
-    )
-    if (!result.error && result.status === 0) return
+    killWindowsTree(child, child.pid, signal, afterTree)
+    return
   }
 
-  if (os.platform() !== 'win32' && child.pid) {
+  if (child.pid) {
     try {
       // Negative pid signals the whole process group.
       process.kill(-child.pid, signal)
@@ -244,6 +239,63 @@ export function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals) {
   try {
     child.kill(signal)
   } catch {}
+}
+
+/** Windows tree kills under way, each with how to do it over: the `exit` handler repeats them. */
+const windowsTreeKills = new Map<ChildProcess, () => void>()
+
+/**
+ * Node's child.kill() only terminates the direct process on Windows. Since the
+ * direct process is Git Bash, killing it first can orphan Bun/Node
+ * grandchildren before the later SIGKILL escalation has a tree to find.
+ * taskkill snapshots and force-terminates the complete descendant tree.
+ *
+ * Not waited for: taskkill takes seconds on a busy PC, and waiting stopped
+ * Desktop's whole local server for that long on every timeout, abort and Stop.
+ * A command stopped at its 295 s limit then answered after Cloud had given up
+ * on it at 300 s, and the agent never saw what it printed (12-26).
+ */
+function killWindowsTree(
+  child: ChildProcess,
+  pid: number,
+  signal: NodeJS.Signals,
+  afterTree?: () => void,
+) {
+  const args = ['/pid', String(pid), '/t', '/f']
+  const options = { windowsHide: true, timeout: 5_000 } as const
+  const finish = (ended: boolean) => {
+    if (!ended) {
+      try {
+        child.kill(signal)
+      } catch {}
+    }
+    afterTree?.()
+  }
+  if (exitSweep) {
+    if (exitSweep.killed.has(child)) return
+    exitSweep.killed.add(child)
+    const result = spawnSync('taskkill.exe', args, {
+      ...options,
+      stdio: 'ignore',
+    })
+    finish(!result.error && result.status === 0)
+    return
+  }
+  // The SIGKILL escalation, while the first taskkill is still walking the tree.
+  if (windowsTreeKills.has(child)) return
+  installExitSweep()
+  windowsTreeKills.set(child, () =>
+    killWindowsTree(child, pid, signal, afterTree),
+  )
+  const settle = (ended: boolean) => {
+    windowsTreeKills.delete(child)
+    finish(ended)
+  }
+  try {
+    execFile('taskkill.exe', args, options, (error) => settle(!error))
+  } catch {
+    settle(false)
+  }
 }
 
 /**
@@ -265,13 +317,18 @@ export const WINDOWS_SWEEP_SCRIPT =
   'for v in "${e[@]}"; do for t in "$@"; do if [ "$v" = "$t" ]; then p=${f#/proc/}; kill -9 "${p%/environ}"; continue 3; fi; done; done; ' +
   'done 2>/dev/null'
 
+type ExitSweep = {
+  request?: TerminalCommandSpawnRequest
+  tags: string[]
+  /** Windows trees the handler already ended. */
+  killed: Set<ChildProcess>
+}
 /**
  * Set while the `exit` handler kills what is still running: each kill adds its
  * tag here instead of starting a Git Bash of its own, and the handler runs one
  * sweep for all of them (Desktop gives the process 3 s on Windows quit).
  */
-let exitSweep: { request?: TerminalCommandSpawnRequest; tags: string[] } | null =
-  null
+let exitSweep: ExitSweep | null = null
 
 /** `wait`: block until it is done, as the `exit` handler must; otherwise it runs in the background. */
 function sweepWindowsCommand(
@@ -357,10 +414,10 @@ function installExitSweep() {
   if (exitSweepInstalled) return
   exitSweepInstalled = true
   process.on('exit', () => {
-    const sweep: { request?: TerminalCommandSpawnRequest; tags: string[] } = {
-      tags: [],
-    }
+    const sweep: ExitSweep = { tags: [], killed: new Set() }
     exitSweep = sweep
+    // One still under way may end with this process, half done.
+    for (const again of windowsTreeKills.values()) again()
     for (const child of liveChildren) {
       try {
         child.kill('SIGKILL')
@@ -510,16 +567,16 @@ export function spawnDirectTerminalCommand(
         if (emptied) return
         ownerKilledAt = Date.now()
       }
-      killProcessGroup(child, signal)
       // After the tree kill, so the shell cannot start another one meanwhile.
       // In the background: a Git Bash start would block this process's event
       // loop for every timeout, abort and Stop. Only the exit handler waits.
-      if (windowsTag) {
+      killProcessGroup(child, signal, () => {
+        if (!windowsTag) return
         if (exitSweep) {
           exitSweep.request ??= request
           exitSweep.tags.push(windowsTag)
         } else sweepWindowsCommand(request, [windowsTag], false)
-      }
+      })
     },
     isAlive,
   }

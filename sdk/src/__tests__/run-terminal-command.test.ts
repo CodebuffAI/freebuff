@@ -699,6 +699,64 @@ describe('managed background commands', () => {
     }
   })
 
+  test('exiting right after a cancel still ends a Windows command and its tree', async () => {
+    if (process.platform !== 'win32') return
+
+    const tempDir = mkdtempSync(join(tmpdir(), 'codebuff-exit-kill-'))
+    const pidFile = join(tempDir, 'grandchild.pid')
+    const bashPath = (value: string) => value.replaceAll('\\', '/')
+    const fixture = join(
+      import.meta.dir,
+      'fixtures',
+      'windows-stubborn-grandchild.ts',
+    )
+    const moduleUrl = new URL('../tools/run-terminal-command.ts', import.meta.url)
+      .href
+    const command = `bun ${JSON.stringify(bashPath(fixture))} ${JSON.stringify(bashPath(pidFile))}`
+    let pids: number[] = []
+    try {
+      const parent = Bun.spawn(
+        [
+          process.execPath,
+          '-e',
+          `
+        import { existsSync } from 'fs';
+        import { runTerminalCommand } from ${JSON.stringify(moduleUrl)};
+        const abort = new AbortController();
+        await runTerminalCommand({command:${JSON.stringify(command)}, process_type:'BACKGROUND', cwd:${JSON.stringify(tmpdir())}, timeout_seconds:1, signal:abort.signal});
+        for (let i = 0; i < 400 && !existsSync(${JSON.stringify(pidFile)}); i++) await Bun.sleep(25);
+        await Bun.sleep(100);
+        abort.abort();
+        process.exit(0);
+      `,
+        ],
+        { stdout: 'ignore', stderr: 'pipe' },
+      )
+      const [stderr, exitCode] = await Promise.all([
+        new Response(parent.stderr).text(),
+        parent.exited,
+      ])
+      if (exitCode !== 0) {
+        throw new Error(`SDK subprocess exited ${exitCode}: ${stderr}`)
+      }
+      const fixturePids = JSON.parse(readFileSync(pidFile, 'utf8')) as {
+        parentPid: number
+        grandchildPid: number
+      }
+      pids = [fixturePids.parentPid, fixturePids.grandchildPid]
+      expect(
+        await waitFor(() => !pids.some((pid) => isProcessRunning(pid)), 2000),
+      ).toBe(true)
+    } finally {
+      for (const pid of pids) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {}
+      }
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  }, 25_000)
+
   test('a sandbox can retain a service across SDK exit; ordinary exit reaps it', async () => {
     // Keep the file URL: pathname alone is /D:/... on Windows and also
     // leaves spaces percent-encoded, neither of which is a module path.
