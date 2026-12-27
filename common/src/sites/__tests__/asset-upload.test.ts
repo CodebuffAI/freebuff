@@ -398,8 +398,9 @@ test('missing files fit around large assets without spending an upload per file'
     size: (i % 2 ? 17 : 1) * MiB,
   }))
   const chunks = siteMissingAssetChunks(Object.freeze(files))
-  expect(chunks).toHaveLength(8)
-  expect(chunks.filter((chunk) => chunk.length === 1)).toHaveLength(7)
+  // All eight images fit with one video at exactly 25 MiB.
+  expect(chunks).toHaveLength(7)
+  expect(chunks.filter((chunk) => chunk.length === 1)).toHaveLength(6)
   expect(chunks.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
     [...files].sort((a, b) => a.path.localeCompare(b.path)),
   )
@@ -420,7 +421,7 @@ test('missing files fit around large assets without spending an upload per file'
   // all uploads under the 15-request minute without making a larger read.
   const alternating = Array.from({ length: 16 }, (_, i) => ({
     path: '/asset' + i,
-    size: (i % 2 ? 15 : 10) * MiB,
+    size: (i % 2 ? 16 : 10) * MiB,
   }))
   const uploads = siteMissingAssetChunks(alternating)
   expect(uploads).toHaveLength(12)
@@ -431,10 +432,25 @@ test('missing files fit around large assets without spending an upload per file'
     expect(upload.reduce((sum, file) => sum + file.size, 0)).toBeLessThanOrEqual(
       24 * MiB,
     )
+  // Ten 10+15 MiB pairs take 15 uploads at 24 MiB, plus the check.
+  // The API accepts each pair in one request with two separate reads.
+  const pairs = Array.from({ length: 20 }, (_, i) => ({
+    path: '/pair' + i,
+    size: (i % 2 ? 15 : 10) * MiB,
+  }))
+  expect(siteMissingAssetChunks(pairs)).toEqual(
+    Array.from({ length: 10 }, (_, i) => pairs.slice(2 * i, 2 * i + 2)),
+  )
+  // Keep the smaller requests when using the last MiB saves no upload.
+  const tie = [12, 13, 11].map((size, i) => ({
+    path: '/t' + i,
+    size: size * MiB,
+  }))
+  expect(siteMissingAssetChunks(tie)).toEqual([[tie[0]], tie.slice(1)])
   // Preserve plan order if repacking cannot improve it.
   const separate = paired.slice(0, 3).map((file) => ({
     ...file,
-    size: 12 * MiB + 1,
+    size: 12.5 * MiB + 1,
   }))
   expect(siteMissingAssetChunks(separate)).toEqual(separate.map((file) => [file]))
 })

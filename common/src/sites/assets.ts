@@ -23,8 +23,8 @@ export const SITE_MAX_COMPRESSED_MODULE_BYTES = 10 * 1024 * 1024
 export const SITE_UPLOAD_CHUNK_BYTES = SITE_MAX_ASSET_BYTES
 /** Target for one file read. A larger file is read on its own. */
 export const SITE_UPLOAD_TARGET_BYTES = 16 * 1024 * 1024
-/** 32 MiB of base64 plus padding, file names and JSON fit the 36 MiB body. */
-const COMBINED_UPLOAD_BYTES = 24 * 1024 * 1024
+/** Prefer smaller requests when the last MiB would not save a session. */
+const PREFERRED_UPLOAD_BYTES = 24 * 1024 * 1024
 export const SITE_UPLOAD_CHUNK_FILES = 1_000
 /**
  * UTF-8 bytes of paths in one upload request. Cloud reads a request's files
@@ -135,8 +135,8 @@ function packBySize<T extends { size: number }>(
 }
 
 /**
- * Each upload opens a separate hosting session. Combine whole reads up to
- * 24 MiB. When a large read separates two that fit together, try packing
+ * Each upload opens a separate hosting session. Combine whole reads first.
+ * When a large read separates two that fit together, try packing
  * the reads by size too. Keep the existing order unless it costs a request.
  */
 export function siteMissingAssetChunks<T extends { path: string; size: number }>(
@@ -150,15 +150,30 @@ export function siteMissingAssetChunks<T extends { path: string; size: number }>
     size: read.reduce((sum, file) => sum + file.size, 0),
     paths: read.reduce((sum, file) => sum + Buffer.byteLength(file.path), 0),
   }))
-  const adjacent = combineReads(groups)
-  // If all reads could fit together, the first pass would already do it.
-  if (adjacent.length < 3) return adjacent
-  const packed = combineReads(packBySize(groups, COMBINED_UPLOAD_BYTES))
-  return packed.length < adjacent.length ? packed : adjacent
+  const plan = (limit: number) => {
+    const adjacent = combineReads(groups, limit)
+    // If all reads could fit together, the first pass would already do it.
+    if (adjacent.length < 3) return adjacent
+    const packed = combineReads(packBySize(groups, limit), limit)
+    return packed.length < adjacent.length ? packed : adjacent
+  }
+  const preferred = plan(PREFERRED_UPLOAD_BYTES)
+  const total = groups.reduce((sum, group) => sum + group.size, 0)
+  if (preferred.length <= Math.ceil(total / SITE_UPLOAD_CHUNK_BYTES))
+    return preferred
+
+  // At 25 MiB, base64 plus 1,000 files and 32 KiB of paths still fits
+  // the 36 MiB JSON cap. Don't trade an upload for extra VM commands.
+  const full = plan(SITE_UPLOAD_CHUNK_BYTES)
+  if (full.length >= preferred.length) return preferred
+  const readCount = (uploads: T[][]) =>
+    uploads.reduce((sum, upload) => sum + siteUploadChunks(upload).length, 0)
+  return readCount(full) <= readCount(preferred) ? full : preferred
 }
 
 function combineReads<T>(
   reads: readonly { files: T[]; size: number; paths: number }[],
+  limit: number,
 ): T[][] {
   const uploads: T[][] = []
   let bytes = 0
@@ -167,7 +182,7 @@ function combineReads<T>(
     const last = uploads.at(-1)
     if (
       last &&
-      bytes + size <= COMBINED_UPLOAD_BYTES &&
+      bytes + size <= limit &&
       last.length + files.length <= SITE_UPLOAD_CHUNK_FILES &&
       pathBytes + paths <= SITE_UPLOAD_CHUNK_PATH_BYTES
     ) {
