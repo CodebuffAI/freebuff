@@ -3,7 +3,7 @@ import {
   SITE_MAX_INLINE_BYTES,
   SITE_MAX_INLINE_CONTENT_BYTES,
 } from './assets'
-import { SITE_BUILD_DIRECTORY } from './build-directory'
+import { SITE_BUILD_DIRECTORY, SITE_PUBLISH_ASSET_CHECK } from './build-directory'
 import { SITE_BUILD_LAUNCHER, SITE_PACKAGE_LAUNCHER } from './build-launcher'
 import { SitesClientError } from './errors'
 import {
@@ -353,7 +353,7 @@ export function nextPreparationEnvironment(
 // TypeScript loader, dependencies, filesystem or credentials.
 const NEXT_PREPARATION_PROGRAM = String.raw`
 import { readFile, writeFile, mkdir, readdir, realpath, lstat, copyFile, open, rm } from 'node:fs/promises';
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, relative, join, dirname, basename, extname, isAbsolute, sep, delimiter } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -711,6 +711,7 @@ ${SITE_BUILD_LAUNCHER}
     }
   };
   const assets = [];
+${SITE_PUBLISH_ASSET_CHECK}
   const publicDir = join(out,'assets');
   await rm(publicDir,{recursive:true,force:true});
   await mkdir(publicDir);
@@ -720,6 +721,7 @@ ${SITE_BUILD_LAUNCHER}
     if (['.DS_Store', '.gitkeep', 'Thumbs.db', 'desktop.ini'].includes(parts[parts.length - 1]) && !parts.slice(0, -1).some((part) => part.startsWith('.') || part === 'node_modules')) return;
     if (parts.some((part) => part.startsWith('.') || part === 'node_modules' || /\.(pem|key|p12|pfx)$/i.test(part))) throw safeError('Next.js static output contains a private or hidden file. Remove it from public/ before publishing.');
     if (assets.length >= 20000) throw safeError('A site may contain at most 20,000 files.');
+    if (input.forPublish) checkPublishAsset(path, '/' + name);
     await mkdir(dirname(join(publicDir,name)),{recursive:true});
     await copyFile(path,join(publicDir,name));
     assets.push('/' + name);

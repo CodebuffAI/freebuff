@@ -939,6 +939,29 @@ test('a static site is prepared from public files only and passes the upload che
   expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('/freebuff-sites-build/')
 })
 
+test('oversized public files stop a first publish before staging or provisioning, without an automatic repair', async () => {
+  const root = await project({ 'index.html': 'hi', 'media/clip.mp4': '' })
+  const clip = join(root, 'media/clip.mp4')
+  await truncate(clip, SITE_MAX_ASSET_BYTES + 1)
+  const result = await publishSite({
+    environment: 'production',
+    prepare: () => prepareSiteLocally(root),
+    tool: async () => { throw new Error('Unexpected deployment') },
+    onEvent: () => {},
+  })
+  expect(result).toMatchObject({
+    type: 'error',
+    code: 'deploy_rejected',
+    reason: 'files_asset_bytes',
+  })
+  expect(sitePublishAutoFixable(result)).toBe(false)
+  const staged = join(root, 'freebuff-sites-build/assets/media/clip.mp4')
+  expect(existsSync(staged)).toBe(false)
+  await truncate(clip, SITE_MAX_ASSET_BYTES)
+  await prepareSiteLocally(root)
+  expect(statSync(staged).size).toBe(SITE_MAX_ASSET_BYTES)
+})
+
 test.skipIf(process.platform === 'win32')('a skipped home page cannot produce a successful static publish', async () => {
   const root = await project({ 'guide/index.html': 'public', '.private': 'private' })
   await symlink('.private', join(root, 'index.html'))

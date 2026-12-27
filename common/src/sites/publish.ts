@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { SITE_BUILD_DIRECTORY } from './build-directory'
+import { SITE_BUILD_DIRECTORY, SITE_PUBLISH_ASSET_CHECK } from './build-directory'
 import { SITE_BUILD_LAUNCHER, SITE_PACKAGE_LAUNCHER } from './build-launcher'
 import { SitesClientError } from './errors'
 import {
@@ -745,6 +745,10 @@ export async function publishSite(options: {
       const prepare =
         error.code === 'site_prepare_failed' ||
         error.code === 'next_prepare_failed'
+      // The same limit used to surface only when bundling for deployment.
+      // Keep the refusal and never auto-repair or drop the oversized file.
+      if (prepare && sitePublishFailureReason(error.message) === 'files_asset_bytes')
+        return fail(error.message, 'deploy_rejected', 'files_asset_bytes')
       // A refusal's (or a lost connection's) own code: the message alone reads as `other`.
       // Reading the build's files (no server code) says which check refused them,
       // which the code alone cannot: every one of them is `invalid_site_request`.
@@ -780,7 +784,7 @@ export async function publishSite(options: {
 // Next.js preparation program's output directory, log and safety rules.
 const SITE_PREPARATION_PROGRAM = String.raw`
 import { readFile, writeFile, mkdir, readdir, realpath, lstat, copyFile, open, rm } from 'node:fs/promises';
-import { accessSync, constants, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, relative, join, dirname, basename, isAbsolute, sep, delimiter } from 'node:path';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
@@ -1059,6 +1063,7 @@ ${SITE_BUILD_LAUNCHER}
     } else await packageManager('build');
   }
 
+${SITE_PUBLISH_ASSET_CHECK}
   const copyPublic = async (source, target) => {
     await rm(target, { recursive: true, force: true });
     await mkdir(target, { recursive: true });
@@ -1072,7 +1077,9 @@ ${SITE_BUILD_LAUNCHER}
         if (entry.isDirectory()) { await walk(path, depth + 1); continue; }
         if (!entry.isFile()) continue;
         if (++count > 20000) throw safeError('A site may contain at most 20,000 files.');
-        const destination = join(target, relative(source, path));
+        const file = relative(source, path);
+        checkPublishAsset(path, '/' + slash(file));
+        const destination = join(target, file);
         await mkdir(dirname(destination), { recursive: true });
         await copyFile(path, destination);
         if (depth === 0 && (entry.name === 'index.html' || entry.name === '_redirects')) hasRoot = true;
