@@ -71,6 +71,8 @@ if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
     accessTier: 'full' | 'limited'
   }
   const rows = new Map<string, Active>()
+  /** Every claim an hour was bought on: single-use, as on the server. */
+  const bought = new Set<string>()
   const requests: { method: string; headers: Headers; path: string }[] = []
   let purchases = 0
   let capacity = Infinity
@@ -99,6 +101,7 @@ if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
     rejectAdmission = false
     refusedModels.clear()
     rows.clear()
+    bought.clear()
     requests.length = 0
     purchases = 0
     capacity = Infinity
@@ -179,7 +182,13 @@ if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
         rows.delete(holder)
       }
       if (!rows.has(id)) {
+        if (bought.has(id))
+          return Response.json(
+            { status: 'purchase_claim_released', accessTier: tier },
+            { status: 409 },
+          )
         purchases++
+        bought.add(id)
         rows.set(id, active(id, model))
       }
       if (losePostResponse) {
@@ -595,5 +604,22 @@ if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
     expect(freebuffChatNeedsAdmission()).toBe(false)
     expect(rows.size).toBe(1)
     expect(purchases).toBe(2)
+    expect(cli.getFreebuffInstanceId()).not.toBe(first)
+  })
+
+  test('the send after an hour runs out is admitted on the first try, hour after hour', async () => {
+    await mount()
+    for (let hour = 1; hour <= 3; hour++) {
+      requestFreebuffChatAdmission()
+      await until(() => {
+        const admission = useFreebuffChatStore.getState().admission
+        return admission === null || admission.phase === 'failed'
+      })
+      expect(useFreebuffChatStore.getState().admission).toBeNull()
+      expect(purchases).toBe(hour)
+      rows.delete(cli.getFreebuffInstanceId()!)
+      cli.markFreebuffSessionEnded()
+    }
+    expect(requests.filter((r) => r.method === 'POST')).toHaveLength(3)
   })
 }
