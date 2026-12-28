@@ -648,6 +648,74 @@ function test3() {
     })
   })
 
+  // Each old string misquotes only the file's whitespace. The edit went in with
+  // its indentation added to the file's, and no error: Python that no longer
+  // parses, or parses as something else.
+  describe('a whitespace-insensitive match lands at the indentation of the file', () => {
+    const file =
+      'def f(items):\n    total = 0\n    for i in items:\n        total += i\n    return total\n'
+    const edited = file.replace('total = 0', 'total = 1')
+    const cases: [name: string, oldString: string, newString: string][] = [
+      [
+        'a trailing space',
+        '    total = 0 \n    for i in items:',
+        '    total = 1\n    for i in items:',
+      ],
+      [
+        'every line too deep',
+        '        total = 0\n        for i in items:\n            total += i',
+        '        total = 1\n        for i in items:\n            total += i',
+      ],
+      [
+        'every line too shallow, and a trailing space',
+        'total = 0 \nfor i in items:\n    total += i',
+        'total = 1\nfor i in items:\n    total += i',
+      ],
+      [
+        'only the first line too deep',
+        '        total = 0\n    for i in items:',
+        '        total = 1\n    for i in items:',
+      ],
+      [
+        'only the first line unindented',
+        'total = 0 \n    for i in items:',
+        'total = 1\n    for i in items:',
+      ],
+      [
+        'line breaks around it',
+        '\n    total = 0 \n    for i in items:\n',
+        '\n    total = 1\n    for i in items:\n',
+      ],
+    ]
+    for (const [name, oldString, newString] of cases) {
+      it(name, async () => {
+        expect(await replaceOnce(file, oldString, newString)).toMatchObject({
+          content: edited,
+        })
+      })
+    }
+
+    it('still lets an edit change the indentation itself', async () => {
+      const result = await replaceOnce(
+        'if a:\n    if b:\n        go()\n',
+        '        go() \n',
+        '    go()\n',
+      )
+      expect(result).toMatchObject({
+        content: 'if a:\n    if b:\n    go()\n',
+      })
+    })
+
+    it('keeps the indentation when the old string did not cover it', async () => {
+      const result = await replaceOnce(
+        '    await(  a) go()\n',
+        'await( a) ',
+        '',
+      )
+      expect(result).toMatchObject({ content: '     go()\n' })
+    })
+  })
+
   it('shows the closest lines with line numbers on a miss', async () => {
     const content = [
       'import x from "x"',
