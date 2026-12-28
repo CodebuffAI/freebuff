@@ -165,10 +165,39 @@ export function siteMissingAssetChunks<T extends { path: string; size: number }>
   // At 25 MiB, base64 plus 1,000 files and 32 KiB of paths still fits
   // the 36 MiB JSON cap. Don't trade an upload for extra VM commands.
   const full = plan(SITE_UPLOAD_CHUNK_BYTES)
-  if (full.length >= preferred.length) return preferred
   const readCount = (uploads: T[][]) =>
     uploads.reduce((sum, upload) => sum + siteUploadChunks(upload).length, 0)
-  return readCount(full) <= readCount(preferred) ? full : preferred
+  const best =
+    full.length < preferred.length && readCount(full) <= readCount(preferred)
+      ? full
+      : preferred
+
+  // Thousands of tiny files can fill the count or path budget while
+  // larger files fill separate reads by bytes. Estimate the read count
+  // and distribute large files across those reads, then check all three
+  // limits again. Each resulting read is one upload, so beating the
+  // existing upload count also saves VM commands.
+  const paths = groups.reduce((sum, group) => sum + group.paths, 0)
+  if (
+    files.length <= SITE_UPLOAD_CHUNK_FILES &&
+    paths <= SITE_UPLOAD_CHUNK_PATH_BYTES
+  )
+    return best
+  const stride = Math.ceil(
+    Math.max(
+      files.length / SITE_UPLOAD_CHUNK_FILES,
+      paths / SITE_UPLOAD_CHUNK_PATH_BYTES,
+      total / SITE_UPLOAD_TARGET_BYTES,
+    ),
+  )
+  if (stride >= best.length) return best
+  const sorted = [...files].sort((a, b) => b.size - a.size)
+  const spread: T[] = []
+  for (let i = 0; i < stride; i++) {
+    for (let j = i; j < sorted.length; j += stride) spread.push(sorted[j]!)
+  }
+  const balanced = siteUploadChunks(spread)
+  return balanced.length < best.length ? balanced : best
 }
 
 function combineReads<T>(

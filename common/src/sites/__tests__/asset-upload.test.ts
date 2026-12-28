@@ -455,6 +455,21 @@ test('missing files fit around large assets without spending an upload per file'
   expect(siteMissingAssetChunks(separate)).toEqual(separate.map((file) => [file]))
 })
 
+test('small files do not use up the upload allowance before the larger files fit', () => {
+  // A manifest check and 15 uploads exceed the 15-request minute. The
+  // small files alone fill three requests when packed in manifest order.
+  const files = Array.from({ length: 9_100 }, (_, i) => ({
+    path: '/media/' + String(i).padStart(24, '0'),
+    size: i < 3_000 ? 640 : 32_000,
+  }))
+  const uploads = siteMissingAssetChunks(Object.freeze(files))
+  expect(uploads).toHaveLength(12)
+  expect(uploads.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
+    files,
+  )
+  for (const upload of uploads) expect(siteUploadChunks(upload)).toHaveLength(1)
+})
+
 test('upload requests stay within their file, byte and path budgets', () => {
   const files = (count: number, size: number, path = (i: number) => `/f${i}`) =>
     Array.from({ length: count }, (_, i) => ({ path: path(i), size }))
