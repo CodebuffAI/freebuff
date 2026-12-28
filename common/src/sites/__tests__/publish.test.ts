@@ -1611,15 +1611,15 @@ test('Next.js is left to sites_prepare_next with its declared storage', async ()
       dependencies: { next: '16.4.1', '@opennextjs/cloudflare': '^1' },
       scripts: { build: 'opennextjs-cloudflare build' },
     }),
-    'wrangler.jsonc': JSON.stringify({
+    'wrangler.jsonc': '\uFEFF// App bindings\r\n' + JSON.stringify({
       name: 'n-opennext',
       d1_databases: [{ binding: 'DB' }],
-      r2_buckets: [{ binding: 'NEXT_INC_CACHE_R2_BUCKET' }],
+      r2_buckets: [{ binding: 'NEXT_INC_CACHE_R2_BUCKET' }, { binding: 'FILES' }],
     }),
   })
   expect(await prepareSiteLocally(openNextScript)).toMatchObject({
     kind: 'next',
-    storage: { d1: ['DB'], r2: [] },
+    storage: { d1: ['DB'], r2: ['FILES'] },
   })
 
   const chainedNextBuild = await project({

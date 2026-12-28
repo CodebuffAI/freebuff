@@ -802,7 +802,8 @@ let log;
 const safeError = (message) => Object.assign(new Error(message), { safe: true });
 const within = (root, path) => { const rel = relative(root, path); return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel); };
 const exists = async (path) => { try { await lstat(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } };
-const json = async (path) => JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
+const readConfigText = async (path) => (await readFile(path, 'utf8')).replace(/^\uFEFF/, '');
+const json = async (path) => JSON.parse(await readConfigText(path));
 const slash = (path) => path.split(sep).join('/');
 const record = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const bindingName = (value) => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
@@ -892,7 +893,9 @@ try {
   const declaredStorage = async () => {
     const storage = { d1: [], r2: [] };
     if (!wranglerFile) return storage;
-    const text = await readFile(join(project, wranglerFile), 'utf8');
+    // Wrangler accepts a UTF-8 BOM. Missing it here silently drops the
+    // application's storage bindings even when the Worker builds.
+    const text = await readConfigText(join(project, wranglerFile));
     if (wranglerFile.endsWith('.toml')) {
       for (const [section, list] of [['d1_databases', storage.d1], ['r2_buckets', storage.r2]]) {
         const blocks = text.split(/^\s*\[\[/m).filter((block) => block.startsWith(section + ']]'));
