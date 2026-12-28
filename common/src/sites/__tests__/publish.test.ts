@@ -1605,6 +1605,50 @@ test('Next.js is left to sites_prepare_next with its declared storage', async ()
   })
   await expect(readFile(join(root, '.gitignore'))).rejects.toThrow()
 
+  await writeFile(
+    join(root, 'wrangler.toml'),
+    [
+      'name = "n"',
+      '  [[ d1_databases ]] # application database',
+      "binding = 'APP_DB'",
+      'database_name = "local-db"',
+      '[[r2_buckets]]',
+      'binding = "NEXT_INC_CACHE_R2_BUCKET"',
+      'bucket_name = "cache"',
+      '[[\tr2_buckets\t]]',
+      'binding = "UPLOADS" # public uploads',
+      'bucket_name = "local-files"',
+      '[[ env.dev.d1_databases ]]',
+      'binding = "DEV_DB"',
+      'database_name = "dev-db"',
+    ].join('\r\n'),
+  )
+  expect(await prepareSiteLocally(root)).toMatchObject({
+    kind: 'next',
+    storage: { d1: ['APP_DB'], r2: ['UPLOADS'] },
+  })
+
+  // An incomplete bucket entry cannot borrow a name from the next table.
+  await writeFile(
+    join(root, 'wrangler.toml'),
+    '[[ r2_buckets ]]\nbucket_name = "files"\n[vars]\nbinding = "UNRELATED"\n',
+  )
+  expect((await prepareSiteLocally(root)).storage).toEqual({ d1: [], r2: [] })
+
+  await writeFile(
+    join(root, 'wrangler.toml'),
+    [
+      '[[d1_databases]]',
+      'binding = "DB"',
+      '[vars]',
+      'EXAMPLE = """',
+      '[[ r2_buckets ]]',
+      'binding = "EXAMPLE_ONLY"',
+      '"""',
+    ].join('\n'),
+  )
+  expect((await prepareSiteLocally(root)).storage).toEqual({ d1: ['DB'], r2: [] })
+
   const openNextScript = await project({
     'package.json': '\uFEFF' + JSON.stringify({
       name: 'n-opennext',
