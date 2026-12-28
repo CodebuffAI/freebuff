@@ -94,6 +94,8 @@ export const deviceExecutionContext = z
     deviceMove: z.literal(true).optional(),
     /** Answers `connect_chat`: Cloud may ask this project folder to connect one of its chats' own folders. */
     connectChat: z.literal(true).optional(),
+    /** Answers `fork_chat`: Cloud may ask this project folder to fork one of its chats' own worktrees. */
+    forkChat: z.literal(true).optional(),
     cloudUpload: z.literal(true).optional(),
     blankProject: z.literal(true).optional(),
     /** Answers `agentic_offer_facts`: Cloud may ask the agentic offer route after this folder's turns. */
@@ -287,6 +289,21 @@ export const deviceConnectChatRequest = z
   })
   .strict()
 export type DeviceConnectChatRequest = z.infer<typeof deviceConnectChatRequest>
+/**
+ * Asks a project's connected folder to fork one of its chats that runs in its own worktree, pressed
+ * on another device (web fork-chat.ts): Desktop copies the worktree and has Cloud make the fork there
+ * (hosted-runtime.ts `worktreeFork`). `forkId` is the fork's id. Answers `DEVICE_FORKING` while the
+ * copy runs, and the same request asks again; then `DEVICE_FORKED`.
+ */
+export const deviceForkChatRequest = z
+  .object({
+    method: z.literal('fork_chat'),
+    workspaceId: z.string().min(1).max(200),
+    forkId: z.string().uuid(),
+  })
+  .strict()
+export const DEVICE_FORKING = 'forking'
+export const DEVICE_FORKED = 'forked'
 /**
  * The folder's agentic offer facts, as Desktop sent them with its own offer request (capability,
  * fit facts, OS); its value is read with `deviceAgenticOfferFactsSchema`. Read-only, never journaled.
@@ -698,6 +715,7 @@ export const deviceRequest = z.union([
   deviceReceiptRequest,
   deviceMoveExportRequest,
   deviceConnectChatRequest,
+  deviceForkChatRequest,
   // The connected project folder supplies the files. A caller never supplies a path.
   z.object({ method: z.literal('cloud_upload'), workspaceId: z.uuid() }).strict(),
   // Only Desktop can choose the directory. The draft id makes creation repeatable.
@@ -802,6 +820,7 @@ export const deviceCapabilities = z
     concurrentHarnesses: z.literal(true).optional(),
     deviceMove: z.literal(true).optional(),
     connectChat: z.literal(true).optional(),
+    forkChat: z.literal(true).optional(),
     cloudUpload: z.literal(true).optional(),
     blankProject: z.literal(true).optional(),
     agenticOffers: z.literal(true).optional(),
