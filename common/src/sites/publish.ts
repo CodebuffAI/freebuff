@@ -1045,7 +1045,7 @@ ${SITE_BUILD_LAUNCHER}
   // project hook or treat a Worker build as static.
   const viteCommands = async () => {
     if (kind !== 'static' || manager !== 'npm') return null;
-    const typed = build.trim() === 'tsc -b && vite build';
+    const typed = /^tsc[ \t]+(-b|--build|--noEmit)[ \t]*&&[ \t]*vite[ \t]+build$/.exec(build.trim());
     if (typed) {
       // Only recover a missing pair. Leave working launchers (including
       // workspace overrides) alone, even if npm itself is missing.
@@ -1067,7 +1067,7 @@ ${SITE_BUILD_LAUNCHER}
       const pkg = await json(join(typescript, 'package.json'));
       const tsc = join(typescript, 'bin/tsc');
       if (pkg.name !== 'typescript' || pkg.bin?.tsc !== './bin/tsc' || !existsSync(tsc)) return null;
-      commands.unshift([tsc, '-b']);
+      commands.unshift([tsc, typed[1]]);
     }
     return commands;
   };
