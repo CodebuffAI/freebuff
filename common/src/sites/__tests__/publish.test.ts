@@ -896,7 +896,12 @@ test.skipIf(process.platform === 'win32' || !Bun.which('node') || !Bun.which('np
     // Run real, offline npm under the name of a native Windows launcher.
     // Only the preparation program sees win32. The child processes run normally.
     const root = await project({
-      'deploy.json': '{}',
+      'deploy.json': JSON.stringify({
+        entrypoint: 'worker.js',
+        compatibilityDate: '2026-10-01',
+        modules: [{ name: 'worker.js', type: 'esm', path: 'worker.js' }],
+      }),
+      'worker.js': 'export default {fetch: () => new Response("ok")}',
       'package.json': JSON.stringify({
         name: 'native-launcher',
         dependencies: { tool: 'file:./tool' },
@@ -940,18 +945,26 @@ test('a static site is prepared from public files only and passes the upload che
   expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('/freebuff-sites-build/')
 })
 
-test.skipIf(process.platform === 'win32')('invalid JSON and explicit manifest paths outside the workspace stop Publish before provisioning', async () => {
+test.skipIf(process.platform === 'win32')('invalid manifest fields and paths outside the workspace stop Publish before provisioning', async () => {
   const root = await project({
     'worker.js': 'export default {fetch: () => new Response("ok")}',
     'public/index.html': 'built',
   })
   const manifest = {
-    entrypoint: 'worker.js',
+    entrypoint: 'index.js',
     compatibilityDate: '2026-10-01',
-    modules: [{ name: 'worker.js', type: 'esm', path: 'worker.js' }],
+    modules: [{ name: 'index.js', type: 'esm', path: 'worker.js' }],
     assetsDirectory: 'public',
   }
   const file = join(root, 'deploy.json')
+  const invalidManifests = [
+    {},
+    { ...manifest, compatibilityDate: 'private-detail' },
+    { ...manifest, modules: [] },
+    { ...manifest, modules: Array(101).fill(manifest.modules[0]) },
+    { ...manifest, entrypoint: 'worker.js' }, // The local path is not the module name.
+    { ...manifest, modules: [{ ...manifest.modules[0], type: 'text' }] },
+  ]
   const invalidPaths = [
     { assetsDirectory: '.' },
     { assetsDirectory: 'public/../../private-detail' },
@@ -961,6 +974,7 @@ test.skipIf(process.platform === 'win32')('invalid JSON and explicit manifest pa
   for (const [content, reason] of [
     ['{"private-detail":', 'manifest_invalid'],
     ['\uFEFF\uFEFF' + JSON.stringify(manifest), 'manifest_invalid'],
+    ...invalidManifests.map((input) => [JSON.stringify(input), 'manifest_invalid']),
     ...invalidPaths.map((change) => [
       JSON.stringify({ ...manifest, ...change }),
       'files_outside_workspace',

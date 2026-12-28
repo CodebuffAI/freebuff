@@ -1153,6 +1153,22 @@ ${SITE_PUBLISH_ASSET_CHECK}
     if (text !== undefined) {
       try { manifest = JSON.parse(text); }
       catch { throw safeError('Invalid deploy manifest. Fix the JSON in ' + manifestFile + ' and publish again.'); }
+      // The build can rewrite the manifest after project detection. Both
+      // bundlers need these fields even when the project also has a valid
+      // Wrangler config. Match the upload name, never the local filename.
+      const problems = [];
+      if (typeof manifest?.entrypoint !== 'string')
+        problems.push('Set entrypoint to the name of an ESM module.');
+      if (typeof manifest?.compatibilityDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(manifest.compatibilityDate))
+        problems.push('Set compatibilityDate to a YYYY-MM-DD date.');
+      const modules = manifest?.modules;
+      if (!Array.isArray(modules) || modules.length < 1 || modules.length > 100)
+        problems.push('List 1 to 100 entries in the modules array.');
+      else if (typeof manifest.entrypoint === 'string' &&
+          !modules.some(m => m?.type === 'esm' && m.name === manifest.entrypoint))
+        problems.push('Set entrypoint to the name of a module with type "esm". Use the module name even if its file path differs.');
+      if (problems.length)
+        throw safeError('Invalid deploy manifest in ' + manifestFile + '. ' + problems.join(' '));
     }
     const outside = path => {
       // Absolute aliases may resolve inside the checkout on this computer.
