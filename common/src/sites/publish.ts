@@ -1180,6 +1180,19 @@ ${SITE_PUBLISH_ASSET_CHECK}
       else if (typeof manifest.entrypoint === 'string' &&
           !modules.some(m => m?.type === 'esm' && m.name === manifest.entrypoint))
         problems.push('Set entrypoint to the name of a module with type "esm". Use the module name even if its file path differs.');
+      // A module name identifies the upload. Never infer a local file from
+      // it or from a cache key when the source path is missing.
+      if (manifest?.assetsDirectory !== undefined && typeof manifest.assetsDirectory !== 'string')
+        problems.push('Set assetsDirectory to a folder path or omit it.');
+      if (manifest?.cache !== undefined && (manifest.runtime !== 'opennext' ||
+          !Array.isArray(manifest.cache) || manifest.cache.length > 1000))
+        problems.push('Only OpenNext manifests can include cache, an array of up to 1000 entries.');
+      for (const field of ['modules', 'cache']) {
+        const entries = manifest?.[field];
+        if (!Array.isArray(entries)) continue;
+        const index = entries.findIndex(entry => typeof entry?.path !== 'string');
+        if (index !== -1) problems.push('Set ' + field + '[' + index + '].path to a build file path.');
+      }
       if (problems.length)
         throw safeError('Invalid deploy manifest in ' + manifestFile + '. ' + problems.join(' '));
     }

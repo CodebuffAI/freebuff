@@ -964,6 +964,11 @@ test.skipIf(process.platform === 'win32')('invalid manifest fields and paths out
     { ...manifest, modules: Array(101).fill(manifest.modules[0]) },
     { ...manifest, entrypoint: 'worker.js' }, // The local path is not the module name.
     { ...manifest, modules: [{ ...manifest.modules[0], type: 'text' }] },
+    { ...manifest, modules: [...manifest.modules, { name: 'data.txt', type: 'text' }] },
+    { ...manifest, assetsDirectory: ['private-detail'] },
+    { ...manifest, cache: [] },
+    { ...manifest, runtime: 'opennext', cache: {} },
+    { ...manifest, runtime: 'opennext', cache: [{ key: `incremental-cache/build/${'a'.repeat(64)}.cache`, path: null }] },
   ]
   const invalidPaths = [
     { assetsDirectory: '.' },
