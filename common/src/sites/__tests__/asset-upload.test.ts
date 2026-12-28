@@ -455,6 +455,21 @@ test('missing files fit around large assets without spending an upload per file'
   expect(siteMissingAssetChunks(separate)).toEqual(separate.map((file) => [file]))
 })
 
+test('equal read counts can still put a publish over the upload allowance', () => {
+  // The check plus 16 alternating pairs exceeds 15 requests per minute.
+  // Grouping the small files leaves room to send pairs of large files.
+  const files = Array.from({ length: 32 }, (_, i) => ({
+    path: '/media/' + i,
+    size: (i % 2 ? 12 : 2) * MiB,
+  }))
+  const uploads = siteMissingAssetChunks(Object.freeze(files))
+  expect(uploads).toHaveLength(12)
+  expect(uploads.flatMap(siteUploadChunks)).toHaveLength(16)
+  expect(uploads.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
+    [...files].sort((a, b) => a.path.localeCompare(b.path)),
+  )
+})
+
 test('small files do not use up the upload allowance before the larger files fit', () => {
   // A manifest check and 15 uploads exceed the 15-request minute. The
   // small files alone fill three requests when packed in manifest order.

@@ -93,23 +93,6 @@ export function siteUploadChunks<T extends { path: string; size: number }>(
   return chunks
 }
 
-/**
- * Each missing-file upload opens its own Cloudflare session. A large file
- * between two small files can force three sessions when two would do.
- * Only the staging order is flexible. Keep the manifest and inline reads
- * in their original order and never add a request to an existing plan.
- */
-function missingAssetReads<T extends { path: string; size: number }>(
-  files: readonly T[],
-): T[][] {
-  const ordered = siteUploadChunks(files)
-  if (ordered.length < 3) return ordered
-
-  // Apply the same path, count and decoded byte limits to both candidates.
-  const candidate = siteUploadChunks(packBySize(files, SITE_UPLOAD_TARGET_BYTES))
-  return candidate.length < ordered.length ? candidate : ordered
-}
-
 // Start with the largest remaining item and fill the space with smaller
 // ones. Sorting once and taking from either end bounds work for 20k files.
 // The caller checks the count and path budgets before accepting this order.
@@ -134,17 +117,19 @@ function packBySize<T extends { size: number }>(
   return packed
 }
 
-/**
- * Each upload opens a separate hosting session. Combine whole reads first.
- * When a large read separates two that fit together, try packing
- * the reads by size too. Keep the existing order unless it costs a request.
- */
-export function siteMissingAssetChunks<T extends { path: string; size: number }>(
-  files: readonly T[],
-): T[][] {
-  const reads = missingAssetReads(files)
-  if (reads.length < 2) return reads
+function readCount(uploads: { path: string; size: number }[][]) {
+  return uploads.reduce(
+    (sum, upload) => sum + siteUploadChunks(upload).length,
+    0,
+  )
+}
 
+// Combine whole reads first. When a large read separates two that fit
+// together, try packing the reads by size too.
+function uploadsForReads<T extends { path: string; size: number }>(
+  reads: T[][],
+  minimum: number,
+): T[][] {
   const groups = reads.map((read) => ({
     files: read,
     size: read.reduce((sum, file) => sum + file.size, 0),
@@ -158,46 +143,76 @@ export function siteMissingAssetChunks<T extends { path: string; size: number }>
     return packed.length < adjacent.length ? packed : adjacent
   }
   const preferred = plan(PREFERRED_UPLOAD_BYTES)
-  const total = groups.reduce((sum, group) => sum + group.size, 0)
-  if (preferred.length <= Math.ceil(total / SITE_UPLOAD_CHUNK_BYTES))
-    return preferred
+  if (preferred.length <= minimum) return preferred
 
   // At 25 MiB, base64 plus 1,000 files and 32 KiB of paths still fits
   // the 36 MiB JSON cap. Don't trade an upload for extra VM commands.
   const full = plan(SITE_UPLOAD_CHUNK_BYTES)
-  const readCount = (uploads: T[][]) =>
-    uploads.reduce((sum, upload) => sum + siteUploadChunks(upload).length, 0)
-  const best =
-    full.length < preferred.length && readCount(full) <= readCount(preferred)
-      ? full
-      : preferred
+  return full.length < preferred.length &&
+    readCount(full) <= readCount(preferred)
+    ? full
+    : preferred
+}
+
+/**
+ * Each missing-file upload opens a separate hosting session. Only the
+ * staging order is flexible. Keep the manifest and inline reads unchanged.
+ */
+export function siteMissingAssetChunks<
+  T extends { path: string; size: number },
+>(files: readonly T[]): T[][] {
+  const ordered = siteUploadChunks(files)
+  if (ordered.length < 2) return ordered
+  const total = files.reduce((sum, file) => sum + file.size, 0)
+  const paths = files.reduce(
+    (sum, file) => sum + Buffer.byteLength(file.path),
+    0,
+  )
+  const byCountOrPath = Math.max(
+    files.length / SITE_UPLOAD_CHUNK_FILES,
+    paths / SITE_UPLOAD_CHUNK_PATH_BYTES,
+  )
+  const minimum = Math.ceil(
+    Math.max(byCountOrPath, total / SITE_UPLOAD_CHUNK_BYTES),
+  )
+  if (ordered.length <= minimum) return ordered
+  const packed =
+    ordered.length >= 3
+      ? siteUploadChunks(packBySize(files, SITE_UPLOAD_TARGET_BYTES))
+      : undefined
+  const reads = packed && packed.length < ordered.length ? packed : ordered
+  let best = uploadsForReads(reads, minimum)
+  if (best.length <= minimum) return best
 
   // Thousands of tiny files can fill the count or path budget while
   // larger files fill separate reads by bytes. Estimate the read count
   // and distribute large files across those reads, then check all three
   // limits again. Each resulting read is one upload, so beating the
   // existing upload count also saves VM commands.
-  const paths = groups.reduce((sum, group) => sum + group.paths, 0)
-  if (
-    files.length <= SITE_UPLOAD_CHUNK_FILES &&
-    paths <= SITE_UPLOAD_CHUNK_PATH_BYTES
-  )
-    return best
   const stride = Math.ceil(
-    Math.max(
-      files.length / SITE_UPLOAD_CHUNK_FILES,
-      paths / SITE_UPLOAD_CHUNK_PATH_BYTES,
-      total / SITE_UPLOAD_TARGET_BYTES,
-    ),
+    Math.max(byCountOrPath, total / SITE_UPLOAD_TARGET_BYTES),
   )
-  if (stride >= best.length) return best
-  const sorted = [...files].sort((a, b) => b.size - a.size)
-  const spread: T[] = []
-  for (let i = 0; i < stride; i++) {
-    for (let j = i; j < sorted.length; j += stride) spread.push(sorted[j]!)
+  if (byCountOrPath > 1 && stride < best.length) {
+    const sorted = [...files].sort((a, b) => b.size - a.size)
+    const spread: T[] = []
+    for (let i = 0; i < stride; i++) {
+      for (let j = i; j < sorted.length; j += stride) spread.push(sorted[j]!)
+    }
+    const balanced = siteUploadChunks(spread)
+    if (balanced.length < best.length) best = balanced
   }
-  const balanced = siteUploadChunks(spread)
-  return balanced.length < best.length ? balanced : best
+
+  // Two orders can take the same number of reads yet group differently
+  // into uploads. Compare the actual VM commands after combining reads.
+  if (best.length > minimum && packed?.length === ordered.length) {
+    const alternative = uploadsForReads(packed, minimum)
+    if (
+      alternative.length < best.length &&
+      readCount(alternative) <= readCount(best)
+    )
+      return alternative
+  }
+  return best
 }
 
 function combineReads<T>(
