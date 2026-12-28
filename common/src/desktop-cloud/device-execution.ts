@@ -122,6 +122,8 @@ export const deviceExecutionContext = z
     /** Honours `harness_start`'s `serviceTier` for Codex inference speed (`fast` | `ultrafast`). */
     codexServiceTier: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
+    /** Answers `harness_list`: the CLIs this computer can run now, for a phone's picker (device-harnesses.ts). */
+    harnessList: z.literal(true).optional(),
     /** Answers `local_mcp_call` and publishes its local MCP servers (local-mcp.ts). Desktop's
      * account-wide local MCP connection registers with only this; it is no folder's binding. */
     localMcp: z.literal(true).optional(),
@@ -720,6 +722,8 @@ export const deviceRequest = z.union([
   z.object({ method: z.literal('cloud_upload'), workspaceId: z.uuid() }).strict(),
   // Only Desktop can choose the directory. The draft id makes creation repeatable.
   z.object({ method: z.literal('blank_project'), draftId: z.uuid(), name: z.string().trim().min(1).max(100) }).strict(),
+  // The computer's CLIs, sign-ins and models as its own picker reads them. Read-only, never journaled.
+  z.object({ method: z.literal('harness_list') }).strict(),
   deviceAgenticOfferFactsRequest,
   deviceSponsoredExecRequest,
   deviceGitHubRequest,
@@ -838,6 +842,7 @@ export const deviceCapabilities = z
     codexServiceTier: z.literal(true).optional(),
     antigravityHarness: z.literal(true).optional(),
     githubConnect: z.literal(true).optional(),
+    harnessList: z.literal(true).optional(),
     localMcp: z.literal(true).optional(),
     previousDevices: z.literal(true).optional(),
     /** Accepts a wake with a payload (`{workspaceId, source, dedupeKey, body}`). */

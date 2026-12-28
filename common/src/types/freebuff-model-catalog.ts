@@ -311,8 +311,8 @@ export const freebuffModelCatalogSchema = z.object({
    *  parses, so a catalog from an older build does, and reads as `option`. */
   ultraEffort: z.enum(['option', 'default']).optional(),
   /** False on a phone's read while `FREEBUFF_APP_MODEL_PICKER`
-   *  (constants/freebuff-model-picker.ts) is off: the iOS and Android apps
-   *  draw no Freebuff model picker. Web ignores it. Absent: the apps follow `hideModelPicker`. */
+   *  (constants/freebuff-model-picker.ts) is off. The apps follow this and
+   *  `hideModelPicker` unless `planModelPicker` grants subscriber choice. */
   appModelPicker: z.boolean().optional(),
   /** `cost_ladder_2026_12`'s `cost_ladder` arm (constants/freebuff-cost-
    *  ladder.ts): Freebuff Web and hosted Desktop draw one slider of these
