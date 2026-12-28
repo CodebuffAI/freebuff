@@ -649,6 +649,9 @@ export type HostedWorkspaceHost = {
      * (`worktreeFork`). `chatId` is the fork's id, kept across retries. Answered in `forked`.
      */
     fork?: { chatId: string }
+    /** No chat yet: have a worktree of the project ready for the new Cloud chat being written. Sent only
+     * when discovery answered `supportsPrepareWorktree`; answered as discovery is, without waiting. */
+    prepareWorktree?: true
   }): Promise<{
     /** `remote`: the chat runs on another of the account's computers, which is awake. */
     location: 'local' | 'worktree' | 'cloud' | 'remote'
@@ -675,6 +678,8 @@ export type HostedWorkspaceHost = {
     forked?: { chat: import('./history').CloudHistoryChat; projectId: string }
     supportsWorktreeSourceBranch?: boolean
     supportsWorktreeTitle?: boolean
+    /** `prepareWorktree` works in this project. Older builds omit it. */
+    supportsPrepareWorktree?: true
     /**
      * A new chat's first turn may run read-only on this computer while the chat moves to Cloud
      * (warmup.ts): the move tolerates that turn. Older builds omit it and need the move first.

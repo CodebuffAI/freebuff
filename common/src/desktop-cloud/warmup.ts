@@ -2,20 +2,34 @@
 // Cloud (docs/cloud-moving-chats.md, "Warm-up"). Desktop enforces the read-only tools; Cloud
 // decides when the turn moves. Shared so both sides speak the same refusal.
 
-/** What the model gets back for a refused tool while Cloud is still starting. */
+/**
+ * What the model gets back for a tool that needs the sandbox before there is one: in a warm-up, in a
+ * hosted Codex or Claude Code (hosted-cli/vm-executor.ts) and in the Freebuff agent (agent.ts).
+ */
 export const WARMUP_REFUSAL =
+  'The cloud sandbox is still being created and will be ready shortly. This tool has NOT run: until ' +
+  'the sandbox is ready you can only read and search the project. This is a startup delay, not a ' +
+  'permission problem or a failure. Keep reading or planning, then try this tool again in a few ' +
+  'seconds. Do not end the task or report it as blocked because of this.'
+
+/** The answer Desktops before 2026-12-28 give. */
+const WARMUP_REFUSAL_BEFORE =
   'Cloud workspace startup is still in progress. This tool has NOT run yet. This is a temporary ' +
   'startup delay, not a permission denial or a task failure. The tool will be available after ' +
   'the workspace is ready. Continue reading or inspecting, then retry this tool in a few seconds. ' +
   'Do not end the task or report that permissions blocked it; Freebuff will continue the run in Cloud.'
 
+/** Whether a tool failed only because there is no sandbox yet, whichever Desktop says so. */
+export const isWarmupRefusal = (error: unknown) =>
+  error instanceof Error && (error.message === WARMUP_REFUSAL || error.message === WARMUP_REFUSAL_BEFORE)
+
 /** Appended to the warm-up agent's instructions, in every harness. */
-export const WARMUP_GUIDANCE = `This task runs in a cloud workspace that is still starting. Until it is ready you can only read and search. Tools that write return "this cloud workspace is still starting": that is not a failure. Keep reading, then try the change again. Do not end your turn because of it.`
+export const WARMUP_GUIDANCE = `This task runs in a cloud sandbox that is still being created. Until it is ready you can only read and search. A tool that changes something or runs a program answers that the sandbox is still being created: that is not a failure. Keep reading, then try the change again. Do not end your turn because of it.`
 
 /** What a refused tool answers once the turn is moving to Cloud: the model never runs on. */
 export const WARMUP_MOVED = 'This step continues in the cloud workspace, which is ready now.'
 
-/** How long a refused tool waits for Cloud before the agent hears WARMUP_REFUSAL. */
+/** How long a tool that needs the sandbox waits for it before the agent hears WARMUP_REFUSAL. */
 export const WARMUP_HOLD_MS = 15_000
 
 /**
