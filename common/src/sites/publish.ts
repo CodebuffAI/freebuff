@@ -746,9 +746,12 @@ export async function publishSite(options: {
         error.code === 'site_prepare_failed' ||
         error.code === 'next_prepare_failed'
       // The same limit used to surface only when bundling for deployment.
-      // Keep the refusal and never auto-repair or drop the oversized file.
-      if (prepare && sitePublishFailureReason(error.message) === 'files_asset_bytes')
-        return fail(error.message, 'deploy_rejected', 'files_asset_bytes')
+      // Keep these file refusals out of automatic repair even when caught early.
+      if (prepare) {
+        const reason = sitePublishFailureReason(error.message)
+        if (reason === 'files_asset_bytes' || reason === 'files_outside_workspace')
+          return fail(error.message, 'deploy_rejected', reason)
+      }
       // A refusal's (or a lost connection's) own code: the message alone reads as `other`.
       // Reading the build's files (no server code) says which check refused them,
       // which the code alone cannot: every one of them is `invalid_site_request`.
@@ -1121,6 +1124,36 @@ ${SITE_PUBLISH_ASSET_CHECK}
   };
 
   if (kind === 'manifest') {
+    // A first publish can create a site and storage before the bundler
+    // sees these paths. Inspect only the finished root manifest, never its
+    // targets. Leave links, unreadable files and full validation to bundling.
+    const readManifest = async () => {
+      if (!constants.O_NOFOLLOW) return;
+      const path = join(project, manifestFile);
+      if (!(await lstat(path)).isFile()) return;
+      const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      try {
+        const stat = await file.stat();
+        if (!stat.isFile() || stat.size > 512 * 1024) return;
+        const bytes = Buffer.alloc(stat.size + 1);
+        const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+        if (bytesRead === stat.size) return JSON.parse(bytes.toString('utf8', 0, bytesRead));
+      } finally { await file.close(); }
+    };
+    const manifest = await readManifest().catch(() => undefined);
+    const outside = path => {
+      // Absolute aliases may resolve inside the checkout on this computer.
+      if (typeof path !== 'string' || isAbsolute(path)) return false;
+      const target = resolve(project, path);
+      return target === project || !within(project, target);
+    };
+    if (outside(manifest?.assetsDirectory))
+      throw safeError('Site files must be inside this workspace. Set assetsDirectory to a dedicated public output folder below the project root.');
+    for (const field of ['modules', 'cache']) {
+      const entries = manifest?.[field];
+      if (Array.isArray(entries) && entries.some(entry => outside(entry?.path)))
+        throw safeError('Site files must be inside this workspace. Check the paths in the manifest’s ' + field + ' list. Each must point to a build file inside the project.');
+    }
     await log.close(); log = undefined;
     emit({ kind, manifestPath: manifestFile, storage: await declaredStorage(), logPath });
   } else if (kind === 'static') {

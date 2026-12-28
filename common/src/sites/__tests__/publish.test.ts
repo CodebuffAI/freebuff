@@ -939,6 +939,45 @@ test('a static site is prepared from public files only and passes the upload che
   expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('/freebuff-sites-build/')
 })
 
+test.skipIf(process.platform === 'win32')('explicit manifest paths outside the workspace stop Publish before provisioning', async () => {
+  const root = await project({
+    'worker.js': 'export default {fetch: () => new Response("ok")}',
+    'public/index.html': 'built',
+  })
+  const manifest = {
+    entrypoint: 'worker.js',
+    compatibilityDate: '2026-10-01',
+    modules: [{ name: 'worker.js', type: 'esm', path: 'worker.js' }],
+    assetsDirectory: 'public',
+  }
+  const file = join(root, 'deploy.json')
+  for (const change of [
+    { assetsDirectory: '.' },
+    { assetsDirectory: 'public/../../private-detail' },
+    { modules: [{ ...manifest.modules[0], path: '../private-detail.js' }] },
+    { runtime: 'opennext', cache: [{ key: `incremental-cache/build/${'a'.repeat(64)}.cache`, path: '../private-detail.json' }] },
+  ]) {
+    await writeFile(file, JSON.stringify({ ...manifest, ...change }))
+    const result = await publishSite({
+      environment: 'production',
+      prepare: () => prepareSiteLocally(root),
+      tool: async () => { throw new Error('Unexpected deployment') },
+      onEvent: () => {},
+    })
+    expect(result).toMatchObject({
+      type: 'error',
+      code: 'deploy_rejected',
+      reason: 'files_outside_workspace',
+    })
+    expect(sitePublishAutoFixable(result)).toBe(false)
+    expect(JSON.stringify(result)).not.toContain('private-detail')
+  }
+  await writeFile(file, JSON.stringify({ ...manifest, assetsDirectory: 'build/../public' }))
+  const prepared = await prepareSiteLocally(root)
+  const bundle = await bundleSite(root, prepared.manifestPath!)
+  expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
+})
+
 test('oversized public files stop a first publish before staging or provisioning, without an automatic repair', async () => {
   const root = await project({ 'index.html': 'hi', 'media/clip.mp4': '' })
   const clip = join(root, 'media/clip.mp4')
