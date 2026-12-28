@@ -38,6 +38,32 @@ test('history preserves an old creative and its cards while expired click links 
   expect(ad.clickUrl).toBe('/api/ads/first-party/click/token')
 })
 
+test('web replay opens native first-party destinations without spending the phone’s click token', () => {
+  for (const placementId of [
+    'Inline-After-Buffy-iOS',
+    'Inline-After-Buffy-Android',
+  ]) {
+    const phone = buffyHistoryAdSchema.parse({ ...ad, placementId })
+    const replay = buffyHistoryAdLinks(phone, phone.savedAt + 1)
+    expect(replay.clickUrl).toBe(phone.url)
+    expect(replay.cards?.[0]?.clickUrl).toBe(phone.cards![0]!.url)
+    expect(phone.clickUrl).toBe(ad.clickUrl)
+
+    const gravity = {
+      ...phone,
+      provider: 'gravity' as const,
+      clickUrl: 'https://freebuff.com/api/gravity/click/token',
+      cards: undefined,
+    }
+    expect(buffyHistoryAdLinks(gravity, phone.savedAt + 1).clickUrl).toBe(
+      gravity.clickUrl,
+    )
+    expect(
+      buffyHistoryAdLinks(gravity, phone.savedAt + 86_400_000).clickUrl,
+    ).toBe(gravity.url)
+  }
+})
+
 test('first-party images survive a history write and replay, only in image fields', () => {
   const image =
     '/api/ads/first-party/creative-image/123e4567-e89b-42d3-a456-426614174000'

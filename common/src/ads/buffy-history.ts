@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { BUFFY_PLACEMENT_SOURCES } from './buffy-placements'
 import { BUFFY_BUBBLE_WEB_PLACEMENTS } from './buffy-bubble'
+import { isMobileAdPlacement } from './mobile-placements'
 
 /** A bounded creative snapshot, never a provider iframe or executable render specification. */
 const url = z
@@ -79,13 +80,16 @@ export const buffyHistoryAdSchema = buffyHistoryAdInputSchema.safeExtend({
 export type BuffyHistoryAd = z.infer<typeof buffyHistoryAdSchema>
 export type SavedBuffyAd = { ad: BuffyHistoryAd; created: boolean }
 
-/** The message never expires. Only its temporary tracking capability does. */
+/** Web and hosted Desktop can open saved destinations, but only the originating
+ * app can redeem a native first-party click. Gravity links work across devices. */
 export function buffyHistoryAdLinks(
   ad: BuffyHistoryAd,
   now = Date.now(),
 ): BuffyHistoryAd {
   const trackingMs = (ad.provider === 'first_party' ? 72 : 24) * 60 * 60_000
-  if (now - ad.savedAt < trackingMs) return ad
+  const nativeClick =
+    ad.provider === 'first_party' && isMobileAdPlacement(ad.placementId)
+  if (!nativeClick && now - ad.savedAt < trackingMs) return ad
   return {
     ...ad,
     clickUrl: ad.url,
