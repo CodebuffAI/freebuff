@@ -93,14 +93,17 @@ export function siteUploadChunks<T extends { path: string; size: number }>(
   return chunks
 }
 
-// Start with the largest remaining item and fill the space with smaller
-// ones. Sorting once and taking from either end bounds work for 20k files.
+function smallestFirst<T extends { size: number }>(items: readonly T[]) {
+  return [...items].sort((a, b) => a.size - b.size)
+}
+
+// Take items from either end of an ascending list, filling the space
+// around the largest remaining item with smaller ones.
 // The caller checks the count and path budgets before accepting this order.
-function packBySize<T extends { size: number }>(
-  items: readonly T[],
+function packSorted<T extends { size: number }>(
+  bySize: readonly T[],
   limit: number,
 ): T[] {
-  const bySize = [...items].sort((a, b) => a.size - b.size)
   const packed: T[] = []
   let low = 0
   let high = bySize.length - 1
@@ -139,7 +142,7 @@ function uploadsForReads<T extends { path: string; size: number }>(
     const adjacent = combineReads(groups, limit)
     // If all reads could fit together, the first pass would already do it.
     if (adjacent.length < 3) return adjacent
-    const packed = combineReads(packBySize(groups, limit), limit)
+    const packed = combineReads(packSorted(smallestFirst(groups), limit), limit)
     return packed.length < adjacent.length ? packed : adjacent
   }
   const preferred = plan(PREFERRED_UPLOAD_BYTES)
@@ -163,23 +166,27 @@ export function siteMissingAssetChunks<
 >(files: readonly T[]): T[][] {
   const ordered = siteUploadChunks(files)
   if (ordered.length < 2) return ordered
-  const total = files.reduce((sum, file) => sum + file.size, 0)
-  const paths = files.reduce(
-    (sum, file) => sum + Buffer.byteLength(file.path),
-    0,
-  )
+  let total = 0
+  let paths = 0
+  let large = 0
+  for (const file of files) {
+    total += file.size
+    paths += Buffer.byteLength(file.path)
+    // Two files larger than half the upload limit can never share a request.
+    if (file.size > SITE_UPLOAD_CHUNK_BYTES / 2) large++
+  }
   const byCountOrPath = Math.max(
     files.length / SITE_UPLOAD_CHUNK_FILES,
     paths / SITE_UPLOAD_CHUNK_PATH_BYTES,
   )
   const minimum = Math.ceil(
-    Math.max(byCountOrPath, total / SITE_UPLOAD_CHUNK_BYTES),
+    Math.max(byCountOrPath, total / SITE_UPLOAD_CHUNK_BYTES, large),
   )
   if (ordered.length <= minimum) return ordered
+  const ascending = ordered.length >= 3 ? smallestFirst(files) : undefined
   const packed =
-    ordered.length >= 3
-      ? siteUploadChunks(packBySize(files, SITE_UPLOAD_TARGET_BYTES))
-      : undefined
+    ascending &&
+    siteUploadChunks(packSorted(ascending, SITE_UPLOAD_TARGET_BYTES))
   const reads = packed && packed.length < ordered.length ? packed : ordered
   let best = uploadsForReads(reads, minimum)
   if (best.length <= minimum) return best
@@ -202,16 +209,20 @@ export function siteMissingAssetChunks<
     if (balanced.length < best.length) best = balanced
   }
 
-  // Two orders can take the same number of reads yet group differently
-  // into uploads. Compare the actual VM commands after combining reads.
-  if (best.length > minimum && packed?.length === ordered.length) {
-    const alternative = uploadsForReads(packed, minimum)
+  // Filling reads around the largest files can leave many reads too
+  // large to pair. Reuse the sorted files to try the smallest first.
+  // Compare the actual VM commands after combining reads in each order.
+  const consider = (candidate: T[][]) => {
+    const alternative = uploadsForReads(candidate, minimum)
     if (
       alternative.length < best.length &&
       readCount(alternative) <= readCount(best)
     )
-      return alternative
+      best = alternative
   }
+  if (best.length > minimum && packed?.length === ordered.length)
+    consider(packed)
+  if (best.length > minimum && ascending) consider(siteUploadChunks(ascending))
   return best
 }
 
