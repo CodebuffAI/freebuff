@@ -1068,7 +1068,8 @@ export class SitesClient {
           .strict()
           .parse(raw)
         return await this.request(
-          '',
+          // Keep the strict project body compatible with older servers.
+          mode === 'publish' ? '?forPublish=1' : '',
           'POST',
           { id: args.siteId, name: args.name },
           undefined,
