@@ -376,6 +376,7 @@ test('a refused read of the build’s own files names the check that refused it'
       (error: Error) => sitePublishFailureReason(error.message),
     )
   expect(await read({ 'worker.js': worker, 'manifest.json': manifest, 'public/index.html': 'hi' })).toBe('bundled')
+  expect(await read({ 'worker.js': worker, 'manifest.json': '\uFEFF' + manifest, 'public/index.html': 'hi' })).toBe('bundled')
   expect(await read({ 'worker.js': worker, 'manifest.json': manifest, 'public/app.js.map': '{}' })).toBe('files_private')
   expect(await read({ 'manifest.json': manifest, 'public/index.html': 'hi' })).toBe('files_not_found')
   expect(await read({ 'manifest.json': '{' })).toBe('manifest_invalid')
@@ -939,7 +940,7 @@ test('a static site is prepared from public files only and passes the upload che
   expect(await readFile(join(root, '.gitignore'), 'utf8')).toContain('/freebuff-sites-build/')
 })
 
-test.skipIf(process.platform === 'win32')('explicit manifest paths outside the workspace stop Publish before provisioning', async () => {
+test.skipIf(process.platform === 'win32')('invalid JSON and explicit manifest paths outside the workspace stop Publish before provisioning', async () => {
   const root = await project({
     'worker.js': 'export default {fetch: () => new Response("ok")}',
     'public/index.html': 'built',
@@ -951,13 +952,21 @@ test.skipIf(process.platform === 'win32')('explicit manifest paths outside the w
     assetsDirectory: 'public',
   }
   const file = join(root, 'deploy.json')
-  for (const change of [
+  const invalidPaths = [
     { assetsDirectory: '.' },
     { assetsDirectory: 'public/../../private-detail' },
     { modules: [{ ...manifest.modules[0], path: '../private-detail.js' }] },
     { runtime: 'opennext', cache: [{ key: `incremental-cache/build/${'a'.repeat(64)}.cache`, path: '../private-detail.json' }] },
+  ]
+  for (const [content, reason] of [
+    ['{"private-detail":', 'manifest_invalid'],
+    ['\uFEFF\uFEFF' + JSON.stringify(manifest), 'manifest_invalid'],
+    ...invalidPaths.map((change) => [
+      JSON.stringify({ ...manifest, ...change }),
+      'files_outside_workspace',
+    ]),
   ]) {
-    await writeFile(file, JSON.stringify({ ...manifest, ...change }))
+    await writeFile(file, content)
     const result = await publishSite({
       environment: 'production',
       prepare: () => prepareSiteLocally(root),
@@ -967,15 +976,17 @@ test.skipIf(process.platform === 'win32')('explicit manifest paths outside the w
     expect(result).toMatchObject({
       type: 'error',
       code: 'deploy_rejected',
-      reason: 'files_outside_workspace',
+      reason,
     })
     expect(sitePublishAutoFixable(result)).toBe(false)
     expect(JSON.stringify(result)).not.toContain('private-detail')
   }
-  await writeFile(file, JSON.stringify({ ...manifest, assetsDirectory: 'build/../public' }))
-  const prepared = await prepareSiteLocally(root)
-  const bundle = await bundleSite(root, prepared.manifestPath!)
-  expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
+  for (const prefix of ['', '\uFEFF']) {
+    await writeFile(file, prefix + JSON.stringify({ ...manifest, assetsDirectory: 'build/../public' }))
+    const prepared = await prepareSiteLocally(root)
+    const bundle = await bundleSite(root, prepared.manifestPath!)
+    expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
+  }
 })
 
 test('oversized public files stop a first publish before staging or provisioning, without an automatic repair', async () => {

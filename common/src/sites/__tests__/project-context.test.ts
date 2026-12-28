@@ -159,13 +159,16 @@ describe('Sites compatibility hints', () => {
       compatibilityDate: '2026-10-01',
       modules: [{ name: 'index.js', type: 'esm', path: './worker.js' }],
     }
-    expect(
-      detectSiteCompatibility({
-        files: [],
-        manifestJson: JSON.stringify(manifest),
-      }).compatible,
-    ).toBe(true)
+    for (const prefix of ['', '\uFEFF'])
+      expect(
+        detectSiteCompatibility({
+          files: [],
+          manifestJson: prefix + JSON.stringify(manifest),
+        }).compatible,
+      ).toBe(true)
     for (const manifestJson of [
+      '\uFEFF\uFEFF' + JSON.stringify(manifest),
+      '\uFEFF' + JSON.stringify(manifest).padEnd(SITE_DETECTION_MAX_BYTES),
       JSON.stringify({ ...manifest, entrypoint: 'missing.js' }),
       JSON.stringify({ ...manifest, modules: [] }),
       JSON.stringify({ ...manifest, compatibilityDate: 'invalid' }),

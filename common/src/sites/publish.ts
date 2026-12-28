@@ -745,11 +745,14 @@ export async function publishSite(options: {
       const prepare =
         error.code === 'site_prepare_failed' ||
         error.code === 'next_prepare_failed'
-      // The same limit used to surface only when bundling for deployment.
-      // Keep these file refusals out of automatic repair even when caught early.
+      // Keep the bundler's classification and repair policy for early refusals.
       if (prepare) {
         const reason = sitePublishFailureReason(error.message)
-        if (reason === 'files_asset_bytes' || reason === 'files_outside_workspace')
+        if (
+          reason === 'files_asset_bytes' ||
+          reason === 'files_outside_workspace' ||
+          reason === 'manifest_invalid'
+        )
           return fail(error.message, 'deploy_rejected', reason)
       }
       // A refusal's (or a lost connection's) own code: the message alone reads as `other`.
@@ -1137,10 +1140,20 @@ ${SITE_PUBLISH_ASSET_CHECK}
         if (!stat.isFile() || stat.size > 512 * 1024) return;
         const bytes = Buffer.alloc(stat.size + 1);
         const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-        if (bytesRead === stat.size) return JSON.parse(bytes.toString('utf8', 0, bytesRead));
+        if (bytesRead !== stat.size) return;
+        const data = bytes.subarray(0, bytesRead);
+        // Cloud also accepts UTF-16/32 JSON. Leave other encodings to its
+        // byte reader. TextDecoder consumes a single leading UTF-8 BOM.
+        if (data.includes(0)) return;
+        return new TextDecoder('utf-8', { fatal: true }).decode(data);
       } finally { await file.close(); }
     };
-    const manifest = await readManifest().catch(() => undefined);
+    const text = await readManifest().catch(() => undefined);
+    let manifest;
+    if (text !== undefined) {
+      try { manifest = JSON.parse(text); }
+      catch { throw safeError('Invalid deploy manifest. Fix the JSON in ' + manifestFile + ' and publish again.'); }
+    }
     const outside = path => {
       // Absolute aliases may resolve inside the checkout on this computer.
       if (typeof path !== 'string' || isAbsolute(path)) return false;

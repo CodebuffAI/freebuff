@@ -278,7 +278,9 @@ export async function bundleSiteFiles(
   const path = await localPath(root, manifestPath)
   let input: unknown
   try {
-    input = JSON.parse((await readBounded(path, 512 * 1024)).toString('utf8'))
+    // Like Cloud's JSON byte reader, consume one leading UTF-8 byte order mark.
+    const bytes = await readBounded(path, 512 * 1024)
+    input = JSON.parse(new TextDecoder().decode(bytes))
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
     // The parser's message quotes the file; say only that it is not JSON.
