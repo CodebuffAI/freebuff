@@ -120,6 +120,28 @@ function packSorted<T extends { size: number }>(
   return packed
 }
 
+// Best fit decreasing: put each file into the fullest read with room.
+// This only proposes an order. siteUploadChunks still applies the count,
+// byte and path limits before we compare the cost of the two plans.
+function bestFitOrder<T extends { size: number }>(ascending: readonly T[]): T[] {
+  const reads: { room: number; files: T[] }[] = []
+  for (let i = ascending.length - 1; i >= 0; i--) {
+    const file = ascending[i]!
+    let best: (typeof reads)[number] | undefined
+    for (const read of reads) {
+      if (read.room >= file.size && (!best || read.room < best.room))
+        best = read
+    }
+    if (!best) {
+      best = { room: SITE_UPLOAD_TARGET_BYTES, files: [] }
+      reads.push(best)
+    }
+    best.files.push(file)
+    best.room -= file.size
+  }
+  return reads.flatMap((read) => read.files)
+}
+
 function readCount(uploads: { path: string; size: number }[][]) {
   return uploads.reduce(
     (sum, upload) => sum + siteUploadChunks(upload).length,
@@ -223,6 +245,9 @@ export function siteMissingAssetChunks<
   if (best.length > minimum && packed?.length === ordered.length)
     consider(packed)
   if (best.length > minimum && ascending) consider(siteUploadChunks(ascending))
+  // Searching every open read is quadratic. Check at most 32,640 file/read pairs.
+  if (best.length > minimum && ascending && ascending.length <= 256)
+    consider(siteUploadChunks(bestFitOrder(ascending)))
   return best
 }
 

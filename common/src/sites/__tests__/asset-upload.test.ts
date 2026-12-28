@@ -481,6 +481,19 @@ test('equal read counts can still put a publish over the upload allowance', () =
   expect(batches.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
     [...mixed].sort((a, b) => a.path.localeCompare(b.path)),
   )
+
+  // Fourteen sets of 3, 6 and 11 MiB took 18 uploads. Filling the paired
+  // 6s first leaves seven 11 MiB reads to combine with seven 14 MiB reads.
+  const media = Array.from({ length: 42 }, (_, i) => ({
+    path: '/clip/' + i,
+    size: [3, 6, 11][i % 3]! * MiB,
+  }))
+  const staged = siteMissingAssetChunks(Object.freeze(media))
+  expect(staged.length + 1).toBeLessThanOrEqual(15)
+  expect(staged.flatMap(siteUploadChunks).length).toBeLessThanOrEqual(21)
+  expect(staged.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
+    [...media].sort((a, b) => a.path.localeCompare(b.path)),
+  )
 })
 
 test('small files do not use up the upload allowance before the larger files fit', () => {
