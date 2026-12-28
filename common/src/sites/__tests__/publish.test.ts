@@ -1101,6 +1101,71 @@ test('a Vite app runs its build script and publishes dist as a single-page app',
   expect(bundle.spa).toBe(true)
 })
 
+// The original starter used an encoded URL as a disk path. Publishing must
+// preserve the sibling, the source script and the Worker alongside the client.
+test('a shipped starter in a folder with spaces stages only public client files', async () => {
+  const cleanup = `// Strips files the Sites uploader refuses (hidden files and source maps)
+// from the build output, so \`deploy.json\` can point straight at dist/.
+import { readdirSync, rmSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+
+function clean(dir) {
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name)
+    if (name.startsWith('.') || name.endsWith('.map')) {
+      rmSync(path, { recursive: true, force: true })
+      continue
+    }
+    if (statSync(path).isDirectory()) clean(path)
+  }
+}
+
+clean(new URL('../dist', import.meta.url).pathname)
+`
+  const scripts = { build: 'vite build && node scripts/postbuild.mjs' }
+  const pkg = { devDependencies: { vite: '8.3.0' }, scripts }
+  const manifest = {
+    entrypoint: 'index.js',
+    compatibilityDate: '2026-09-29',
+    modules: [{ name: 'index.js', type: 'esm', path: './dist/app/index.js' }],
+    assetsDirectory: './dist/client',
+    spa: true,
+    realtime: true,
+  }
+  const root = await project({
+    'My Site/package.json': JSON.stringify(pkg),
+    'My Site/scripts/postbuild.mjs': cleanup,
+    'My Site/deploy.json': JSON.stringify(manifest),
+    'My Site/node_modules/vite/package.json': JSON.stringify({
+      name: 'vite', bin: { vite: 'bin/vite.js' },
+    }),
+    'My Site/node_modules/vite/bin/vite.js': [
+      "const fs = require('node:fs')",
+      "fs.mkdirSync('dist/app',{recursive:true})",
+      "fs.mkdirSync('dist/client',{recursive:true})",
+      "fs.writeFileSync('dist/app/index.js','export default {}')",
+      "fs.writeFileSync('dist/client/index.html','built')",
+      "fs.writeFileSync('dist/client/app.js.map','private')",
+      "fs.writeFileSync('dist/client/.env','private')",
+    ].join('\n'),
+    'My%20Site/dist/keep.map': 'keep',
+  })
+  const site = join(root, 'My Site')
+  const prepared = await prepareSiteLocally(site)
+  const bundle = await bundleSite(site, prepared.manifestPath!)
+  expect(bundle).toMatchObject({ entrypoint: 'index.js', spa: true, realtime: true })
+  expect(bundle.modules[0].contentBase64).toBe(Buffer.from('export default {}').toString('base64'))
+  expect(bundle.assets?.map(asset => asset.path)).toEqual(['/index.html'])
+  expect(await readFile(join(site, 'scripts/postbuild.mjs'), 'utf8')).toBe(cleanup)
+  expect(await readFile(join(site, 'deploy.json'), 'utf8')).toBe(JSON.stringify(manifest))
+  expect(await readFile(join(site, 'dist/client/app.js.map'), 'utf8')).toBe('private')
+  expect(await readFile(join(root, 'My%20Site/dist/keep.map'), 'utf8')).toBe('keep')
+
+  await writeFile(join(site, 'scripts/postbuild.mjs'), cleanup + 'process.exit(1)\n')
+  const failure = await prepareSiteLocally(site).catch((error: Error) => sitePublishFailureReason(error.message))
+  expect(failure).toBe('postbuild_path')
+})
+
 test('an older starter cannot clean a different project with a URL-encoded name', async () => {
   const postbuild = (dir: string) => [
     "import { rmSync } from 'node:fs'",

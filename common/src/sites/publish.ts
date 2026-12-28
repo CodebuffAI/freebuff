@@ -789,6 +789,7 @@ export async function publishSite(options: {
 // TypeScript loader, dependencies, filesystem or credentials. It mirrors the
 // Next.js preparation program's output directory, log and safety rules.
 const SITE_PREPARATION_PROGRAM = String.raw`
+import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir, readdir, realpath, lstat, copyFile, open, rm } from 'node:fs/promises';
 import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { resolve, relative, join, dirname, basename, isAbsolute, sep, delimiter } from 'node:path';
@@ -933,7 +934,8 @@ try {
   // Older starters clean a URL pathname as a disk path. In "My Site"
   // this can delete files in a sibling named "My%20Site" before a build
   // error can surface. Detect just those cleanup scripts before running them.
-  const unsafeStarterCleanup = async () => {
+  const unsafeCleanup = () => safeError('The build cleanup could delete files in another folder. In scripts/postbuild.mjs, use fileURLToPath from node:url instead of .pathname for the output folder. Keep the cleanup step.');
+  const stageStarterClient = async () => {
     if (!startsWithViteBuild || !/&&\s*node\s+scripts\/postbuild\.mjs(?:\s|&&|$)/.test(build)) return false;
     if (pathToFileURL(project).pathname === project) return false;
     const folder = join(project, 'scripts');
@@ -944,12 +946,28 @@ try {
     const lines = (await readFile(file, 'utf8')).split(/\r?\n/);
     if (!lines.includes('function clean(dir) {') || !lines.some(line => line.trimStart().startsWith('rmSync('))) return false;
     const dist = "new URL('../dist', import.meta.url).pathname";
-    return lines.includes('clean(' + dist + ')') ||
+    const unsafe = lines.includes('clean(' + dist + ')') ||
       lines.includes("clean(new URL('../dist/client', import.meta.url).pathname)") ||
       ['dist', 'distDir', 'distRoot'].some(name => lines.includes('const ' + name + ' = ' + dist));
+    if (!unsafe) return false;
+    // 117 starters shipped this exact cleanup before #15477–79. Its only
+    // effect was removing dotfiles and maps. Never substitute a custom step.
+    if (manifestFile !== 'deploy.json' || !has('vite') || scripts.prebuild || scripts.postbuild ||
+        build !== 'vite build && node scripts/postbuild.mjs' ||
+        createHash('sha256').update(lines.join('\n')).digest('hex') !== '070f9bd655a308fe2db694f00cf3ba59f6822967605595b240ec6856ef5f58f0')
+      throw unsafeCleanup();
+    return true;
   };
-  if (await unsafeStarterCleanup())
-    throw safeError('The build cleanup could delete files in another folder. In scripts/postbuild.mjs, use fileURLToPath from node:url instead of .pathname for the output folder. Keep the cleanup step.');
+  const stageStarter = await stageStarterClient();
+  const starterClient = async (beforeBuild) => {
+    const dist = join(project, 'dist');
+    const client = join(dist, 'client');
+    for (const dir of [dist, client]) {
+      if (beforeBuild && !await exists(dir)) break;
+      if (!(await lstat(dir)).isDirectory()) throw unsafeCleanup();
+    }
+    return client;
+  };
 
   const buildConflict = () => safeError('freebuff-sites-build already contains files not created by Freebuff. Rename that directory before publishing.');
 ${SITE_BUILD_DIRECTORY}
@@ -1063,14 +1081,14 @@ ${SITE_BUILD_LAUNCHER}
   // Resolve every step before starting. Never retry a failed script, skip a
   // project hook or treat a Worker build as static.
   const viteCommands = async () => {
-    if (kind !== 'static' || manager !== 'npm') return null;
+    if (!stageStarter && (kind !== 'static' || manager !== 'npm')) return null;
     const typed = /^tsc[ \t]+(-b|--build|--noEmit)[ \t]*&&[ \t]*vite[ \t]+build$/.exec(build.trim());
     if (typed) {
       // Only recover a missing pair. Leave working launchers (including
       // workspace overrides) alone, even if npm itself is missing.
       if (!has('typescript') || has('tsc') ||
           !missingBuildLauncher('tsc', false) || !missingBuildLauncher('vite', false)) return null;
-    } else if (build.trim() !== 'vite build' || !missingBuildLauncher('vite')) return null;
+    } else if (!stageStarter && (build.trim() !== 'vite build' || !missingBuildLauncher('vite'))) return null;
     // An install can have changed the project's scripts.
     const current = (await json(pkgPath)).scripts;
     if (current?.build !== build || current.prebuild || current.postbuild) return null;
@@ -1093,6 +1111,12 @@ ${SITE_BUILD_LAUNCHER}
   if (build) {
     stage = 'running the build script';
     const commands = await viteCommands();
+    if (stageStarter) {
+      // Installation can change the scripts. Never fall back to running
+      // the unsafe cleanup if the Vite CLI or project shape has changed.
+      if (!commands || !await stageStarterClient()) throw unsafeCleanup();
+      await starterClient(true);
+    }
     if (commands) {
       for (const args of commands) await runSelf(args);
     } else await packageManager('build');
@@ -1107,7 +1131,10 @@ ${SITE_PUBLISH_ASSET_CHECK}
     const walk = async (folder, depth) => {
       if (depth > 20) throw safeError('The site files are nested too deeply.');
       for (const entry of (await readdir(folder, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-        if (privateName(entry.name) || entry.isSymbolicLink()) continue;
+        if (stageStarter) {
+          if (entry.name.startsWith('.') || entry.name.endsWith('.map')) continue;
+          if (privateName(entry.name) || !(entry.isFile() || entry.isDirectory())) throw unsafeCleanup();
+        } else if (privateName(entry.name) || entry.isSymbolicLink()) continue;
         const path = join(folder, entry.name);
         if (entry.isDirectory()) { await walk(path, depth + 1); continue; }
         if (!entry.isFile()) continue;
@@ -1144,16 +1171,23 @@ ${SITE_PUBLISH_ASSET_CHECK}
     // sees these paths. Inspect only the finished root manifest, never its
     // targets. Leave links, unreadable files and full validation to bundling.
     const readManifest = async () => {
-      if (!constants.O_NOFOLLOW) return;
+      // A staged starter needs the manifest to preserve its Worker. On
+      // Windows without O_NOFOLLOW, verify the opened file's identity
+      // against the regular directory entry before reading any bytes.
+      const verifyFile = stageStarter && process.platform === 'win32' && !constants.O_NOFOLLOW;
+      if (!constants.O_NOFOLLOW && !verifyFile) return;
       const path = join(project, manifestFile);
-      if (!(await lstat(path)).isFile()) return;
+      const entry = await lstat(path, { bigint: true });
+      if (!entry.isFile()) return;
       const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
-        const stat = await file.stat();
-        if (!stat.isFile() || stat.size > 512 * 1024) return;
-        const bytes = Buffer.alloc(stat.size + 1);
+        const stat = await file.stat({ bigint: true });
+        if (verifyFile && (!entry.ino || entry.ino !== stat.ino || entry.dev !== stat.dev)) return;
+        const size = Number(stat.size);
+        if (!stat.isFile() || size > 512 * 1024) return;
+        const bytes = Buffer.alloc(size + 1);
         const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-        if (bytesRead !== stat.size) return;
+        if (bytesRead !== size) return;
         const data = bytes.subarray(0, bytesRead);
         // Cloud also accepts UTF-16/32 JSON. Leave other encodings to its
         // byte reader. TextDecoder consumes a single leading UTF-8 BOM.
@@ -1209,8 +1243,26 @@ ${SITE_PUBLISH_ASSET_CHECK}
       if (Array.isArray(entries) && entries.some(entry => outside(entry?.path)))
         throw safeError('Site files must be inside this workspace. Check the paths in the manifest’s ' + field + ' list. Each must point to a build file inside the project.');
     }
+    let manifestPath = manifestFile;
+    if (stageStarter) {
+      // Stage only dist/client. Leave the real dist, the project manifest
+      // and the encoded sibling alone. Keep the original server Worker.
+      const module = manifest?.modules[0];
+      if (manifest?.assetsDirectory !== './dist/client' || manifest.modules.length !== 1 ||
+          !/^\.\/dist\/[A-Za-z0-9_-]+\/index\.js$/.test(module.path) ||
+          module.path.toLowerCase() === './dist/client/index.js' || manifest.runtime !== undefined ||
+          await realpath(out) !== out || !await stageStarterClient()) throw unsafeCleanup();
+      const target = join(out, 'manifest.json');
+      if (await exists(target)) {
+        const stat = await lstat(target);
+        if (!stat.isFile() || stat.nlink !== 1) throw buildConflict();
+      }
+      await copyPublic(await starterClient(false), join(out, 'assets'));
+      const path = slash(relative(out, join(project, module.path)));
+      manifestPath = await writeManifest({ ...manifest, assetsDirectory: 'assets', modules: [{ ...module, path }] });
+    }
     await log.close(); log = undefined;
-    emit({ kind, manifestPath: manifestFile, storage: await declaredStorage(), logPath });
+    emit({ kind, manifestPath, storage: await declaredStorage(), logPath });
   } else if (kind === 'static') {
     const source = pkg ? join(project, 'dist') : project;
     if (!await exists(join(source, 'index.html'))) throw safeError('The build did not produce dist/index.html. Freebuff publishes the default Vite output directory.');
