@@ -13,6 +13,18 @@ const packageJson = (
 ) => JSON.stringify({ dependencies, scripts: { build } })
 
 describe('Sites compatibility hints', () => {
+  test('a single UTF-8 mark in package.json counts toward the detection limit', () => {
+    const pkg = packageJson({ vite: '^7' })
+    const compatible = (packageJson: string) =>
+      detectSiteCompatibility({
+        files: files('index.html', 'package.json'),
+        packageJson,
+      }).compatible
+    expect(compatible('\uFEFF' + pkg.padEnd(SITE_DETECTION_MAX_BYTES - 3))).toBe(true)
+    expect(compatible('\uFEFF' + pkg.padEnd(SITE_DETECTION_MAX_BYTES - 2))).toBe(false)
+    expect(compatible('\uFEFF\uFEFF' + pkg)).toBe(false)
+  })
+
   test('recognizes existing Workers and static projects regardless of their author', () => {
     expect(
       detectSiteCompatibility({ files: files('wrangler.toml') }).compatible,

@@ -910,8 +910,8 @@ test('rejects projects outside the workspace and leaves credentials out of build
 test.skipIf(!node)('a fresh npm app with an unsupported Next pin gets the upgrade repair before installation', async () => {
   const root = await mkdtemp(join(tmpdir(), 'next-pin-'))
   roots.push(root)
-  const reason = async (next: string) => {
-    const pkg = JSON.stringify({ dependencies: { next } })
+  const reason = async (next: string, prefix = '') => {
+    const pkg = prefix + JSON.stringify({ dependencies: { next } })
     await writeFile(join(root, 'package.json'), pkg)
     // Without npm on PATH, anything left to the resolver fails at installation.
     const result = spawnSync(node!, ['--input-type=module', '-'], {
@@ -925,6 +925,7 @@ test.skipIf(!node)('a fresh npm app with an unsupported Next pin gets the upgrad
     return sitePublishFailureReason(parseNextPreparationError(result.stdout)!)
   }
   expect(await reason('16.3.8')).toBe('next_version_unsupported')
+  expect(await reason('16.3.8', '\uFEFF')).toBe('next_version_unsupported')
   expect(await reason('^16.3.8')).toBe('next_failed_install_adapter')
   expect(await reason('16.4.1')).toBe('next_failed_install_adapter')
 })

@@ -802,7 +802,7 @@ let log;
 const safeError = (message) => Object.assign(new Error(message), { safe: true });
 const within = (root, path) => { const rel = relative(root, path); return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel); };
 const exists = async (path) => { try { await lstat(path); return true; } catch (error) { if (error.code === 'ENOENT') return false; throw error; } };
-const json = async (path) => JSON.parse(await readFile(path, 'utf8'));
+const json = async (path) => JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
 const slash = (path) => path.split(sep).join('/');
 const record = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const bindingName = (value) => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value);

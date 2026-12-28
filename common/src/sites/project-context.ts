@@ -42,10 +42,7 @@ export const SITE_SERVER_PACKAGES = [
 
 export type SiteCompatibility = { compatible: boolean; reason?: string }
 
-function objectJson(
-  content: string | undefined,
-  kind: 'manifest' | 'package',
-): Record<string, unknown> | null {
+function objectJson(content: string | undefined): Record<string, unknown> | null {
   if (
     !content ||
     content.length > SITE_DETECTION_MAX_BYTES ||
@@ -54,9 +51,7 @@ function objectJson(
     return null
   try {
     // Match the byte readers. The mark still counts toward the size limit.
-    const parsed: unknown = JSON.parse(
-      kind === 'manifest' ? content.replace(/^\uFEFF/, '') : content,
-    )
+    const parsed: unknown = JSON.parse(content.replace(/^\uFEFF/, ''))
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null
@@ -87,7 +82,7 @@ export function detectSiteCompatibility(input: {
       .filter((file) => file.kind !== 'directory' && !/[\\/]/.test(file.path))
       .map((file) => file.path),
   )
-  const manifest = objectJson(input.manifestJson, 'manifest')
+  const manifest = objectJson(input.manifestJson)
   if (
     manifest &&
     typeof manifest.entrypoint === 'string' &&
@@ -115,7 +110,7 @@ export function detectSiteCompatibility(input: {
   )
     return { compatible: true, reason: 'Cloudflare Workers configuration' }
 
-  const pkg = objectJson(input.packageJson, 'package')
+  const pkg = objectJson(input.packageJson)
   const dependencies = {
     ...record(pkg?.dependencies),
     ...record(pkg?.devDependencies),

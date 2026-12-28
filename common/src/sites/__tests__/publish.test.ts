@@ -1592,7 +1592,7 @@ test('Next.js is left to sites_prepare_next with its declared storage', async ()
   await expect(readFile(join(root, '.gitignore'))).rejects.toThrow()
 
   const openNextScript = await project({
-    'package.json': JSON.stringify({
+    'package.json': '\uFEFF' + JSON.stringify({
       name: 'n-opennext',
       dependencies: { next: '16.4.1', '@opennextjs/cloudflare': '^1' },
       scripts: { build: 'opennextjs-cloudflare build' },
