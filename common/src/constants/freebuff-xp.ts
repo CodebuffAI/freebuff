@@ -21,6 +21,13 @@ export const XP_THEMES_UNLOCK = 1_000
 export const XP_AUTO_CLAIMS_ENABLED = false
 
 /**
+ * The one-time gift cards for claims still waiting on the retired 3,000 and
+ * 5,000 XP levels (docs/freebuff-xp.md, "Legacy gift cards"). While false
+ * those claims wait for a person, as before. It needs automated claims on.
+ */
+export const XP_LEGACY_GIFT_CARDS_ENABLED = false
+
+/**
  * One-time XP, each awarded once per account. `desktop` and `mobile` are the
  * first sign-in to the Desktop app and to either phone app (iOS or Android).
  */
