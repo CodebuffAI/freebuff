@@ -287,3 +287,28 @@ describe('splitData - nested object splitting', () => {
     ])
   })
 })
+
+describe('splitData - array elements are never lost', () => {
+  it('keeps an element that exactly fills a chunk', () => {
+    const data = ['x'.repeat(27)] // ["xxx..."] is 31 characters
+
+    expect(splitData({ data, maxChunkSize: 31 })).toEqual([data])
+  })
+
+  it('keeps the first piece of an oversized first element', () => {
+    const data = [{ a: 'x'.repeat(10), b: 'y'.repeat(27) }]
+
+    expect(splitData({ data, maxChunkSize: 40 })).toEqual([
+      [{ a: 'x'.repeat(10) }],
+      [{ b: 'y'.repeat(27) }],
+    ])
+  })
+
+  it('keeps the pieces of an oversized element in order', () => {
+    const a = 'abcdefghijklmnop\nqrstuvwxyz"0123456'
+    const data = [3370, { a, b: 'abcdefghijklmn' }]
+    const pieces = splitData({ data, maxChunkSize: 37 }).flat().slice(1)
+
+    expect(pieces.map((piece) => piece.a ?? '').join('')).toBe(a)
+  })
+})
