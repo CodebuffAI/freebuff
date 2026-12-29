@@ -42,47 +42,19 @@ export const WORK_EMAIL_QUEST = true
 export const XP_SOCIAL_POST = 1_000
 
 /**
- * Upvoting and commenting on Buffy by Freebuff's Product Hunt launch, once per account
- * and once per Product Hunt account. Only the comment is checked
- * (docs/freebuff-xp.md, "Product Hunt").
+ * The retired Product Hunt quest's XP, still counted for accounts that earned
+ * it (docs/freebuff-xp.md, "Product Hunt").
  */
 export const XP_PRODUCT_HUNT = 2_000
 
-/**
- * The Product Hunt quest at limited access: more generous than the usual
- * fortieth (`xpAtTier` would make it 50).
- */
+/** What it counts at limited access, not the usual fortieth (50). */
 export const XP_PRODUCT_HUNT_LIMITED = 100
 
-/** The Product Hunt quest's XP at a tier, as the pop-up and the page show it. */
+/** The XP an earned Product Hunt quest counts at a tier. */
 export function productHuntXpAtTier(
   tier: 'full' | 'limited' | null | undefined,
 ): number {
   return tier === 'limited' ? XP_PRODUCT_HUNT_LIMITED : XP_PRODUCT_HUNT
-}
-
-/** Whether the Product Hunt quest is offered: `false` hides its section and unregisters its call. */
-export const PRODUCT_HUNT_QUEST = true
-
-/** The page the quest sends people to, and the one whose comments are read. */
-export const PRODUCT_HUNT_URL =
-  'https://www.producthunt.com/products/freebuff-2'
-
-/** The quest is for accounts, at either tier, that have used Freebuff on this many days. */
-export const PRODUCT_HUNT_MIN_USAGE_DAYS = 2
-
-/**
- * A Product Hunt username as typed (`@name`, a profile link, or the name),
- * lowercased, or null when it is not one.
- */
-export function parseProductHuntUsername(raw: string): string | null {
-  const name = raw
-    .trim()
-    .replace(/^(https?:\/\/)?(www\.)?producthunt\.com\//i, '')
-    .replace(/^@/, '')
-    .replace(/[/?#].*$/, '')
-    .toLowerCase()
-  return /^[a-z0-9_]{2,40}$/.test(name) ? name : null
 }
 
 /** Where a post about Freebuff earns XP. */
