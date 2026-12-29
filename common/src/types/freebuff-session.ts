@@ -531,8 +531,8 @@ export interface FreebuffSubscriptionInfo {
   /** That plan as an early-user plan (`freebuffEarlyUserPlan`): its price,
    *  perks and the notice. Subscriptions route only; absent otherwise. */
   earlyUserPlan?: FreebuffEarlyUserPlan
-  /** No plan, and on the cost ladder's slider, which has no hours: Billing
-   *  hides the daily pool. Subscriptions route only. */
+  /** On the unified slider, or with no plan on the cost ladder's: neither has
+   *  hours, so Billing hides the daily pool and buying. Subscriptions route only. */
   onCostLadder?: boolean
   /**
    * Which limit the caller is currently up against, if any. What turns the
