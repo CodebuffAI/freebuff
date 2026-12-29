@@ -21,9 +21,10 @@
  *
  * It is narrow on purpose. It refuses only a recursive delete whose target
  * resolves to one of those folders, never a delete inside the project or
- * inside a folder the run made for itself, and a target it cannot resolve (an
- * unknown variable, a command substitution, a relative path with no known
- * working directory) is let through. It guards against an agent's mistake,
+ * inside a folder the run made for itself, and a target it cannot resolve (a
+ * variable that may be set, a command substitution, a relative path with no
+ * known working directory) is let through. A variable that is certainly not set
+ * is read as the shell reads it, as nothing: `rm -rf "$dir"/*` is `rm -rf /*`. It guards against an agent's mistake,
  * not a deliberate attempt: the sponsored walk
  * (`common/src/ads/sponsored-command-refusals.ts`) fails closed because a
  * sponsored run is a stranger's procedure, and this one must never get in the
@@ -41,8 +42,12 @@ export type UserFolderDeleteContext = {
   cwd: string | null
   /** The user's home folder; null when unknown (Cloud passes `inferHomeFolder(cwd)`). */
   home: string | null
-  /** The command's environment, for `$VAR`, `%VAR%` and `$env:VAR`. */
+  /** The command's environment, for `$VAR`, `%VAR%` and `$env:VAR`. Without it only a name no
+   * environment uses (one with a lower-case letter) can be known to be unset. */
   env?: Readonly<Record<string, string | undefined>>
+  /** The command gets a shell of its own, so a variable it does not set is empty. Not a line
+   * typed into a running shell, where an earlier line may have set it. */
+  freshShell?: boolean
 }
 
 export type UserFolderDeleteKind =
@@ -63,13 +68,15 @@ export type RefusedUserFolderDelete = {
   target: string
   /** The folder it resolves to, e.g. `C:\Users\ana\Downloads`. */
   resolved: string
+  /** A variable on the way that is not set, so the shell reads nothing there, e.g. `$dir`. */
+  unset?: string
 }
 
-type Dialect = 'bash' | 'cmd' | 'powershell'
+export type Dialect = 'bash' | 'cmd' | 'powershell'
 type Quote = 'none' | 'single' | 'double'
 type Part = { text: string; quote: Quote } | { subst: true }
-type Word = Part[]
-type Item =
+export type Word = Part[]
+export type Item =
   | { kind: 'command'; words: Word[] }
   | { kind: 'open' }
   | { kind: 'close' }
@@ -92,7 +99,7 @@ const MAX_WORD = 4096
  * Redirection targets and heredoc bodies are dropped: they are files the
  * command writes or text it reads, never arguments.
  */
-function lex(command: string, dialect: Dialect): Item[] {
+export function lex(command: string, dialect: Dialect): Item[] {
   const items: Item[] = []
   let words: Word[] = []
   let word: Part[] = []
@@ -204,7 +211,13 @@ function lex(command: string, dialect: Dialect): Item[] {
       continue
     }
     if (ch === "'" && dialect !== 'cmd') {
-      const close = command.indexOf("'", index + 1)
+      let close = command.indexOf("'", index + 1)
+      // PowerShell writes a quote inside single quotes as two.
+      while (dialect === 'powershell' && close >= 0 && command[close + 1] === "'") {
+        push(command.slice(index + 1, close + 1), 'single')
+        index = close + 1
+        close = command.indexOf("'", index + 1)
+      }
       push(command.slice(index + 1, close < 0 ? command.length : close), 'single')
       index = close < 0 ? command.length : close
       continue
@@ -224,15 +237,26 @@ function lex(command: string, dialect: Dialect): Item[] {
     if (ch === '"') {
       let end = index + 1
       let text = ''
-      while (end < command.length && command[end] !== '"') {
+      while (end < command.length) {
         const inner = command[end]!
-        if (dialect === 'bash' && inner === '\\' && /[$`"\\\n]/.test(command[end + 1] ?? '')) {
-          if (command[end + 1] !== '\n') text += command[end + 1]
+        if (inner === '"') {
+          // PowerShell writes a quote inside double quotes as two.
+          if (dialect !== 'powershell' || command[end + 1] !== '"') break
+          text += inner
           end += 2
           continue
         }
-        if (dialect === 'powershell' && inner === '`' && end + 1 < command.length) {
-          text += command[end + 1]
+        const escaped = command[end + 1]
+        if (
+          (dialect === 'bash' && inner === '\\' && /[$`"\\\n]/.test(escaped ?? '')) ||
+          (dialect === 'powershell' && inner === '`' && escaped !== undefined)
+        ) {
+          if (escaped === '$') {
+            // A plain character, never the start of a variable.
+            if (text) push(text, 'double')
+            text = ''
+            push('$', 'single')
+          } else if (dialect !== 'bash' || escaped !== '\n') text += escaped
           end += 2
           continue
         }
@@ -367,7 +391,7 @@ function lex(command: string, dialect: Dialect): Item[] {
 }
 
 /** The word's text with quotes removed and nothing expanded. */
-function rawText(word: Word): string {
+export function rawText(word: Word): string {
   return word.map((part) => ('subst' in part ? '' : part.text)).join('')
 }
 
@@ -377,7 +401,7 @@ function unquoted(word: Word): boolean {
 }
 
 /** `C:\Program Files\Git\usr\bin\rm.exe` → `rm`; `rimraf@5` → `rimraf`. */
-function commandName(text: string): string {
+export function commandName(text: string): string {
   const base = text.split(/[\\/]/).pop() ?? text
   return base
     .toLowerCase()
@@ -391,6 +415,10 @@ type Context = {
   platform: string
   home: string | null
   env: Readonly<Record<string, string | undefined>>
+  /** The whole line when it gets a shell of its own, to tell which variables it can set. */
+  freshLine: string | null
+  /** Whether `env` is the command's real environment. */
+  envKnown: boolean
   /** Inside `wsl`: `~` and `$HOME` are the Linux home, which is not resolved here. */
   linuxHome: boolean
 }
@@ -398,6 +426,8 @@ type Context = {
 type State = {
   cwd: string | null
   vars: Map<string, string | null>
+  /** Variables read as nothing so far, shared with the shells inside this one. */
+  unset: Set<string>
 }
 
 const KEYWORDS: ReadonlySet<string> = new Set([
@@ -438,7 +468,7 @@ const RUNNER_SUBCOMMANDS: Record<string, ReadonlySet<string>> = {
 }
 const PACKAGE_RUNNERS: ReadonlySet<string> = new Set(['npx', 'bunx', 'pnpx'])
 const POSIX_SHELLS: ReadonlySet<string> = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'])
-const POWERSHELLS: ReadonlySet<string> = new Set(['powershell', 'pwsh'])
+export const POWERSHELLS: ReadonlySet<string> = new Set(['powershell', 'pwsh'])
 const POWERSHELL_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   'executionpolicy', 'ex', 'ep', 'windowstyle', 'w', 'outputformat', 'o',
   'inputformat', 'if', 'configurationname', 'workingdirectory', 'wd', 'version',
@@ -482,6 +512,7 @@ function analyze(
       const found = analyze(item.command, dialect, context, {
         cwd: state.cwd,
         vars: new Map(state.vars),
+        unset: state.unset,
       }, depth + 1)
       if (found) return found
       continue
@@ -580,14 +611,26 @@ function analyzeCommand(
   const head = commandName(rawText(headWord))
   const args = words.slice(index + 1)
   const argText = (word: Word) => rawText(word)
+  /** A word as this shell hands it to the next one: a variable that is not set is gone by then. */
+  const handed = (word: Word) =>
+    word.map((part) =>
+      'subst' in part ? '' : part.quote === 'single' || dialect === 'cmd' ? part.text
+        : part.text.replace(PLAIN_VARIABLE, (whole, braced?: string, plain?: string) => {
+            const name = braced ?? plain!
+            if (variable(name, dialect, context, state) !== undefined) return whole
+            if (!isUnset(name, dialect, context)) return whole
+            state.unset.add(whole)
+            return ''
+          }),
+    ).join('')
   /**
    * Words joined back into a command line for another shell, spaces kept
    * inside quotes. One word is the whole line (`cmd /c "rd /s x"`): its quotes
    * are the outer shell's, which `cmd` and PowerShell strip.
    */
   const joined = (list: Word[]) =>
-    list.length === 1 ? argText(list[0]!) : list.map((word) => {
-      const text = argText(word)
+    list.length === 1 ? handed(list[0]!) : list.map((word) => {
+      const text = handed(word)
       return /\s/.test(text) && !word.every((part) => !('subst' in part) && part.quote === 'none') ? `"${text}"` : text
     }).join(' ')
 
@@ -623,6 +666,7 @@ function analyzeCommand(
     analyze(text, innerDialect, innerContext, {
       cwd: state.cwd,
       vars: new Map(innerDialect === dialect ? state.vars : []),
+      unset: state.unset,
     }, depth + 1)
   if (POSIX_SHELLS.has(head)) {
     const flag = args.findIndex((word) => {
@@ -632,7 +676,7 @@ function analyzeCommand(
     if (flag < 0) return null
     let rest = args.slice(flag + 1)
     if (rest[0] && argText(rest[0]) === '--') rest = rest.slice(1)
-    return rest[0] ? inner(argText(rest[0]), 'bash') : null
+    return rest[0] ? inner(handed(rest[0]), 'bash') : null
   }
   if (head === 'cmd') {
     const flag = args.findIndex((word) => /^\/\/?[ck]/i.test(argText(word)))
@@ -690,6 +734,7 @@ function analyzeCommand(
           invocation: remove.invocation,
           target: rawText(target),
           resolved: found.resolved,
+          ...(state.unset.size > 0 ? { unset: [...state.unset][0] } : {}),
         }
       }
     }
@@ -845,6 +890,27 @@ function braceExpand(chars: Ch[], budget = { left: MAX_EXPANSIONS }): Ch[][] | n
   return [chars]
 }
 
+const PLAIN_VARIABLE = /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*)(?!:[A-Za-z_]|[A-Za-z0-9_]))/g
+
+/** Set by the shell itself, or by Windows for every program, in any case. */
+const SET_BY_SHELL =
+  /^(bash.*|random|srandom|seconds|epoch.*|uid|euid|ppid|hostname|hosttype|ostype|machtype|lineno|shlvl|ifs|oldpwd|pwd|home|host|pid|pshome|profile|error|matches|args|input|this|_|psitem|myinvocation|psversiontable|executioncontext|lastexitcode|true|false|null|path|temp|tmp|tmpdir|user|username|userprofile|homepath|homedrive|appdata|localappdata|programfiles|programdata|programw6432|commonprogramfiles|systemroot|systemdrive|windir|comspec|onedrive|public|allusersprofile)$/i
+
+/**
+ * Whether a variable is certainly not set when the command reads it: the command
+ * has a shell of its own, its name appears nowhere on the line but where it is
+ * read (`dir=`, `read dir`, `for dir in`, `-OutVariable dir`), the line runs no
+ * file that could set it, and no environment can hold it.
+ */
+function isUnset(name: string, dialect: Dialect, context: Context): boolean {
+  const line = context.freshLine
+  if (line === null || dialect === 'cmd' || SET_BY_SHELL.test(name)) return false
+  if (!context.envKnown && !/[a-z]/.test(name)) return false
+  if (/(^|[\s;&|({])(source|\.|eval|param|dotenv|direnv)(?=[\s(])/i.test(line)) return false
+  const read = new RegExp(`\\$\\{?${name}\\b(?!\\s*(?:[-+*/%]?=|in\\b))`, 'gi')
+  return !new RegExp(`(^|[^A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, 'i').test(line.replace(read, ' '))
+}
+
 /** The value of a variable the command line can name, or undefined when unknown. */
 function variable(
   name: string,
@@ -931,14 +997,16 @@ function expand(
         const value = variable(braced[1]!, dialect, context, state)
         if (value != null && !(braced[2] === ':-' && value === '')) insert(value)
         else if (braced[2]) insert(braced[3]!)
+        else if (value === undefined && isUnset(braced[1]!, dialect, context)) state.unset.add(braced[0])
         else return null
         at += braced[0].length
         continue
       }
       if (plain) {
         const value = variable(plain[1]!, dialect, context, state)
-        if (value == null) return null
-        insert(value)
+        if (value != null) insert(value)
+        else if (value === undefined && isUnset(plain[1]!, dialect, context)) state.unset.add(plain[0])
+        else return null
         at += plain[0].length
         continue
       }
@@ -1235,10 +1303,13 @@ export function refusedUserFolderDelete(
     platform: context.platform,
     home: context.home ? p.normalize(context.home) : null,
     env: context.env ?? {},
+    envKnown: context.env !== undefined,
+    freshLine: context.freshShell ? command : null,
     linuxHome: false,
   }, {
     cwd: context.cwd ? p.normalize(context.cwd) : null,
     vars: new Map(),
+    unset: new Set(),
   }, 0)
 }
 
@@ -1267,6 +1338,9 @@ export function userFolderDeleteRefusal(
           : globbed
             ? `${refused.resolved} takes the user's own folders in their home folder`
             : `it would delete ${refused.resolved}, the user's own ${name} folder`
+  const unsetNote = refused.unset
+    ? ` \`${refused.unset}\` is not set in this command, so it is empty there: each command starts a new shell.`
+    : ''
   const written = refused.target.split(/[\\/]/).filter(Boolean).pop() ?? ''
   const caseNote = caseInsensitive(platform) && refused.kind === 'user-folder' &&
     written !== name && written.toLowerCase() === name.toLowerCase()
@@ -1278,5 +1352,5 @@ export function userFolderDeleteRefusal(
   const instead = rootIsHome
     ? `This chat's folder is the user's home folder, so put anything you create in a new folder of your own (for example \`mkdir -p ~/freebuff-scratch\`) and delete only paths inside it, by their full path.`
     : `Delete only what you created, by its full path inside the project folder (for example \`rm -rf "${shown(p.join(root!, 'shots'))}"\`), never by a bare name from another directory.`
-  return `Refused \`${refused.invocation} ${refused.target}\`: ${what}.${caseNote} Nothing ran. An agent may never recursively delete the user's home folder, a folder above it, or the user's own folders in it (Desktop, Documents, Downloads, Pictures, Music, Videos, OneDrive, AppData, Library). ${instead} If the user asked for this, tell them to delete it themselves.`
+  return `Refused \`${refused.invocation} ${refused.target}\`: ${what}.${unsetNote}${caseNote} Nothing ran. An agent may never recursively delete the user's home folder, a folder above it, or the user's own folders in it (Desktop, Documents, Downloads, Pictures, Music, Videos, OneDrive, AppData, Library). ${instead} If the user asked for this, tell them to delete it themselves.`
 }
