@@ -256,6 +256,9 @@ export const freebuffCostLadderSchema = z.object({
   unified: z.boolean().optional(),
   /** False on the largest plan on sale: its paywalls offer no upgrade. */
   upgrade: z.boolean().optional(),
+  /** The models beside the slider's that the holder's plan keeps, by row key
+   *  in list order: a chat may stay on one while its row is open. */
+  models: z.array(z.string()).optional(),
 })
 export type FreebuffCostLadder = z.infer<typeof freebuffCostLadderSchema>
 
