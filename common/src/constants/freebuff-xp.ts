@@ -25,7 +25,7 @@ export const XP_AUTO_CLAIMS_ENABLED = true
  * 5,000 XP levels (docs/freebuff-xp.md, "Legacy gift cards"). While false
  * those claims wait for a person, as before. It needs automated claims on.
  */
-export const XP_LEGACY_GIFT_CARDS_ENABLED = false
+export const XP_LEGACY_GIFT_CARDS_ENABLED = true
 
 /**
  * One-time XP, each awarded once per account. `desktop` and `mobile` are the
