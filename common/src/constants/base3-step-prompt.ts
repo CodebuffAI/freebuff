@@ -6,6 +6,19 @@
  */
 export const BASE3_BATCHING_STEP_PROMPT = `Work in batches: make every tool call you already can in this response. Send all the searches you can think of together. Read every file worth reading in one read_files call. Search and read with code_search, glob and read_files, not grep, cat or ls in the terminal. Make all the edits you know, and run their checks in this same response as one command. When every part of the request is done and checked, write the final message instead. Keep your thinking short.`
 
+const BRIEF_THINKING_LINE = 'Keep your thinking short.'
+
+/**
+ * The same reminder for a step with thinking off (the unified slider's Instant),
+ * which the server swaps in. Told to keep its thinking short, Flash with none
+ * repeated one tool call 20 times or more in 45 of 62 tasks and scored 4.6 out
+ * of 10; with this line, 19 tasks and 7.7 (buffbench, 2026-12-22).
+ */
+export const BASE3_BATCHING_STEP_PROMPT_THINKING_OFF = BASE3_BATCHING_STEP_PROMPT.replace(
+  BRIEF_THINKING_LINE,
+  'Think the solution through before you act on it.',
+)
+
 /**
  * base3's writing reminder on every model, once per turn after the user's
  * message (`instructionsPrompt`, agents/base3.ts), in system_reminder tags and
