@@ -488,12 +488,20 @@ test('equal read counts can still put a publish over the upload allowance', () =
     path: '/clip/' + i,
     size: [3, 6, 11][i % 3]! * MiB,
   }))
-  const staged = siteMissingAssetChunks(Object.freeze(media))
-  expect(staged.length + 1).toBeLessThanOrEqual(15)
-  expect(staged.flatMap(siteUploadChunks).length).toBeLessThanOrEqual(21)
-  expect(staged.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
-    [...media].sort((a, b) => a.path.localeCompare(b.path)),
-  )
+  // Adding thumbnails used to disable best fit at 257 files and take
+  // the same publish back over the 15-request allowance.
+  const thumbnails = Array.from({ length: 258 }, (_, i) => ({
+    path: '/images/' + i + '.png',
+    size: 4096,
+  }))
+  for (const files of [media, [...media, ...thumbnails]]) {
+    const staged = siteMissingAssetChunks(Object.freeze(files))
+    expect(staged.length + 1).toBeLessThanOrEqual(15)
+    expect(staged.flatMap(siteUploadChunks).length).toBeLessThanOrEqual(21)
+    expect(staged.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
+      [...files].sort((a, b) => a.path.localeCompare(b.path)),
+    )
+  }
 })
 
 test('small files do not use up the upload allowance before the larger files fit', () => {
@@ -537,4 +545,9 @@ test('upload requests stay within their file, byte and path budgets', () => {
       chunk.reduce((sum, file) => sum + Buffer.byteLength(file.path), 0),
     ).toBeLessThanOrEqual(SITE_UPLOAD_CHUNK_PATH_BYTES)
   expect(siteUploadChunks([])).toEqual([])
+  // One read per file exhausts the comparison budget. Keep the entire plan.
+  const large = files(300, 9 * MiB)
+  const uploads = siteMissingAssetChunks(large)
+  expect(uploads).toHaveLength(150)
+  expect(uploads.flat()).toEqual(large)
 })
