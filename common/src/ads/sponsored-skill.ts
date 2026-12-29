@@ -35,6 +35,7 @@ import {
   CONVERSION_DIRECTIVE,
   type ConversionDefinition,
 } from './sponsored-conversion'
+import type { SponsoredCloudExecutionSurface } from './sponsored-execution-surface'
 import { parseSponsoredProcedureSteps } from './sponsored-procedure-steps'
 import { sha256Hex } from '../util/hash'
 import {
@@ -1709,32 +1710,34 @@ export function sponsoredSkillConsentView(
   }
 }
 
-/**
- * Why a browser-workspace (Freebuff Web) run of `skill` could only fail, or
- * null when it can run there. A web run executes in a bare Linux VM whose
- * commands may install only the skill's pinned npm packages, so a skill that
- * does not declare `linux`, or needs a vendor CLI already on PATH (`path`
- * tool), is never offered on web. A `path` tool's pinned `release` does not
- * change that until something installs it on web.
- *
- * A conversion definition does not refuse it: its sign-up check needs
- * Desktop's in-app browser and conversion tools, so a web run skips the
- * check and the run's assessment closes as `not_assessed`
- * (`sponsoredConversionClientRefusal`).
- */
 export type SponsoredSkillWebRefusal = 'skill_os' | 'skill_path_tool'
+/** A device's OS is never the hosted VM, even when the device runs Linux. */
+export type SponsoredSkillWebTarget = SponsoredCloudExecutionSurface | SponsoredSkillOs
+
 /**
- * Whether Cloud's sponsored agent can run this skill: on its Linux VM, or, for
- * a Cloud device chat, contained on the user's computer (`os`). A path tool is
- * refused either way: its pinned release installs only on the VM.
+ * The worker discovers the VM architecture at install time. Before offering
+ * a paid run, require a validated pin for every architecture it could get.
+ * Device chats have no release installer, regardless of their OS.
  */
 export function sponsoredSkillWebRefusal(
   skill: Pick<SponsoredSkill, 'requirements' | 'tools'>,
-  os: SponsoredSkillOs = 'linux',
+  target: SponsoredSkillWebTarget = 'cloud_linux',
 ): SponsoredSkillWebRefusal | null {
+  const os = target === 'cloud_linux' ? 'linux' : target
   if (!skill.requirements.os.includes(os)) return 'skill_os'
-  if (skill.tools.some((tool) => tool.source === 'path'))
-    return 'skill_path_tool'
+  for (const tool of skill.tools) {
+    if (tool.source !== 'path') continue
+    if (target !== 'cloud_linux' || !tool.release) return 'skill_path_tool'
+    const errors: SponsoredSkillParseError[] = []
+    parseToolRelease(errors, 'release', tool.release)
+    if (
+      errors.length ||
+      !SPONSORED_TOOL_RELEASE_ARCH.every((arch) =>
+        sponsoredToolReleaseAsset(tool, 'linux', arch),
+      )
+    )
+      return 'skill_path_tool'
+  }
   return null
 }
 
