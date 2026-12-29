@@ -118,6 +118,10 @@ export interface FreebuffSubscriptionTierOffer {
    * AutoPay cap. Optional on old servers; absent means no.
    */
   yearlyPrepaidPurchasable?: boolean
+  /** Other currencies the buyer may choose at checkout (body `currency`), by
+   *  lowercase code, in whole units (1499 is ₹1,499). Only a new Premium or
+   *  Ultra plan on the unified slider; absent means US dollars alone. */
+  localPrices?: Record<string, { price: number; firstPeriodPrice: number }>
 }
 
 /**
