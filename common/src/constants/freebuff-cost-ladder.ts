@@ -67,8 +67,8 @@ export const COST_LADDER_STOP_COPY: Record<
  *   Low        the free models, endless. Limited access and tier 3 only
  *   Instant    DeepSeek V4.1 Flash, thinking off. Tiers 1 and 2 only
  *   Efficient  DeepSeek V4.1 Flash Slow, low reasoning
- *   High       DeepSeek V4.1 Flash, low reasoning
- *   Max        DeepSeek V4.1 Flash, high reasoning
+ *   High       DeepSeek V4.1 Flash, high reasoning
+ *   Max        DeepSeek V4.1 Flash, max reasoning
  *   Ultra      DeepSeek V4.1 Flash, max reasoning, with subagents
  *
  * A stop keeps one effort name on the wire (Max sends `max`, Ultra `ultra`),
@@ -82,8 +82,8 @@ export const UNIFIED_LADDER_STOP_COPY: Record<
   low: { label: 'Low', tooltip: 'Free models with endless usage' },
   instant: { label: 'Instant', tooltip: 'Answers right away, without thinking' },
   efficient: { label: 'Efficient', tooltip: 'Balanced model' },
-  high: { label: 'High', tooltip: 'Balanced model at full speed' },
-  max: { label: 'Max', tooltip: 'Thinks more before it answers' },
+  high: { label: 'High', tooltip: 'Thinks more, at full speed' },
+  max: { label: 'Max', tooltip: 'Deepest thinking' },
   ultra: { label: 'Ultra', tooltip: 'Deepest thinking, with subagents' },
 }
 
