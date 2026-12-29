@@ -898,16 +898,38 @@ try {
     // application's storage bindings even when the Worker builds.
     let text = await readConfigText(join(project, wranglerFile));
     if (wranglerFile.endsWith('.toml')) {
-      // Spaces inside array-of-table headers are valid. Only normalize
-      // simple TOML, where a header cannot be part of a multiline string.
-      // A new [vars] table ends the prior entry too: a variable called
-      // binding there must never cause storage to be provisioned.
-      if (!/"""|'''|[\u2028\u2029]/.test(text)) {
-        text = text.split(/^(?=[ \t]*\[)/m)
-          .filter((block) => /^[ \t]*\[\[/.test(block))
-          .join('')
-          .replace(/^[ \t]*\[\[[ \t]*(d1_databases|r2_buckets)[ \t]*\]\][ \t]*(?=#|\r?$)/gm, '[[$1]]');
+      // A multiline example in [vars] can contain an entire storage
+      // declaration. Only lines starting outside a string can declare one.
+      if (/"""|'''/.test(text)) {
+        let quote = '';
+        text = text.split(/\r?\n/).filter((line) => {
+          const outside = !quote;
+          for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            if (quote) {
+              if (quote[0] === '"' && c === '\\') i++;
+              else if (line.startsWith(quote, i)) {
+                i += quote.length - 1;
+                // A multiline string can end in four or five quotes.
+                if (quote.length === 3) while (line[i + 1] === c) i++;
+                quote = '';
+              }
+            } else if (c === '#') break;
+            else if (c === '"' || c === "'") {
+              quote = line.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+              i += quote.length - 1;
+            }
+          }
+          return outside;
+        }).join('\n');
       }
+      // TOML lines end at LF or CRLF. Keep Unicode separators inside
+      // comments and values from starting a new line in the JS matchers.
+      text = text.replace(/[\u2028\u2029]/g, '\uFFFD')
+        .split(/^(?=[ \t]*\[)/m)
+        .filter((block) => /^[ \t]*\[\[/.test(block))
+        .join('')
+        .replace(/^[ \t]*\[\[[ \t]*(d1_databases|r2_buckets)[ \t]*\]\][ \t]*(?=#|\r?$)/gm, '[[$1]]');
       for (const [section, list] of [['d1_databases', storage.d1], ['r2_buckets', storage.r2]]) {
         const blocks = text.split(/^\s*\[\[/m).filter((block) => block.startsWith(section + ']]'));
         for (const block of blocks) { const match = /^\s*binding\s*=\s*["']([A-Z][A-Z0-9_]{0,63})["']/m.exec(block); if (match) list.push(match[1]); }

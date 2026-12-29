@@ -1708,16 +1708,26 @@ test('Next.js is left to sites_prepare_next with its declared storage', async ()
   await writeFile(
     join(root, 'wrangler.toml'),
     [
-      '[[d1_databases]]',
-      'binding = "DB"',
       '[vars]',
+      '# """ in a comment does not start a string',
+      "LITERAL = '''",
+      '[[d1_databases]]',
+      'binding = "EXAMPLE_DB"',
+      "'''",
       'EXAMPLE = """',
       '[[ r2_buckets ]]',
-      'binding = "EXAMPLE_ONLY"',
+      'binding = "SPACED_EXAMPLE"',
+      '[[r2_buckets]]',
+      'binding = "COMPACT_EXAMPLE"',
       '"""',
+      '[[ r2_buckets ]]',
+      'binding = "UPLOADS"',
+      'bucket_name = "my-uploads"',
+      '[[d1_databases]]',
+      'binding = "DB"',
     ].join('\n'),
   )
-  expect((await prepareSiteLocally(root)).storage).toEqual({ d1: ['DB'], r2: [] })
+  expect((await prepareSiteLocally(root)).storage).toEqual({ d1: ['DB'], r2: ['UPLOADS'] })
 
   const openNextScript = await project({
     'package.json': '\uFEFF' + JSON.stringify({
