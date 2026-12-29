@@ -18,7 +18,7 @@ export const XP_THEMES_UNLOCK = 1_000
  * nothing of it runs: claims wait for a person, the admin queue and Rewards
  * page read as before, and the store ignores reward links.
  */
-export const XP_AUTO_CLAIMS_ENABLED = false
+export const XP_AUTO_CLAIMS_ENABLED = true
 
 /**
  * The one-time gift cards for claims still waiting on the retired 3,000 and
