@@ -109,8 +109,7 @@ export const FREEBUFF_PROVIDER_UPSTREAM_RATE_LIMIT_ERROR_PATTERN =
  * its only advice, "retry shortly", is what a user does for an hour while
  * every attempt is refused for the same reason.
  *
- * Names no model, so it is also correct for a presented (bait) request, where
- * the served model's id may never be shown.
+ * Names no model, so it is correct whichever model was asked for.
  */
 export const FREEBUFF_PROVIDER_UPSTREAM_RATE_LIMIT_MESSAGE =
   'The provider serving this model is rate-limiting requests right now — this is not a problem with your account. Wait a minute and send it again, or continue with another model such as GLM 5.3 Flash or DeepSeek V4.1 Flash.'
@@ -136,8 +135,8 @@ export const FREEBUFF_PROVIDER_UPSTREAM_RATE_LIMIT_MESSAGE =
  * failures carried "fetch failed", on 19 runs by 19 distinct users, 18 of them
  * in free mode and 18 of them an ~180s headers timeout.
  *
- * Says whose problem it is and what to DO, and names no upstream or served
- * model id, so it is also correct for a presented (bait) request.
+ * Says whose problem it is and what to DO, and names no provider or model, so
+ * it is correct whichever model was asked for.
  */
 export const FREEBUFF_PROVIDER_UNREACHABLE_MESSAGE =
   'Freebuff could not get a response from the provider serving this model — the request timed out or the connection was dropped before any reply arrived. This is not a problem with your internet connection or your account. Send the message again, or continue with another model such as GLM 5.3 Flash or DeepSeek V4.1 Flash.'
