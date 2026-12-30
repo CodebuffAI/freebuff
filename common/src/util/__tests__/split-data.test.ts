@@ -255,6 +255,17 @@ describe('splitData - array and string-specific splitting', () => {
       expect(JSON.stringify(chunk).length).toBeLessThanOrEqual(maxSize)
     })
   })
+
+  it('keeps array elements that fill a chunk or split into one that does', () => {
+    // Exactly the limit: used to come back as no chunks at all.
+    expect(splitData({ data: ['a'.repeat(16)], maxChunkSize: 20 })).toEqual([
+      ['a'.repeat(16)],
+    ])
+    // Over the limit, first piece fits an empty chunk: used to lose the piece.
+    expect(
+      splitData({ data: [['a'.repeat(12), 'b']], maxChunkSize: 20 }),
+    ).toEqual([[['a'.repeat(12)]], [['b']]])
+  })
 })
 
 describe('splitData - nested object splitting', () => {
