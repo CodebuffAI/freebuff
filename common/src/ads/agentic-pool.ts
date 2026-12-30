@@ -29,5 +29,10 @@ export const AGENTIC_POOL_PLACEMENT_ID = 'Desktop-Agentic'
  */
 export const AGENTIC_POOL_CLIENT_VERSION = 1
 
-/** US list price for new agentic campaigns. Existing campaigns store their own price. */
-export const DEFAULT_AGENTIC_CPC_CENTS = 450
+// 24 hours after the $4.50 campaign update, rounded up to the next second.
+const AGENTIC_PRICE_INCREASE_AT = Date.parse('2026-12-31T02:31:56Z')
+
+/** Evaluate at campaign creation, since a server can run across the change. */
+export function defaultAgenticCpcCents(nowMs = Date.now()): number {
+  return nowMs < AGENTIC_PRICE_INCREASE_AT ? 450 : 600
+}
