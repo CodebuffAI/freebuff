@@ -202,6 +202,19 @@ test('feature promo events carry bounded promo fields; free text and out-of-rang
   ]) expect(productFunnelEventSchema.safeParse({ ...web, funnel_state: 'shown', ...extra }).success).toBe(false)
 })
 
+test('publish events accept both destinations and older clients without a destination', () => {
+  const publish = { ...payload, product: 'web', entry_route: '/', funnel_stage: 'publish', surface: 'web', observer: 'ui' }
+  for (const funnel_state of ['started', 'succeeded', 'failed']) {
+    const event = { ...publish, funnel_state }
+    expect(productFunnelEventSchema.safeParse(event).success).toBe(true)
+    for (const publish_environment of ['preview', 'production']) {
+      const parsed = productFunnelEventSchema.parse({ ...event, publish_environment })
+      expect(parsed.publish_environment).toBe(publish_environment)
+    }
+    expect(productFunnelEventSchema.safeParse({ ...event, publish_environment: 'other' }).success).toBe(false)
+  }
+})
+
 // The schema is strict: a reason it refuses drops the whole publish event, so it
 // takes every token the Sites code can send (`sitePublishReasonToken`, up to 64).
 test('publish reason fields take every Sites reason token, up to its 64 characters', () => {

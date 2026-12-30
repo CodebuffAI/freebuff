@@ -450,6 +450,8 @@ export const productFunnelPropertiesSchema = z
       .string()
       .regex(/^[a-z0-9_]{1,40}$/)
       .optional(),
+    /** The destination chosen on this Publish press, including failures before a deploy exists. */
+    publish_environment: z.enum(['preview', 'production']).optional(),
     /** `publish:failed`: the last progress step the page saw, `none` when it saw none. */
     failure_stage: z
       .enum(['none', 'building', 'deploying', 'publishing'])
