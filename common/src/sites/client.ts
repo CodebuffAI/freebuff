@@ -135,6 +135,7 @@ export function siteRequestTimeoutMs(path: string, method: string, body?: string
 const UPLOAD_ATTEMPTS = 4
 const UPLOAD_RETRY_MS = [2_000, 5_000, 15_000]
 class AssetUploadTimeout extends SitesClientError {}
+class AssetUploadDisconnect extends SitesClientError {}
 type UploadFile = { path: string; contentBase64: string }
 
 // A slow uplink may never finish the original batch within one request's
@@ -330,10 +331,11 @@ export class SitesClient {
             if (signal?.aborted) throw callerAbortError(signal)
           }
         }
-        const Failure =
-          isTimeout && path.endsWith('/assets/upload')
+        const Failure = path.endsWith('/assets/upload')
+          ? isTimeout
             ? AssetUploadTimeout
-            : SitesClientError
+            : AssetUploadDisconnect
+          : SitesClientError
         throw new Failure(
           502,
           'sites_connection_failed',
@@ -855,6 +857,7 @@ export class SitesClient {
     signal?: AbortSignal,
   ) {
     let remaining: UploadFile[] | undefined
+    let firstDisconnected = false
     for (let attempt = 1; ; attempt++) {
       try {
         await this.request(
@@ -886,8 +889,16 @@ export class SitesClient {
             error.serverCode === 'invalid_request' &&
             error.message ===
               'The upload was cut off before it finished. Try again.')
+        // A dropped connection can hide the API's cut-off response. Retry
+        // one transient drop whole. After two drops we still have exactly
+        // one attempt for each half. HTTP errors are not disconnects.
+        const disconnected = error instanceof AssetUploadDisconnect
+        const canSplit =
+          (attempt === 1 && interrupted) ||
+          (attempt === 2 && firstDisconnected && (disconnected || interrupted))
+        if (attempt === 1) firstDisconnected = disconnected
         const split =
-          interrupted && attempt === 1 && this.context.getStore()?.forPublish
+          canSplit && this.context.getStore()?.forPublish
             ? splitStalledUpload(files)
             : undefined
         if (split) [files, remaining] = split

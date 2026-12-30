@@ -302,7 +302,7 @@ test('a backend without uploads gets the site whole; a briefly rate-limited uplo
   ])
 })
 
-test('Publish recovers a timed-out staging batch on a slow link without resending accepted files', async () => {
+async function recoverUpload(interruption: 'timeout' | 'disconnect') {
   const files = {
     'a.bin': Buffer.alloc(2 * MiB, 'a'),
     'b.bin': Buffer.alloc(5 * MiB, 'b'),
@@ -310,8 +310,9 @@ test('Publish recovers a timed-out staging batch on a slow link without resendin
   }
   const root = await site(files)
   const staged = new Map<string, string>()
-  let interrupted = false
-  let busy = true
+  const failures = interruption === 'timeout' ? 1 : 2
+  let interrupted = 0
+  let busy = interruption === 'timeout'
   const { deploy } = hosting(({ path, body }) => {
     if (path === '/assets')
       return Response.json({
@@ -327,9 +328,11 @@ test('Publish recovers a timed-out staging batch on a slow link without resendin
       )
       const size = batch.reduce((sum, file) => sum + file.bytes.length, 0)
       if (size > 5 * MiB) {
-        if (interrupted)
+        if (interrupted >= failures)
           return Response.json({ error: 'body_too_large' }, { status: 413 })
-        interrupted = true
+        interrupted++
+        if (interruption === 'disconnect')
+          throw new TypeError('connection reset during upload')
         throw new DOMException('timed out', 'TimeoutError')
       }
       if (staged.size && busy) {
@@ -357,9 +360,18 @@ test('Publish recovers a timed-out staging batch on a slow link without resendin
   expect(await deploy(root, 'publish')).toMatchObject({
     operation: { state: 'succeeded' },
   })
-  expect(interrupted).toBe(true)
+  expect(interrupted).toBe(failures)
   expect(staged.size).toBe(3)
-})
+}
+
+test('Publish recovers a timed-out staging batch on a slow link without resending accepted files', () =>
+  recoverUpload('timeout'))
+
+test(
+  'Publish can finish staging after two lost connections on a large batch',
+  () => recoverUpload('disconnect'),
+  15_000,
+)
 
 test('a cut-off staging request shares the retry budget across both parts and never deploys a partial site', async () => {
   const root = await site({
