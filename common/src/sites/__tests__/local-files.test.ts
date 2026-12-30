@@ -102,6 +102,30 @@ test('a relative manifest inside the checkout bundles its modules relative to th
   expect(bundle.modules.map((module) => module.name)).toEqual(['worker.js'])
 })
 
+test('a UTF-16 deploy manifest with a byte order mark bundles the same files as UTF-8', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'local-files-'))
+  roots.push(root)
+  const file = join(root, 'deploy.json')
+  const json = JSON.stringify({
+    entrypoint: 'worker.js',
+    compatibilityDate: '2026-10-01',
+    modules: [{ name: 'worker.js', type: 'esm', path: 'café.js' }],
+  })
+  await writeFile(join(root, 'café.js'), 'export default {}')
+  await writeFile(file, json)
+  const expected = await bundleSite(root, 'deploy.json')
+  const little = Buffer.from('\uFEFF' + json, 'utf16le')
+  for (const bytes of [little, Buffer.from(little).swap16()]) {
+    await writeFile(file, bytes)
+    expect(await bundleSite(root, 'deploy.json')).toEqual(expected)
+  }
+  // A trailing half character must not be silently dropped.
+  await writeFile(file, Buffer.concat([little, Buffer.of(0)]))
+  await expect(bundleSite(root, 'deploy.json')).rejects.toThrow(
+    'Invalid deploy manifest',
+  )
+})
+
 test('a missing manifest, module or secret file names the relative path tried and nothing else', async () => {
   const root = await mkdtemp(join(tmpdir(), 'local-files-missing-'))
   roots.push(root)
