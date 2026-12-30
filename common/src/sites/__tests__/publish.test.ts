@@ -1511,6 +1511,27 @@ test('a Wrangler Worker is bundled with its assets and declared storage', async 
   expect(bundle.assets?.map((asset) => asset.path)).toEqual(['/index.html'])
 }, 60_000)
 
+test('an unbundled Wrangler Worker keeps its .mjs entry alongside imported modules', async () => {
+  const root = await project({
+    'package.json': JSON.stringify({ name: 'edge', devDependencies: { wrangler: '4' } }),
+    'wrangler.json': JSON.stringify({
+      name: 'edge',
+      main: 'src/worker.mjs',
+      compatibility_date: '2026-09-01',
+      no_bundle: true,
+      find_additional_modules: true,
+      rules: [{ type: 'ESModule', globs: ['**/*.mjs'], fallthrough: true }],
+    }),
+    'src/worker.mjs': "import { answer } from './answer.mjs'; export default { fetch: () => Response.json(answer) }",
+    'src/answer.mjs': 'export const answer = 42',
+  })
+  await symlink(resolve(import.meta.dir, '../../../../node_modules'), join(root, 'node_modules'))
+  const result = await prepareSiteLocally(root)
+  const bundle = await bundleSite(root, result.manifestPath!)
+  expect(bundle.entrypoint).toBe('worker.mjs')
+  expect(bundle.modules.map((module) => module.name).sort()).toEqual(['answer.mjs', 'worker.mjs'])
+}, 60_000)
+
 test('unsupported project diagnostics accept only known labels from VM output', () => {
   const marker = 'FREEBUFF_SITE_PROJECT_ISSUE:'
   expect(parseSiteProjectIssue(marker + 'vite_alias\n')).toBe('vite_alias')

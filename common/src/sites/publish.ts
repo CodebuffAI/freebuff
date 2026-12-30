@@ -1363,7 +1363,10 @@ ${SITE_PUBLISH_ASSET_CHECK}
         }
       };
       await walk(workerDir, '');
-      const expected = basename(config.main).replace(/\.[cm]?[jt]sx?$/, '.js');
+      // With no_bundle Wrangler copies the main file verbatim. A sibling .js
+      // module with the same stem as the .mjs entry can be a helper.
+      const main = basename(config.main);
+      const expected = config.no_bundle ? main : main.replace(/\.[cm]?[jt]sx?$/, '.js');
       const entry = modules.find((module) => module.name === expected) ?? (modules.filter((module) => module.type === 'esm').length === 1 ? modules.find((module) => module.type === 'esm') : null);
       if (!entry) throw safeError('Wrangler did not produce the Worker entrypoint. Inspect ' + logPath + '.');
       if (modules.length > 100) throw safeError('The Worker bundle has more than 100 modules.');
