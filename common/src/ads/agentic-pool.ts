@@ -29,20 +29,10 @@ export const AGENTIC_POOL_PLACEMENT_ID = 'Desktop-Agentic'
  */
 export const AGENTIC_POOL_CLIENT_VERSION = 1
 
-/**
- * Starting posted price for new agentic campaigns. An Accept is normally
- * priced by budget pace instead (from $4, between $3 and $20; see "Paced
- * click price" in `docs/ads/money/README.md`); the posted price is what an
- * Accept costs when the campaign has no fresh pacing reading.
- */
-export const DEFAULT_AGENTIC_CPC_CENTS = 300
+// 24 hours after the $4.50 campaign update, rounded up to the next second.
+const AGENTIC_PRICE_INCREASE_AT = Date.parse('2026-12-31T02:31:56Z')
 
-/**
- * What an agentic Accept from a TIER 2 request bills at most, in cents
- * (COD-665): `min(campaign cpc, this)`. Only an Accept priced at its posted
- * CPC: a paced Accept pays the same price in every tier. Applied, frozen and charged only by
- * the agentic offer route (`freebuff/web/src/server/ads/agentic-pool.ts`,
- * which documents the rule); here so the advertiser console can name the
- * same figure when it explains why an effective CPC sits below the list CPC.
- */
-export const AGENTIC_TIER2_ACCEPT_PRICE_CENTS = DEFAULT_AGENTIC_CPC_CENTS
+/** Evaluate at campaign creation, since a server can run across the change. */
+export function defaultAgenticCpcCents(nowMs = Date.now()): number {
+  return nowMs < AGENTIC_PRICE_INCREASE_AT ? 450 : 600
+}

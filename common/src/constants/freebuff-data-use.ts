@@ -12,6 +12,20 @@ export const FREEBUFF_PRIVACY_POLICY_URL = 'https://freebuff.com/privacy-policy'
 
 export const FREEBUFF_AI_TRAINING_NOTICE = 'May use data for AI training'
 
+/** The notice leaves every model when the policy that states it takes effect
+ *  (product, 2026-12-22, Victor): the start of that day, Pacific. The catalog
+ *  the server sends carries it until then, so no client needs a release. */
+export const FREEBUFF_AI_TRAINING_NOTICE_ENDS_AT = Date.parse(
+  '2026-12-26T00:00:00-08:00',
+)
+
+/** The notice, while it is shown. */
+export function freebuffAiTrainingNotice(now = Date.now()): string | undefined {
+  return now < FREEBUFF_AI_TRAINING_NOTICE_ENDS_AT
+    ? FREEBUFF_AI_TRAINING_NOTICE
+    : undefined
+}
+
 export type FreebuffModelDataUse = 'service' | 'training'
 
 /**
@@ -46,11 +60,6 @@ export const FREEBUFF_DATA_USE_GENERATED_MARKDOWN_BLOCK = {
   end: '<!-- END GENERATED FREEBUFF DATA USE -->',
 } as const
 
-export const FREEBUFF_DATA_USE_GENERATED_MDX_BLOCK = {
-  start: '{/* BEGIN GENERATED FREEBUFF DATA USE */}',
-  end: '{/* END GENERATED FREEBUFF DATA USE */}',
-} as const
-
 export function renderFreebuffDataUseFaqMarkdown(): string {
   return `${FREEBUFF_DATA_USE_GENERATED_MARKDOWN_BLOCK.start}
 
@@ -63,24 +72,4 @@ export function renderFreebuffDataUseFaqMarkdown(): string {
 See the [Privacy Policy](${FREEBUFF_PRIVACY_POLICY_URL}) for complete details.
 
 ${FREEBUFF_DATA_USE_GENERATED_MARKDOWN_BLOCK.end}`
-}
-
-export function renderFreebuffDataUseFaqMdx(): string {
-  return `${FREEBUFF_DATA_USE_GENERATED_MDX_BLOCK.start}
-
-## ${FREEBUFF_PUBLIC_DATA_USE_COPY.storageQuestion}
-
-${FREEBUFF_PUBLIC_DATA_USE_COPY.storageAnswer}
-
-## ${FREEBUFF_PUBLIC_DATA_USE_COPY.trainingQuestion}
-
-${FREEBUFF_PUBLIC_DATA_USE_COPY.trainingAnswer}
-
-## ${FREEBUFF_PUBLIC_DATA_USE_COPY.localFilesQuestion}
-
-${FREEBUFF_PUBLIC_DATA_USE_COPY.localFilesAnswer}
-
-See the [Privacy Policy](${FREEBUFF_PRIVACY_POLICY_URL}) for complete details.
-
-${FREEBUFF_DATA_USE_GENERATED_MDX_BLOCK.end}`
 }

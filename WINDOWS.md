@@ -1,220 +1,174 @@
-# Codebuff on Windows
+# Freebuff on Windows
 
-## Set-up guide
+## Install
 
-How to get from a blank Windows install to a Codebuff install.
+**Freebuff Desktop**: download the Windows installer from [freebuff.com](https://freebuff.com).
 
-Surprisingly: most guides in fact recommend running everything in an Admin PowerShell, contra to advice to not use sudo on eg: Linux/macOS.
+**Freebuff CLI**:
 
-- Install Choco: Open PowerShell as Admin, and run the command from https://chocolatey.org/install
-- Install NVM: Restart PowerShell (still as Admin) and run `choco install nvm -y`
-- Install Node: Restart PowerShell (still as Admin) and run `nvm install node`
-- Install Codebuff: Run `npm i -g codebuff`
+1. Install Node.js 16 or later from https://nodejs.org.
+2. Install Git for Windows. Freebuff runs commands with its bash.
+   - Download it from https://git-scm.com/download/win, or run `winget install --id Git.Git --exact --source winget`
+   - With Chocolatey, run `choco install git --yes`
+3. Install Freebuff:
+
+   ```powershell
+   npm install -g freebuff
+   ```
+
+4. Start it in your project:
+
+   ```powershell
+   cd C:\path\to\your\project
+   freebuff
+   ```
 
 ---
 
-## Common Windows Issues & Troubleshooting
+## Troubleshooting
 
-Running into problems? Here are solutions to the most common Windows-specific issues.
-
-### Issue: "Failed to determine latest version" on First Run
+### "Failed to determine latest version" on first run
 
 **Symptom**:
+
 ```powershell
-PS C:\> codebuff
+PS C:\> freebuff
 ❌ Failed to determine latest version
 Please check your internet connection and try again
 ```
 
 **Cause**:
-Codebuff checks GitHub for the latest release on first run. This fails when:
-- Corporate firewall blocks `github.com`
-- Proxy settings not configured
-- Network connectivity issues
-- VPN required for external access
+On first run, Freebuff reads the latest version from the npm registry and then downloads the binary from codebuff.com. This fails when a firewall, proxy, or VPN blocks those hosts.
 
 **Solutions**:
 
-1. **Set the `HTTPS_PROXY` environment variable** (if behind corporate proxy):
-
-   Codebuff natively supports proxy environment variables. This is the recommended fix:
+1. **Set the `HTTPS_PROXY` environment variable** if you are behind a corporate proxy. Freebuff uses it for its own downloads.
 
    **PowerShell:**
+
    ```powershell
    $env:HTTPS_PROXY = "http://your-proxy-server:port"
-   codebuff
+   freebuff
    ```
 
    **CMD:**
+
    ```cmd
    set HTTPS_PROXY=http://your-proxy-server:port
-   codebuff
+   freebuff
    ```
 
-   To make it permanent, add `HTTPS_PROXY` to your Windows System Environment Variables (Settings → System → Advanced → Environment Variables).
+   To make it permanent, add `HTTPS_PROXY` to your Windows system environment variables (Settings, System, Advanced, Environment Variables).
 
-2. **Verify network access**:
+2. **Check network access**:
+
    ```powershell
-   curl https://registry.npmjs.org/codebuff/latest
+   curl https://registry.npmjs.org/freebuff/latest
    ```
-   If this fails, you have a network/firewall issue.
 
-3. **Configure npm proxy** (for the `npm install` step only):
+   If this fails, a network or firewall rule is blocking the registry.
+
+3. **Configure the npm proxy** for the `npm install` step:
+
    ```powershell
    npm config set proxy http://your-proxy-server:port
    npm config set https-proxy http://your-proxy-server:port
    ```
-   Note: This only helps with `npm install`. Codebuff's own downloads use `HTTPS_PROXY` instead.
 
-4. **Disable VPN temporarily** or whitelist `registry.npmjs.org` and `codebuff.com` in your firewall
+   This only affects `npm install`. Freebuff's own downloads use `HTTPS_PROXY`.
 
-5. **Clear npm cache and reinstall**:
+4. **Allow `registry.npmjs.org`, `codebuff.com`, and `github.com`** in your firewall, or turn off the VPN while you install.
+
+5. **Clear the npm cache and reinstall**:
+
    ```powershell
    npm cache clean --force
-   npm uninstall -g codebuff
-   npm install -g codebuff
+   npm uninstall -g freebuff
+   npm install -g freebuff
    ```
-
-**Reference**: Issue [#294](https://github.com/CodebuffAI/codebuff/issues/294)
 
 ---
 
-### Issue: "Bash is required but was not found" Error
+### "Bash is required but was not found"
 
 **Symptom**:
+
 ```
 Bash is required but was not found on this Windows system.
 ```
 
 **Cause**:
-Agents write bash, so bash is what we run. This error means we could not find one — Git for
-Windows is the usual source of it.
+Agents write bash commands, so Freebuff runs them with bash. This error means Freebuff could not find a bash install. Git for Windows is the usual source.
 
-**In Freebuff Desktop**: you should rarely see anything like this. The app looks in far more
-places than the message above implies (see below), and when bash genuinely is missing it says so
-with a card before your first prompt rather than failing mid-turn. The text above is the CLI's.
-Either way the fix is the same, and the app picks up a new install without a restart.
+**In Freebuff Desktop**: the app searches more places than the message above lists. When bash is missing, it shows a card before your first prompt instead of failing mid-turn. The message above comes from the CLI. The fix is the same in both, and the app finds a new install without a restart.
 
 **Solutions**:
 
 1. **Install Git for Windows** (recommended):
-   - Download from https://git-scm.com/download/win, or run
+   - Download it from https://git-scm.com/download/win, or run
      `winget install --id Git.Git --exact --source winget`
-   - Both the per-machine and per-user (no admin) installs are detected, as are Scoop and
-     Chocolatey layouts, a `ProgramFiles` that isn't on C:, and any install that puts `git.exe`
-     on PATH — bash is found beside it
-   - Works in PowerShell, CMD, or Git Bash terminals
+   - Freebuff detects per-machine and per-user installs, Scoop and Chocolatey layouts, a `ProgramFiles` folder on a drive other than C:, and any install that puts `git.exe` on PATH. It looks for bash next to `git.exe`.
+   - Works in PowerShell, CMD, and Git Bash
 
 2. **Use WSL (Windows Subsystem for Linux)**:
-   - Provides full Linux environment with native bash
-   - Install: `wsl --install` in PowerShell (Admin)
-   - Run codebuff inside WSL for best compatibility
-   - Note: the WSL launcher at `C:\Windows\System32\bash.exe` is deliberately never used as our
-     bash. It exists whether or not a distro does, and fails with unhelpful errors when there
-     isn't one.
+   - WSL gives you a full Linux environment with native bash
+   - Install it with `wsl --install` in an admin PowerShell
+   - Run `freebuff` inside WSL
+   - Freebuff never uses the WSL launcher at `C:\Windows\System32\bash.exe`. That file exists even without a Linux distro, and it fails with unclear errors when there is none.
 
-3. **Set custom bash path** (advanced):
-   - For an install in a custom directory that also adds nothing to PATH (the installer's
-     "Use Git from Git Bash only" option), this is the supported way to point at it. Nothing
-     overwrites or clears the value once you set it:
+3. **Set a custom bash path** (advanced):
+   - Use this for an install in a custom folder that adds nothing to PATH (the installer's "Use Git from Git Bash only" option). Nothing overwrites or clears the value once you set it:
+
    ```powershell
    set CODEBUFF_GIT_BASH_PATH=C:\path\to\bash.exe
    ```
 
-**Reference**: Issue [#274](https://github.com/CodebuffAI/codebuff/issues/274)
-
 ---
 
-### Issue: Git Commands Fail on Windows
+### Git commands fail
 
 **Symptom**:
-Git operations (commit, rebase, complex commands) fail with syntax errors or unexpected behavior.
+Git operations such as commit or rebase fail with syntax errors or unexpected behavior.
 
 **Cause**:
-Complex git commands may have issues with Windows path handling or shell escaping.
+Complex git commands can break on Windows path handling or shell escaping.
 
 **Solutions**:
 
-1. **Ensure Git for Windows is installed**:
-   - Download from https://git-scm.com/download/win
-   - Codebuff uses bash.exe from Git for Windows for command execution
-
-2. **Use WSL for complex operations**:
-   - Provides full Linux environment with native bash
-   - Install: `wsl --install` in PowerShell (Admin)
-   - Run codebuff inside WSL for best compatibility
-
-**Reference**: Issue [#274](https://github.com/CodebuffAI/codebuff/issues/274)
+1. **Install Git for Windows** from https://git-scm.com/download/win. Freebuff runs commands with its `bash.exe`.
+2. **Use WSL** for complex operations. Install it with `wsl --install` in an admin PowerShell and run `freebuff` inside WSL.
 
 ---
 
-### Issue: Login Browser Window Fails to Open
+### The login browser window does not open
 
 **Symptom**:
-```
-Press ENTER to open your browser and finish logging in...
 
+```
 Caught exception: Error: Executable not found in $PATH: "start"
-Error: Executable not found in $PATH: "start"
-TLCWeb > Unable to login. Please try again by typing "login" in the terminal.
 ```
 
 **Cause**:
-When running Codebuff in Git Bash (MINGW64), the `start` command is not available in PATH. The browser auto-open feature fails.
+Git Bash (MINGW64) has no `start` command on PATH, so Freebuff cannot open the browser.
 
 **Solutions**:
 
-1. **Manually open the login URL** (easiest):
-   - Codebuff displays the login URL after the error
-   - Copy the full URL starting with `https://codebuff.com/login?auth_code=...`
-   - Paste into your browser
-   - Complete login in browser
-   - Return to terminal - login will succeed
-
-2. **Use native Windows terminals**:
-   - PowerShell: `powershell`
-   - Command Prompt: `cmd`
-   - These have `start` command available
-
-3. **Clear cache if login still fails** (per issue #299):
-   ```powershell
-   npm cache clean --force
-   npm uninstall -g codebuff
-   npm install -g codebuff
-   ```
-
-**Reference**: Issue [#299](https://github.com/CodebuffAI/codebuff/issues/299)
+1. **Open the login URL by hand**. Copy the full login URL that Freebuff prints, paste it into your browser, and finish logging in. The terminal then completes the login.
+2. **Use PowerShell or CMD**. Both have the `start` command.
 
 ---
 
-### Message: "Update available: error → [version]"
+### Still having issues?
 
-**What it means**:
-This is **not an error** - it's an informational message indicating:
-- Your local binary needs to be downloaded/updated
-- "error" is a placeholder version (not a real error state)
-- Codebuff will automatically download the correct version
+1. Search existing issues: https://github.com/CodebuffAI/freebuff/issues
+2. Open a new issue: https://github.com/CodebuffAI/freebuff/issues/new
+3. Ask in Discord: https://discord.gg/yXG3w7wxfs
 
-**What to do**:
-- Wait for the download to complete: "Download complete! Starting Codebuff..."
-- If download fails, check your internet connection
-- If it persists, try the solutions in "Failed to determine latest version" above
+Include this in your report:
 
-**Reference**: Issue [#299](https://github.com/CodebuffAI/codebuff/issues/299)
-
----
-
-### Still Having Issues?
-
-If these solutions don't resolve your problem:
-
-1. **Search existing issues**: https://github.com/CodebuffAI/codebuff/issues
-2. **Open a new issue**: https://github.com/CodebuffAI/codebuff/issues/new
-3. **Join Discord community**: https://codebuff.com/discord
-
-When reporting issues, please include:
-- Windows version: `winver` command
-- PowerShell/Git Bash/CMD
-- Node version: `node --version`
-- Full error message
+- Windows version, from the `winver` command
+- Your terminal: PowerShell, Git Bash, or CMD
+- Node version, from `node --version`
+- Freebuff version, from `freebuff --version`
+- The full error message
 - Steps to reproduce

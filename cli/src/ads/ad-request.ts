@@ -50,12 +50,32 @@ export const AD_MESSAGE_TAGS = [
 type AdMessageTag = (typeof AD_MESSAGE_TAGS)[number]
 const AD_MESSAGE_TAG_SET: ReadonlySet<string> = new Set(AD_MESSAGE_TAGS)
 
+/** The runtime's tag on a prompt the host wrote (`promptIsContinuation`). In
+ *  the CLI that is only a background wake, which nobody typed. */
+const CONTINUATION_PROMPT_TAG = 'CONTINUATION_PROMPT'
+
+/**
+ * Drops wake prompts and the user-role messages the runtime injects into a
+ * wake's turn (a tool-call error can quote program output, and as the newest
+ * user-role message it would make the last typed one look new again). What
+ * the user steers into that turn is theirs and stays.
+ */
+function withoutWakePrompts(messages: Message[]): Message[] {
+  let inWakeTurn = false
+  return messages.filter((message) => {
+    if (message.role !== 'user') return true
+    if (message.tags?.includes('USER_PROMPT'))
+      inWakeTurn = message.tags.includes(CONTINUATION_PROMPT_TAG)
+    return !inWakeTurn
+  })
+}
+
 /**
  * Convert LLM message history to ad API format.
  * Includes only user and assistant messages.
  */
 export const convertToAdMessages = (messages: Message[]): AdMessage[] => {
-  const adMessages: AdMessage[] = messages
+  const adMessages: AdMessage[] = withoutWakePrompts(messages)
     .filter(
       (message) => message.role === 'assistant' || message.role === 'user',
     )

@@ -14,6 +14,10 @@ import {
   type SponsoredSkillCheck,
   type SponsoredSkillScript,
 } from './sponsored-skill'
+import {
+  parsePackageJsonDependencies,
+  sponsoredFitFloor,
+} from './sponsored-skill-fit-format'
 
 export type SponsoredSkillCheckStatus = 'pass' | 'fail' | 'skipped'
 
@@ -41,6 +45,16 @@ export type SponsoredSkillCheckContext = {
   changedFiles(): Promise<string[]> | string[]
   /** File text, or null when absent. */
   readFile(path: string): Promise<string | null> | string | null
+  /**
+   * Tests a `file_contains` pattern outside this process. Given by a host that serves other runs
+   * on the same event loop: a skill's pattern can backtrack for minutes. Absent, it runs here.
+   * Null when it did not finish: the check fails, as an unavailable command does.
+   */
+  testPattern?(
+    pattern: string,
+    flags: string | undefined,
+    text: string,
+  ): Promise<boolean | null>
   /** Runs `<package manager> run <script>`; `missing` when package.json has no such script. */
   runScript(
     script: SponsoredSkillScript,
@@ -158,10 +172,20 @@ export async function evaluateSponsoredSkillCheck(
     case 'file_contains': {
       const files = await matching(ctx, check.path, check.changedOnly ?? true)
       const re = new RegExp(check.pattern, check.flags)
+      const matches = async (path: string) => {
+        const text = (await ctx.readFile(path)) ?? ''
+        return ctx.testPattern
+          ? ctx.testPattern(check.pattern, check.flags, text)
+          : re.test(text)
+      }
+      const unfinished = (path: string) =>
+        result(check, 'fail', `the pattern did not finish on ${path}`)
       const scope = (check.changedOnly ?? true) ? 'changed file' : 'file'
       if (check.absent) {
         for (const path of files) {
-          if (re.test((await ctx.readFile(path)) ?? '')) {
+          const matched = await matches(path)
+          if (matched === null) return unfinished(path)
+          if (matched) {
             return result(
               check,
               'fail',
@@ -174,8 +198,9 @@ export async function evaluateSponsoredSkillCheck(
       if (!files.length)
         return result(check, 'fail', `no ${scope} matches ${check.path}`)
       for (const path of files) {
-        if (re.test((await ctx.readFile(path)) ?? ''))
-          return result(check, 'pass', `${path} matches`)
+        const matched = await matches(path)
+        if (matched === null) return unfinished(path)
+        if (matched) return result(check, 'pass', `${path} matches`)
       }
       return result(
         check,
@@ -190,6 +215,31 @@ export async function evaluateSponsoredSkillCheck(
       return packageDeclared(packageJson, check.name)
         ? result(check, 'pass', `package.json declares ${check.name}`)
         : result(check, 'fail', `package.json does not declare ${check.name}`)
+    }
+    case 'npm_version_floor': {
+      // Match `sponsoredRepoFacts`, which excludes `node_modules` even when
+      // `git ls-files` returns tracked or unignored dependency manifests.
+      const files = (await matching(ctx, check.path, false)).filter(
+        (path) => !path.split(/[\\/]/).includes('node_modules'),
+      )
+      for (const path of files) {
+        const text = await ctx.readFile(path)
+        if (text === null) continue
+        const parsed = parsePackageJsonDependencies(text)
+        for (const [name, minimum] of Object.entries(check.versions)) {
+          const floor = sponsoredFitFloor(minimum)
+          if (!Number.isInteger(floor) || floor <= 0) continue
+          const major = parsed.majors.get(name)
+          if (major !== undefined && major < floor) {
+            return result(
+              check,
+              'fail',
+              `${path} pins ${name} below ${minimum}`,
+            )
+          }
+        }
+      }
+      return result(check, 'pass', `${files.length} file(s) checked`)
     }
     case 'env_key_declared': {
       for (const path of await matching(ctx, check.path, false)) {

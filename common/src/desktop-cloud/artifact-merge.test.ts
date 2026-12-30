@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
-import { mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
+import { mergeArtifact, mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
+import { docBlockIds } from './artifact-kinds/doc-block-ids'
 import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } from './artifact-kinds/doc-suggestions'
 import { tabMarker } from './artifact-kinds/doc-tabs'
 
@@ -25,6 +26,98 @@ function conflicts(result: ArtifactMergeResult): string[] {
   if (result.ok) throw new Error(`expected conflicts, got ${result.body}`)
   return result.conflicts
 }
+
+// A video's body is its code. The shared vectors (fixtures/artifact-merge-vectors/video.json) hold
+// the cases by class; these are the properties a line merge must keep whatever the code is.
+describe('video code', () => {
+  const code = (...lines: string[]) => ['<stage>', '  <scene id="s1">', ...lines.map((line) => `    ${line}`), '  </scene>', '</stage>', ''].join('\n')
+  const A = '<text id="a" x={10}>One</text>'
+  const B = '<text id="b" x={20}>Two</text>'
+  const C = '<text id="c" x={30}>Three</text>'
+  const video = (base: string, mine: string, theirs: string, options = {}) => mergeArtifactBodies('video', base, mine, theirs, options)
+
+  test('a side that changed nothing, or the same thing, gives the other side as it is', () => {
+    const [base, mine, theirs] = [code(A, B), code(A.replace('10', '11'), B), code(A, B.replace('20', '21'))]
+    expect(video(base, base, theirs)).toEqual({ ok: true, body: theirs })
+    expect(video(base, mine, base)).toEqual({ ok: true, body: mine })
+    expect(video(base, mine, mine)).toEqual({ ok: true, body: mine })
+  })
+
+  test('lines one side removed leave no blank line when that side is kept', () => {
+    const base = code(A, B, C)
+    const mine = code(A, C)
+    const theirs = code(A, B.replace('20', '21'), C)
+    const clash = video(base, mine, theirs)
+    expect(clash.ok).toBe(false)
+    expect(video(base, mine, theirs, { resolve: 'mine' })).toMatchObject({ ok: true, body: mine })
+    expect(video(base, mine, theirs, { resolve: 'theirs' })).toMatchObject({ ok: true, body: theirs })
+  })
+
+  test('new lines next to a line the other side changed are both kept', () => {
+    const base = code(A, C)
+    const mine = code(A, B, C)
+    const theirs = code(A.replace('10', '11'), C.replace('30', '31'))
+    expect(video(base, mine, theirs)).toEqual({ ok: true, body: code(A.replace('10', '11'), B, C.replace('30', '31')) })
+  })
+
+  test('a line inserted inside a group the other side replaced conflicts', () => {
+    const base = '<group>\n</group>'
+    const mine = '<group>\n<rect id="r" />\n</group>'
+    const theirs = '<text id="t">Hi</text>'
+
+    expect(conflicts(video(base, mine, theirs))).toEqual([
+      'lines 1 to 2 of the code',
+    ])
+    expect(video(base, mine, theirs, { resolve: 'mine' })).toMatchObject({
+      ok: true,
+      body: mine,
+    })
+    expect(video(base, mine, theirs, { resolve: 'theirs' })).toMatchObject({
+      ok: true,
+      body: theirs,
+    })
+  })
+
+  test('matching changes to repeated lines are kept once despite different alignments', () => {
+    const intro = '<text>Intro</text>'
+    const rect = '<rect />'
+    const base = code(intro, A, B, rect, rect, rect)
+    const mine = code(intro, A, B, rect)
+    const theirs = code(A, B, rect)
+
+    expect(video(base, mine, theirs)).toEqual({ ok: true, body: theirs })
+  })
+
+  test('edits to different properties on the same line still merge', () => {
+    const base = '<rect id="r" x={10} y={20} />'
+    const mine = base.replace('10', '11')
+    const theirs = base.replace('20', '21')
+
+    expect(video(base, mine, theirs)).toEqual({
+      ok: true,
+      body: '<rect id="r" x={11} y={21} />',
+    })
+  })
+
+  test('an element one side moved and the other changed is never in the merged code twice', () => {
+    const base = code(A, B, C)
+    const mine = code(C, A, B)
+    const theirs = code(A, B, C.replace('30', '31'))
+    // Taking the edit where it was would keep the moved copy too: the merge fails as a whole.
+    const kept = mergeArtifact('video', base, mine, theirs, { resolve: (conflict) => (conflict.scope === 'unit' ? 'theirs' : null) })
+    expect(kept).toMatchObject({ ok: false, whole: true, conflicts: [{ reason: 'invalid_merge' }] })
+    expect(video(base, mine, theirs, { resolve: 'mine' })).toMatchObject({ ok: true, body: mine })
+  })
+
+  test('a merged body the kind refuses is a whole-body conflict, and a side taken whole is not asked about', () => {
+    const base = code(A, B)
+    const mine = code(A.replace('10', '11'), B)
+    const theirs = code(A, B.replace('20', '21'))
+    const refused = mergeArtifact('video', base, mine, theirs, { accepts: () => false })
+    expect(refused).toMatchObject({ ok: false, whole: true, conflicts: [{ key: 'body', class: 'whole_body', reason: 'invalid_merge' }] })
+    expect(mergeArtifact('video', base, base, theirs, { accepts: () => false })).toMatchObject({ ok: true, body: theirs })
+  })
+})
 
 // ---------------------------------------------------------------------------------------------
 
@@ -140,7 +233,7 @@ describe('slides', () => {
 
     const clash = clone(base)
     clash.slides[0].title = 'Hey'
-    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['slide "intro"'])
+    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['slide 1 (Hi)'])
   })
 
   test('a slide deleted on one side and edited on the other conflicts; deleted untouched is fine', () => {
@@ -149,7 +242,7 @@ describe('slides', () => {
     mine.slides[1].body = 'More points'
     const theirs = clone(base)
     theirs.slides.splice(1, 1)
-    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide "body"'])
+    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide 2'])
 
     const untouched = clone(base)
     untouched.slides[0].title = 'Hi'
@@ -175,7 +268,13 @@ describe('slides', () => {
     mine.slides.push({ id: 'new', layout: 'title', title: 'A' })
     const theirs = clone(base)
     theirs.slides.push({ id: 'new', layout: 'title', title: 'B' })
-    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide "new"'])
+    expect(conflicts(merge('slides', base, mine, theirs))).toEqual(['slide 4 (A)'])
+    // Labels number one order for the whole merge (mine, then theirs-only): no two share one.
+    const mine2 = clone(base)
+    mine2.slides.push({ id: 'n1', layout: 'title', title: 'Mine' }, { id: 'new', layout: 'title', title: 'A' })
+    const theirs2 = clone(base)
+    theirs2.slides.push({ id: 'n2', layout: 'title', title: 'Theirs' }, { id: 'new', layout: 'title', title: 'B' })
+    expect(conflicts(merge('slides', base, mine2, theirs2))).toEqual(['slide 5 (A)'])
   })
 })
 
@@ -453,10 +552,17 @@ describe('doc', () => {
     expect(conflicts(mergeArtifactBodies('doc', base, mine, clash))).toEqual(['after block 2 ("Intro paragraph.")'])
   })
 
-  test('an edit inside a fenced block is one block', () => {
+  test('a fenced block is one block: edits apart inside it merge on its text, two at one spot conflict', () => {
     const mine = base.replace('still code', 'still code!')
     const theirs = base.replace('code\n\nstill', 'kode\n\nstill')
-    expect(conflicts(mergeArtifactBodies('doc', base, mine, theirs))).toEqual(['block 5 ("```")'])
+    const result = mergeArtifactBodies('doc', base, mine, theirs)
+    if (!result.ok) throw new Error(result.conflicts.join(', '))
+    // The merged text, and the block keeps the id it had (a record binds it to the new text).
+    const split = splitDocSuggestions(result.body)
+    expect(split.content).toBe(base.replace('code\n\nstill code', 'kode\n\nstill code!'))
+    expect(docBlockIds(split.content, split.suggestions)[4]).toBe(docBlockIds(base, [])[4])
+    const other = base.replace('still code', 'still code?')
+    expect(conflicts(mergeArtifactBodies('doc', base, mine, other))).toEqual(['block 5 ("```")'])
   })
 
   test('a side that only changed blank lines counts as unchanged', () => {
@@ -954,7 +1060,7 @@ describe('round-4 fields merge by their own rules', () => {
     expect(out.slides[1].elements[0]).toMatchObject({ x: 50, text: 'B' })
     const clash = clone(base)
     clash.slides[1].elements[0].x = 70
-    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['element "e1" on slide "body"'])
+    expect(conflicts(merge('slides', base, mine, clash))).toEqual(['a text box on slide 2'])
   })
 
   test('dot votes cast on both sides add up', () => {
@@ -1064,7 +1170,7 @@ describe('round 5 regressions', () => {
     const theirs = deck('their A', 'their B')
     const result = merge('slides', base, mine, theirs)
     if (result.ok) throw new Error('expected conflicts')
-    expect(result.units.map((u) => u.label)).toEqual(['slide "a"', 'slide "b"'])
+    expect(result.units.map((u) => u.label)).toEqual(['slide 1 (mine A)', 'slide 2 (mine B)'])
     const [a, b] = result.units.map((u) => u.key)
     const settled = mergeArtifactBodies('slides', json(base), json(mine), json(theirs), { resolve: { [a!]: 'mine', [b!]: 'theirs' } })
     expect(settled.ok && JSON.parse(settled.body).slides.map((s: { title: string }) => s.title)).toEqual(['mine A', 'their B'])
@@ -1079,7 +1185,7 @@ describe('round 5 regressions', () => {
     const deleted = deck([{ id: 'b', title: 'B' }])
     const edited = deck([{ id: 'a', title: 'A2' }, { id: 'b', title: 'B' }])
     const titles = (r: ArtifactMergeResult) => (r.ok ? JSON.parse(r.body).slides.map((s: { title: string }) => s.title) : r.conflicts)
-    expect(conflicts(merge('slides', base, deleted, edited))).toEqual(['slide "a"'])
+    expect(conflicts(merge('slides', base, deleted, edited))).toEqual(['slide 2 (A2)'])
     // Mine deleted it: Keep mine deletes it; theirs wins: their edit stays.
     expect(titles(mergeArtifactBodies('slides', json(base), json(deleted), json(edited), { preferMine: true }))).toEqual(['B'])
     expect(titles(mergeArtifactBodies('slides', json(base), json(deleted), json(edited), { resolve: 'theirs' }))).toEqual(['A2', 'B'])

@@ -1,4 +1,5 @@
-import { spawn, spawnSync } from 'child_process'
+import { execFile, spawn, spawnSync } from 'child_process'
+import { randomUUID } from 'crypto'
 import { closeSync, mkdtempSync, openSync, statSync, writeFileSync } from 'fs'
 import { Readable as NodeReadable } from 'stream'
 import * as os from 'os'
@@ -15,7 +16,11 @@ import { TERMINAL_COMMAND_TIMING_EVENT } from '../../../common/src/util/axiom-on
 import { shellMismatchHint } from '../../../common/src/util/shell-mismatch-hint'
 import { stripColors } from '../../../common/src/util/string'
 import { getSystemProcessEnv } from '../env'
-import { createWindowsBashNotFoundError, findWindowsBash } from './windows-bash'
+import {
+  createWindowsBashNotFoundError,
+  findWindowsBash,
+  windowsBashArgs,
+} from './windows-bash'
 
 import type { CodebuffToolOutput } from '../../../common/src/tools/list'
 import type { Logger } from '../../../common/src/types/contracts/logger'
@@ -28,6 +33,25 @@ const INCOMPLETE_COLOR_SEQUENCE_REGEX = /\x1B\[[0-9;]*$/
 // SIGTERM.
 const KILL_ESCALATION_MS = 1500
 const PROCESS_EXIT_POLL_MS = 25
+// How an exited BACKGROUND shell's surviving group is watched, only for a host
+// that asked for exits (`onBackgroundCommandExit`).
+const BACKGROUND_GROUP_POLL_MS = 1000
+// A group often outlives its shell by a moment. Looked at once, early, so that
+// moment does not cost a whole poll.
+const BACKGROUND_GROUP_FIRST_POLL_MS = 100
+const BACKGROUND_GROUP_WATCH_MAX_MS = 24 * 60 * 60 * 1000
+
+/** A BACKGROUND command that ended on its own, with nothing of it running. */
+export type BackgroundCommandExit = {
+  processId: number
+  command: string
+  /** When it was started (Unix milliseconds). */
+  startedAt: number
+  /** The shell's exit code. Null when a signal ended it or it was lost. */
+  exitCode: number | null
+  stdoutPath: string
+  stderrPath: string
+}
 
 export type TerminalCommandSpawnRequest = {
   executable: string
@@ -41,6 +65,12 @@ export type TerminalCommandSpawnRequest = {
    * every other broker, whose request is unchanged.
    */
   command?: string
+  /**
+   * Open descriptors the child receives as fd 3, 4, ... in this order. Set
+   * only by the sponsored Linux sandbox, whose bwrap reads its seccomp filter
+   * from fd 3; a transport that drops them leaves bwrap unable to start.
+   */
+  extraFds?: readonly number[]
 }
 
 /** A command process whose complete descendant tree has one owner. */
@@ -73,6 +103,13 @@ export interface TerminalCommandBroker {
    * bash invocation. Unset, the request is the bash one, as always.
    */
   readonly ownsShell?: boolean
+  /**
+   * Set by a broker that kills everything a command left running once its
+   * shell exits, leads its process group, and on SIGTERM gives the command a
+   * few seconds to stop. The result of a BACKGROUND command then says so, to a
+   * host that asked for exits. Unset promises nothing either way.
+   */
+  readonly endsWithShell?: boolean
 }
 
 /**
@@ -87,6 +124,8 @@ export type TerminalCommandTiming = {
   process_type: 'SYNC' | 'BACKGROUND'
   outcome: 'exit' | 'started' | 'timeout' | 'abort' | 'start_error' | 'error'
   exit_code?: number
+  /** Why it did not start or run, as the system's error code (`ENAMETOOLONG`). Never a message. */
+  error_code?: string
   /** Entry to just before the shell is started: env merge, scrub, shell lookup. */
   prep_ms?: number
   /** The synchronous start call (spawn or broker.start). */
@@ -95,6 +134,14 @@ export type TerminalCommandTiming = {
   first_output_ms?: number
   /** Entry to the result. */
   total_ms: number
+}
+
+/** The errno name of a failed start (`ENOENT`), from the error or, through a broker, its message. */
+function systemErrorCode(error: unknown): string | undefined {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
+  const text = typeof code === 'string' ? code : error instanceof Error ? error.message : ''
+  // Known names only, so no other word of a message is ever logged.
+  return text.match(/\bE[A-Z0-9]+\b/g)?.find((name) => name in os.constants.errno)
 }
 
 /** An `onTiming` that logs the record as the allowlisted Axiom-only event. */
@@ -180,25 +227,21 @@ export class BoundedOutputBuffer {
   }
 }
 
-function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals) {
+/**
+ * Ends a shell and everything it started: its process group, or on Windows its tree (taskkill /T).
+ * On Windows the tree is still being ended when this returns; `afterTree` runs once it is.
+ */
+export function killProcessGroup(
+  child: ChildProcess,
+  signal: NodeJS.Signals,
+  afterTree?: () => void,
+) {
   if (os.platform() === 'win32' && child.pid) {
-    // Node's child.kill() only terminates the direct process on Windows. Since
-    // the direct process is Git Bash, killing it first can orphan Bun/Node
-    // grandchildren before the later SIGKILL escalation has a tree to find.
-    // taskkill snapshots and force-terminates the complete descendant tree.
-    const result = spawnSync(
-      'taskkill.exe',
-      ['/pid', String(child.pid), '/t', '/f'],
-      {
-        stdio: 'ignore',
-        windowsHide: true,
-        timeout: 5_000,
-      },
-    )
-    if (!result.error && result.status === 0) return
+    killWindowsTree(child, child.pid, signal, afterTree)
+    return
   }
 
-  if (os.platform() !== 'win32' && child.pid) {
+  if (child.pid) {
     try {
       // Negative pid signals the whole process group.
       process.kill(-child.pid, signal)
@@ -210,6 +253,116 @@ function killProcessGroup(child: ChildProcess, signal: NodeJS.Signals) {
   try {
     child.kill(signal)
   } catch {}
+}
+
+/** Windows tree kills under way, each with how to do it over: the `exit` handler repeats them. */
+const windowsTreeKills = new Map<ChildProcess, () => void>()
+
+/**
+ * Node's child.kill() only terminates the direct process on Windows. Since the
+ * direct process is Git Bash, killing it first can orphan Bun/Node
+ * grandchildren before the later SIGKILL escalation has a tree to find.
+ * taskkill snapshots and force-terminates the complete descendant tree.
+ *
+ * Not waited for: taskkill takes seconds on a busy PC, and waiting stopped
+ * Desktop's whole local server for that long on every timeout, abort and Stop.
+ * A command stopped at its 295 s limit then answered after Cloud had given up
+ * on it at 300 s, and the agent never saw what it printed (12-26).
+ */
+function killWindowsTree(
+  child: ChildProcess,
+  pid: number,
+  signal: NodeJS.Signals,
+  afterTree?: () => void,
+) {
+  const args = ['/pid', String(pid), '/t', '/f']
+  const options = { windowsHide: true, timeout: 5_000 } as const
+  const finish = (ended: boolean) => {
+    if (!ended) {
+      try {
+        child.kill(signal)
+      } catch {}
+    }
+    afterTree?.()
+  }
+  if (exitSweep) {
+    if (exitSweep.killed.has(child)) return
+    exitSweep.killed.add(child)
+    const result = spawnSync('taskkill.exe', args, {
+      ...options,
+      stdio: 'ignore',
+    })
+    finish(!result.error && result.status === 0)
+    return
+  }
+  // The SIGKILL escalation, while the first taskkill is still walking the tree.
+  if (windowsTreeKills.has(child)) return
+  installExitSweep()
+  windowsTreeKills.set(child, () =>
+    killWindowsTree(child, pid, signal, afterTree),
+  )
+  const settle = (ended: boolean) => {
+    windowsTreeKills.delete(child)
+    finish(ended)
+  }
+  try {
+    execFile('taskkill.exe', args, options, (error) => settle(!error))
+  } catch {
+    settle(false)
+  }
+}
+
+/**
+ * Windows has no process groups, and Git Bash breaks the parent links taskkill
+ * /T follows: a program bash forks and then execs is a new Windows process
+ * whose parent has already exited. The members of a timed-out
+ * `find | xargs grep | head` survived the tree kill that way and kept running
+ * after the app quit. Every MSYS descendant inherits the command's environment,
+ * so each command carries a tag of its own there, and the sweep ends the MSYS
+ * processes that still have it: never another command's, never the user's.
+ */
+export const WINDOWS_COMMAND_TAG = 'CODEBUFF_TERMINAL_COMMAND_ID'
+// The arguments are `TAG=<id>` entries, one per command. Builtins only: every
+// fork under MSYS costs tens of ms. /proc lists this MSYS install's processes
+// (Linux has the same layout, which is how the test runs it); the sweep's own
+// environment has no tag.
+export const WINDOWS_SWEEP_SCRIPT =
+  'for f in /proc/[0-9]*/environ; do mapfile -d "" -t e < "$f" || continue; ' +
+  'for v in "${e[@]}"; do for t in "$@"; do if [ "$v" = "$t" ]; then p=${f#/proc/}; kill -9 "${p%/environ}"; continue 3; fi; done; done; ' +
+  'done 2>/dev/null'
+
+type ExitSweep = {
+  request?: TerminalCommandSpawnRequest
+  tags: string[]
+  /** Windows trees the handler already ended. */
+  killed: Set<ChildProcess>
+}
+/**
+ * Set while the `exit` handler kills what is still running: each kill adds its
+ * tag here instead of starting a Git Bash of its own, and the handler runs one
+ * sweep for all of them (Desktop gives the process 3 s on Windows quit).
+ */
+let exitSweep: ExitSweep | null = null
+
+/** `wait`: block until it is done, as the `exit` handler must; otherwise it runs in the background. */
+function sweepWindowsCommand(
+  request: TerminalCommandSpawnRequest,
+  tags: string[],
+  wait: boolean,
+) {
+  const args = [
+    '-c',
+    WINDOWS_SWEEP_SCRIPT,
+    'sweep',
+    ...tags.map((tag) => `${WINDOWS_COMMAND_TAG}=${tag}`),
+  ]
+  const options = { env: request.env, stdio: 'ignore', windowsHide: true } as const
+  try {
+    if (wait) spawnSync(request.executable, args, { ...options, timeout: 5_000 })
+    else spawn(request.executable, args, options).once('error', () => {}).unref()
+  } catch {
+    // Cleanup never changes a command's result.
+  }
 }
 
 function isProcessGroupAlive(child: ChildProcess): boolean {
@@ -275,11 +428,18 @@ function installExitSweep() {
   if (exitSweepInstalled) return
   exitSweepInstalled = true
   process.on('exit', () => {
+    const sweep: ExitSweep = { tags: [], killed: new Set() }
+    exitSweep = sweep
+    // One still under way may end with this process, half done.
+    for (const again of windowsTreeKills.values()) again()
     for (const child of liveChildren) {
       try {
         child.kill('SIGKILL')
       } catch {}
     }
+    exitSweep = null
+    if (sweep.request && sweep.tags.length)
+      sweepWindowsCommand(sweep.request, sweep.tags, true)
   })
 }
 
@@ -331,15 +491,31 @@ export function missingDirectoryError(
   }
 }
 
+/**
+ * `ownerGraceMs`: for an owner that stops commands itself, with its own grace
+ * period and SIGKILL. After its `kill`, what the shell left running is not
+ * reaped until that long after the latest one, so the reap neither signals it
+ * twice nor cuts the grace short; an owner that never finishes is covered by
+ * the same reap. A group seen empty is then never signalled again: its id may
+ * be another program's. A shell that exits by itself is reaped as without it.
+ */
 export function spawnDirectTerminalCommand(
   request: TerminalCommandSpawnRequest,
+  { ownerGraceMs }: { ownerGraceMs?: number } = {},
 ): TerminalCommandProcess {
+  const windowsTag =
+    os.platform() === 'win32' &&
+    /^bash(\.exe)?$/i.test(path.win32.basename(request.executable))
+      ? randomUUID()
+      : undefined
   const child: ChildProcessWithoutNullStreams = spawn(
     request.executable,
     request.args,
     {
       cwd: request.cwd,
-      env: request.env,
+      env: windowsTag
+        ? { ...request.env, [WINDOWS_COMMAND_TAG]: windowsTag }
+        : request.env,
       stdio: 'pipe',
       // The direct SDK runner owns a process group. Interactive hosts should
       // provide a broker instead, so the shell never shares their console.
@@ -356,28 +532,41 @@ export function spawnDirectTerminalCommand(
     child.once('error', reject)
     child.once('close', resolve)
   })
+  let ownerKilledAt: number | undefined
+  let emptied = false
+  const isAlive = () => {
+    if (ownerGraceMs === undefined) return isProcessGroupAlive(child)
+    emptied ||= !isProcessGroupAlive(child)
+    return !emptied
+  }
   const completion = closed.then(async (exitCode) => {
-    if (os.platform() === 'win32' || !isProcessGroupAlive(child)) {
+    if (os.platform() === 'win32') {
+      // What the shell left running, as the POSIX reap below. Not waited for:
+      // it is a whole Git Bash start, and the result does not depend on it.
+      if (windowsTag) sweepWindowsCommand(request, [windowsTag], false)
       return exitCode
+    }
+    if (!isAlive()) return exitCode
+
+    if (ownerGraceMs !== undefined) {
+      // Asked again after each wait: a later kill starts the grace over.
+      while (
+        ownerKilledAt !== undefined &&
+        Date.now() - ownerKilledAt < ownerGraceMs
+      ) {
+        const left = ownerKilledAt + ownerGraceMs - Date.now()
+        if (await waitForProcessExit(isAlive, left)) return exitCode
+      }
     }
 
     // SYNC commands do not transfer ownership of background descendants. Reap
     // anything the shell detached after it reported successful completion,
     // without making an infinite-timeout terminal tool wait forever.
     killProcessGroup(child, 'SIGTERM')
-    if (
-      await waitForProcessExit(
-        () => isProcessGroupAlive(child),
-        KILL_ESCALATION_MS,
-      )
-    )
-      return exitCode
+    if (await waitForProcessExit(isAlive, KILL_ESCALATION_MS)) return exitCode
 
     killProcessGroup(child, 'SIGKILL')
-    await waitForProcessExit(
-      () => isProcessGroupAlive(child),
-      KILL_ESCALATION_MS,
-    )
+    await waitForProcessExit(isAlive, KILL_ESCALATION_MS)
     return exitCode
   })
 
@@ -387,8 +576,23 @@ export function spawnDirectTerminalCommand(
     stdout: child.stdout,
     stderr: child.stderr,
     completion,
-    kill: (signal) => killProcessGroup(child, signal),
-    isAlive: () => isProcessGroupAlive(child),
+    kill: (signal) => {
+      if (ownerGraceMs !== undefined) {
+        if (emptied) return
+        ownerKilledAt = Date.now()
+      }
+      // After the tree kill, so the shell cannot start another one meanwhile.
+      // In the background: a Git Bash start would block this process's event
+      // loop for every timeout, abort and Stop. Only the exit handler waits.
+      killProcessGroup(child, signal, () => {
+        if (!windowsTag) return
+        if (exitSweep) {
+          exitSweep.request ??= request
+          exitSweep.tags.push(windowsTag)
+        } else sweepWindowsCommand(request, [windowsTag], false)
+      })
+    },
+    isAlive,
   }
 }
 
@@ -403,6 +607,8 @@ export function runTerminalCommand({
   signal,
   terminalCommandBroker,
   onTiming,
+  onBackgroundCommandExit,
+  backgroundWakeNote,
 }: {
   command: string
   process_type: 'SYNC' | 'BACKGROUND'
@@ -416,6 +622,11 @@ export function runTerminalCommand({
   terminalCommandBroker?: TerminalCommandBroker
   /** Called once per call with where its time went. Must not throw. */
   onTiming?: (timing: TerminalCommandTiming) => void
+  /** See `RunOptions.onBackgroundCommandExit`. Ignored for SYNC commands. */
+  onBackgroundCommandExit?: (exit: BackgroundCommandExit) => void
+  /** For a host that messages the agent about a BACKGROUND command's end by other means: what its
+   *  result says of it, instead of how to poll for it. */
+  backgroundWakeNote?: string
 }): Promise<CodebuffToolOutput<'run_terminal_command'>> {
   return new Promise((resolve, reject) => {
     const enteredAt = performance.now()
@@ -428,6 +639,7 @@ export function runTerminalCommand({
     const sendTiming = (
       outcome: TerminalCommandTiming['outcome'],
       exitCode?: number | null,
+      error?: unknown,
     ) => {
       if (timingSent || !onTiming) return
       timingSent = true
@@ -440,6 +652,7 @@ export function runTerminalCommand({
           process_type,
           outcome,
           ...(typeof exitCode === 'number' ? { exit_code: exitCode } : {}),
+          ...(systemErrorCode(error) ? { error_code: systemErrorCode(error) } : {}),
           ...(startCalledAt !== undefined
             ? { prep_ms: ms(enteredAt, startCalledAt) }
             : {}),
@@ -474,6 +687,9 @@ export function runTerminalCommand({
       processEnv.MSYS = [processEnv.MSYS, 'disable_pcon']
         .filter(Boolean)
         .join(' ')
+      // Piped Python output is cp1252 on Windows, so printing ✓ or an emoji
+      // raises UnicodeEncodeError; a value the user set wins.
+      processEnv.PYTHONIOENCODING ??= 'utf-8'
     }
 
     const resolveAbortedBeforeSpawn = () => {
@@ -496,6 +712,8 @@ export function runTerminalCommand({
 
     let shell: string
     let shellArgs: string[]
+    // Removes the temp file a long Windows command travels in, when no shell ran to do it.
+    let discardCommandFile = () => {}
 
     if (brokerOwnsShell) {
       // The broker picks the shell and gets the command text itself. Nothing
@@ -512,10 +730,12 @@ export function runTerminalCommand({
         return
       }
       shell = bashPath
-      shellArgs = ['-c']
+      const bash = windowsBashArgs(bashPath, command)
+      shellArgs = bash.args
+      discardCommandFile = bash.discard
     } else {
       shell = 'bash'
-      shellArgs = ['-c']
+      shellArgs = ['-c', command]
     }
 
     // Resolve cwd to absolute path
@@ -540,7 +760,7 @@ export function runTerminalCommand({
           }
         : {
             executable: shell,
-            args: [...shellArgs, command],
+            args: shellArgs,
             cwd: resolvedCwd,
             env: processEnv,
           }
@@ -551,13 +771,16 @@ export function runTerminalCommand({
           command,
           signal,
           terminalCommandBroker,
+          onBackgroundCommandExit,
+          backgroundWakeNote,
         ).then(
           (output) => {
             sendTiming('started')
             resolve(output)
           },
           (error) => {
-            sendTiming('start_error')
+            discardCommandFile()
+            sendTiming('start_error', null, error)
             const missing = missingCwd(error)
             reject(missing ? new Error(missing) : error)
           },
@@ -569,7 +792,8 @@ export function runTerminalCommand({
         : spawnDirectTerminalCommand(request)
       startReturnedAt = performance.now()
     } catch (error) {
-      sendTiming('start_error')
+      discardCommandFile()
+      sendTiming('start_error', null, error)
       reject(
         spawnFailure(
           error,
@@ -746,7 +970,8 @@ export function runTerminalCommand({
 
         if (wasFinished) return
 
-        sendTiming('error')
+        discardCommandFile()
+        sendTiming('error', null, error)
         reject(
           spawnFailure(
             error,
@@ -767,6 +992,8 @@ const backgroundCommands = new Map<
     signal?: AbortSignal
     onAbort: () => void
     transferable: boolean
+    /** Its end is no longer ours to report (see `onBackgroundCommandExit`). */
+    stopWatching: () => void
   }
 >()
 
@@ -778,8 +1005,49 @@ export function releaseBackgroundTerminalCommands(signal: AbortSignal): void {
   for (const [child, entry] of backgroundCommands) {
     if (entry.signal !== signal || !entry.transferable) continue
     signal.removeEventListener('abort', entry.onAbort)
+    entry.stopWatching()
     liveChildren.delete(child)
     backgroundCommands.delete(child)
+  }
+}
+
+/**
+ * Report a background command's end once: when its shell has exited AND its
+ * process group is gone. `nohup server &` leaves the group running, so the
+ * shell's exit alone says nothing about the server. On Windows there is no
+ * group to ask, so a direct command is reported when its shell exits.
+ */
+function watchBackgroundCommandEnd(
+  isAlive: () => boolean,
+  report: (exitCode: number | null) => void,
+): { shellExited: (exitCode: number | null) => void; stop: () => void } {
+  let done = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stop = () => {
+    done = true
+    if (timer) clearTimeout(timer)
+  }
+  return {
+    stop,
+    shellExited: (exitCode) => {
+      const deadline = Date.now() + BACKGROUND_GROUP_WATCH_MAX_MS
+      const check = (nextMs: number) => {
+        if (done) return
+        if (!isAlive()) {
+          stop()
+          try {
+            report(exitCode)
+          } catch {
+            // A host's handler never changes a command's result.
+          }
+        } else if (Date.now() > deadline) stop()
+        else {
+          timer = setTimeout(() => check(BACKGROUND_GROUP_POLL_MS), nextMs)
+          timer.unref?.()
+        }
+      }
+      check(BACKGROUND_GROUP_FIRST_POLL_MS)
+    },
   }
 }
 
@@ -800,11 +1068,17 @@ function forgetEndedBackgroundCommands(): void {
   }
 }
 
+/** What a BACKGROUND command's result says when the host sends its end (`onBackgroundCommandExit`). */
+const EXIT_MESSAGE_NOTE =
+  'Do not wait or poll for it: once it and everything it started have ended, and the turn is over, this host sends the main agent its exit code and log paths as a new message, as long as the app and this session stay open. With nothing else left to do, the main agent ends its turn now; a subagent gets no message, and reports the command as still running.'
+
 async function startBackgroundCommand(
   request: TerminalCommandSpawnRequest,
   command: string,
   signal?: AbortSignal,
   broker?: TerminalCommandBroker,
+  onExit?: (exit: BackgroundCommandExit) => void,
+  wakeNote: string | undefined = onExit && EXIT_MESSAGE_NOTE,
 ): Promise<CodebuffToolOutput<'run_terminal_command'>> {
   const logDirectory = mkdtempSync(path.join(os.tmpdir(), 'codebuff-process-'))
   const stdoutPath = path.join(logDirectory, 'stdout.log')
@@ -873,7 +1147,22 @@ async function startBackgroundCommand(
     child.kill('SIGKILL')
     throw new Error('Background command started without a process ID')
   }
+  const startedAt = Date.now()
+  const watch = onExit
+    ? watchBackgroundCommandEnd(() => child.isAlive(), (exitCode) =>
+        onExit({
+          processId: child.pid!,
+          command,
+          startedAt,
+          exitCode,
+          stdoutPath,
+          stderrPath,
+        }),
+      )
+    : undefined
   const onAbort = () => {
+    // Before the kill: `finish` still runs when the killed child closes.
+    watch?.stop()
     try {
       child.kill('SIGKILL')
     } catch {
@@ -884,7 +1173,12 @@ async function startBackgroundCommand(
   }
   liveChildren.add(child)
   installExitSweep()
-  backgroundCommands.set(child, { signal, onAbort, transferable: !broker })
+  backgroundCommands.set(child, {
+    signal,
+    onAbort,
+    transferable: !broker,
+    stopWatching: () => watch?.stop(),
+  })
   signal?.addEventListener('abort', onAbort, { once: true })
   if (signal?.aborted) onAbort()
   const finish = (exitCode: number | null, error?: unknown) => {
@@ -906,6 +1200,7 @@ async function startBackgroundCommand(
       liveChildren.delete(child)
       backgroundCommands.delete(child)
     }
+    watch?.shellExited(exitCode)
   }
   child.completion.then(
     (code) => finish(code),
@@ -922,7 +1217,9 @@ async function startBackgroundCommand(
         stderrPath,
         message: signal?.aborted
           ? 'Background command cancelled: the run was aborted.'
-          : `Started background command. Check readiness and logs at ${stdoutPath} and ${stderrPath}; starting is not proof of success. When its shell exits, ${path.join(logDirectory, 'exit.json')} is written with the exit code: to wait for it, poll for that file in a bounded loop instead of sleeping a fixed time. Use subsequent terminal calls to inspect or stop PID ${child.pid}.`,
+          : wakeNote
+            ? `Started background command. Its logs are at ${stdoutPath} and ${stderrPath}; starting is not proof of success. ${wakeNote} Check on it in this turn only if this turn's own work needs it, such as a server being ready or a result to act on now: when its shell exits, ${path.join(logDirectory, 'exit.json')} is written with the exit code. Use subsequent terminal calls to inspect or stop PID ${child.pid}.${onExit && broker?.endsWithShell ? ` Anything it left running with & is killed when its shell exits, so run a server in the foreground of this command. To stop it, use \`kill ${child.pid}\`: it gets up to 10 seconds to shut down, then it and what it started are killed.` : ''}`
+            : `Started background command. Check readiness and logs at ${stdoutPath} and ${stderrPath}; starting is not proof of success. When its shell exits, ${path.join(logDirectory, 'exit.json')} is written with the exit code: to wait for it, poll for that file in a bounded loop instead of sleeping a fixed time. Use subsequent terminal calls to inspect or stop PID ${child.pid}.`,
       },
     },
   ]

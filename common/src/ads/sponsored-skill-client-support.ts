@@ -45,8 +45,11 @@ import {
   conversionDefinitionFromProcedure,
   clientHasSponsoredConversionTools,
 } from './sponsored-conversion'
+import { declaredInstantSetup } from './sponsored-instant-setup'
+import { declaredOutcomeEvidence } from './sponsored-run-outcomes'
 import { clientRunsSponsoredRunSpec } from './sponsored-run-spec'
 import { compareSponsoredSkillVersions } from './sponsored-skill'
+import { isMobileFitEcosystem } from './sponsored-skill-fit-format'
 
 /** Desktop 0.0.172: declared installs (#6427) and the server skill fetch. */
 export const SPONSORED_DESKTOP_SKILL_FETCH_MIN = '0.0.172'
@@ -91,6 +94,44 @@ export const SPONSORED_SKILL_FORMAT_2_MIN_CLIENT = {
   cli: '0.2.29',
 } as const
 
+/**
+ * The first build of each client that parses and renders `SponsoredSkill.mcpServer`
+ * (`mcp-server:` in `renderSponsoredSkillProcedure`). Older builds render the
+ * skill without that line and fail `sponsoredSkillMatchesProcedure` on Accept
+ * (run-spec clients) or drop the skill and run undriven.
+ */
+export const SPONSORED_SKILL_MCP_SERVER_MIN_CLIENT = {
+  desktop: '0.0.212',
+  cli: '0.2.39',
+} as const
+
+/**
+ * The first build of each client that parses and renders `SponsoredSkill.instantSetup`
+ * (`instant-setup:` in `renderSponsoredSkillProcedure`). Older builds render the
+ * skill without that line and fail `sponsoredSkillMatchesProcedure` on Accept
+ * (run-spec clients) or drop the skill and run undriven.
+ */
+export const SPONSORED_SKILL_INSTANT_SETUP_MIN_CLIENT = {
+  desktop: '0.0.212',
+  cli: '0.2.40',
+} as const
+
+/**
+ * The first build of each client that parses `fit.routes.node.versions`
+ * (`sponsored-skill-fit-format.ts`). Older builds reject `versions` as an
+ * unknown route field in `parseSponsoredSkillFit`, so they cannot parse or
+ * drive a skill declaring version floors (run-spec builds included).
+ */
+export const SPONSORED_SKILL_FIT_VERSIONS_MIN_CLIENT = {
+  desktop: '0.0.212',
+  cli: '0.2.39',
+} as const
+
+export const SPONSORED_SKILL_MOBILE_MIN_CLIENT = {
+  desktop: '0.0.212',
+  cli: '0.2.39',
+} as const
+
 export type SponsoredSkillClientRefusal =
   /** A Desktop or CLI user agent whose version cannot be read. */
   | 'client_version_unknown'
@@ -106,13 +147,22 @@ export type SponsoredSkillClientRefusal =
    * procedure names, so it has no spec to deliver.
    */
   | 'skill_unresolved'
-  /**
-   * The skill carries a conversion definition and this client has no
-   * conversion tools in any build: the CLI and the web (Cloud) client. No
-   * update fixes it, only running the offer in Desktop. A Desktop that does
-   * not advertise the tools is `desktop_too_old`.
-   */
-  | 'conversion_tools_missing'
+
+function clientFloorRefusal(input: {
+  client: 'desktop' | 'cli' | 'web' | null
+  clientVersion: string | null
+  floor: Readonly<{ desktop: string; cli: string }>
+}): SponsoredSkillClientRefusal | null {
+  if (input.client !== 'desktop' && input.client !== 'cli') return null
+  const version = clientVersionOf(input.client, input.clientVersion)
+  if (version === null) return 'client_version_unknown'
+  if (
+    version !== 'dev' &&
+    compareSponsoredSkillVersions(version, input.floor[input.client]) < 0
+  )
+    return input.client === 'desktop' ? 'desktop_too_old' : 'cli_too_old'
+  return null
+}
 
 /**
  * Why `clientVersion` (`desktop/<v>` or `cli/<v>`, from
@@ -125,8 +175,9 @@ export type SponsoredSkillClientRefusal =
  *
  * `procedure` is the text the client would run. When `skill` is null it is
  * the only way to see a conversion definition (the `conversion-definition:`
- * line the skill renders), so pass it wherever it is at hand. A free-text
- * procedure (`skillRef` null) with that line is gated too.
+ * line the skill renders) or an `mcp-server:` / `instant-setup:` header line,
+ * so pass it wherever it is at hand. A free-text procedure (`skillRef` null)
+ * with a conversion line is gated too.
  *
  * `conversionToolsVersion` is the request's field, as sent: a Desktop runs a
  * conversion skill only when it advertises the tools, `dev` builds included.
@@ -140,6 +191,11 @@ export function sponsoredSkillClientRefusal(input: {
     packages: readonly unknown[]
     format?: number
     conversion?: unknown
+    mcpServer?: string
+    instantSetup?: unknown
+    fit?: {
+      routes?: Record<string, unknown>
+    }
   } | null
   /** The procedure text the skill renders to, when the caller has it. */
   procedure?: string | null
@@ -148,27 +204,56 @@ export function sponsoredSkillClientRefusal(input: {
   /** The request's `conversionToolsVersion`, as sent. */
   conversionToolsVersion?: unknown
 }): SponsoredSkillClientRefusal | null {
-  // CONVERSION FIRST, for every client, run-spec, web and free text
-  // included: only a Desktop build with the conversion tools can run it.
+  // CONVERSION FIRST, for every Desktop, run-spec and free text included: a
+  // Desktop without the tools the definition needs is told to update. Every
+  // other client runs it with the check skipped.
   const conversion = sponsoredConversionClientRefusal(input)
   if (conversion) return conversion
   if (!input.skillRef) return null
   // FORMAT 2 FIRST, for every Desktop and CLI build, run-spec ones included:
   // a build that cannot parse the skill cannot drive it.
-  if (
-    input.skill?.format === 2 &&
-    (input.client === 'desktop' || input.client === 'cli')
-  ) {
-    const version = clientVersionOf(input.client, input.clientVersion)
-    if (version === null) return 'client_version_unknown'
-    if (
-      version !== 'dev' &&
-      compareSponsoredSkillVersions(
-        version,
-        SPONSORED_SKILL_FORMAT_2_MIN_CLIENT[input.client],
-      ) < 0
-    )
-      return input.client === 'desktop' ? 'desktop_too_old' : 'cli_too_old'
+  if (input.skill?.format === 2) {
+    const refusal = clientFloorRefusal({
+      client: input.client,
+      clientVersion: input.clientVersion,
+      floor: SPONSORED_SKILL_FORMAT_2_MIN_CLIENT,
+    })
+    if (refusal) return refusal
+  }
+  const needsMcpServerSupport = input.skill
+    ? input.skill.mcpServer !== undefined
+    : procedureHeaderHasMcpServer(input.procedure)
+  if (needsMcpServerSupport) {
+    const refusal = clientFloorRefusal({
+      client: input.client,
+      clientVersion: input.clientVersion,
+      floor: SPONSORED_SKILL_MCP_SERVER_MIN_CLIENT,
+    })
+    if (refusal) return refusal
+  }
+  const needsInstantSetupSupport = input.skill
+    ? input.skill.instantSetup !== undefined
+    : procedureHeaderHasInstantSetup(input.procedure)
+  if (needsInstantSetupSupport) {
+    const refusal = clientFloorRefusal({
+      client: input.client,
+      clientVersion: input.clientVersion,
+      floor: SPONSORED_SKILL_INSTANT_SETUP_MIN_CLIENT,
+    })
+    if (refusal) return refusal
+  }
+  const fitFloor = skillUsesFitVersions(input.skill)
+    ? SPONSORED_SKILL_FIT_VERSIONS_MIN_CLIENT
+    : skillUsesMobileFitRoute(input.skill)
+      ? SPONSORED_SKILL_MOBILE_MIN_CLIENT
+      : null
+  if (fitFloor) {
+    const refusal = clientFloorRefusal({
+      client: input.client,
+      clientVersion: input.clientVersion,
+      floor: fitFloor,
+    })
+    if (refusal) return refusal
   }
   if (clientRunsSponsoredRunSpec(input.runSpecVersion)) {
     return input.skill ? null : 'skill_unresolved'
@@ -212,21 +297,32 @@ export function sponsoredSkillClientRefusal(input: {
  * conversion definition, or null when it carries none or the client can.
  * Needs no skill lookup when `procedure` is the rendered text, which always
  * carries the `conversion-definition:` line of a skill that has one.
+ *
+ * Only a Desktop is ever refused. A conversion definition asks for a
+ * measurement, the sign-up check, not for anything the run needs, and it
+ * charges nothing (the Accept is the charge). So a client with no
+ * conversion tools in any build (the CLI, the web client, an unknown user
+ * agent) runs the skill and the check is skipped: its run spec's prompt
+ * drops the assessment paragraph (`buildSponsoredRunSpec`), and the run's
+ * pending assessment closes as `not_assessed` when it reports. Refusing them
+ * instead left every such campaign with a sliver of the agentic traffic
+ * (Dec 2026: ~$116 a week against $450 a day of caps). A Desktop is still
+ * refused when it lacks the tools the definition needs, because a Desktop
+ * that knows the definition would try to run the check, and an update fixes
+ * it.
  */
 export function sponsoredConversionClientRefusal(input: {
   client: 'desktop' | 'cli' | 'web' | null
   skill?: { conversion?: unknown } | null
   procedure?: string | null
   conversionToolsVersion?: unknown
-}): 'conversion_tools_missing' | 'desktop_too_old' | 'client_version_unknown' | null {
+}): 'desktop_too_old' | null {
   if (
     input.skill?.conversion == null &&
     !procedureCarriesConversion(input.procedure)
   )
     return null
-  if (input.client === 'cli' || input.client === 'web')
-    return 'conversion_tools_missing'
-  if (input.client !== 'desktop') return 'client_version_unknown'
+  if (input.client !== 'desktop') return null
   const definition =
     input.skill?.conversion ??
     conversionDefinitionFromProcedure(input.procedure)
@@ -272,6 +368,59 @@ function procedureCarriesConversion(
       .split('\n')
       .some((line) => line.startsWith(CONVERSION_DIRECTIVE)) === true
   )
+}
+
+/**
+ * Whether a rendered skill's header block (lines before the first blank line)
+ * carries an `mcp-server:` directive. Used only when `skill` could not be
+ * resolved so prose inside step instructions cannot trigger the client gate.
+ */
+function procedureHeaderHasMcpServer(
+  procedure: string | null | undefined,
+): boolean {
+  if (typeof procedure !== 'string') return false
+  const header = procedure.replace(/\r\n?/g, '\n').split('\n\n', 1)[0] ?? ''
+  return declaredOutcomeEvidence(header).mcpServers.length > 0
+}
+
+/**
+ * Whether a rendered skill's header block (lines before the first blank line)
+ * carries an `instant-setup:` directive. Used only when `skill` could not be
+ * resolved so prose inside step instructions cannot trigger the client gate.
+ */
+function procedureHeaderHasInstantSetup(
+  procedure: string | null | undefined,
+): boolean {
+  if (typeof procedure !== 'string') return false
+  const header = procedure.replace(/\r\n?/g, '\n').split('\n\n', 1)[0] ?? ''
+  return declaredInstantSetup(header) !== null
+}
+
+function skillUsesMobileFitRoute(
+  skill: Parameters<typeof sponsoredSkillClientRefusal>[0]['skill'],
+): boolean {
+  return Object.keys(skill?.fit?.routes ?? {}).some(isMobileFitEcosystem)
+}
+
+function skillUsesFitVersions(
+  skill: {
+    fit?: {
+      routes?: Record<string, unknown>
+    }
+  } | null,
+): boolean {
+  const routes = skill?.fit?.routes
+  if (!routes) return false
+  return Object.values(routes).some((route) => {
+    if (!route || typeof route !== 'object' || !('versions' in route))
+      return false
+    const versions = (route as { versions?: unknown }).versions
+    return (
+      typeof versions === 'object' &&
+      versions !== null &&
+      Object.keys(versions).length > 0
+    )
+  })
 }
 
 function maxVersion(a: string, b: string | undefined): string {

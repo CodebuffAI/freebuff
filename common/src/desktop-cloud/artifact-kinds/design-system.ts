@@ -1,4 +1,5 @@
 import {
+  DESIGN_FONT_STACKS,
   DESIGN_LIMITS,
   collectMains,
   validateDesign,
@@ -15,7 +16,7 @@ import {
 import { componentToReact, componentName } from './design-codegen'
 import { pruneDangling } from './design-logic-edit'
 import { addPage } from './design-pages'
-import { tokensToCss, tokensToJson } from './design-styles'
+import { googleFontsHref, tokensToCss, tokensToJson, webFontsOf } from './design-styles'
 import { allIds, getBoard } from './design-tree'
 import { variantName } from './design-variants'
 
@@ -337,6 +338,7 @@ export function systemPackage(design: Design): PackageFile[] {
     })
     exports.push(`export { default as ${component}, type ${component}Variant } from './components/${component}'`)
   }
+  const fontsHref = googleFontsHref(webFontsOf(design.tokens))
   files.push({ path: 'index.ts', content: `import './tokens.css'\n\n${exports.join('\n')}\n` })
   files.push({
     path: 'README.md',
@@ -345,9 +347,12 @@ export function systemPackage(design: Design): PackageFile[] {
       '',
       design.system?.description ?? 'A design system exported from Freebuff.',
       '',
-      '- `tokens.css`: colours, radius and spacing as CSS variables (`[data-theme="dark"]` for dark).',
+      '- `tokens.css`: colours, fonts, radius and spacing as CSS variables (`[data-theme="dark"]` for dark).',
       '- `tokens.json`: the same tokens as data.',
       '- `components/`: React + Tailwind components; a group of variants is one component with a `variant` prop.',
+      ...(fontsHref
+        ? ['', `Web fonts (${webFontsOf(design.tokens).map((id) => DESIGN_FONT_STACKS[id].label).join(', ')}): load ${fontsHref} in the page head, or self-host the same families. \`tokens.css\` names them first in each \`--font-*\` stack.`]
+        : []),
       '',
       ...(design.system?.guidelines ? ['## Guidelines', '', design.system.guidelines, ''] : []),
     ].join('\n'),

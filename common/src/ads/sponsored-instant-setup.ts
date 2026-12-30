@@ -65,14 +65,38 @@ export function parseInstantSetupDeclaration(
   if (!pairs) return null
   const env = pairs.get('env')
   const rawEndpoint = pairs.get('endpoint')
-  if (!isSponsoredCredentialEnvName(env) || rawEndpoint === undefined)
+  if (
+    !isSponsoredCredentialEnvName(env) ||
+    rawEndpoint === undefined ||
+    /\s/.test(rawEndpoint)
+  )
     return null
   const endpoint = sponsoredCredentialGetUrl(rawEndpoint)
-  if (!endpoint || new URL(endpoint).hash) return null
+  if (!endpoint || rawEndpoint.includes('#') || new URL(endpoint).hash)
+    return null
   // A template slot in the endpoint would make the URL we sign for differ
   // from the URL that was reviewed.
   if (/[{}]|%7B|%7D/i.test(rawEndpoint)) return null
   return { env, endpoint }
+}
+
+/** True when `line` is a syntactically valid `instant-setup:` directive line. */
+export function isInstantSetupDirectiveLine(line: string): boolean {
+  const match = DIRECTIVE_LINE.exec(line)
+  return match !== null && parseInstantSetupDeclaration(match[1]!) !== null
+}
+
+/**
+ * True when `procedure` contains any line starting with the reserved
+ * `instant-setup:` directive prefix, regardless of whether its payload passes
+ * the current parser. Authoring gates use this so malformed or older-parser
+ * directives cannot be smuggled into prose.
+ */
+export function procedureHasInstantSetupLine(
+  procedure: string | null | undefined,
+): boolean {
+  if (typeof procedure !== 'string') return false
+  return procedure.split(/\r?\n/).some((line) => DIRECTIVE_LINE.test(line))
 }
 
 /**

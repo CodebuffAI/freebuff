@@ -24,10 +24,22 @@ export type SponsoredSend = {
   onSettled: (result: SponsoredTurnResult) => void
 }
 
+/**
+ * An event turn: a background command this chat started has ended. It is the
+ * conversation's own turn, with its memory and steering, but the user did not
+ * type it: no user bubble, no draft attachments or bash output taken, no
+ * send analytics, and it never starts a Freebuff session.
+ */
+export type WakeSend = {
+  /** The transcript row shown instead of the prompt. */
+  anchor: ChatMessage
+}
+
 export type SendMessageFn = (params: {
   content: string
   agentMode: AgentMode
   postUserMessage?: PostUserMessageFn
   attachments?: PendingAttachment[]
   sponsored?: SponsoredSend
+  wake?: WakeSend
 }) => Promise<void>

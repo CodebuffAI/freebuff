@@ -58,8 +58,9 @@ export type DocProposalRecord = {
   by?: string
   /**
    * What kind of writer proposed it, stamped by the store on every write (`stampDocSuggestions`):
-   * a record a write adds or changes is re-attributed to that write's author, so a person cannot
-   * plant a suggestion "from Freebuff". Absent on a record no stamped write has seen.
+   * a record a write adds or changes (other than moving it) is re-attributed to that write's
+   * author, so a person cannot plant a suggestion "from Freebuff". Absent on a record no stamped
+   * write has seen.
    */
   byKind?: 'agent' | 'user'
   /** Account that authorized the write, stamped by the server. */
@@ -178,18 +179,22 @@ export function joinDocSuggestions(content: string, suggestions: readonly DocSid
   return `${trimmed}${trimmed ? newline + newline : ''}${sidecar}${trailing}`
 }
 
-/** The block index a suggestion lands on in `content`, or null when it no longer applies. */
+/**
+ * The block index a suggestion lands on in `content`, or null when a replace's block changed or
+ * went. An insert conflicts with no block, so one whose anchor was edited goes after the block
+ * at its hint (the end, past it).
+ */
 export function suggestionTarget(content: string, record: DocProposalRecord): number | null {
   const sources = docBodyLayout(content).map((block) => block.source)
   const wanted = record.kind === 'replace' ? record.before ?? '' : record.anchor ?? ''
   if (record.kind === 'insert' && wanted === '') return -1
   const matches = sources.flatMap((source, index) => (source === wanted ? [index] : []))
-  if (matches.length === 0) return null
+  if (matches.length === 0) return record.kind === 'insert' ? Math.min(record.hint ?? sources.length - 1, sources.length - 1) : null
   const hint = record.hint ?? 0
   return matches.reduce((best, index) => (Math.abs(index - hint) < Math.abs(best - hint) ? index : best))
 }
 
-/** `content` with one suggestion applied, or null when its block changed or went. */
+/** `content` with one suggestion applied, or null when a replace's block changed or went. */
 export function applySuggestionRecord(content: string, record: DocProposalRecord): string | null {
   const index = suggestionTarget(content, record)
   if (index === null) return null
@@ -202,7 +207,7 @@ export type SuggestionResolution = {
   body: string
   /** Accepted and applied. */
   applied: string[]
-  /** Accepted, but their block changed or went, so they were dropped unapplied. */
+  /** Accepted, but their block changed or went (a replace), so they were dropped unapplied. */
   stale: string[]
 }
 
@@ -222,8 +227,9 @@ export function resolveDocSuggestions(
   const applied: string[] = []
   const stale: string[] = []
   if (decision === 'accept')
-    for (const record of suggestions) {
-      if (!chosen.has(record.id) || !isProposal(record)) continue
+    for (const { id } of suggestions) {
+      const record = records.find((item) => item.id === id)
+      if (!chosen.has(id) || !record || !isProposal(record)) continue
       const result = applySuggestionRecord(next, record)
       if (result === null) stale.push(record.id)
       else {
@@ -236,7 +242,16 @@ export function resolveDocSuggestions(
           stale.push(record.id)
           continue
         }
-        records = carried
+        // Every other insert under the block this one changed (or below this insert, under the
+        // same block) moves under the last block this one wrote, so it stays where its card was.
+        const last = edit.index + docBodyLayout(edit.after).length - 1
+        const anchor = last >= 0 ? docBodyLayout(result)[last].source : ''
+        const position = carried.findIndex((item) => item.id === id)
+        records = carried.map((other, at) =>
+          isProposal(other) && other.kind === 'insert' && (record.kind === 'replace' || at > position) && suggestionTarget(next, other) === index
+            ? { ...other, anchor, hint: last }
+            : other,
+        )
         next = result
         applied.push(record.id)
       }
@@ -268,20 +283,24 @@ export const AGENT_SUGGESTION_BY = 'Freebuff'
  */
 export const personSuggestionBy = (name: string | null | undefined) => name?.trim().slice(0, 60) || 'A collaborator'
 
+/** A record without where it sits: moving a suggestion (as accepting another does) keeps its author. */
+const unmoved = (record: DocSidecarRecord) => JSON.stringify({ ...record, anchor: undefined, hint: undefined })
+
 /**
  * `next` as the store keeps it, given the `stored` body it replaces and who wrote it: every
  * suggestion `next` adds or changes (by id, compared with `stored`) is attributed to `writer`
  * (`byKind`, and `by` for the agent; a person's `by` is their name or "A collaborator"), so no
- * writer can plant one that claims to be someone else's. Records `stored` already held keep their
- * attribution. When nothing needs stamping, `next` comes back as it is, byte for byte.
+ * writer can plant one that claims to be someone else's. Records `stored` already held, or only
+ * moved, keep their attribution. When nothing needs stamping, `next` comes back as it is, byte
+ * for byte.
  */
 export function stampDocSuggestions(stored: string, next: string, writer: DocWriter): string {
   const after = splitDocSuggestions(next)
   if (!after.suggestions.some(isProposal)) return next
-  const before = new Map(splitDocSuggestions(stored).suggestions.map((record) => [record.id, JSON.stringify(record)]))
+  const before = new Map(splitDocSuggestions(stored).suggestions.map((record) => [record.id, unmoved(record)]))
   let changed = false
   const records = after.suggestions.map((record) => {
-    if (!isProposal(record) || before.get(record.id) === JSON.stringify(record)) return record
+    if (!isProposal(record) || before.get(record.id) === unmoved(record)) return record
     const by = writer.authorKind === 'agent' ? AGENT_SUGGESTION_BY : personSuggestionBy(writer.name)
     if (record.byKind === writer.authorKind && record.by === by && record.byUserId === writer.userId) return record
     changed = true

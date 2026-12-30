@@ -74,8 +74,8 @@ describe('router-utils', () => {
 
   describe('parseCommandInput', () => {
     test('returns command info for exact slashless matches', () => {
-      expect(parseCommandInput('init')).toEqual({
-        command: 'init',
+      expect(parseCommandInput('help')).toEqual({
+        command: 'help',
         args: '',
         implicitCommand: true,
       })
@@ -87,8 +87,8 @@ describe('router-utils', () => {
     })
 
     test('is case-insensitive and trims whitespace for slashless matches', () => {
-      expect(parseCommandInput('INIT')).toEqual({
-        command: 'init',
+      expect(parseCommandInput('HELP')).toEqual({
+        command: 'help',
         args: '',
         implicitCommand: true,
       })
@@ -100,7 +100,7 @@ describe('router-utils', () => {
     })
 
     test('returns null for slashless commands with arguments', () => {
-      expect(parseCommandInput('init something')).toBe(null)
+      expect(parseCommandInput('help something')).toBe(null)
       expect(parseCommandInput('new my message')).toBe(null)
     })
 
@@ -131,11 +131,15 @@ describe('router-utils', () => {
     })
 
     test('commands with implicitCommand are configured correctly', () => {
-      const initCmd = SLASH_COMMANDS.find((cmd) => cmd.id === 'init')
+      const helpCmd = SLASH_COMMANDS.find((cmd) => cmd.id === 'help')
       const newCmd = SLASH_COMMANDS.find((cmd) => cmd.id === 'new')
 
-      expect(initCmd?.implicitCommand).toBe(true)
+      expect(helpCmd?.implicitCommand).toBe(true)
       expect(newCmd?.implicitCommand).toBe(true)
+    })
+
+    test('init is not a slashless command (typed bare, it is a prompt)', () => {
+      expect(parseCommandInput('init')).toBe(null)
     })
 
     test('parseCommandInput matches all implicitCommand commands', () => {
@@ -200,19 +204,15 @@ describe('command-registry', () => {
       expect(login).toBeDefined()
       expect(login?.name).toBe('login')
 
-      const usage = findCommand('usage')
-      expect(usage).toBeDefined()
-      expect(usage?.name).toBe('usage')
+      const dashboard = findCommand('dashboard')
+      expect(dashboard).toBeDefined()
+      expect(dashboard?.name).toBe('dashboard')
     })
 
     test('finds command by alias', () => {
-      const credits = findCommand('credits')
-      expect(credits).toBeDefined()
-      expect(credits?.name).toBe('usage')
-
-      const modelDefault = findCommand('model:default')
-      expect(modelDefault).toBeDefined()
-      expect(modelDefault?.name).toBe('mode:default')
+      const usage = findCommand('usage')
+      expect(usage).toBeDefined()
+      expect(usage?.name).toBe('dashboard')
 
       const quit = findCommand('quit')
       expect(quit).toBeDefined()
@@ -230,8 +230,7 @@ describe('command-registry', () => {
 
     test('is case insensitive', () => {
       expect(findCommand('LOGIN')?.name).toBe('login')
-      expect(findCommand('UsAgE')?.name).toBe('usage')
-      expect(findCommand('CREDITS')?.name).toBe('usage')
+      expect(findCommand('UsAgE')?.name).toBe('dashboard')
     })
   })
 
@@ -274,19 +273,7 @@ describe('command-registry', () => {
       }
     })
 
-    test('mode commands expose model aliases for slash suggestions', () => {
-      const modeCommands = SLASH_COMMANDS.filter((cmd) =>
-        cmd.id.startsWith('mode:'),
-      )
-      expect(modeCommands.length).toBeGreaterThan(0)
-
-      for (const command of modeCommands) {
-        const modeName = command.id.slice('mode:'.length)
-        expect(command.aliases).toContain(`model:${modeName}`)
-      }
-    })
-
-    test('the ChatGPT connect command is gone from both products', () => {
+    test('the ChatGPT connect command is gone', () => {
       // It was freebuff-only while it existed; the integration has since been
       // removed, so neither the slash menu nor the router knows the name.
       expect(SLASH_COMMANDS.some((cmd) => cmd.id === 'connect')).toBe(false)

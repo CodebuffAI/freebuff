@@ -2,7 +2,7 @@ import * as analytics from '@codebuff/common/analytics'
 import { TEST_USER_ID } from '@codebuff/common/old-constants'
 import { TEST_AGENT_RUNTIME_IMPL } from '@codebuff/common/testing/impl/agent-runtime'
 import { getInitialSessionState } from '@codebuff/common/types/session-state'
-import { promptSuccess, success } from '@codebuff/common/util/error'
+import { promptSuccess } from '@codebuff/common/util/error'
 import {
   afterEach,
   beforeEach,
@@ -43,12 +43,7 @@ function mockAgentStream(chunks: StreamChunk[]) {
 
 describe('web_search tool with researcher agent (via web API facade)', () => {
   beforeEach(() => {
-    agentRuntimeImpl = {
-      ...TEST_AGENT_RUNTIME_IMPL,
-      consumeCreditsWithFallback: async () => {
-        return success({ chargedToOrganization: false })
-      },
-    }
+    agentRuntimeImpl = { ...TEST_AGENT_RUNTIME_IMPL }
     runAgentStepBaseParams = {
       ...agentRuntimeImpl,
 

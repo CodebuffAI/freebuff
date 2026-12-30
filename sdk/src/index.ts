@@ -64,6 +64,7 @@ export * from './byok'
 export * from './chatgpt'
 export * from './project-understanding'
 export { resolveProjectKey } from './project-profile'
+export * from './device'
 export {
   getDefaultAgentDirs,
   listLocalAgentFiles,
@@ -150,6 +151,7 @@ export {
 } from './tools/run-terminal-command'
 export type {
   ActiveTerminalCommandProcess,
+  BackgroundCommandExit,
   TerminalCommandBroker,
   TerminalCommandProcess,
   TerminalCommandSpawnRequest,

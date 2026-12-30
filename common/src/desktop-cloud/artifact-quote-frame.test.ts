@@ -41,7 +41,8 @@ describe('framedQuote', () => {
         'Please tighten it.',
       ].join('\n'),
     )
-    expect(QUOTED_CONTENT_RULE).toContain(QUOTE_LEAD_IN)
+    // The rule names the fence; the block's own lead-in names itself as data.
+    expect(QUOTED_CONTENT_RULE).toContain(`${FENCE}${QUOTE_FENCE_INFO}`)
   })
 
   test('a hostile comment that tries to close the fence stays inside it', () => {

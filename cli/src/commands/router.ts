@@ -17,17 +17,16 @@ import {
 } from './prompt-builders'
 import { noteUserTurnForAdClickReturn } from '../ads/click-return'
 import { noteAdUserSend } from '../ads/ad-signals'
-import { getProjectRoot } from '../project-files'
 import { useChatStore } from '../state/chat-store'
 import { useFreebuffSessionStore } from '../state/freebuff-session-store'
 import { trackEvent } from '../utils/analytics'
+import { recentKills } from '../utils/background-wake'
 import { hasSelectedByokConnection, isByokSetupOpen } from '../utils/byok'
 import {
   buildBashHistoryMessages,
   createRunTerminalToolResult,
 } from '../utils/bash-messages'
 import { showClipboardMessage } from '../utils/clipboard'
-import { IS_FREEBUFF } from '../utils/constants'
 import { getSystemProcessEnv } from '../utils/env'
 import { terminalCommandBroker } from '../utils/terminal-command-broker'
 import { getSystemMessage, getUserMessage } from '../utils/message-history'
@@ -37,7 +36,6 @@ import {
   capturePendingAttachments,
   hasProcessingFiles,
   hasProcessingImages,
-  validateAndAddImage,
 } from '../utils/pending-attachments'
 
 /**
@@ -81,7 +79,7 @@ export function runBashCommand(command: string) {
     setMessages((prev) => [...prev, assistantMessage])
   }
 
-  runTerminalCommand({
+  const running = runTerminalCommand({
     command,
     process_type: 'SYNC',
     cwd: commandCwd,
@@ -89,6 +87,9 @@ export function runBashCommand(command: string) {
     env: getSystemProcessEnv(),
     terminalCommandBroker,
   })
+  const ended = recentKills.track(command)
+  running.then(ended, ended)
+  running
     .then(([{ value }]) => {
       const stdout = 'stdout' in value ? value.stdout || '' : ''
       const stderr = 'stderr' in value ? value.stderr || '' : ''
@@ -294,24 +295,21 @@ export async function routeUserPrompt(
   // DAU signal: one un-sampled event per user-submitted prompt. The CLI's
   // distinct id resolves to the canonical codebuff user id (anonymous id is
   // aliased to the real user id on login), matching the web and chat surfaces
-  // so combined DAU is a single unique-users query. Freebuff-only: codebuff
-  // CLI usage is intentionally excluded.
-  if (IS_FREEBUFF) {
-    const freebuffSession = useFreebuffSessionStore.getState().session
-    trackEvent(AnalyticsEvent.MESSAGE_SENT, {
-      surface: 'cli',
-      accessTier:
-        freebuffSession && 'accessTier' in freebuffSession
-          ? freebuffSession.accessTier
-          : 'unknown',
-      mode: agentMode,
-      inputMode,
-      inputLength: trimmed.length,
-      isSlashCommand: isSlashCommand(trimmed),
-      isBashCommand: trimmed.startsWith('!'),
-      hasImages: pendingImages.length > 0,
-    })
-  }
+  // so combined DAU is a single unique-users query.
+  const freebuffSession = useFreebuffSessionStore.getState().session
+  trackEvent(AnalyticsEvent.MESSAGE_SENT, {
+    surface: 'cli',
+    accessTier:
+      freebuffSession && 'accessTier' in freebuffSession
+        ? freebuffSession.accessTier
+        : 'unknown',
+    mode: agentMode,
+    inputMode,
+    inputLength: trimmed.length,
+    isSlashCommand: isSlashCommand(trimmed),
+    isBashCommand: trimmed.startsWith('!'),
+    hasImages: pendingImages.length > 0,
+  })
 
   // Handle bash mode commands
   if (inputMode === 'bash') {
@@ -415,28 +413,6 @@ export async function routeUserPrompt(
     return
   }
 
-  // Handle image mode input
-  if (inputMode === 'image') {
-    const imagePath = trimmed
-    const projectRoot = getProjectRoot()
-
-    // Validate and add the image (handles path resolution, format check, and processing)
-    const result = await validateAndAddImage(imagePath, projectRoot)
-    if (!result.success) {
-      setMessages((prev) => [
-        ...prev,
-        getUserMessage(trimmed),
-        getSystemMessage(`❌ ${result.error}`),
-      ])
-    }
-
-    // Note: No system message added here - the PendingImagesBanner shows attached images
-    saveToHistory(trimmed)
-    setInputValue({ text: '', cursorPosition: 0, lastEditDueToNav: false })
-    setInputMode('default')
-    return
-  }
-
   // Handle slash commands or configured slashless exact commands.
   const parsedCommand = parseCommandInput(trimmed)
   if (parsedCommand) {
@@ -463,7 +439,6 @@ export async function routeUserPrompt(
   // nowhere to run until a connection is selected. Keep the text in the input
   // rather than consuming it.
   if (
-    IS_FREEBUFF &&
     isByokSetupOpen() &&
     !hasSelectedByokConnection() &&
     !isSlashCommand(trimmed)
@@ -505,11 +480,7 @@ export async function routeUserPrompt(
     // non-empty queue (steering would deliver this text ahead of earlier
     // submissions), and the window where no run is accepting steering.
     const canSteer =
-      !(
-        IS_FREEBUFF &&
-        !hasSelectedByokConnection() &&
-        freebuffChatNeedsAdmission()
-      ) &&
+      !(!hasSelectedByokConnection() && freebuffChatNeedsAdmission()) &&
       !hasAttachments &&
       !isSlashCommand(trimmed) &&
       useChatStore.getState().pendingBashMessages.length === 0 &&

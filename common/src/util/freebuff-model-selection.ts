@@ -2,6 +2,8 @@ import { isFreebuffLimitedTierPlanOnlyModelId } from '../constants/freebuff-mode
 import { isFreebuffSubscriptionProModelId } from '../constants/freebuff-subscriptions'
 import type { FreebuffAccessTier } from '../constants/freebuff-models'
 import type { FreebuffFreebucksInfo } from '../types/freebuff-session'
+import { applyFreebucksPriceChanges } from './freebuff-price-changes'
+import { freebucksRowPrice } from './freebuff-price-order'
 import { getFreebuffModelMeter } from './freebuff-session-pools'
 
 /**
@@ -100,4 +102,35 @@ export function freebucksRowIntent(
   return activeModelId !== undefined || walletSpend > 0
     ? { kind: 'confirm', price, walletSpend }
     : { kind: 'allow', price, walletSpend }
+}
+
+/**
+ * The wallet hours a new session on `modelId` would spend, as the send gate asks about them
+ * (freebuff/web `server/workspace/send-gate.ts`). The one copy of the question: admission charges
+ * the daily pool first and the wallet after it, and asks nobody, so a send that would reach the
+ * wallet is stopped here until the user approves at least `walletSpend`.
+ *
+ * `price` is what admission charges: the dated and off-peak quote less the solo discount
+ * (`freebucksRowPrice`; none on a Powerful `section`). Null for an unpriced row or no snapshot:
+ * nothing to ask, and admission still refuses what the account cannot pay for. Zero for an
+ * account the server never asks (`spendWithoutAsking`) or that runs past its balance
+ * (`quotaExempt`). `affordable` false: the account cannot pay for the hour at all, which
+ * admission refuses in its own words, so nothing is asked.
+ */
+export function freebucksSendWalletSpend(
+  freebucks: FreebuffFreebucksInfo | null | undefined,
+  modelId: string,
+  section?: string,
+  now = Date.now(),
+): { price: number; walletSpend: number; affordable: boolean } | null {
+  if (!freebucks) return null
+  const info = applyFreebucksPriceChanges(freebucks, now)
+  const { price } = freebucksRowPrice(info, modelId, info.prices[modelId], section)
+  if (price === undefined) return null
+  // What admission can draw on (`getFreebuffModelMeter`'s `canStart`): never a question about an
+  // hour it would refuse after the user said yes.
+  const affordable = info.quotaExempt === true || info.balance + (info.claimableGrantFreebucks ?? 0) >= price
+  if (info.spendWithoutAsking) return { price, walletSpend: 0, affordable }
+  if (info.quotaExempt && info.balance < price) return { price, walletSpend: 0, affordable }
+  return { price, walletSpend: Math.max(0, price - Math.max(0, info.daily.remaining)), affordable }
 }

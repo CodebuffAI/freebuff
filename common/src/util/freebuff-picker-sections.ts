@@ -100,6 +100,7 @@ const PLACEMENTS: Readonly<Record<string, FreebuffPickerPlacement>> =
     'm-61c26317cc': { section: 'standard', order: -1, more: true }, // DeepSeek Efficient, 5 (new, promotional)
     'm-9877f4d3ee': { section: 'standard', order: 0 }, // Beam 1.0, 0 (new)
     'm-ddc687c50f': { section: 'standard', order: 1, more: true }, // Nemotron 3.5 Lightning, 0
+    'm-52d8f320d5': { section: 'standard', order: 2, more: true }, // Flint 1.1 (was 1.0 to 2026-12-03), 0 (new, 2026-11-30)
     'm-02244092cb': { section: 'standard', order: 5, more: true }, // Glyph Cluster, 0
     'upstage/solar-pro4': { section: 'standard', order: 10 },
     'upstage/solar-mini4': { section: 'standard', order: 15, more: true },

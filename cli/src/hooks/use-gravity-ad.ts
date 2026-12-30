@@ -13,7 +13,6 @@ import { sanitizeTerminalStrings } from '@codebuff/common/util/terminal-safe-tex
 import { useRenderer } from '@opentui/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { useTerminalLayout } from './use-terminal-layout'
 import { buildAdAuctionRequest } from '../ads/ad-request'
 import {
   ensureAdTerminalFocusWatch,
@@ -49,11 +48,9 @@ import {
   suppressOurCards,
 } from '../ads/ad-screen'
 import { trackAdClickAck, watchAdClickReturn } from '../ads/click-return'
-import { getAdsEnabled } from '../commands/ads'
 import { useChatStore } from '../state/chat-store'
 import { isUserActive, subscribeToActivity } from '../utils/activity-tracker'
 import { getAuthToken } from '../utils/auth'
-import { IS_FREEBUFF } from '../utils/constants'
 import { logger } from '../utils/logger'
 import { enqueueClientLog } from '../utils/log-shipper'
 import { AI_MESSAGE_ID_PREFIX } from '../utils/ai-message-id'
@@ -111,7 +108,6 @@ export function adFocusAllows(focused: boolean | undefined): boolean {
  * (`expiredIdle`): no cached re-show, and the next active tick fetches.
  */
 export function rotationTickPlan(params: {
-  adsEnabled: boolean
   slotPaused: boolean
   focused: boolean | undefined
   adsShownSinceActivity: number
@@ -124,7 +120,6 @@ export function rotationTickPlan(params: {
   /** The slot was cleared by an expiry and the person has not been active since. */
   expiredIdle?: boolean
 }): 'skip' | 'fetch' | 'cache' | 'expire' {
-  if (!params.adsEnabled) return 'skip'
   if (params.currentExpired) return 'expire'
   if (params.slotPaused) return 'skip'
   if (!adFocusAllows(params.focused)) return 'skip'
@@ -463,25 +458,6 @@ export function visibleResponseAds(
   responseAds: Record<string, AdResponse[]>,
 ): Record<string, AdResponse[]> {
   return visible ? responseAds : NO_RESPONSE_ADS
-}
-
-/**
- * Whether the hook neither fetches nor acknowledges. A hidden hook makes no
- * auction, so nothing is served that the screen cannot draw.
- *
- * That matters beyond cost: the ad-signal detector reads `viewed / served`
- * per account (docs/freebuff-ad-signal-detection.md), so an ad fetched for a
- * slot that is not on screen counts against the user. Freebuff ignores the
- * compact-height rule because its chat slot always draws; a caller whose
- * slot can be hidden passes `enabled: false` for exactly as long as it is.
- */
-export function shouldHideGravityAds(params: {
-  enabled: boolean
-  terminalHeight: number
-  isFreeMode: boolean
-}): boolean {
-  const isVeryCompactHeight = params.terminalHeight <= 17
-  return !params.enabled || (isVeryCompactHeight && !params.isFreeMode)
 }
 
 /**
@@ -866,8 +842,6 @@ export const useGravityAd = (options?: GravityAdOptions): GravityAdState => {
   )
   const [isLoading, setIsLoading] = useState(false)
 
-  const { terminalHeight } = useTerminalLayout()
-
   // The live facts the ad client context reads (COD-757).
   const renderer = useRenderer()
   useEffect(() => {
@@ -885,11 +859,13 @@ export const useGravityAd = (options?: GravityAdOptions): GravityAdState => {
       ),
     [],
   )
-  const shouldHideAds = shouldHideGravityAds({
-    enabled,
-    terminalHeight,
-    isFreeMode: IS_FREEBUFF,
-  })
+  // A hidden hook neither fetches nor acknowledges, so nothing is served that
+  // the screen cannot draw. That matters beyond cost: the ad-signal detector
+  // reads `viewed / served` per account (docs/freebuff-ad-signal-detection.md),
+  // so an ad fetched for a slot that is not on screen counts against the user.
+  // The chat slot always draws, whatever the terminal height; a caller whose
+  // slot can be hidden passes `enabled: false` for exactly as long as it is.
+  const shouldHideAds = !enabled
 
   // Use Zustand selector instead of manual subscription - only rerenders when value changes
   const hasUserMessagedStore = useChatStore((s) =>
@@ -1097,7 +1073,6 @@ export const useGravityAd = (options?: GravityAdOptions): GravityAdState => {
   }): Promise<FetchAdResult> => {
     // Don't fetch ads when they should be hidden
     if (shouldHideAdsRef.current) return null
-    if (!getAdsEnabled()) return null
 
     const request = await buildAdAuctionRequest({
       provider,
@@ -1260,7 +1235,6 @@ export const useGravityAd = (options?: GravityAdOptions): GravityAdState => {
       try {
         const now = Date.now()
         const plan = rotationTickPlan({
-          adsEnabled: getAdsEnabled(),
           slotPaused: slotPausedRef.current || slotYieldedRef.current,
           focused: getAdTerminalFocus(),
           adsShownSinceActivity: ctrl.adsShownSinceActivity,
@@ -1389,7 +1363,6 @@ export const useGravityAd = (options?: GravityAdOptions): GravityAdState => {
 
   // Reset ads shown counter on user activity
   useEffect(() => {
-    if (!getAdsEnabled()) return
     return subscribeToActivity(() => {
       ctrlRef.current.adsShownSinceActivity = 0
       ctrlRef.current.expiredIdle = false
@@ -1430,7 +1403,7 @@ export const useGravityAd = (options?: GravityAdOptions): GravityAdState => {
 
   // Start rotation when user sends first message (or immediately if forced).
   useEffect(() => {
-    if (!shouldStart || !getAdsEnabled() || shouldHideAds) return
+    if (!shouldStart || shouldHideAds) return
 
     setIsLoading(true)
 
@@ -1489,8 +1462,7 @@ export const useGravityAd = (options?: GravityAdOptions): GravityAdState => {
       !inline ||
       !inlinePlacementId ||
       count <= 0 ||
-      shouldHideAdsRef.current ||
-      !getAdsEnabled()
+      shouldHideAdsRef.current
     ) {
       return
     }
@@ -1533,7 +1505,7 @@ export const useGravityAd = (options?: GravityAdOptions): GravityAdState => {
         provider,
         surface,
         placement_id: plan.placementId,
-        is_freebuff: IS_FREEBUFF,
+        is_freebuff: true,
       }
       trackInlineAdEvent(
         AnalyticsEvent.CLI_INLINE_AD_SLOT_ELIGIBLE,

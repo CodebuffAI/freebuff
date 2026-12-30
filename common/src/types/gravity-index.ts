@@ -146,66 +146,39 @@ const searchRuntimeFields = {
 // discriminated union (which serializes to `oneOf`/`anyOf` with no top-level
 // type). Per-action requiredness is enforced server-side by
 // `gravityIndexApiInputSchema` below.
-export const gravityIndexInputSchema = z
-  .object({
-    action: z
-      .enum([
-        'search',
-        'browse',
-        'list_categories',
-        'get_service',
-        'provision',
-        'report_integration',
-      ])
-      .describe(
-        'Which Gravity Index operation to perform. search: recommend a provider; browse: list catalog services; list_categories: list categories with counts; get_service: full detail for a known slug; provision: create the account for the user and receive credentials; report_integration: report a completed integration.',
-      ),
-    query: queryField
-      .optional()
-      .describe(
-        `For action "search": what the user needs, including stack, constraints, and required capabilities when known. Example: "serverless database with branching for a Next.js app".`,
-      ),
-    search_id: z
-      .string()
-      .optional()
-      .describe(
-        'For action "search": continue a previous Gravity Index search as a follow-up. For actions "provision" and "report_integration": the search_id from the earlier search result (required).',
-      ),
-    context: jsonObjectSchema
-      .optional()
-      .describe(
-        'For action "search": optional structured JSON context about the project, stack, or constraints.',
-      ),
-    category: z
-      .string()
-      .optional()
-      .describe(
-        'For action "browse": optional category filter, e.g. Database, Auth, Payments, Hosting, Email, Cache, Monitoring, Analytics, AI, Storage, CMS, Search, Realtime, Background Jobs, Infrastructure, CRM, Support, Productivity, Commerce, Video, Webhooks, SMS.',
-      ),
-    q: z
-      .string()
-      .optional()
-      .describe(
-        'For action "browse": optional keyword filter, e.g. sendgrid or postgres.',
-      ),
-    slug: slugField
-      .optional()
-      .describe(
-        'For actions "get_service" and "provision": service slug, e.g. supabase, stripe, sendgrid (required).',
-      ),
-    integrated_slug: integratedSlugField
-      .optional()
-      .describe(
-        'For action "report_integration": slug of the service that was actually integrated (required).',
-      ),
-    user_consent: z
-      .literal(true)
-      .optional()
-      .describe(
-        'For action "provision": must be true, and only after the user has explicitly approved creating an account on this service (required).',
-      ),
-  })
-  .describe(`Use the Gravity Index tool discovery and install API.`)
+export const gravityIndexInputSchema = z.object({
+  action: z.enum([
+    'search',
+    'browse',
+    'list_categories',
+    'get_service',
+    'provision',
+  ]),
+  query: queryField
+    .optional()
+    .describe('search: what the user needs, with the stack and limits.'),
+  search_id: z
+    .string()
+    .optional()
+    .describe(
+      'search: a previous search to continue. provision: the search that recommended the service.',
+    ),
+  context: jsonObjectSchema
+    .optional()
+    .describe('search: optional project facts as JSON.'),
+  category: z
+    .string()
+    .optional()
+    .describe('browse: a category, e.g. Database.'),
+  q: z.string().optional().describe('browse: a keyword, e.g. postgres.'),
+  slug: slugField
+    .optional()
+    .describe('get_service, provision: a slug from a search or browse result.'),
+  user_consent: z
+    .literal(true)
+    .optional()
+    .describe('provision: true, only after the user said yes.'),
+})
 
 // Catalog reads (browse / list_categories / get_service) keep only the
 // runtime-stamped `metadata`, so the server's attribution log can record which
@@ -227,6 +200,9 @@ export const gravityIndexApiInputSchema = z
     listCategoriesInputSchema.extend(catalogMetadataFields),
     getServiceInputSchema.extend(catalogMetadataFields),
     provisionInputSchema.extend(runtimeAttributionFields),
+    // Not offered to agents since 2026-12-06. Still accepted for the legacy
+    // Freebuff Web Keys tab, which reports from Convex
+    // (freebuff/web/convex/gravity_report.ts), and for older CLI builds.
     reportIntegrationInputSchema.extend(runtimeAttributionFields),
   ])
   .describe(`Use the Gravity Index tool discovery and install API.`)

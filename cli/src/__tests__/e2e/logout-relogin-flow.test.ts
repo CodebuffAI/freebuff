@@ -19,6 +19,7 @@ import {
   logoutUser,
 } from '../../utils/auth'
 import * as AuthModule from '../../utils/auth'
+import { setSecretStoreForTests } from '../../utils/auth-token-store'
 import * as CodebuffApiModule from '../../utils/codebuff-api'
 
 type User = AuthModule.User
@@ -43,12 +44,15 @@ describe('Logout and Re-login helpers', () => {
   let tempConfigDir: string
 
   beforeEach(() => {
+    // Never the real keychain: NODE_ENV=production runs skip its test guard.
+    setSecretStoreForTests(null)
     tempConfigDir = fs.mkdtempSync(path.join(os.tmpdir(), 'manicode-logout-'))
     // Set project root to avoid "Project root not set" error in logger
     setProjectRoot(tempConfigDir)
   })
 
   afterEach(() => {
+    setSecretStoreForTests(undefined)
     if (fs.existsSync(tempConfigDir)) {
       fs.rmSync(tempConfigDir, { recursive: true, force: true })
     }

@@ -34,9 +34,9 @@ function tally<K extends keyof LabBenchV2Facets>(
 }
 
 describe('bench-v2 pool', () => {
-  test('is 62 distinct entries; every GitHub entry is pinned to a full SHA the lab accepts', () => {
-    expect(LAB_BENCH_V2.length).toBe(62)
-    expect(new Set(LAB_BENCH_V2.map((e) => e.key)).size).toBe(62)
+  test('is 66 distinct entries; every GitHub entry is pinned to a full SHA the lab accepts', () => {
+    expect(LAB_BENCH_V2.length).toBe(66)
+    expect(new Set(LAB_BENCH_V2.map((e) => e.key)).size).toBe(66)
     for (const entry of labBenchV2Repositories()) {
       expect(entry.key).toBe(entry.fullName.toLowerCase())
       expect(entry.commit).toMatch(/^[0-9a-f]{40}$/)
@@ -89,7 +89,7 @@ describe('bench-v2 pool', () => {
       polyglot: 2,
       'other-language': 4,
       'static-html': 1,
-      fixture: 5,
+      fixture: 9,
     })
   })
 
@@ -171,7 +171,7 @@ describe('bench-v2 pool', () => {
     }
   })
 
-  test('has the five fixtures', () => {
+  test('has the nine fixtures', () => {
     const fixtures = LAB_BENCH_V2.filter((e) => e.kind === 'fixture')
     expect(
       fixtures.map((e) => `${e.name}:${e.git}:${e.lineEndings}`).sort(),
@@ -182,6 +182,10 @@ describe('bench-v2 pool', () => {
         'git-no-commit:init:lf',
         'windows-node:commit:crlf',
         'windows-python:commit:crlf',
+        'mobile-android:commit:lf',
+        'mobile-flutter:commit:lf',
+        'mobile-ios:commit:lf',
+        'mobile-dart-pkg:commit:lf',
       ].sort(),
     )
   })

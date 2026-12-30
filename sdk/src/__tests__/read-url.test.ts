@@ -283,8 +283,41 @@ describe('readUrl SSRF protection', () => {
     expect(result[0].value).toEqual({
       url: 'http://intranet.example.com/secrets',
       errorMessage:
-        'Host "intranet.example.com" resolves to a private or reserved address (10.0.0.5)',
+        'Could not fetch "intranet.example.com": it does not resolve to a public address',
     })
+  })
+
+  // AB827V0 1174: on Cloud this runs on our worker, so a refusal that printed
+  // the resolved address, or told a private answer from no answer, mapped our
+  // private network's names.
+  it('refuses a private answer, no answer and a failed lookup with one message and no address', async () => {
+    const attempt = (lookupHost: (host: string) => Promise<string[]>) =>
+      readUrl({
+        url: 'http://cache.internal.example/',
+        resolveDns: true,
+        lookupHost,
+        fetch: async () => {
+          throw new Error('fetch should not be called')
+        },
+      }).then((result) => result[0].value)
+
+    const outcomes = await Promise.all([
+      attempt(async () => ['10.0.0.5']),
+      attempt(async () => ['93.184.216.34', '172.16.4.2']),
+      attempt(async () => []),
+      attempt(async () => {
+        throw Object.assign(new Error('getaddrinfo ENOTFOUND cache.internal.example'), {
+          code: 'ENOTFOUND',
+        })
+      }),
+    ])
+
+    for (const outcome of outcomes)
+      expect(outcome).toEqual({
+        url: 'http://cache.internal.example/',
+        errorMessage:
+          'Could not fetch "cache.internal.example": it does not resolve to a public address',
+      })
   })
 
   it('allows hostnames that resolve to a public address', async () => {

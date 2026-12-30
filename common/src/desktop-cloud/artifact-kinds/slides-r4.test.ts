@@ -7,6 +7,7 @@ import {
   duplicateElements,
   moveElements,
   normaliseRotation,
+  pasteElements,
   removeElements,
   reorderElement,
   resizeBox,
@@ -26,6 +27,7 @@ import {
   setSlideSection,
   setSlideTransition,
   slideTransition,
+  UNTITLED_SECTION,
 } from './slides-ops'
 import { SLIDE_TEMPLATES, addSlideFromTemplate, slideFromTemplate } from './slides-templates'
 import { DECK_ASPECTS, ELEMENT_TYPES, LIMITS, SLIDES_GUIDE, deckSchema, parseDeck, type Deck } from './slides'
@@ -242,8 +244,75 @@ describe('transitions, sections and multi-slide edits', () => {
     expect(moveSlides(base, ['why', 'pic'], 1).slides.map((s) => s.id)).toEqual(['cover', 'cols', 'why', 'pic'])
     expect(moveSlides(base, ['why', 'pic'], -1).slides.map((s) => s.id)).toEqual(['why', 'pic', 'cover', 'cols'])
     expect(moveSlides(base, ['cover'], -1)).toBe(base)
+    // The section ends after the last chosen slide: the next slide resumes the one it was in.
     const sectioned = sectionForSlides(base, ['pic', 'why'], 'Body')
-    expect(sectioned.slides.map((s) => s.section ?? null)).toEqual([null, 'Body', null, null])
+    expect(sectioned.slides.map((s) => s.section ?? null)).toEqual([null, 'Body', null, 'Results'])
+    expect(parseDeck(sectioned).ok).toBe(true)
+  })
+
+  test('a section made of chosen slides ends where they end', () => {
+    const plain = { ...deck(), slides: deck().slides.map(({ section: _s, ...slide }) => slide) }
+    const names = (next: Deck) => next.slides.map((s) => s.section ?? null)
+    // Slides 2 and 3 of a deck with no sections: slide 4 must not join them.
+    const middle = sectionForSlides(plain, ['why', 'pic'], 'Mid')
+    expect(names(middle)).toEqual([null, 'Mid', null, UNTITLED_SECTION])
+    expect(deckSections(middle).map((s) => [s.name, s.start, s.end])).toEqual([[null, 0, 1], ['Mid', 1, 3], [UNTITLED_SECTION, 3, 4]])
+    // Chosen apart, the section runs from the first to the last of them.
+    expect(names(sectionForSlides(plain, ['cols', 'why'], 'All'))).toEqual([null, 'All', null, null])
+    // The last slides need no end; a slide that already starts a section keeps it.
+    expect(names(sectionForSlides(plain, ['pic', 'cols'], 'End'))).toEqual([null, null, 'End', null])
+    const two = setSlideSection(setSectionDescription(setSlideSection(plain, 'cover', 'Intro'), 'cover', 'Hello'), 'cols', 'Later')
+    expect(names(sectionForSlides(two, ['why'], 'Why'))).toEqual(['Intro', 'Why', 'Intro', 'Later'])
+    // The resumed section keeps its description.
+    expect(sectionForSlides(two, ['why'], 'Why').slides[2].sectionDescription).toBe('Hello')
+    // A section that started inside the chosen run resumes after it.
+    const inside = setSlideSection(plain, 'pic', 'Pics')
+    expect(names(sectionForSlides(inside, ['why', 'pic'], 'Both'))).toEqual([null, 'Both', null, 'Pics'])
+    expect(sectionForSlides(plain, ['nope'], 'X')).toBe(plain)
+  })
+
+  test('removing an element removes the connectors joined to it', () => {
+    let next = deck()
+    for (const id of ['a', 'b', 'c']) {
+      const added = addElement(next, 'cols', { id, type: 'rect', x: 10, y: 10, w: 50, h: 50 })
+      if (!added.ok) throw new Error(added.error)
+      next = added.deck
+    }
+    const joined = addElement(next, 'cols', { id: 'ab', type: 'connector', x: 0, y: 0, w: 10, h: 10, from: 'a', to: 'b' })
+    if (!joined.ok) throw new Error(joined.error)
+    const joined2 = addElement(joined.deck, 'cols', { id: 'bc', type: 'connector', x: 0, y: 0, w: 10, h: 10, from: 'b', to: 'c' })
+    if (!joined2.ok) throw new Error(joined2.error)
+    const ids = (d: Deck) => d.slides[3].elements?.map((e) => e.id) ?? []
+    expect(ids(removeElements(joined2.deck, 'cols', ['a']))).toEqual(['b', 'c', 'bc'])
+    expect(ids(removeElements(joined2.deck, 'cols', ['b']))).toEqual(['a', 'c'])
+    expect(ids(removeElements(joined2.deck, 'cols', ['ab']))).toEqual(['a', 'b', 'c', 'bc'])
+  })
+
+  test('pasted elements get fresh ids and their connectors join the copies', () => {
+    let next = deck()
+    for (const id of ['a', 'b']) {
+      const added = addElement(next, 'cols', { id, type: 'rect', x: 10, y: 10, w: 50, h: 50 })
+      if (!added.ok) throw new Error(added.error)
+      next = added.deck
+    }
+    const joined = addElement(next, 'cols', { id: 'ab', type: 'connector', x: 0, y: 0, w: 10, h: 10, from: 'a', to: 'b' })
+    if (!joined.ok) throw new Error(joined.error)
+    const elements = joined.deck.slides[3].elements!
+    const both = pasteElements(joined.deck, 'cols', elements)
+    expect(both.ids).toEqual(['a-1', 'b-1', 'ab-1'])
+    expect(both.deck.slides[3].elements!.at(-1)).toMatchObject({ type: 'connector', from: 'a-1', to: 'b-1' })
+    expect(parseDeck(both.deck).ok).toBe(true)
+    // A connector pasted with one end joins the slide's own other end.
+    const one = pasteElements(joined.deck, 'cols', elements.filter((e) => e.id !== 'b'))
+    expect(one.deck.slides[3].elements!.at(-1)).toMatchObject({ type: 'connector', from: 'a-1', to: 'b' })
+    // On another slide, a connector without its ends is left out.
+    expect(pasteElements(joined.deck, 'why', elements.filter((e) => e.type === 'connector')).ids).toEqual([])
+    expect(pasteElements(joined.deck, 'why', elements).ids).toEqual(['a-1', 'b-1', 'ab-1'])
+    // Two sources with one id still get two ids, and the deck stays valid.
+    const twice = pasteElements(joined.deck, 'cols', [elements[0], elements[0], elements[2]])
+    expect(twice.ids).toEqual(['a-1', 'a-2', 'ab-1'])
+    expect(twice.deck.slides[3].elements!.at(-1)).toMatchObject({ from: 'a-1', to: 'b' })
+    expect(parseDeck(twice.deck).ok).toBe(true)
   })
 })
 

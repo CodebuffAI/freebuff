@@ -54,7 +54,7 @@ export type LocalConversationQuestion = {
   }>
 }
 export type LocalConversationModels = {
-  harness: 'codebuff' | 'claude-code' | 'codex'
+  harness: 'codebuff' | import('./agents').NativeCliAgent
   model: string
   effort: ReasoningEffort | null
   /** Native catalog and CLI discovery; never credentials or filesystem paths. */
@@ -64,6 +64,7 @@ export type LocalConversationModels = {
     label: string
     tagline: string
     efforts: readonly ReasoningEffort[]
+    serviceTiers?: readonly import('./agents').CodexServiceTier[]
   }>
   providerLabel?: string
 }

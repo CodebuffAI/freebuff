@@ -809,6 +809,45 @@ describe('compactContext in loopAgentSteps', () => {
       expect(JSON.stringify(seenMessages[0])).toContain('BULKY FILE BODY')
     })
 
+    it('compacts on the next turn after the provider refused the prompt as too long', async () => {
+      // No receipt said the context was large, so nothing compacted and the
+      // provider refused it. Without this every later send is refused too.
+      const refusal = Object.assign(
+        new Error(
+          "Input length (1049737) exceeds model's maximum context length (1048576).",
+        ),
+        { statusCode: 400 },
+      )
+      const refused = await runLoop(smallBudget, idleHistory(0).slice(0, -1), {
+        prompt: 'THE REFUSED REQUEST',
+        reportedInput: null,
+        step: () => {
+          throw refusal
+        },
+      })
+      expect(refused.output.type).toBe('error')
+      expect(refused.agentState.contextTokenBaseline?.tokens).toBe(4097)
+      expect(JSON.stringify(seenMessages[0])).toContain('BULKY FILE BODY')
+
+      seenMessages.length = 0
+      const next = await runLoop(
+        smallBudget,
+        refused.agentState.messageHistory,
+        {
+          prompt: 'TRY AGAIN',
+          state: {
+            contextTokenBaseline: refused.agentState.contextTokenBaseline,
+          },
+        },
+      )
+      expect(next.output.type).not.toBe('error')
+      const sent = joined(seenMessages[0])
+      expect(sent).toContain('TRY AGAIN')
+      expect(JSON.stringify(seenMessages[0])).not.toContain(
+        'BULKY FILE BODY '.repeat(1_000),
+      )
+    })
+
     it('uses a ready summary while a newer one is still in progress', async () => {
       // The newer summary never finishes: waiting for it would hang the run.
       conversationSummaries('thread-1:test-agent-id').start(

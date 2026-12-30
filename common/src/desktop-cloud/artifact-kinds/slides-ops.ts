@@ -10,6 +10,7 @@ import {
   TEXT_ALIGNS,
   TEXT_COLORS,
   TEXT_SIZES,
+  UNTITLED_SECTION_NAME,
   isSlideColor,
   type Deck,
   type DeckTransition,
@@ -45,35 +46,24 @@ const SAMPLE_CHART: NonNullable<Slide['chart']> = {
   ],
 }
 
-/** A new slide of `layout`, with placeholder text and whatever payload the layout requires. */
+/**
+ * A new slide of `layout`: no text (the editor shows each empty field's placeholder, and nothing
+ * shows when presented), with whatever payload the layout requires.
+ */
 export function blankSlide(id: string, layout: SlideLayout = 'title-body'): Slide {
   switch (layout) {
-    case 'title':
-      return { id, layout, title: 'Title', subtitle: 'Subtitle' }
-    case 'section':
-      return { id, layout, title: 'Section' }
     case 'two-column':
-      return {
-        id,
-        layout,
-        title: 'Title',
-        columns: ['- First point', '- First point'],
-      }
+      return { id, layout, columns: ['', ''] }
     case 'image':
-      return {
-        id,
-        layout,
-        title: 'Title',
-        image: { src: '/Placeholder.svg', alt: 'Image' },
-      }
+      return { id, layout, image: { src: '/Placeholder.svg', alt: 'Image' } }
     case 'chart':
-      return { id, layout, title: 'Title', chart: SAMPLE_CHART }
+      return { id, layout, chart: SAMPLE_CHART }
+    case 'title':
+    case 'section':
     case 'quote':
-      return { id, layout, body: 'A sentence worth repeating.', subtitle: 'Someone' }
     case 'blank':
-      return { id, layout }
     case 'title-body':
-      return { id, layout, title: 'Title', body: '- First point\n- Second point' }
+      return { id, layout }
   }
 }
 
@@ -384,29 +374,55 @@ export function duplicateSlides(deck: Deck, ids: readonly string[]): { deck: Dec
  */
 export function moveSlides(deck: Deck, ids: readonly string[], direction: -1 | 1): Deck {
   const chosen = new Set(ids)
-  const indices = deck.slides.flatMap((slide, index) => (chosen.has(slide.id) ? [index] : []))
-  if (!indices.length) return deck
-  const block = indices.map((index) => deck.slides[index])
+  const first = deck.slides.findIndex((slide) => chosen.has(slide.id))
+  return first === -1 ? deck : moveSlidesTo(deck, ids, first + direction)
+}
+
+/**
+ * Move the slides with these ids, as a block in their deck order, so it starts at index `at`
+ * among the other slides. Unchanged when `at` is out of range or the order stays the same.
+ */
+export function moveSlidesTo(deck: Deck, ids: readonly string[], at: number): Deck {
+  const chosen = new Set(ids)
+  const block = deck.slides.filter((slide) => chosen.has(slide.id))
   const rest = deck.slides.filter((slide) => !chosen.has(slide.id))
-  // Where the block starts among the other slides, then one place along.
-  const before = deck.slides.slice(0, indices[0]).filter((slide) => !chosen.has(slide.id)).length
-  const at = before + direction
-  if (at < 0 || at > rest.length) return deck
+  if (!block.length || at < 0 || at > rest.length) return deck
   const slides = [...rest]
   slides.splice(at, 0, ...block)
   if (slides.every((slide, index) => slide === deck.slides[index])) return deck
   return { ...deck, slides }
 }
 
+/** What the slides after a new section are called when they were in no named section before. */
+export const UNTITLED_SECTION = UNTITLED_SECTION_NAME
+
 /**
- * Make these slides one section named `name`: the first of them starts it, the others stop
- * starting sections of their own.
+ * Make these slides one section named `name`, from the first of them to the last (a section is
+ * a run of slides, so any slide between them joins it). The first starts it, the others stop
+ * starting sections of their own, and the section ends after the last: the slide after it
+ * starts the section it was in before (with that section's description), or, when that was the
+ * deck's unnamed opening run, a section named `UNTITLED_SECTION`.
  */
 export function sectionForSlides(deck: Deck, ids: readonly string[], name: string): Deck {
-  const chosen = deck.slides.filter((slide) => ids.includes(slide.id))
-  if (!chosen.length) return deck
-  let next = setSlideSection(deck, chosen[0].id, name)
-  for (const slide of chosen.slice(1)) next = setSlideSection(next, slide.id, '')
+  const chosen = new Set(ids)
+  const indices = deck.slides.flatMap((slide, index) => (chosen.has(slide.id) ? [index] : []))
+  if (!indices.length) return deck
+  const first = indices[0]
+  const last = indices[indices.length - 1]
+  // The section each slide is in before the change.
+  let current: Slide | null = null
+  const sectionOf = deck.slides.map((slide) => {
+    if (slide.section) current = slide
+    return current
+  })
+  let next = setSlideSection(deck, deck.slides[first].id, name)
+  for (let index = first + 1; index <= last; index++) next = setSlideSection(next, deck.slides[index].id, '')
+  const after = deck.slides[last + 1]
+  if (after && !after.section) {
+    const resumed = sectionOf[last + 1]
+    next = setSlideSection(next, after.id, resumed?.section ?? UNTITLED_SECTION)
+    if (resumed?.sectionDescription) next = setSectionDescription(next, after.id, resumed.sectionDescription)
+  }
   return next
 }
 

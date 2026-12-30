@@ -575,6 +575,21 @@ export function contrastRatio(a: string, b: string): number {
   return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100
 }
 
+/** The two inks text takes on a slide's own background colour. */
+export const SLIDE_BACKGROUND_INKS = { dark: '#181818', light: '#ffffff' } as const
+
+/**
+ * The ink text is drawn in on a slide with its own background (`slide.background`, the same in
+ * light and dark, so the theme's ink can vanish on it): null when the deck's own ink (its
+ * tokens' `ink`) already reads on it (4.5:1), else whichever of near-black and white reads
+ * better. The canvas draws this and the layout report judges it, so the two agree.
+ */
+export function backgroundInk(deckInk: string | undefined, background: string): string | null {
+  if (deckInk && contrastRatio(deckInk, background) >= 4.5) return null
+  const { dark, light } = SLIDE_BACKGROUND_INKS
+  return contrastRatio(dark, background) >= contrastRatio(light, background) ? dark : light
+}
+
 /** `a` mixed into `b` at `share` (0-1), as #rrggbb (CSS color-mix in srgb). */
 export function mixHex(a: string, b: string, share: number): string {
   const part = (hex: string, offset: number) => parseInt(hex.slice(offset, offset + 2), 16)

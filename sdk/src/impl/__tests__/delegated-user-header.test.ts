@@ -163,6 +163,28 @@ describe('SDK delegated user headers', () => {
     for (const body of others) expect(isByokModelIdRejection(body)).toBe(false)
   })
 
+  test('classifies a hostile provider body in linear time', () => {
+    // A BYOK user owns the provider, so the error body is theirs to choose.
+    // Before, 2,000 spaces after "model" took 2 s and 16 KB took minutes.
+    // The first fails fast without the fix; the rest would hang.
+    const hostile = [
+      'model' + ' '.repeat(1_500),
+      'model' + ' '.repeat(16_000),
+      '{"error":{"message":"model' + ' \t'.repeat(8_000) + 'x"}}',
+      ('model' + ' '.repeat(40) + 'x').repeat(400),
+    ]
+    for (const body of hostile) {
+      const started = performance.now()
+      expect(isByokModelIdRejection(body)).toBe(false)
+      expect(performance.now() - started).toBeLessThan(250)
+    }
+    expect(
+      isByokModelIdRejection(
+        '{"error":{"message":"The model   `gpt-9`\n\n  does not exist"}}',
+      ),
+    ).toBe(true)
+  })
+
   test('names the configured model, never the upstream text, when the model id is rejected', () => {
     const message = getByokProviderErrorMessage(400, {
       model: 'deepseek/deepseek-v4-flash',

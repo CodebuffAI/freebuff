@@ -18,9 +18,11 @@ import { handleProposeWriteFile } from './tool/propose-write-file'
 import { handleReadDocs } from './tool/read-docs'
 import { handleReadFiles } from './tool/read-files'
 import { handleReadSubtree } from './tool/read-subtree'
+import { handleReadToolOutput } from './tool/read-tool-output'
 import { handleReadUrl } from './tool/read-url'
 import { handleRenderUI } from './tool/render-ui'
 import { handleReportProjectProfile } from './tool/report-project-profile'
+import { handleReportTaskCheck } from './tool/report-task-check'
 import { handleRunFileChangeHooks } from './tool/run-file-change-hooks'
 import { handleRunTerminalCommand } from './tool/run-terminal-command'
 import { handleSetMessages } from './tool/set-messages'
@@ -72,9 +74,11 @@ export const codebuffToolHandlers: {
   read_docs: handleReadDocs,
   read_files: handleReadFiles,
   read_subtree: handleReadSubtree,
+  read_tool_output: handleReadToolOutput,
   read_url: handleReadUrl,
   render_ui: handleRenderUI,
   report_project_profile: handleReportProjectProfile,
+  report_task_check: handleReportTaskCheck,
   run_file_change_hooks: handleRunFileChangeHooks,
   run_terminal_command: handleRunTerminalCommand,
   set_messages: handleSetMessages,

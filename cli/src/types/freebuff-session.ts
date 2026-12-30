@@ -17,4 +17,8 @@ export type FreebuffSessionResponse =
       message?: string
     }
 
+/** On the wire of an `active` `/api/v1/freebuff/session` answer, every one of them (the compact
+ *  heartbeat included): this account's background commands may wake its agent. Absent: never. */
+export type FreebuffBackgroundWakes = { backgroundWakes?: boolean }
+
 export type FreebuffSessionStatus = FreebuffSessionResponse['status']

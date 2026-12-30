@@ -23,11 +23,6 @@ const topics: Record<PageLabel, Topic[]> = {
   ],
   General: [
     {
-      label: 'Advanced Mode',
-      keywords:
-        'composer mode buttons skills context usage slash commands model picker show all models',
-    },
-    {
       label: 'Show all models',
       keywords:
         'model picker list more models one model simple thinking levels fast default max',
@@ -36,11 +31,6 @@ const topics: Record<PageLabel, Topic[]> = {
     {
       label: 'Include AGENTS.md',
       keywords: 'agent instructions claude.md context rules',
-    },
-    {
-      label: 'Account instructions',
-      keywords: 'agent preferences personal rules edit',
-      surface: 'web',
     },
     {
       label: 'Automatically start the next session',
@@ -108,8 +98,8 @@ const topics: Record<PageLabel, Topic[]> = {
   ],
   'Import setup': [
     {
-      label: 'Claude Code, Codex and Cursor',
-      keywords: 'import migrate setup settings skills agents instructions slash commands hooks mcp servers connectors',
+      label: 'Claude Code, Codex, Cursor and Antigravity',
+      keywords: 'import migrate setup settings skills agents instructions slash commands hooks mcp servers connectors antigravity agy',
       surface: 'web',
     },
   ],
@@ -172,6 +162,10 @@ const topics: Record<PageLabel, Topic[]> = {
     {
       label: 'Codex',
       keywords: 'codex openai chatgpt plan sign in api key cli install',
+    },
+    {
+      label: 'Antigravity',
+      keywords: 'antigravity agy google gemini sign in cli install update',
     },
     {
       label: 'Provider API key',

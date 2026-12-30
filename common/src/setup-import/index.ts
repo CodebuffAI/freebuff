@@ -36,6 +36,10 @@ async function inventory(options: SetupImportOptions, visit: Visit) {
       options.codexDir ?? process.env.CODEX_HOME ?? join(home, '.codex'),
     ],
     ['cursor', options.cursorDir ?? join(home, '.cursor')],
+    [
+      'antigravity',
+      options.antigravityDir ?? join(options.geminiDir ?? join(home, '.gemini'), 'config'),
+    ],
   ]
   for (const [source, root] of sources) {
     function emit(
@@ -179,6 +183,50 @@ async function inventory(options: SetupImportOptions, visit: Visit) {
           50_000,
         )
       })
+    } else if (source === 'antigravity') {
+      const geminiRoot = options.geminiDir ?? join(home, '.gemini')
+      const geminiMd = join(geminiRoot, 'GEMINI.md')
+      await fromFile(
+        geminiMd,
+        'instructions',
+        'GEMINI.md',
+        (text) => {
+          if (!text.trim() || text.trim().length > 16_000)
+            throw new Error('Empty instructions')
+          emit('instructions', geminiMd, 'GEMINI.md', {
+            kind: 'instructions',
+            value: text.trim(),
+          })
+        },
+        50_000,
+      )
+      const rules = join(root, 'rules')
+      await directory(rules, 'instructions', async (file) => {
+        if (!file.endsWith('.md')) return
+        await fromFile(
+          join(rules, file),
+          'instructions',
+          file,
+          (text) => {
+            const { meta, body } = markdown(text)
+            if (meta.trigger && meta.trigger !== 'always_on')
+              return emit(
+                'instructions',
+                file,
+                file,
+                undefined,
+                'A conditional rule cannot become account-wide instructions.',
+              )
+            if (!body.trim() || body.trim().length > 16_000)
+              throw new Error('Empty rule')
+            emit('instructions', file, file, {
+              kind: 'instructions',
+              value: body.trim(),
+            })
+          },
+          50_000,
+        )
+      })
     } else {
       const name = source === 'claude' ? 'CLAUDE.md' : 'AGENTS.md'
       const path = join(root, name)
@@ -230,6 +278,23 @@ async function inventory(options: SetupImportOptions, visit: Visit) {
           connectors(record(Bun.TOML.parse(text)).mcp_servers)
         },
       )
+    } else if (source === 'antigravity') {
+      const geminiRoot = options.geminiDir ?? join(home, '.gemini')
+      for (const path of [
+        join(root, 'mcp_config.json'),
+        join(geminiRoot, 'antigravity', 'mcp_config.json'),
+      ]) {
+        await fromFile(
+          path,
+          'mcp',
+          'Local servers',
+          (text) => {
+            if (!text.trim()) return
+            connectors(record(JSON.parse(text)).mcpServers)
+          },
+          4_194_304,
+        )
+      }
     } else {
       const path =
         source === 'claude'

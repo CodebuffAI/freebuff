@@ -4,6 +4,7 @@ import { byokCompletionUrl } from '../byok'
 
 import type { ResolvedByokConnection } from '../byok'
 import { isByokReasoningEffort } from '@codebuff/common/constants/reasoning-effort'
+import { withoutUnicodePropertyPatterns } from '@codebuff/common/util/json-schema-unicode-patterns'
 import type {
   ByokReasoningEffort,
   ReasoningEffort,
@@ -299,6 +300,14 @@ export function byokRequestTransform(connection: ResolvedByokConnection) {
   const geminiSignatures = new URL(endpoint).hostname === GEMINI_API_HOST
 
   return (body: Record<string, unknown>): Record<string, unknown> => {
+    // The hosted lane drops `\p{…}` tool-schema patterns server-side
+    // (web `normalizeToolSchemas`); a BYOK request never passes through there,
+    // and a provider that validates patterns as Python or RE2 refused every
+    // turn that offered Desktop's `propose_hook` (5 runs on 2026-12-07).
+    if (Array.isArray(body.tools)) {
+      const tools = withoutUnicodePropertyPatterns(body.tools)
+      if (tools !== body.tools) body = { ...body, tools }
+    }
     if (Array.isArray(body.messages)) {
       if (replayRefused || replayRejected.has(rejectionKey(connection))) {
         body = { ...body, messages: stripReasoningReplay(body.messages) }

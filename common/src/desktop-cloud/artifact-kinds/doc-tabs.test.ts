@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test'
 
 import { DOC_GUIDE } from './doc'
 import {
-  addTab,
   applyBlockEdit,
   cleanTabName,
   deleteTab,
@@ -72,31 +71,34 @@ describe('docTabs', () => {
 })
 
 describe('tab changes', () => {
-  test('adding a tab to an unmarked doc names the first tab too, so it never vanishes', () => {
-    const change = addTab(['Intro', 'More'])
-    expect('edits' in change && change.edits).toHaveLength(2)
-    const after = run(['Intro', 'More'], change)
-    expect(after).toEqual([tabMarker('Tab 1'), 'Intro', 'More', tabMarker('Tab 2')])
-    expect('select' in change && change.select).toBe('tab-2')
-    // An empty doc: one insertion of both markers.
-    const empty = addTab([])
-    expect('edits' in empty && empty.edits).toHaveLength(1)
-    expect(run([], empty)).toEqual([tabMarker('Tab 1'), tabMarker('Tab 2')])
-  })
-
-  test('adding to a marked doc is one insertion at the end, with a fresh name', () => {
-    const blocks = [tabMarker('Tab 1'), 'a', tabMarker('Tab 2')]
-    const change = addTab(blocks)
-    expect('edits' in change && change.edits).toEqual([{ index: 3, span: 0, before: '', after: tabMarker('Tab 3') }])
-    expect(names(run(blocks, addTab(blocks, 'Appendix')))).toEqual(['Tab 1', 'Tab 2', 'Appendix'])
-  })
-
   test('rename replaces the marker, or gives the unnamed first tab one', () => {
     const blocks = ['Intro', tabMarker('Notes'), 'n']
     expect(run(blocks, renameTab(blocks, 'notes', 'Field notes'))).toEqual(['Intro', tabMarker('Field notes'), 'n'])
     expect(run(blocks, renameTab(blocks, 'tab-1', 'Overview'))).toEqual([tabMarker('Overview'), 'Intro', tabMarker('Notes'), 'n'])
     expect(renameTab(blocks, 'notes', '  ')).toEqual({ error: 'A tab needs a name.' })
     expect(renameTab(blocks, 'gone', 'x')).toEqual({ error: 'That tab is gone.' })
+  })
+
+  test('rename moves links to every tab whose id changed, never inside code', () => {
+    const code = '```\n[x](#tab=notes)\n```'
+    const blocks = ['See [a](#tab=notes) and [b](#tab=notes-2 "B").', code, tabMarker('Notes'), tabMarker('Notes'), '[c](#tab=notes)']
+    expect(run(blocks, renameTab(blocks, 'notes', 'Log'))).toEqual([
+      'See [a](#tab=log) and [b](#tab=notes "B").',
+      code,
+      tabMarker('Log'),
+      tabMarker('Notes'),
+      '[c](#tab=log)',
+    ])
+  })
+
+  test('every tab change says where each tab id went, so the open tab stays open', () => {
+    const blocks = [tabMarker('A'), tabMarker('Plan'), tabMarker('C')]
+    const ids = (change: ReturnType<typeof renameTab>) => 'ids' in change && change.ids
+    expect(ids(renameTab(blocks, 'a', 'Plan'))).toEqual({ a: 'plan', plan: 'plan-2', c: 'c' })
+    expect(ids(moveTab(blocks, 'c', 0))).toEqual({ a: 'a', plan: 'plan', c: 'c' })
+    expect(ids(deleteTab(blocks, 'a'))).toEqual({ plan: 'plan', c: 'c' })
+    const twins = [tabMarker('Plan'), tabMarker('Plan')]
+    expect(ids(moveTab(twins, 'plan-2', 0))).toEqual({ plan: 'plan-2', 'plan-2': 'plan' })
   })
 
   test('delete takes the marker and the content, and never the last tab', () => {
@@ -126,7 +128,7 @@ describe('tab changes', () => {
   })
 })
 
-test('the guide tells the agent how tabs are written', () => {
+test('the guide says what a tab line is, and offers no way to add one', () => {
   expect(DOC_GUIDE).toContain('[//]: # "tab: Launch notes"')
-  expect(DOC_GUIDE).toContain('#tab=')
+  expect(DOC_GUIDE).not.toContain('addTab')
 })

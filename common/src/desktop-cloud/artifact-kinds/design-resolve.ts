@@ -25,14 +25,14 @@ import { findNode, updateBoard } from './design-tree'
 
 /** The override keys each node type honours at a breakpoint; any other key is ignored. */
 const KEYS_BY_TYPE: Record<NodeType, ReadonlyArray<keyof ResponsiveOverride>> = {
-  frame: ['hidden', 'x', 'y', 'w', 'h', 'layout', 'gap', 'padding', 'columns', 'align', 'justify', 'wrap'],
-  text: ['hidden', 'x', 'y', 'w', 'style', 'fontSize', 'weight'],
-  image: ['hidden', 'x', 'y', 'w', 'h'],
-  icon: ['hidden', 'x', 'y'],
-  button: ['hidden', 'x', 'y', 'w', 'size'],
-  input: ['hidden', 'x', 'y', 'w'],
-  divider: ['hidden', 'x', 'y'],
-  shape: ['hidden', 'x', 'y', 'w', 'h'],
+  frame: ['hidden', 'x', 'y', 'w', 'h', 'layout', 'gap', 'padding', 'columns', 'align', 'justify', 'wrap', 'colSpan', 'rowSpan'],
+  text: ['hidden', 'x', 'y', 'w', 'style', 'fontSize', 'weight', 'colSpan', 'rowSpan'],
+  image: ['hidden', 'x', 'y', 'w', 'h', 'colSpan', 'rowSpan'],
+  icon: ['hidden', 'x', 'y', 'colSpan', 'rowSpan'],
+  button: ['hidden', 'x', 'y', 'w', 'size', 'colSpan', 'rowSpan'],
+  input: ['hidden', 'x', 'y', 'w', 'colSpan', 'rowSpan'],
+  divider: ['hidden', 'x', 'y', 'colSpan', 'rowSpan'],
+  shape: ['hidden', 'x', 'y', 'w', 'h', 'colSpan', 'rowSpan'],
 }
 
 export function overridableKeys(type: NodeType): ReadonlyArray<keyof ResponsiveOverride> {

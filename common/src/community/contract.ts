@@ -149,11 +149,12 @@ export function communityLeagueFloor(
   return plan ? 'silver' : 'bronze'
 }
 
-/** The verified mark, and the profile's company and contact fields: Plus ($25 a month) and up. */
+/** The verified mark, and the profile's company and contact fields: Plus ($25 a month) and up,
+ *  and the cost ladder's Ultra, also $25 with Plus's pools. */
 export function communityVerifiedPlan(
   plan: FreebuffSubscriptionTierId | null,
 ): boolean {
-  return plan === 'plus' || plan === 'pro'
+  return plan === 'plus' || plan === 'pro' || plan === 'ultra'
 }
 
 const DAY_MS = 86_400_000
@@ -180,6 +181,21 @@ export function formatCommunityCount(value: number): string {
   return `${scaled < 100 ? scaled.toFixed(1).replace(/\.0$/, '') : Math.round(scaled)}${unit}`
 }
 
+/** A captured screenshot's card copy: `…/community/thumbs/<post>/<ms>.webp`. */
+const CARD_THUMBNAIL = /(\/community\/thumbs\/[^/]+\/\d{13})\.webp$/
+
+/**
+ * The picture a post's own page and a shared link show. A site's screenshot
+ * is stored twice, side by side: the page at 1280 by 800 as the browser took
+ * it (`<ms>.jpg`), and a 640 by 400 copy for cards (`<ms>.webp`, a fifth of
+ * the bytes), which is what `thumbnailUrl` holds. Any other address (an
+ * owner's picture, a capture from before the card copies) is already the
+ * picture at full size.
+ */
+export function fullSizeCommunityThumbnail(url: string): string {
+  return url.replace(CARD_THUMBNAIL, '$1.jpg')
+}
+
 /** Everything a card needs to show who made something. */
 export type CommunityUser = {
   handle: string
@@ -203,8 +219,23 @@ export type CommunityComment = {
   editable?: boolean
 }
 
+export const COMMUNITY_POST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** Only the project page accepts a slug. Writes and game tokens still use the UUID. */
+export function isCommunityPostAddress(value: string): boolean {
+  return COMMUNITY_POST_ID.test(value) || (
+    value.length <= 96 &&
+    /^[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:-[\p{L}\p{N}][\p{L}\p{N}\p{M}]*)*$/u.test(value)
+  )
+}
+
+export const communityPostAddress = (post: { id: string; slug?: string | null }) =>
+  post.slug ?? post.id
+
 export type CommunityPost = {
   id: string
+  /** Permanent public address. Older servers and posts awaiting assignment use the id. */
+  slug?: string
   author: CommunityUser
   title: string
   description: string
@@ -212,7 +243,10 @@ export type CommunityPost = {
   tags: string[]
   /** The live address: a Freebuff site, or any address for a manual listing. */
   url: string
-  /** 16:10 landing screenshot; null until the first capture lands. */
+  /**
+   * 16:10 landing screenshot, sized for a card; null until the first capture
+   * lands. A post's own page shows `fullSizeCommunityThumbnail` of it.
+   */
   thumbnailUrl: string | null
   /** `site` is a published Freebuff site and can be embedded; `listing` was added by hand. */
   kind: 'site' | 'listing'
@@ -235,6 +269,13 @@ export type CommunityPost = {
    * site's screenshot no longer replaces it.
    */
   ownPicture?: true
+  /**
+   * One of Freebuff's own games: the starter template it is built from, as
+   * the published catalogue names it. Remix opens Freebuff with it
+   * (`freebuff.com/?template=<id>`). Absent for anything else, and while the
+   * template is not in the catalogue.
+   */
+  template?: string
   /**
    * Sent on a post's own page, and only as `false`: the site refuses to be
    * shown inside another page, so it is opened and not framed.
@@ -281,6 +322,8 @@ export type CommunityShelf = {
   title: string
   /** The group its posts are from, where it has one: what "See all" opens. */
   group?: CommunityGroup
+  /** A row chosen by hand (`daily`, `originals`): Home shows it right under its Top 10. */
+  picked?: true
   posts: CommunityPost[]
 }
 
@@ -296,6 +339,64 @@ export type CommunityPostPage = {
   post: CommunityPost
   comments: CommunityComment[]
   related: CommunityPost[]
+  /** Who played it longest, and the viewer's own time. Absent from an older server. */
+  playtime?: CommunityPostPlaytime
+  /** Where it stands among the live posts of its group. Absent from an older server. */
+  stats?: CommunityPostStats
+}
+
+/** A member's time played on a board: everyone's, or one game's. */
+export type CommunityPlaytimeEntry = {
+  rank: number
+  user: CommunityUser
+  seconds: number
+}
+
+/** A game's own time-played board. */
+export type CommunityPostPlaytime = {
+  /** Everyone's time on it, in seconds. */
+  total: number
+  leaders: CommunityPlaytimeEntry[]
+  /** The viewer's own time on it; null for a visitor or before they have played. */
+  mine: number | null
+}
+
+/**
+ * Where a post stands among the live posts of its group, 1 being first:
+ * by likes, by plays (opens) and by time played. `playtime` is null while
+ * nobody has played it.
+ */
+export type CommunityPostStats = {
+  group: CommunityGroup
+  of: number
+  likes: number
+  plays: number
+  playtime: number | null
+}
+
+/** A maker on the makers board: the likes their games earned. */
+export type CommunityMakerEntry = {
+  rank: number
+  user: CommunityUser
+  likes: number
+  games: number
+}
+
+/**
+ * The play page's heartbeat: every beat reports the seconds played since the
+ * last, never more than `max`; the server credits no more than has passed.
+ */
+export const COMMUNITY_PLAY_BEAT = { every: 30, max: 60 } as const
+
+/** 45 → "45s", 754 → "12m", 7_260 → "2h 1m", 360_000 → "100h". */
+export function formatCommunityDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  if (total < 60) return `${total}s`
+  const minutes = Math.floor(total / 60)
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return hours >= 100 || !rest ? `${hours}h` : `${hours}h ${rest}m`
 }
 
 export type CommunityProfileLinks = {
@@ -365,6 +466,7 @@ export type CommunityProfileSettings = {
 export type CommunitySiteListing = {
   siteId: string
   postId: string
+  slug?: string
   status: 'live' | 'pending' | 'held' | 'hidden'
 }
 
@@ -453,7 +555,7 @@ export type CommunityNotification = {
   id: string
   kind: 'like' | 'comment' | 'follow' | 'wall' | 'league' | 'posted'
   actor: CommunityUser | null
-  post: Pick<CommunityPost, 'id' | 'title' | 'thumbnailUrl'> | null
+  post: Pick<CommunityPost, 'id' | 'slug' | 'title' | 'thumbnailUrl'> | null
   /** The comment's words, or the league reached. */
   text: string | null
   createdAt: string

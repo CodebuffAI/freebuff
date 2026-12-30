@@ -21,9 +21,14 @@ import {
   type SponsoredRunCredential,
 } from './sponsored-run-credentials'
 import {
+  parseInstantSetupDeclaration,
+  procedureHasInstantSetupLine,
+} from './sponsored-instant-setup'
+import {
   PYPI_EXACT_VERSION,
   PYPI_PACKAGE_NAME,
   parseSponsoredSkill,
+  renderSponsoredSkillProcedure,
   sponsoredSkillTrackedLink,
   SPONSORED_SKILL_TRACKED_LINK_ERROR,
   type SponsoredSkill,
@@ -171,6 +176,33 @@ export const sponsoredSkillLayer2Schema = z
       )
       .max(LAYER2_MAX_ENV_KEYS)
       .optional(),
+    /**
+     * Optional advertiser Instant setup HTTPS endpoint (`COD-830`), used when
+     * `envKeys` declares exactly one secret env var. Normalized to its
+     * canonical URL so the stored endpoint matches the JWT `aud` claim.
+     */
+    instantSetupEndpoint: z
+      .string()
+      .trim()
+      .max(2048)
+      .refine(
+        (value) =>
+          !/[\s"]/.test(value) &&
+          parseInstantSetupDeclaration(
+            `env=PLACEHOLDER_KEY endpoint=${value}`,
+          ) !== null,
+        'Use an HTTPS URL without userinfo, fragment, quotes, whitespace or template braces.',
+      )
+      .transform(
+        (value) =>
+          parseInstantSetupDeclaration(`env=PLACEHOLDER_KEY endpoint=${value}`)!
+            .endpoint,
+      )
+      .refine(
+        (value) => value.length <= 2048,
+        'Use an HTTPS URL of at most 2,048 characters.',
+      )
+      .optional(),
     /** Onboarding evidence only; legacy stored sources may omit measurement. */
     conversion: simpleConversionDefinitionSchema.optional(),
     /**
@@ -186,6 +218,15 @@ export const sponsoredSkillLayer2Schema = z
       .strict(),
   })
   .strict()
+  .superRefine((value, ctx) => {
+    if (value.instantSetupEndpoint && (value.envKeys?.length ?? 0) !== 1) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['instantSetupEndpoint'],
+        message: 'Instant setup requires exactly one secret env key.',
+      })
+    }
+  })
 
 export type SponsoredSkillLayer2 = z.infer<typeof sponsoredSkillLayer2Schema>
 
@@ -455,6 +496,14 @@ export function compileLayer2Skill(
     preflight: [],
     steps: [integrate, ...userSteps],
     outcomes: envKeys.length ? ['api_key_issued'] : [],
+    ...(source.instantSetupEndpoint && envKeys.length === 1
+      ? {
+          instantSetup: {
+            env: envKeys[0]!,
+            endpoint: source.instantSetupEndpoint,
+          },
+        }
+      : {}),
     ...(source.conversion ? { conversion: source.conversion } : {}),
   }
 }
@@ -499,6 +548,21 @@ export function buildLayer2Skill(
   if (missing.length) return { ok: false, errors: missing }
   const compiled = parseSponsoredSkill(compileLayer2Skill(recorded, version))
   if (!compiled.ok) return { ok: false, errors: compiled.errors }
+  if (
+    !compiled.skill.instantSetup &&
+    procedureHasInstantSetupLine(renderSponsoredSkillProcedure(compiled.skill))
+  ) {
+    return {
+      ok: false,
+      errors: [
+        {
+          path: 'instantSetupEndpoint',
+          message:
+            'rendered procedure cannot declare an instant-setup directive without instantSetupEndpoint',
+        },
+      ],
+    }
+  }
   if (!sponsoredSkillTrackedLink(compiled.skill)) {
     return {
       ok: false,

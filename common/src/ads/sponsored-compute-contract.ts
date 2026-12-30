@@ -296,6 +296,31 @@ export function sponsoredRunningSweepDeadlineMs(
  */
 export const SPONSORED_AWAITING_USER_STATE = 'awaiting_user' as const
 
+/**
+ * Durable developer-wait interval report sent by hosted runs (`desktop-cloud`)
+ * through `POST /api/v1/ads/proposal/{id}/state` with
+ * `{ runToken, state: 'wait_interval', runId, waitId, waitAction, ... }`.
+ * Records open/close spans in `ad_sponsored_run_wait` without modifying
+ * `ad_sponsored_proposal.state`, `awaiting_user_since`, or sweep deadlines.
+ */
+export const SPONSORED_WAIT_INTERVAL_STATE = 'wait_interval' as const
+
+export const SPONSORED_WAIT_INTERVAL_ACTIONS = ['open', 'close'] as const
+export type SponsoredWaitIntervalAction =
+  (typeof SPONSORED_WAIT_INTERVAL_ACTIONS)[number]
+
+/** Wait close reasons a hosted runner reports on `waitAction: 'close'`. */
+export const SPONSORED_WAIT_CLIENT_OUTCOMES = [
+  'confirmed',
+  'instant_ok',
+  'declined',
+  'replied',
+  'expired',
+  'cancelled',
+] as const
+export type SponsoredWaitClientOutcome =
+  (typeof SPONSORED_WAIT_CLIENT_OUTCOMES)[number]
+
 /** Public response shape. The bearer belongs in host memory, never a thread. */
 export type SponsoredComputeGrant = Readonly<{
   token: string

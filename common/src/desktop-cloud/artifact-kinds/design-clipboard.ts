@@ -9,6 +9,8 @@ import {
   type DesignStyles,
   type DesignTokens,
   type FrameNode,
+  type Gradient,
+  type ShadowLayer,
 } from './design'
 import { resolveInstance } from './design-components'
 import { bakeStyles } from './design-resolve'
@@ -112,8 +114,16 @@ function rehome(node: DesignNode, target: Design, source: { tokens?: DesignToken
     if ((current.type === 'frame' || current.type === 'shape') && current.fillStyle !== undefined && !fillIds.has(current.fillStyle)) current = bakeStyles(current, source.styles)
     const record: Record<string, unknown> = { ...current }
     for (const key of COLOR_KEYS) if (key in record) record[key] = fixColor(record[key])
-    const gradient = record.gradient as { from: string; to: string; angle?: number } | undefined
-    if (gradient) record.gradient = { ...gradient, from: fixColor(gradient.from), to: fixColor(gradient.to) }
+    const gradient = record.gradient as Gradient | undefined
+    if (gradient) {
+      record.gradient = {
+        ...gradient,
+        from: fixColor(gradient.from),
+        to: fixColor(gradient.to),
+        ...(gradient.stops ? { stops: gradient.stops.map((stop) => ({ ...stop, color: fixColor(stop.color) })) } : {}),
+      }
+    }
+    if (Array.isArray(record.shadow)) record.shadow = (record.shadow as ShadowLayer[]).map((layer) => ({ ...layer, color: fixColor(layer.color) }))
     if (typeof record.linkTo === 'string' && !boards.has(record.linkTo)) {
       delete record.linkTo
       delete record.transition

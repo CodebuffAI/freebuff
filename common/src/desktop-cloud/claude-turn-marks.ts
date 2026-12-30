@@ -6,6 +6,10 @@
  * `end` the run's last native turn, which a rollback forks the thread through (`thread/fork` with
  * `lastTurnId`).
  *
+ * A local Antigravity chat saves the same marks (Desktop's antigravity.ts): `session` is its ACP
+ * session id and `end` the run's last step-keyed `messageId` (agy 1.5.28+), which a rollback forks
+ * the session after (`session/fork` with `_meta.jetbrains.air.fork`).
+ *
  * Desktop's Claude harness (claude-code.ts) appends one mark to the chat's saved state at the end
  * of every turn that produced a reply. A rollback keeps the marks of the runs it keeps and resumes
  * the last one's session AT its last entry, branched into a new session (`resumeSessionAt` with

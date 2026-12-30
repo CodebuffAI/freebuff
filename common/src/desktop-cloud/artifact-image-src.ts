@@ -121,3 +121,16 @@ export function unstoredImageSrcsAdded(format: 'markdown' | 'json', stored: stri
   const had = new Set(stored === null ? [] : bodyImageSrcs(format, stored))
   return bodyImageSrcs(format, next).filter((src) => !isStoredImageSrc(src) && !had.has(src))
 }
+
+/**
+ * The asset ids `next`'s image srcs name that `stored` did not already show: the uploads a write
+ * adds. The store refuses an agent's write when one belongs to another artifact, since a
+ * `/_asset/<id>` draws only in the artifact that holds it. `stored` is null for a new body.
+ */
+export function assetIdsAdded(format: 'markdown' | 'json', stored: string | null, next: string): string[] {
+  const had = new Set(stored === null ? [] : bodyImageSrcs(format, stored))
+  return bodyImageSrcs(format, next).flatMap((src) => {
+    const id = had.has(src) ? undefined : ARTIFACT_ASSET_REF_PATTERN.exec(src)?.[1]
+    return id ? [id] : []
+  })
+}

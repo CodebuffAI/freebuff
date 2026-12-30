@@ -68,17 +68,17 @@ echo "Started session: $SESSION"
 ### Testing Compiled Binaries
 
 ```bash
-# Build the binary first (Codebuff example)
-cd cli && bun run build:binary
+# Build the binary first
+cd freebuff && bun run build:binary
 
-# Test with binary at default location (./cli/bin/codebuff)
+# Test with binary at default location (./cli/bin/freebuff)
 SESSION=$(./scripts/tmux/tmux-cli.sh start --binary)
 
 # Or specify a custom binary path
 SESSION=$(./scripts/tmux/tmux-cli.sh start --binary /path/to/binary)
 
 # Or use environment variable
-CODEBUFF_BINARY=./cli/bin/codebuff ./scripts/tmux/tmux-cli.sh start
+CODEBUFF_BINARY=./cli/bin/freebuff ./scripts/tmux/tmux-cli.sh start
 ```
 
 The session-info.yaml will record which mode was used (`cli_mode: custom`, `cli_mode: binary`, or `cli_mode: dynamic`).
@@ -121,7 +121,7 @@ Start a new tmux session with a TUI app.
 # Custom wait time for app initialization
 ./scripts/tmux/tmux-start.sh --wait 6
 
-# Test a compiled binary (default location: ./cli/bin/codebuff)
+# Test a compiled binary (default location: ./cli/bin/freebuff)
 ./scripts/tmux/tmux-start.sh --binary
 
 # Test a compiled binary at custom path

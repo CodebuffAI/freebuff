@@ -2,6 +2,7 @@ import { env, DEBUG_ANALYTICS } from '@codebuff/common/env'
 
 import { createPostHogClient, type AnalyticsClient } from './analytics-core'
 import { AnalyticsEvent } from './constants/analytics-events'
+import { shouldSendToPostHog } from './util/log-mirror'
 
 import type { TrackEventFn } from '@codebuff/common/types/contracts/analytics'
 import type { Logger } from '@codebuff/common/types/contracts/logger'
@@ -49,11 +50,13 @@ export function trackEvent({
   event,
   userId,
   properties,
+  uuid,
   logger,
 }: {
   event: AnalyticsEvent
   userId: string
   properties?: Record<string, any>
+  uuid?: string
   logger: Logger
 }) {
   // Don't track events in non-production environments
@@ -63,6 +66,7 @@ export function trackEvent({
     }
     return
   }
+  if (!shouldSendToPostHog(event)) return
 
   if (!client) {
     try {
@@ -86,6 +90,7 @@ export function trackEvent({
       distinctId: userId,
       event,
       properties,
+      ...(uuid ? { uuid } : {}),
     })
   } catch (error) {
     logger.error({ error }, 'Failed to track event')

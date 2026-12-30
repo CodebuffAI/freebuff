@@ -271,9 +271,98 @@ function tryFuzzyMatch(params: {
   )
   logger.debug('Matched with whitespace removed')
   return {
-    oldStr: actualContent,
+    ...alignWithFile({
+      content: initialContent,
+      start: realIndex,
+      matched: actualContent,
+      oldStr,
+      newStr,
+    }),
     count: countOccurrences(noWhitespaceOld, noWhitespaceSearch),
   }
+}
+
+/**
+ * A whitespace-insensitive match starts and ends on visible characters, so the
+ * file keeps the whitespace around it. The replacement still carries its own:
+ * inserted as it came, its first line is indented twice and its last line break
+ * doubled. This moves it to the file's indentation and drops what the file keeps.
+ */
+function alignWithFile(params: {
+  content: string
+  start: number
+  matched: string
+  oldStr: string
+  newStr: string
+}): { oldStr: string; newStr: string } {
+  const { content, start, matched, oldStr } = params
+  let { newStr } = params
+  let from = start
+  const lineStart = content.lastIndexOf('\n', start - 1) + 1
+  const fileIndent = content.slice(lineStart, start)
+
+  if (!/\S/.test(fileIndent)) {
+    const lead = oldStr.match(/^\s*/)![0]
+    const blankLines = lead.slice(0, lead.lastIndexOf('\n') + 1)
+    const oldIndent = lead.slice(blankLines.length)
+    if (newStr.startsWith(blankLines)) newStr = newStr.slice(blankLines.length)
+
+    const oldLines = oldStr.slice(blankLines.length).trimEnd().split('\n')
+    const fileLines = (fileIndent + matched).split('\n')
+    // Only when every line of the old string is off by the same amount is the
+    // whole replacement off by it too. A first line quoted without its
+    // indentation, or alone, says nothing about the lines after it.
+    const allLines =
+      (oldIndent !== '' || oldLines.length > 1) &&
+      oldLines.length === fileLines.length &&
+      oldLines.every((line, i) => {
+        if (!line.trim()) return true
+        const ours = indentOf(line)
+        const theirs = indentOf(fileLines[i])
+        // Both ways, so a line too shallow to move does not count as moved.
+        return (
+          reindent(ours, oldIndent, fileIndent) === theirs &&
+          reindent(theirs, fileIndent, oldIndent) === ours
+        )
+      })
+    newStr = newStr
+      .split('\n')
+      .map((line, i) =>
+        line.trim() && (i === 0 || allLines)
+          ? reindent(line, oldIndent, fileIndent)
+          : line,
+      )
+      .join('\n')
+
+    if (newStr.startsWith(fileIndent)) newStr = newStr.slice(fileIndent.length)
+    // The old string covered the indentation, and the edit changes it.
+    else if (lead) from = lineStart
+  }
+
+  const end = start + matched.length
+  if (
+    oldStr.slice(oldStr.trimEnd().length).includes('\n') &&
+    newStr.endsWith('\n') &&
+    /^[^\S\n]*\n/.test(content.slice(end, end + 200))
+  ) {
+    newStr = newStr.slice(0, -1)
+  }
+  return { oldStr: content.slice(from, end), newStr }
+}
+
+function indentOf(line: string): string {
+  return line.match(/^\s*/)![0]
+}
+
+/** Moves a line by the difference between two indentations. */
+function reindent(line: string, from: string, to: string): string {
+  if (to.startsWith(from)) return to.slice(from.length) + line
+  if (from.startsWith(to)) {
+    const extra = from.length - to.length
+    return line.slice(Math.min(extra, indentOf(line).length))
+  }
+  // Tabs in one and spaces in the other.
+  return line.startsWith(from) ? to + line.slice(from.length) : line
 }
 
 const HINT_MAX_LINES = 20

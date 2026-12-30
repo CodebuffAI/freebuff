@@ -20,11 +20,15 @@ import {
   sheetBase,
   sheetScript,
   survivingValues,
+  type DocScript,
   type KeyedModel,
   type KeyedSpec,
   type Side,
 } from './__tests__/merge-generators'
 import { mergeArtifactBodies, type ArtifactMergeResult } from './artifact-merge'
+import { carryDocBlockIds, docBlockIds } from './artifact-kinds/doc-block-ids'
+import { applyDocBodyEdit } from './artifact-kinds/doc-blocks'
+import { joinDocSuggestions, splitDocSuggestions, type DocSuggestionRecord } from './artifact-kinds/doc-suggestions'
 import { parseBoard } from './artifact-kinds/whiteboard'
 import { parseDashboard } from './artifact-kinds/data'
 import { validateDesign } from './artifact-kinds/design'
@@ -39,7 +43,7 @@ import type { ArtifactKind } from './artifacts'
 const CASES = 250
 const SEED = 0x5eed
 
-const VALID: Record<Exclude<ArtifactKind, 'doc'>, (value: unknown) => boolean> = {
+const VALID: Record<Exclude<ArtifactKind, 'doc' | 'video' | 'pdf'>, (value: unknown) => boolean> = {
   slides: (v) => parseDeck(v).ok,
   whiteboard: (v) => parseBoard(v).ok,
   data: (v) => parseDashboard(v).ok,
@@ -67,7 +71,7 @@ function checkIdempotence(kind: ArtifactKind, base: string, mine: string, theirs
   expect(mergeArtifactBodies(kind, base, mine, base), what).toEqual({ ok: true, body: mine })
   if (merged === null) return
   const again = mergeArtifactBodies(kind, base, merged, theirs)
-  const parse = (text: string) => (kind === 'doc' ? text : JSON.parse(text))
+  const parse = (text: string) => (kind === 'doc' || kind === 'video' ? text : JSON.parse(text))
   expect(again.ok ? parse(again.body) : again.conflicts, `${what}: re-merge`).toEqual(parse(merged))
 }
 
@@ -205,6 +209,90 @@ describe('doc: blocks edited, deleted and inserted on both sides', () => {
   })
 })
 
+/** A side's script made the way the editor makes it, block by block, carrying block ids. */
+function applyDocWithIds(base: string[], script: DocScript): string {
+  let content = `${base.join('\n\n')}\n`
+  let records: DocSuggestionRecord[] = []
+  const step = (edit: { index: number; before: string; after: string; span?: number }) => {
+    const next = applyDocBodyEdit(content, edit)
+    if (next === null) throw new Error('edit did not apply')
+    const carried = carryDocBlockIds(content, records, edit, next)
+    if (carried === null) throw new Error('ids not carried')
+    ;[content, records] = [next, carried]
+  }
+  // From the end, so every base block not yet reached is still at its base index.
+  for (let p = base.length; p >= 0; p -= 1) {
+    if (p < base.length && script.deletes.has(p)) step({ index: p, before: base[p]!, after: '' })
+    else if (p < base.length && script.edits.has(p)) step({ index: p, before: base[p]!, after: script.edits.get(p)! })
+    const inserts = script.inserts.get(p)
+    if (inserts) step({ index: p, span: 0, before: '', after: inserts.join('\n\n') })
+  }
+  return joinDocSuggestions(content, records)
+}
+
+const docIds = (body: string) => {
+  const split = splitDocSuggestions(body)
+  return docBlockIds(split.content, split.suggestions)
+}
+
+describe('doc with block ids: the same random cases, each side edited as the editor edits', () => {
+  test(`${CASES} random cases`, () => {
+    const r = rng(SEED)
+    let withIds = 0
+    for (let c = 0; c < CASES; c += 1) {
+      const what = `doc ids seed ${SEED} case ${c}`
+      const base = docBase(r)
+      const mine = docScript(r, base)
+      const theirs = docScript(r, base)
+      const b = `${base.join('\n\n')}\n`
+      const [m, t] = [applyDocWithIds(base, mine), applyDocWithIds(base, theirs)]
+      // The content is exactly what the text-only fixtures produce.
+      expect(splitDocSuggestions(m).content, what).toBe(`${applyDoc(base, mine).join('\n\n')}\n`)
+      if (splitDocSuggestions(m).suggestions.length || splitDocSuggestions(t).suggestions.length) withIds += 1
+      const baseIds = docIds(b)
+      // Every block of a side keeps its base id when that side kept it, edited or not.
+      for (const [body, script] of [[m, mine], [t, theirs]] as const) {
+        const blocks = splitDocSuggestions(body).content.trim().split('\n\n')
+        base.forEach((text, i) => {
+          if (script.deletes.has(i)) return
+          expect(docIds(body)[blocks.indexOf(script.edits.get(i) ?? text)], `${what}: side keeps id ${i}`).toBe(baseIds[i])
+        })
+      }
+      const result = mergeArtifactBodies('doc', b, m, t)
+      checkUnits(result, what)
+      const sameBlock = [...mine.edits.keys(), ...mine.deletes].some(
+        (i) => (theirs.edits.has(i) && theirs.edits.get(i) !== mine.edits.get(i)) || (theirs.deletes.has(i) && mine.edits.has(i)),
+      )
+      const near = docTouches(mine).some((x) => docTouches(theirs).some((y) => Math.abs(x - y) < 3))
+      if (sameBlock) expect(result.ok, what).toBe(false)
+      if (!near) expect(result.ok, `${what}: ${result.ok ? '' : result.conflicts.join(', ')}`).toBe(true)
+      const settled = [
+        ...(result.ok ? [[result.body, null] as const] : []),
+        ...(['mine', 'theirs'] as const).map((side) => [body(mergeArtifactBodies('doc', b, m, t, { resolve: side }), `${what} resolve ${side}`), side] as const),
+      ]
+      for (const [merged, side] of settled) {
+        const label = `${what}${side ? ` resolve ${side}` : ''}`
+        const blocks = splitDocSuggestions(merged).content.trim().split('\n\n')
+        if (!side) {
+          const shared = [...mine.inserts.keys()].some((p) => theirs.inserts.has(p))
+          const sorted = (list: string[]) => (shared ? [...list].sort() : list)
+          expect(sorted(blocks), label).toEqual(sorted(expectDoc(base, mine, theirs)))
+        }
+        // Ids are unique, and a base block in the merge, edited or not, has its base id.
+        const ids = docIds(merged)
+        expect(new Set(ids).size, label).toBe(ids.length)
+        base.forEach((text, i) => {
+          for (const candidate of [mine.edits.get(i), theirs.edits.get(i), text]) {
+            const at = candidate === undefined ? -1 : blocks.indexOf(candidate)
+            if (at >= 0) expect(ids[at], `${label}: base block ${i}`).toBe(baseIds[i])
+          }
+        })
+      }
+    }
+    expect(withIds).toBeGreaterThan(CASES / 2)
+  })
+})
+
 describe('sheet: cell edits, row/column inserts and deletes, tab rename and delete on both sides', () => {
   test(`${CASES} random cases`, () => {
     const r = rng(SEED + 7)
@@ -247,4 +335,85 @@ describe('sheet: cell edits, row/column inserts and deletes, tab rename and dele
     // The generator really exercises the rebase.
     expect(rebased).toBeGreaterThan(CASES / 5)
   })
+})
+
+// A video is its code, merged by lines (artifact-merge-text.ts `mergeLines`). Each side changes,
+// removes and adds whole lines; no line is changed by both. Whatever merges must be exactly both
+// sides' work, and work is only ever held back as a conflict, never dropped.
+describe('video code: lines changed, removed and added on both sides', () => {
+  type LineScript = { change: Map<number, string | null>; add: Map<number, string[]> }
+  const apply = (base: string[], scripts: LineScript[]): string => {
+    const out: string[] = []
+    for (let i = 0; i <= base.length; i += 1) {
+      // New lines both sides put at one spot: theirs first.
+      for (const script of scripts) out.push(...(script.add.get(i) ?? []))
+      if (i === base.length) break
+      const changed = scripts.find((script) => script.change.has(i))
+      const line = changed ? changed.change.get(i)! : base[i]!
+      if (line !== null) out.push(line)
+    }
+    return out.join('\n')
+  }
+  for (const [name, size, repeats] of [['short code', 40, false], ['code with repeated lines', 40, true], ['code past the alignment cap', 2600, false]] as const) {
+    test(`${name}: ${size > 1000 ? 6 : CASES} random cases`, () => {
+      const r = rng(SEED + name.length)
+      let merged = 0
+      let clashed = 0
+      for (let c = 0; c < (size > 1000 ? 6 : CASES); c += 1) {
+        const what = `video ${name} seed ${SEED} case ${c}`
+        const count = size > 1000 ? size : 4 + r.int(size)
+        const base = Array.from({ length: count }, (_, i) =>
+          repeats && r.chance(0.3) ? r.pick(['        </group>', '        <group>', '']) : `        <text id="t${i}" x={${i}}>line ${i}</text>`,
+        )
+        const owner = base.map(() => (r.chance(0.5) ? 0 : 1))
+        const script = (side: 0 | 1): LineScript => {
+          const change = new Map<number, string | null>()
+          const add = new Map<number, string[]>()
+          const edits = size > 1000 ? 40 : 1 + r.int(5)
+          for (let k = 0; k < edits; k += 1) {
+            const at = r.int(count)
+            if (r.chance(0.35)) add.set(r.int(count + 1), Array.from({ length: 1 + r.int(2) }, () => `        <rect id="${r.token(side ? 'm' : 't')}" />`))
+            else if (owner[at] === side) change.set(at, r.chance(0.3) ? null : `        <text id="t${at}" x={${at}}>${r.token('edit')}</text>`)
+          }
+          return { change, add }
+        }
+        const [theirScript, mineScript] = [script(0), script(1)]
+        const b = base.join('\n')
+        const m = apply(base, [mineScript])
+        const t = apply(base, [theirScript])
+        const expected = apply(base, [theirScript, mineScript])
+        // New lines put between two lines the other side removed together are a conflict (what
+        // was removed is one unit); anything else must merge.
+        const inside = (adds: LineScript, other: LineScript) =>
+          [...adds.add.keys()].some((gap) => other.change.get(gap - 1) === null && other.change.get(gap) === null)
+        const mayClash = inside(mineScript, theirScript) || inside(theirScript, mineScript)
+        const result = mergeArtifactBodies('video', b, m, t)
+        checkUnits(result, what)
+        if (result.ok) {
+          merged += 1
+          // The same lines always; in the same order too, unless a side added lines beside a
+          // line it removed itself (its new lines then have no one place among the other's).
+          const beside = (script: LineScript) => [...script.add.keys()].some((gap) => script.change.get(gap - 1) === null || script.change.get(gap) === null)
+          const sorted = (text: string) => text.split('\n').sort().join('\n')
+          if (!repeats) expect(sorted(result.body), what).toBe(sorted(expected))
+          if (!repeats && !beside(mineScript) && !beside(theirScript)) expect(result.body, what).toBe(expected)
+        } else {
+          clashed += 1
+          expect(mayClash || repeats, `${what}: conflicts ${result.conflicts.join(', ')}`).toBe(true)
+        }
+        // Every new line either side wrote is in what merged: none is lost quietly.
+        if (result.ok) for (const side of [mineScript, theirScript]) for (const lines of side.add.values()) for (const line of lines) expect(result.body.includes(line), `${what}: ${line}`).toBe(true)
+        // Not the re-merge of the result against theirs: a line one side added beside a line the
+        // other removed has no one place between them, and no caller merges twice from one base.
+        checkIdempotence('video', b, m, t, null, what)
+        for (const side of ['mine', 'theirs'] as const) {
+          const settled = body(mergeArtifactBodies('video', b, m, t, { resolve: side }), `${what} resolve ${side}`)
+          if (result.ok) expect(settled, `${what} resolve ${side}: no conflict, same merge`).toBe(result.body)
+        }
+      }
+      expect(merged).toBeGreaterThan(0)
+      if (size <= 1000) expect(merged).toBeGreaterThan(CASES / 2)
+      void clashed
+    })
+  }
 })

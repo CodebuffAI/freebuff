@@ -1,84 +1,55 @@
 import z from 'zod/v4'
 
-import { $getNativeToolCallExampleString, coerceToArray, jsonToolResultSchema } from '../utils'
+import { coerceToArray, jsonToolResultSchema } from '../utils'
 
 import type { $ToolParams } from '../../constants'
 
 export const questionSchema = z.object({
-  question: z.string().describe('The question to ask the user'),
-  header: z
-    .string()
-    .max(18)
-    .optional()
-    .describe(
-      // Tell the llm 12 chars so that if it goes over slightly, it will still be under the max.
-      'Short label (max 12 chars) displayed as a chip/tag. Example: "Auth method"',
-    ),
+  question: z.string(),
+  header: z.string().max(18).optional().describe(
+    // Tell the llm 12 chars so that if it goes over slightly, it will still be under the max.
+    'A label of 12 characters max, e.g. "Auth method".',
+  ),
   options: z
     .preprocess(
       coerceToArray,
       z
         .object({
-          label: z.string().describe('The display text for this option'),
-          description: z
-            .string()
-            .optional()
-            .describe('Explanation shown when option is focused'),
+          label: z.string(),
+          description: z.string().optional(),
         })
         .array()
         .refine((opts) => opts.length >= 2, {
           message: 'Each question must have at least 2 options',
         }),
     )
-    .describe('Array of answer options with label and optional description.'),
+    .describe('2 or more options. Do not add "Other": the UI adds it.'),
 
   multiSelect: z
     .boolean()
     .default(false)
-    .describe(
-      'If true, allows selecting multiple options (checkbox). If false, single selection only (radio).',
-    ),
+    .describe('Let the user pick more than one.'),
   validation: z
     .object({
-      maxLength: z
-        .number()
-        .optional()
-        .describe('Maximum length for "Other" text input'),
-      minLength: z
-        .number()
-        .optional()
-        .describe('Minimum length for "Other" text input'),
-      pattern: z
-        .string()
-        .optional()
-        .describe('Regex pattern for "Other" text input'),
-      patternError: z
-        .string()
-        .optional()
-        .describe('Custom error message when pattern fails'),
+      maxLength: z.number().optional(),
+      minLength: z.number().optional(),
+      pattern: z.string().optional(),
+      patternError: z.string().optional(),
     })
     .optional()
-    .describe('Validation rules for "Other" text input'),
+    .describe('Rules for the "Other" text.'),
 })
 
 export type AskUserQuestion = z.infer<typeof questionSchema>
 
 const toolName = 'ask_user'
 const endsAgentStep = true
-const inputSchema = z
-  .object({
-    questions: z
-      .preprocess(
-        coerceToArray,
-        z
-          .array(questionSchema)
-          .min(1, 'Must provide at least one question'),
-      )
-      .describe('List of multiple choice questions to ask the user'),
-  })
-  .describe(
-    'Ask the user a list of multiple choice questions. Each question must have at least 2 options. The agent execution will pause until the user submits their answers.',
-  )
+const inputSchema = z.object({
+  questions: z.preprocess(
+    coerceToArray,
+    z.array(questionSchema).min(1, 'Must provide at least one question'),
+  ),
+})
 
 const outputSchema = z.object({
   answers: z
@@ -109,70 +80,7 @@ const outputSchema = z.object({
     .describe('True if user skipped the questions'),
 })
 
-const description = `
-Ask the user multiple choice questions and pause execution until they respond. Supports both single-select (radio) and multi-select (checkbox) modes.
-
-Use it rarely: only for a clarification that blocks you entirely, whose answer is not apparent from the request or the code, and where guessing wrong would waste a lot of work. Otherwise choose the sensible direction and state your assumption, or describe the open choice in prose at the end of your turn. In plan mode, follow the plan-mode instructions for asking questions.
-
-The user can either:
-- Select one option (single-select mode, default)
-- Select multiple options (multi-select mode, set multiSelect: true)
-- Type a custom answer in the "Other" text field
-- Skip the questions to provide different instructions instead
-
-IMPORTANT: Do NOT include options like "Custom", "Other", "None of the above", or similar catch-all options. The UI automatically provides a "Custom" text input field for users to type their own answer. Including such options would be redundant and confusing.
-
-Single-select example:
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    questions: [
-      {
-        question: 'Which authentication method should we use?',
-        header: 'Auth method',
-        options: [
-          {
-            label: 'JWT tokens',
-            description: 'Stateless tokens stored in localStorage',
-          },
-          {
-            label: 'Session cookies',
-            description: 'Server-side sessions with httpOnly cookies',
-          },
-          {
-            label: 'OAuth2',
-            description: 'Third-party authentication (Google, GitHub, etc.)',
-          },
-        ],
-      },
-    ],
-  },
-  endsAgentStep,
-})}
-
-Multi-select example:
-${$getNativeToolCallExampleString({
-  toolName,
-  inputSchema,
-  input: {
-    questions: [
-      {
-        question: 'Which features should we implement?',
-        header: 'Features',
-        options: [
-          { label: 'Rate limiting' },
-          { label: 'Caching' },
-          { label: 'Logging' },
-          { label: 'Monitoring' },
-        ],
-        multiSelect: true,
-      },
-    ],
-  },
-  endsAgentStep,
-})}
-`.trim()
+const description = `Ask the user multiple choice questions and wait for the answers. Use it only when you cannot continue without the answer and a wrong guess wastes much work. Otherwise choose, and say what you chose.`
 
 export const askUserParams = {
   toolName,

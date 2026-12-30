@@ -89,15 +89,7 @@ describe('sponsor dock keyboard routing (COD-457)', () => {
     })
   })
 
-  test('the out-of-credits and feedback takeovers still win outright', () => {
-    const outOfCredits = {
-      ...expandableOpen,
-      inputMode: 'outOfCredits' as const,
-    }
-    expect(resolveChatKeyboardAction(escapeKey, outOfCredits)).toEqual({
-      type: 'exit-input-mode',
-    })
-
+  test('the feedback takeover still wins outright', () => {
     const feedback = { ...expandableOpen, feedbackMode: true }
     expect(resolveChatKeyboardAction(escapeKey, feedback)).toEqual({
       type: 'exit-feedback-mode',

@@ -75,6 +75,15 @@ export function getOrCreatePersistentAnonymousId(): string {
     return existing
   }
 
+  return rotatePersistentAnonymousId()
+}
+
+/**
+ * Mint and persist a new id: on first run, and at sign-out, since the old one
+ * is already aliased to the signed-out user and PostHog refuses to alias it to
+ * a second account.
+ */
+export function rotatePersistentAnonymousId(): string {
   const minted = generateAnonymousId()
   persistAnonymousId(minted)
   cachedAnonymousId = minted

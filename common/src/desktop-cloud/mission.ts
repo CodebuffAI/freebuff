@@ -43,6 +43,16 @@ export type CloudMission = CloudMissionInput & {
   history?: CloudMissionMemory[]
 }
 
+/**
+ * A pass, or the decision after one, is under way. A mission the decider stopped (or a failed turn
+ * paused) stays `on` so the next send continues it, but nothing runs until then: the chat is idle.
+ */
+export function cloudMissionInProgress(
+  mission: Pick<CloudMission, 'on' | 'status'> | null | undefined,
+): boolean {
+  return !!mission?.on && mission.status !== 'stopped'
+}
+
 export const CLOUD_MISSION_MAX_PASSES = 30
 
 /** One automatic pass, as the next decision reads it. */

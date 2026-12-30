@@ -87,6 +87,24 @@ export function extractPathFromPartialArguments(
   }
 }
 
+/**
+ * The answer to a cut-off call to a tool the host defines. `call_tool` runs
+ * another tool, named at the start of its arguments: the answer names that one.
+ */
+export function truncatedCustomToolCallMessage(
+  toolName: string,
+  text: string,
+): string {
+  const inner =
+    toolName === 'call_tool'
+      ? text.match(/^\s*\{\s*"name"\s*:\s*"([\w-]+)"/)?.[1]
+      : undefined
+  const name = inner ?? toolName
+  return /(^|_)edit(_|$)/.test(name)
+    ? `Your ${name} call was cut off, most likely because it was too long, so it was not run. Send smaller edits.`
+    : truncatedToolCallMessage(name, undefined)
+}
+
 export function truncatedToolCallMessage(
   toolName: string,
   path: string | undefined,

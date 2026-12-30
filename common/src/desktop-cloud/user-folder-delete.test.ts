@@ -238,6 +238,48 @@ describe('Cloud without the computer’s home folder', () => {
   })
 })
 
+// 2026-12-28/29: PowerShell read `C:\$WinREAgent` as `C:\`. Every shell does so with a variable that is not set.
+describe('a variable that is not set', () => {
+  const cloud = (platform: string, cwd: string): UserFolderDeleteContext => ({
+    platform, cwd, home: inferHomeFolder(platform, cwd), freshShell: true,
+  })
+  const win = cloud('win32', windowsProject)
+  const macCloud = cloud('darwin', macProject)
+
+  test.each([
+    ['everything in the root', 'rm -rf "$dir"/*', macCloud],
+    ['the root itself', 'rm -rf "${dir}/"', macCloud],
+    ['the home folder', 'rm -rf ~/$name', macCloud],
+    ['a drive, from Git Bash', 'rm -rf "/c/$WinREAgent"', win],
+    ['a drive, handed to PowerShell', 'powershell -Command "Remove-Item -Recurse -Force C:/$WinREAgent"', win],
+    ['a drive, only in PowerShell', "powershell -Command 'Remove-Item -Recurse -Force \"C:\\$WinREAgent\"'", win],
+    ['a drive, handed to cmd', 'cmd /c "rd /s /q C:/$WinREAgent"', win],
+    ['an upper-case name, where the environment is known', 'rm -rf "$BUILD_DIR"/*', { ...mac(), freshShell: true }],
+  ])('refused: %s', (_, command, context) => {
+    const found = refusedUserFolderDelete(command, context)
+    expect(found?.unset).toBeDefined()
+    expect(userFolderDeleteRefusal(found!, { platform: context.platform })).toContain('is not set')
+  })
+
+  test.each([
+    ['set on the line', 'dir=$(mktemp -d); rm -rf "$dir"/*', macCloud],
+    ['set by a loop', 'for dir in a b; do rm -rf "$dir"/*; done', macCloud],
+    ['read from input', 'ls | while read -r dir; do rm -rf "$dir"/*; done', macCloud],
+    ['set by a file', '. ./env.sh && rm -rf "$dir"/*', macCloud],
+    ['set for PowerShell', "powershell -Command '$dir = \"C:\\old\"; Remove-Item -Recurse \"$dir\\*\"'", win],
+    ['set outside, used inside', 'dir=/c/old; powershell -Command "Remove-Item -Recurse $dir/*"', win],
+    ['a name an environment can hold', 'rm -rf "$BUILD_DIR"/*', macCloud],
+    ['a literal $ in cmd', "cmd /c 'rd /s /q C:\\$WinREAgent'", win],
+    ['a literal $ in bash', "rm -rf '/c/$WinREAgent'", win],
+    ['an escaped $ in bash', 'rm -rf "/c/\\$WinREAgent"', win],
+    ['nothing left to delete', 'rm -rf "$dir"', macCloud],
+    ['a folder in the project', 'rm -rf "build/$name"', macCloud],
+    ['a line typed into a running shell', 'rm -rf "$dir"/*', { ...macCloud, freshShell: false }],
+  ])('left alone: %s', (_, command, context) => {
+    expect(refusedUserFolderDelete(command, context)).toBeNull()
+  })
+})
+
 describe('the refusal', () => {
   test('says what it resolved to, why, and where to work instead', () => {
     const found = refused('rm -rf shots downloads', windows(windowsHome))!

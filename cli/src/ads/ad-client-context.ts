@@ -77,7 +77,6 @@ import { getEffectiveFreebuffReasoningEffort } from '../state/freebuff-model-sto
 import { useChatStore } from '../state/chat-store'
 import { getIdleTime } from '../utils/activity-tracker'
 import { getConfigDir } from '../utils/config-dir'
-import { IS_FREEBUFF } from '../utils/constants'
 import { getCliEnv, getSystemProcessEnv } from '../utils/env'
 import { getAgentIdForMode } from '../utils/freebuff-agent-selection'
 import { getSkillCount, isSkillRegistryLoaded } from '../utils/skill-registry'
@@ -536,8 +535,7 @@ export function installMethodOf(
 }
 
 /** The wrapper's bin names: the npm package's `bin` entries. */
-export const launcherBinNames = (freebuff: boolean): readonly string[] =>
-  freebuff ? ['freebuff'] : ['codebuff', 'cb']
+export const LAUNCHER_BIN_NAMES: readonly string[] = ['freebuff']
 
 const binNameOf = (path: string): string =>
   (path.split(/[\\/]/).pop() ?? '')
@@ -971,36 +969,31 @@ function countUserTurns(): number {
 }
 
 /**
- * `agent.mode` in Desktop's vocabulary (`build` / `plan`). Freebuff is locked
- * to Codebuff's `LITE`, which is a billing mode rather than anything the user
- * chose, so sending it made the field a constant on every Freebuff CLI row.
- * The CLI's one planning mode is the composer's `/plan`; every turn otherwise
- * builds. Codebuff keeps its own, user-chosen mode.
+ * `agent.mode` in Desktop's vocabulary (`build` / `plan`). The CLI is locked
+ * to `LITE`, which is a billing mode rather than anything the user chose, so
+ * sending it made the field a constant on every CLI row. The CLI's one
+ * planning mode is the composer's `/plan`; every turn otherwise builds.
  */
 export function freebuffAgentModeOf(inputMode: string | undefined): string {
   return inputMode === 'plan' ? 'plan' : 'build'
 }
 
 function liveAgent(): AdContextAgent {
-  const { agentMode, inputMode } = useChatStore.getState()
+  const { inputMode } = useChatStore.getState()
   const agent: AdContextAgent = {
-    mode: IS_FREEBUFF ? freebuffAgentModeOf(inputMode) : agentMode,
+    mode: freebuffAgentModeOf(inputMode),
   }
   try {
-    agent.harness = getAgentIdForMode(agentMode)
+    agent.harness = getAgentIdForMode()
   } catch {
     // unknown harness
   }
-  // Codebuff's model is chosen per agent, not by the user, so only Freebuff
-  // has a model (and an effort) to report.
-  if (IS_FREEBUFF) {
-    try {
-      const model = freebuffChatModel()
-      agent.model = model
-      agent.effort = getEffectiveFreebuffReasoningEffort(model) ?? 'default'
-    } catch {
-      // unknown model
-    }
+  try {
+    const model = freebuffChatModel()
+    agent.model = model
+    agent.effort = getEffectiveFreebuffReasoningEffort(model) ?? 'default'
+  } catch {
+    // unknown model
   }
   return agent
 }
@@ -1074,7 +1067,7 @@ function launcherOnPath(env: AdTermEnv): { done: boolean; path?: string } {
     started = findLauncherOnPath(
       env,
       process.platform,
-      launcherBinNames(IS_FREEBUFF),
+      LAUNCHER_BIN_NAMES,
       { access: fsPromises.access, realpath: fsPromises.realpath },
     )
   } catch {
@@ -1105,7 +1098,7 @@ function liveInstallMethod(): InstallMethod | undefined {
   // is replaced in the binary, so it must be read through getCliEnv(), never
   // off the runtime process.env (where it is always undefined).
   const isBinary = getCliEnv().CODEBUFF_IS_BINARY === 'true'
-  const names = launcherBinNames(IS_FREEBUFF)
+  const names = LAUNCHER_BIN_NAMES
   const quick = installMethodOf(env, {
     isBinary,
     launcherPath: invokedLauncherPath(env, names, realpathSync),

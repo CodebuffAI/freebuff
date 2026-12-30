@@ -29,6 +29,12 @@ export interface SiteDomains {
   platformDomain?: string
 }
 export type SiteDomainAction = 'connect' | 'verify' | 'primary' | 'remove'
+/**
+ * An address in the old Freebuff Web zone. Its DNS is ours, so the owner
+ * cannot add the records: the team does, by hand.
+ */
+export const isFreebuffAppHostname = (hostname: string) =>
+  hostname.endsWith('.freebuff.app')
 export interface SiteDomainResult {
   operation: {
     id: string

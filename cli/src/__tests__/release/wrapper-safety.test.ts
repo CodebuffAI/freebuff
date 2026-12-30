@@ -62,26 +62,6 @@ async function withLocalReleaseServer(
 
 const wrappers = [
   {
-    name: 'codebuff',
-    directory: 'cli/release',
-    expectedConfig: {
-      packageName: 'codebuff',
-      displayName: 'Codebuff',
-      tempDownloadDirName: '.download-temp',
-    },
-  },
-  {
-    name: 'codecane',
-    directory: 'cli/release-staging',
-    expectedConfig: {
-      packageName: 'codecane',
-      displayName: 'Codecane',
-      includeTreeSitterWasm: false,
-      telemetryProperties: { isStaging: true },
-      tempDownloadDirName: '.download-temp-staging',
-    },
-  },
-  {
     name: 'freebuff',
     directory: 'freebuff/cli/release',
     expectedConfig: {

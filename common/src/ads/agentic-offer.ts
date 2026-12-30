@@ -51,6 +51,7 @@ import { SPONSORED_IN_PLACE_VERSION } from './sponsored-in-place'
 import { SPONSORED_RUN_SPEC_VERSION } from './sponsored-run-spec'
 import {
   MAX_REPO_FACT_DEPENDENCY_NAMES,
+  MAX_REPO_FACT_MAJOR,
   MAX_REPO_FACT_MANIFESTS,
   MAX_REPO_FACT_PATHS,
   type SponsoredRepoFacts,
@@ -153,6 +154,17 @@ export const sponsoredRepoFactsSchema: z.ZodType<SponsoredRepoFacts> = z
             names: z
               .array(z.string().min(1).max(214))
               .max(MAX_REPO_FACT_DEPENDENCY_NAMES),
+            // npm majors of plain pins (2026-12-08), same memory-only rule.
+            majors: z
+              .record(
+                z.string().min(1).max(214),
+                z.number().int().min(0).max(MAX_REPO_FACT_MAJOR),
+              )
+              .refine(
+                (majors) =>
+                  Object.keys(majors).length <= MAX_REPO_FACT_DEPENDENCY_NAMES,
+              )
+              .optional(),
             complete: z.boolean(),
           })
           .strict(),
@@ -161,7 +173,11 @@ export const sponsoredRepoFactsSchema: z.ZodType<SponsoredRepoFacts> = z
       .refine(
         (manifests) =>
           manifests.reduce((n, manifest) => n + manifest.names.length, 0) <=
-          MAX_REPO_FACT_DEPENDENCY_NAMES,
+            MAX_REPO_FACT_DEPENDENCY_NAMES &&
+          manifests.reduce(
+            (n, manifest) => n + Object.keys(manifest.majors ?? {}).length,
+            0,
+          ) <= MAX_REPO_FACT_DEPENDENCY_NAMES,
       ),
     empty: z.array(repoFactPath).max(MAX_REPO_FACT_PATHS).optional(),
   })
@@ -342,7 +358,7 @@ export const AGENTIC_OFFER_NONE_REASONS = [
   'ineligible_client',
   /**
    * No price tier for this request's geo. Named for its original meaning
-   * (outside Tier 1); since COD-665 (2026-09-25) Tier 2 is served at $1, so
+   * (outside Tier 1); since COD-665 (2026-09-25) Tier 2 is eligible, so
    * this now answers only an UNRESOLVED country. Kept, not renamed: the enum
    * is closed and dashboards group by it.
    */

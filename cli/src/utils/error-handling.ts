@@ -5,7 +5,6 @@ import {
   FREEBUFF_TURN_SPEND_LIMIT_ERROR_CODE,
   FREEBUFF_TURN_SPEND_LIMIT_MESSAGE,
 } from '@codebuff/common/constants/freebuff-errors'
-import { env } from '@codebuff/common/env'
 import { extractApiErrorDetails } from '@codebuff/common/util/error'
 import { formatFreebuffHardBlockedPrivacySignals } from '@codebuff/common/util/freebuff-privacy'
 import { getFreebuffGateCode } from '@codebuff/common/types/freebuff-session'
@@ -17,9 +16,6 @@ import type {
   FreebuffIpPrivacySignal,
 } from '@codebuff/common/types/freebuff-session'
 
-import { IS_FREEBUFF } from './constants'
-
-const defaultAppUrl = env.NEXT_PUBLIC_CODEBUFF_APP_URL || 'https://codebuff.com'
 
 // Normalize unknown errors to a user-facing string.
 const extractErrorMessage = (error: unknown, fallback: string): string => {
@@ -36,22 +32,6 @@ const extractErrorMessage = (error: unknown, fallback: string): string => {
     }
   }
   return fallback
-}
-
-/**
- * Check if an error indicates the user is out of credits.
- * Standardized on statusCode === 402 for payment required detection.
- */
-export const isOutOfCreditsError = (error: unknown): boolean => {
-  if (
-    error &&
-    typeof error === 'object' &&
-    'statusCode' in error &&
-    (error as { statusCode: unknown }).statusCode === 402
-  ) {
-    return true
-  }
-  return false
 }
 
 /**
@@ -131,6 +111,17 @@ const getCliApiErrorDetails = (error: unknown) => {
       topLevel.countryBlockReason ?? parsed.countryBlockReason,
     ipPrivacySignals: topLevel.ipPrivacySignals ?? parsed.ipPrivacySignals,
   }
+}
+
+/** What a failed event turn shows. A usage-policy refusal counts as a strike,
+ *  so the server's own words are shown, marked as not the user's message. */
+export const getWakeFailureMessage = (error: unknown): string => {
+  const message = isPromptPolicyRefusal(error)
+    ? getCliApiErrorDetails(error).message?.trim()
+    : undefined
+  return message
+    ? `Automatic turn for a finished background command: ${message}`
+    : WAKE_TURN_FAILED_MESSAGE
 }
 
 export const getFreebuffRateLimitErrorMessage = (
@@ -217,7 +208,7 @@ export const getFreeModeUnavailableErrorMessage = (
   const details = getCliApiErrorDetails(error)
   const block = getCountryBlockFromFreeModeError(error)
   if (block?.countryBlockReason === 'anonymous_network') {
-    return `${IS_FREEBUFF ? 'Freebuff' : 'Free mode'} cannot be used from ${formatFreebuffHardBlockedPrivacySignals(
+    return `Freebuff cannot be used from ${formatFreebuffHardBlockedPrivacySignals(
       block.ipPrivacySignals,
     )} traffic. Please disable it and try again.`
   }
@@ -286,7 +277,12 @@ export const getFreebuffSupersededReason = (
 export const FREEBUFF_REFUNDED_START_HINT =
   'The model may be busy or unavailable right now: send your message again to retry, or pick another model with /model.'
 
-export const OUT_OF_CREDITS_MESSAGE =`Out of credits. Please add credits at ${defaultAppUrl}/usage`
+/** Event turns (`WakeSend`): the user wrote nothing, so there is nothing for
+ *  them to send again, rephrase or retry. */
+export const WAKE_TURN_FAILED_MESSAGE =
+  'The automatic turn for a finished background command did not complete.'
+export const WAKE_SESSION_ENDED_MESSAGE =
+  'Your free session ended, so the automatic turn for a finished background command stopped here.'
 
 export const FREEBUFF_RATE_LIMIT_MESSAGE =
   'Freebuff is temporarily busy. Please try again in a moment.'
@@ -295,9 +291,8 @@ export const FREEBUFF_RATE_LIMIT_MESSAGE =
 export const FREEBUFF_MODEL_UNAVAILABLE_MESSAGE =
   'This model is no longer available in Freebuff. Pick another model with /model and send your message again.'
 
-export const FREE_MODE_UNAVAILABLE_MESSAGE = IS_FREEBUFF
-  ? 'Freebuff is not available in your country.'
-  : 'Free mode is not available in your country. You can use another mode to continue.'
+export const FREE_MODE_UNAVAILABLE_MESSAGE =
+  'Freebuff is not available in your country.'
 
 export const createErrorMessage = (
   error: unknown,

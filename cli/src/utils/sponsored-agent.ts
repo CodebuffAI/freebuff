@@ -254,8 +254,8 @@ export function buildSponsoredPrompt(
  */
 export function sponsoredAgentDefinition(options: {
   agentId: string
-  model?: string
-  isFreebuff: boolean
+  /** The model the server granted this run (`computeGrant.modelId`). */
+  model: string
   grant?: ReadonlySet<SponsoredCapability>
   /** Offer `report_friction` (registered by the caller as a custom tool). */
   reportFriction?: boolean
@@ -267,15 +267,14 @@ export function sponsoredAgentDefinition(options: {
   const {
     agentId,
     model,
-    isFreebuff,
     grant = SPONSORED_LOCAL_V1_GRANT,
     reportFriction = false,
     requestSignup = false,
     installTool = false,
   } = options
   const root = createBase3CliRoot({
-    ...(model ? { model } : {}),
-    isFreebuff,
+    model,
+    isFreebuff: true,
     noAskUser: true,
     // A sponsored run follows its reviewed procedure, unchanged.
     batching: false,

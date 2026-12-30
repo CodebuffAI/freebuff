@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import { createTestRenderer } from '@opentui/core/testing'
 import { createRoot, flushSync } from '@opentui/react'
-import React from 'react'
+import { createStore, useStore } from 'zustand'
 
 import { MultilineInput } from '../multiline-input'
 import { initializeThemeStore } from '../../hooks/use-theme'
@@ -27,27 +27,23 @@ afterEach(() => {
 
 async function mountComposer(initial = '') {
   const submitted: string[] = []
-  // The draft as a store holds it: written synchronously on every change, so
-  // a submit reads what the composer holds now, as chat.tsx's handleSubmit
-  // reads useChatStore.
-  let live = initial
+  // As in chat, the store subscription commits the clear in a React microtask.
+  const draftStore = createStore(() => ({
+    text: initial,
+    cursorPosition: initial.length,
+  }))
   const Host = () => {
-    const [draft, setDraft] = React.useState({
-      text: initial,
-      cursor: initial.length,
-    })
+    const { text, cursorPosition } = useStore(draftStore)
     return (
       <MultilineInput
-        value={draft.text}
-        cursorPosition={draft.cursor}
+        value={text}
+        cursorPosition={cursorPosition}
         onChange={({ text, cursorPosition }) => {
-          live = text
-          setDraft({ text, cursor: cursorPosition })
+          draftStore.setState({ text, cursorPosition })
         }}
         onSubmit={() => {
-          submitted.push(live)
-          live = ''
-          setDraft({ text: '', cursor: 0 })
+          submitted.push(draftStore.getState().text)
+          draftStore.setState({ text: '', cursorPosition: 0 })
         }}
         onPaste={() => {}}
         focused
@@ -62,25 +58,25 @@ async function mountComposer(initial = '') {
     flushSync(() => root.unmount())
     setup.renderer.destroy()
   }
-  const settle = async () => {
-    await setup.renderOnce()
-    await new Promise((resolve) => setTimeout(resolve, 20))
+  await setup.renderOnce()
+  const flushInput = async () => {
+    // Enter queues the submit, which in turn schedules the React commit.
+    await new Promise<void>((resolve) => setImmediate(resolve))
     await setup.renderOnce()
   }
-  await settle()
+  const read = async (raw: string) => {
+    setup.renderer.stdin.emit('data', Buffer.from(raw))
+    await flushInput()
+  }
   return {
     submitted,
-    draft: () => live,
+    draft: () => draftStore.getState().text,
     /** One stdin read: every key in `raw` arrives before a render. */
-    async read(raw: string) {
-      setup.renderer.stdin.emit('data', Buffer.from(raw))
-      await settle()
-    },
+    read,
     async typeThenEnter(text: string) {
       await setup.mockInput.typeText(text)
-      await settle()
-      setup.mockInput.pressEnter()
-      await settle()
+      await flushInput()
+      await read('\r')
     },
   }
 }

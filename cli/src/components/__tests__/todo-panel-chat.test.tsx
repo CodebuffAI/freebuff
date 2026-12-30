@@ -54,7 +54,6 @@ test('/todo takes over the composer during streaming and Escape restores it with
     runtime = useChatRuntime()
     return (
       <Chat
-        consumeInitialPrompt={() => null}
         fileTree={[]}
         inputRef={inputRef}
         setIsAuthenticated={() => {}}

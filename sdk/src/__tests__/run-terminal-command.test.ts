@@ -1,5 +1,5 @@
 import { describe, expect, jest, test } from 'bun:test'
-import { spawnSync } from 'child_process'
+import { spawn, spawnSync } from 'child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { basename, join } from 'path'
@@ -16,6 +16,8 @@ import {
   logTerminalCommandTiming,
   rewriteWindowsNulRedirects,
   runTerminalCommand,
+  WINDOWS_COMMAND_TAG,
+  WINDOWS_SWEEP_SCRIPT,
 } from '../tools/run-terminal-command'
 
 import type { TerminalCommandTiming } from '../tools/run-terminal-command'
@@ -697,6 +699,64 @@ describe('managed background commands', () => {
     }
   })
 
+  test('exiting right after a cancel still ends a Windows command and its tree', async () => {
+    if (process.platform !== 'win32') return
+
+    const tempDir = mkdtempSync(join(tmpdir(), 'codebuff-exit-kill-'))
+    const pidFile = join(tempDir, 'grandchild.pid')
+    const bashPath = (value: string) => value.replaceAll('\\', '/')
+    const fixture = join(
+      import.meta.dir,
+      'fixtures',
+      'windows-stubborn-grandchild.ts',
+    )
+    const moduleUrl = new URL('../tools/run-terminal-command.ts', import.meta.url)
+      .href
+    const command = `bun ${JSON.stringify(bashPath(fixture))} ${JSON.stringify(bashPath(pidFile))}`
+    let pids: number[] = []
+    try {
+      const parent = Bun.spawn(
+        [
+          process.execPath,
+          '-e',
+          `
+        import { existsSync } from 'fs';
+        import { runTerminalCommand } from ${JSON.stringify(moduleUrl)};
+        const abort = new AbortController();
+        await runTerminalCommand({command:${JSON.stringify(command)}, process_type:'BACKGROUND', cwd:${JSON.stringify(tmpdir())}, timeout_seconds:1, signal:abort.signal});
+        for (let i = 0; i < 400 && !existsSync(${JSON.stringify(pidFile)}); i++) await Bun.sleep(25);
+        await Bun.sleep(100);
+        abort.abort();
+        process.exit(0);
+      `,
+        ],
+        { stdout: 'ignore', stderr: 'pipe' },
+      )
+      const [stderr, exitCode] = await Promise.all([
+        new Response(parent.stderr).text(),
+        parent.exited,
+      ])
+      if (exitCode !== 0) {
+        throw new Error(`SDK subprocess exited ${exitCode}: ${stderr}`)
+      }
+      const fixturePids = JSON.parse(readFileSync(pidFile, 'utf8')) as {
+        parentPid: number
+        grandchildPid: number
+      }
+      pids = [fixturePids.parentPid, fixturePids.grandchildPid]
+      expect(
+        await waitFor(() => !pids.some((pid) => isProcessRunning(pid)), 2000),
+      ).toBe(true)
+    } finally {
+      for (const pid of pids) {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {}
+      }
+      rmSync(tempDir, { recursive: true, force: true })
+    }
+  }, 25_000)
+
   test('a sandbox can retain a service across SDK exit; ordinary exit reaps it', async () => {
     // Keep the file URL: pathname alone is /D:/... on Windows and also
     // leaves spaces percent-encoded, neither of which is a module path.
@@ -847,6 +907,22 @@ describe('terminal command timing', () => {
     expect('stdout' in value ? value.stdout : '').toBe('ok')
   })
 
+  test('a command that never started says why, as a code only', async () => {
+    const timings: TerminalCommandTiming[] = []
+    const cwd = join(tmpdir(), 'EXAMPLE-not-here')
+    await expect(
+      runTerminalCommand({
+        command: 'true',
+        process_type: 'SYNC',
+        cwd,
+        timeout_seconds: 10,
+        onTiming: (timing) => timings.push(timing),
+      }),
+    ).rejects.toThrow('does not exist')
+    expect(timings).toHaveLength(1)
+    expect(timings[0]!.error_code).toBe('ENOENT')
+  })
+
   test('the logged record survives the Axiom allowlist with no command text', () => {
     const logged: unknown[] = []
     const report = logTerminalCommandTiming({
@@ -859,6 +935,7 @@ describe('terminal command timing', () => {
       process_type: 'SYNC',
       outcome: 'exit',
       exit_code: 1,
+      error_code: 'ENAMETOOLONG',
       prep_ms: 12,
       start_ms: 3,
       first_output_ms: 140,
@@ -872,5 +949,40 @@ describe('terminal command timing', () => {
     })
     expect(event?.event).toBe(TERMINAL_COMMAND_TIMING_EVENT)
     expect(event?.data).toEqual(timing)
+  })
+})
+
+describe('Windows command cleanup', () => {
+  // The sweep is the script Git Bash runs over MSYS's /proc on Windows. Linux
+  // has the same /proc layout, so it runs here for real; macOS has no /proc.
+  test('the tag sweep ends only the processes carrying one of its tags', async () => {
+    if (!existsSync('/proc/self/environ')) return
+    const start = (tag?: string) =>
+      spawn('sleep', ['30'], {
+        env: { ...process.env, ...(tag ? { [WINDOWS_COMMAND_TAG]: tag } : {}) },
+        stdio: 'ignore',
+      })
+    const ended = (child: ReturnType<typeof start>) =>
+      new Promise<boolean>((resolve) => {
+        if (child.exitCode !== null || child.signalCode !== null) return resolve(true)
+        child.once('exit', () => resolve(true))
+        setTimeout(() => resolve(false), 2_000)
+      })
+    const tagged = [start('a'), start('c')]
+    const kept = [start('b'), start()]
+    try {
+      // Until each has exec'd, its /proc environ is the parent's.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      const swept = spawnSync(
+        'bash',
+        ['-c', WINDOWS_SWEEP_SCRIPT, 'sweep', `${WINDOWS_COMMAND_TAG}=a`, `${WINDOWS_COMMAND_TAG}=c`],
+        { env: { PATH: process.env.PATH }, timeout: 5_000 },
+      )
+      expect(swept.status).toBe(0)
+      for (const child of tagged) expect(await ended(child)).toBe(true)
+      for (const child of kept) expect(child.exitCode ?? child.signalCode).toBeNull()
+    } finally {
+      for (const child of [...tagged, ...kept]) child.kill('SIGKILL')
+    }
   })
 })

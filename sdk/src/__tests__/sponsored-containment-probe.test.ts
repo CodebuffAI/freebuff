@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { sponsoredSeccompFilter } from '../tools/sponsored-linux-seccomp'
 import { probeSponsoredContainment } from '../tools/sponsored-sandbox'
 
 describe('sponsored runtime capability probe', () => {
@@ -8,6 +9,7 @@ describe('sponsored runtime capability probe', () => {
     const paths = new Set([bwrap, '/nix/store', '/bin', '/bin/sh', '/usr'])
     const calls: string[][] = []
     const result = probeSponsoredContainment('linux', {
+      arch: 'x64',
       exists: (pathname) => paths.has(pathname),
       searchPath: '/home/user/.nix-profile/bin',
       realpath: (pathname) => {
@@ -34,6 +36,7 @@ describe('sponsored runtime capability probe', () => {
   test('an installed but unusable Linux namespace boundary refuses before an offer', () => {
     const calls: string[][] = []
     const result = probeSponsoredContainment('linux', {
+      arch: 'x64',
       exists: () => true,
       execute: (command, args) => {
         calls.push([command, ...args])
@@ -50,6 +53,40 @@ describe('sponsored runtime capability probe', () => {
     )
     expect(calls[0]).toContain('--clearenv')
   })
+  test("hands bwrap the run's seccomp filter on fd 3, and refuses a processor with none", () => {
+    const seen: { args: string[]; seccomp?: Uint8Array }[] = []
+    expect(
+      probeSponsoredContainment('linux', {
+        arch: 'arm64',
+        exists: () => true,
+        execute: (_command, args, seccomp) => {
+          seen.push({ args, seccomp })
+          return true
+        },
+      }),
+    ).toEqual({ available: true, mechanism: 'bubblewrap' })
+    const args = seen[0]!.args
+    const at = args.indexOf('--seccomp')
+    expect(at).toBeGreaterThan(-1)
+    expect(args[at + 1]).toBe('3')
+    expect(at).toBeLessThan(args.indexOf('--'))
+    // The filter a run gets, so a host that cannot apply it refuses here.
+    expect(seen[0]!.seccomp).toEqual(sponsoredSeccompFilter('arm64')!)
+
+    let executions = 0
+    expect(
+      probeSponsoredContainment('linux', {
+        arch: 'ia32',
+        exists: () => true,
+        execute: () => {
+          executions++
+          return true
+        },
+      }),
+    ).toEqual({ available: false, reason: 'containment-probe-failed' })
+    expect(executions).toBe(0)
+  })
+
   test('macOS requires a successful seatbelt execution', () => {
     expect(
       probeSponsoredContainment('darwin', {

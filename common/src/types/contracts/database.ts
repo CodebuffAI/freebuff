@@ -2,6 +2,7 @@ import type {
   ProjectProfile,
   ProjectProfileReport,
 } from '@codebuff/common/constants/project-profile'
+import type { TurnKpis } from '@codebuff/common/constants/agent-turn-kpis'
 import type { AgentTemplate } from '@codebuff/common/types/agent-template'
 import type { Logger } from '@codebuff/common/types/contracts/logger'
 
@@ -110,6 +111,8 @@ export type FinishAgentRunFn = (params: {
   directCredits: number
   totalCredits: number
   errorMessage?: string
+  /** On a user turn's root run only (common/src/constants/agent-turn-kpis.ts). */
+  turnKpis?: TurnKpis
   logger: Logger
 }) => Promise<void>
 

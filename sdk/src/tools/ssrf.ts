@@ -86,9 +86,22 @@ export function unwrapHost(hostname: string): string {
 }
 
 /**
+ * The one refusal for a hostname that does not resolve, or resolves to an
+ * address we may not fetch. One message for both, naming no address: on Cloud
+ * the fetch runs on our worker, so telling the cases apart, or printing what a
+ * name resolved to, would map our private network's names and addresses
+ * (AB827V0 1174).
+ */
+export function unreachableHostError(host: string): SsrfError {
+  return new SsrfError(
+    `Could not fetch "${host}": it does not resolve to a public address`,
+  )
+}
+
+/**
  * Resolves `host` and returns its addresses only if EVERY one is allowed;
- * otherwise throws an {@link SsrfError}. One blocked answer refuses the host,
- * because a connection may use any of them.
+ * otherwise throws {@link unreachableHostError}. One blocked answer refuses
+ * the host, because a connection may use any of them.
  */
 export async function resolveAllowedAddresses(
   host: string,
@@ -99,24 +112,11 @@ export async function resolveAllowedAddresses(
   let addresses: string[]
   try {
     addresses = await lookupHost(host)
-  } catch (error) {
-    throw new SsrfError(
-      `Could not resolve host "${host}": ${
-        error instanceof Error ? error.message : 'unknown error'
-      }`,
-    )
+  } catch {
+    throw unreachableHostError(host)
   }
-
-  if (addresses.length === 0) {
-    throw new SsrfError(`Could not resolve host "${host}"`)
-  }
-
-  for (const ip of addresses) {
-    if (isBlocked(ip)) {
-      throw new SsrfError(
-        `Host "${host}" resolves to a private or reserved address (${ip})`,
-      )
-    }
+  if (addresses.length === 0 || addresses.some((ip) => isBlocked(ip))) {
+    throw unreachableHostError(host)
   }
   return addresses
 }

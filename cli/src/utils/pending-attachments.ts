@@ -6,16 +6,6 @@ import { useChatStore } from '../state/chat-store'
 import type { PendingAttachment } from '../types/store'
 
 /**
- * Exit image input mode if currently active.
- * Called after successfully adding an image via paste or path.
- */
-function exitImageModeIfActive(): void {
-  if (useChatStore.getState().inputMode === 'image') {
-    useChatStore.getState().setInputMode('default')
-  }
-}
-
-/**
  * Process an image file and add it to the pending images state.
  * This handles compression/resizing and caches the result so we don't
  * need to reprocess at send time.
@@ -77,11 +67,6 @@ export async function addPendingImageFromFile(
       }
     }),
   }))
-
-  // Exit image mode after successfully processing an image
-  if (result.success) {
-    exitImageModeIfActive()
-  }
 }
 
 /**

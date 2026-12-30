@@ -26,7 +26,6 @@ import {
   renderDelaySinceReceipt,
   rotationStep,
   sendClickAfterView,
-  shouldHideGravityAds,
   visibleResponseAds,
 } from '../use-gravity-ad'
 
@@ -207,44 +206,6 @@ describe('visibleResponseAds', () => {
   })
 })
 
-describe('shouldHideGravityAds', () => {
-  test('a disabled hook is hidden at every height, Freebuff included', () => {
-    // The landing screen relies on this to stop fetching for a slot it does
-    // not draw: Freebuff ignores the compact-height rule, `enabled` does not.
-    for (const isFreeMode of [true, false]) {
-      for (const terminalHeight of [10, 17, 18, 60]) {
-        expect(
-          shouldHideGravityAds({ enabled: false, terminalHeight, isFreeMode }),
-        ).toBe(true)
-      }
-    }
-  })
-
-  test('Freebuff keeps ads on compact terminals; Codebuff drops them', () => {
-    expect(
-      shouldHideGravityAds({
-        enabled: true,
-        terminalHeight: 17,
-        isFreeMode: true,
-      }),
-    ).toBe(false)
-    expect(
-      shouldHideGravityAds({
-        enabled: true,
-        terminalHeight: 17,
-        isFreeMode: false,
-      }),
-    ).toBe(true)
-    expect(
-      shouldHideGravityAds({
-        enabled: true,
-        terminalHeight: 18,
-        isFreeMode: false,
-      }),
-    ).toBe(false)
-  })
-})
-
 // Ad click IVT: a real click must not reach the server ahead of its own view,
 // or the sweep would later read it as a view that never arrived.
 describe('sendClickAfterView', () => {
@@ -348,7 +309,6 @@ describe('a withheld ad response (COD-906)', () => {
 describe('ad expiry on a rotation tick', () => {
   const tick = (over: Partial<Parameters<typeof rotationTickPlan>[0]>) =>
     rotationTickPlan({
-      adsEnabled: true,
       slotPaused: false,
       focused: true,
       adsShownSinceActivity: 0,
@@ -363,7 +323,6 @@ describe('ad expiry on a rotation tick', () => {
     expect(
       tick({ currentExpired: true, lastRotationAt: 1_000, now: 2_000 }),
     ).toBe('expire')
-    expect(tick({ currentExpired: true, adsEnabled: false })).toBe('skip')
   })
 
   test('after an expiry, nothing is re-shown until the person is active', () => {
@@ -383,7 +342,6 @@ describe('terminal focus gates fetches and impressions', () => {
 
   const tick = (over: Partial<Parameters<typeof rotationTickPlan>[0]>) =>
     rotationTickPlan({
-      adsEnabled: true,
       slotPaused: false,
       focused: true,
       adsShownSinceActivity: 0,
@@ -406,7 +364,6 @@ describe('terminal focus gates fetches and impressions', () => {
     expect(tick({ adsShownSinceActivity: 3 })).toBe('cache')
     expect(tick({ userActive: false })).toBe('cache')
     expect(tick({ slotPaused: true })).toBe('skip')
-    expect(tick({ adsEnabled: false })).toBe('skip')
   })
 
   test('focus returning rotates only once the interval has elapsed', () => {
@@ -600,7 +557,6 @@ describe('handleAdFocusReturn', () => {
     // skipped. A tick a full interval later rotates.
     const tickAt = (now: number) =>
       rotationTickPlan({
-        adsEnabled: true,
         slotPaused: false,
         focused: true,
         adsShownSinceActivity: 0,
@@ -621,7 +577,6 @@ describe('the dock giving way to an end-of-answer card in view', () => {
   test('a yielded slot neither fetches nor swaps on a tick', () => {
     expect(
       rotationTickPlan({
-        adsEnabled: true,
         slotPaused: true,
         focused: true,
         adsShownSinceActivity: 0,
@@ -643,7 +598,6 @@ describe('the dock giving way to an end-of-answer card in view', () => {
     const due = 121_000 + resumed.firstTickInMs
     const plan = (now: number) =>
       rotationTickPlan({
-        adsEnabled: true,
         slotPaused: false,
         focused: true,
         adsShownSinceActivity: 0,

@@ -11,12 +11,14 @@ import { generateCompactId } from '@codebuff/common/util/string'
 import { processStreamWithTools } from '../tool-stream-parser'
 import { createToolInputStream } from './tool-input-stream'
 import { INCLUDE_REASONING_IN_MESSAGE_HISTORY } from '../constants'
+import { noteTurnFirstToken } from '../turn-kpis'
 import {
   executeCustomToolCall,
   executeToolCall,
   parseRawToolCall,
   tryTransformAgentToolCall,
 } from './tool-executor'
+import { rootOnlySpawnRefusal } from './handlers/tool/spawn-agent-utils'
 import { withSystemTags } from '../util/messages'
 import {
   historyLeaksThinkTags,
@@ -38,7 +40,10 @@ import type {
   ToolMessage,
 } from '@codebuff/common/types/messages/codebuff-message'
 import type { ProviderMetadata } from '@codebuff/common/types/messages/provider-metadata'
-import type { PrintModeEvent } from '@codebuff/common/types/print-mode'
+import type {
+  PrintModeEvent,
+  PrintModeText,
+} from '@codebuff/common/types/print-mode'
 import type { Subgoal } from '@codebuff/common/types/session-state'
 import type { ProjectFileContext } from '@codebuff/common/util/file'
 
@@ -97,12 +102,13 @@ export const FOLLOWUP_SUGGESTION_LIMIT_MESSAGE = `Your previous response was cut
  * response fans out to a few dozen calls at most.
  */
 export const MAX_TOOL_CALLS_PER_RESPONSE = 100
-/** Read-only tools adjacent calls of which run at once; the rest run in order. */
+/** Tools adjacent calls of which run at once, as none changes the workspace; the rest run in order. */
 export const CONCURRENT_READ_TOOLS: ReadonlySet<string> = new Set([
   'read_files',
   'code_search',
   'glob',
   'list_directory',
+  'generate_image',
 ])
 export const MAX_CONCURRENT_READS = 8
 export const TOOL_CALL_LIMIT_TAG = 'TOOL_CALL_LIMIT'
@@ -246,6 +252,17 @@ export async function processStream(
   const thinkTagStream = new ThinkTagStream({
     implicitOpen: historyLeaksThinkTags(agentState.messageHistory),
   })
+  // The parser's `text` events, each a copy of text chunks the split may still
+  // be holding. Every consumer keeps the event when no chunk came before it, so
+  // one sent ahead of its held chunks shows the text twice (2026-12-07: a step
+  // with no reasoning on an armed thread held its whole reply until the step's
+  // end, after the event). They wait here until the split has let go.
+  const pendingTextEvents: PrintModeText[] = []
+  const forwardTextEvents = async () => {
+    while (pendingTextEvents.length > 0 && !thinkTagStream.holding) {
+      await onResponseChunk(pendingTextEvents.shift()!)
+    }
+  }
   const emitThinkSegments = async (segments: ThinkStreamSegment[]) => {
     for (const segment of segments) {
       if (segment.type === 'text') {
@@ -260,6 +277,7 @@ export async function processStream(
         })
       }
     }
+    await forwardTextEvents()
   }
 
   // === MUTABLE STATE ===
@@ -418,10 +436,19 @@ export async function processStream(
                 rawToolCall: { toolName, toolCallId, input },
               })
             : null
+        // A refused inline spawn runs nothing, so it replaces no history and
+        // must not claim this response's messages either.
         const inlineWillConsumeHistory = Boolean(
           parsedInlineCall &&
           !('error' in parsedInlineCall) &&
-          agentTemplate.toolNames.includes('spawn_agent_inline'),
+          agentTemplate.toolNames.includes('spawn_agent_inline') &&
+          !rootOnlySpawnRefusal({
+            rootOnlySpawning: params.rootOnlySpawning,
+            agentState: params.agentState,
+            toolName,
+            inlineAgentType: (parsedInlineCall.input as Record<string, unknown>)
+              .agent_type,
+          }),
         )
         if (inlineWillConsumeHistory) {
           currentAssistantMessages.forEach((message) =>
@@ -545,9 +572,10 @@ export async function processStream(
         // delta above went to the thinking box instead. Forwarding it raw would
         // put the scaffolding back on screen through the side door.
         const visible = stripThinkScaffolding(chunk.text)
-        if (visible !== chunk.text) {
-          return onResponseChunk({ ...chunk, text: visible })
-        }
+        pendingTextEvents.push(
+          visible === chunk.text ? chunk : { ...chunk, text: visible },
+        )
+        return forwardTextEvents()
       } else if (chunk.type === 'error') {
         // do nothing
       } else {
@@ -597,6 +625,9 @@ export async function processStream(
         }
         break
       }
+
+      // The turn's first token, whatever kind (turn-kpis.ts).
+      if (chunk.type !== 'error') noteTurnFirstToken(agentState)
 
       if (chunk.type === 'reasoning') {
         if (

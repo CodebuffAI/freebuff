@@ -1,6 +1,6 @@
 # Contributing
 
-This repository is a public mirror of the Freebuff/Codebuff source tree. The private repository is the source of truth, so accepted public contributions are ported into the private repo and then exported back here.
+This repository is a public mirror of the Freebuff source tree. The private repository is the source of truth, so accepted public contributions are ported into the private repo and then exported back here.
 
 ## Public Contributions
 

@@ -4,7 +4,7 @@
  * Every function returns its input unchanged when there is nothing to do.
  */
 
-import { parseRange, rectToRange, toAddress, type CellRect } from './sheet-address'
+import { parseAddress, parseRange, rectToRange, toAddress, type CellRect } from './sheet-address'
 import { applyInput, editText, formatValue } from './sheet-format'
 import { setCells } from './sheet-ops'
 import { rewriteFormula, type SheetEngine } from './sheet-formula'
@@ -98,6 +98,44 @@ export function unmergeCells(workbook: Workbook, tabId: string, rect: CellRect):
     })
     return kept.length === tab.merges.length ? tab : withList(tab, 'merges', kept)
   })
+}
+
+/** Whether a cell holds something a merge would hide or clear (formatting alone does not count). */
+const holdsContent = (cell: SheetCell) =>
+  Boolean(cell.f) || (cell.v !== undefined && cell.v !== null && cell.v !== '') || Boolean(cell.runs?.length) || Boolean(cell.note)
+
+/** The filled cells of `tab` a merge of `rect` would hide: every one but the top-left. */
+export function mergeHides(tab: SheetTab, rect: CellRect): string[] {
+  return Object.entries(tab.cells)
+    .filter(([address, cell]) => {
+      const pos = parseAddress(address)
+      if (!pos || pos.row < rect.top || pos.row > rect.bottom || pos.col < rect.left || pos.col > rect.right) return false
+      return !(pos.row === rect.top && pos.col === rect.left) && holdsContent(cell)
+    })
+    .map(([address]) => address)
+}
+
+/**
+ * Why an agent's write of `next` over `prev` is refused because a merge it adds hides filled
+ * cells, or null (DA-026, DA-030). Only merges new to a tab count, judged on `next`'s cells: an
+ * approved merge (`mergeCells` with "clear") or an insert-a-row-then-merge has emptied them.
+ */
+export function mergeOverContentRefusal(prev: Workbook, next: Workbook): string | null {
+  for (const tab of next.tabs) {
+    const before = new Set(prev.tabs.find((t) => t.id === tab.id)?.merges ?? [])
+    for (const range of tab.merges ?? []) {
+      if (before.has(range)) continue
+      const rect = parseRange(range)
+      const lost = rect ? mergeHides(tab, rect) : []
+      if (lost.length) return mergeRefusalText(`${tab.name}!${range}`, lost)
+    }
+  }
+  return null
+}
+
+export function mergeRefusalText(range: string, lost: string[]): string {
+  const shown = lost.slice(0, 12).join(', ') + (lost.length > 12 ? ` and ${lost.length - 12} more` : '')
+  return `merging ${range} would clear ${shown} (a merge keeps only the top-left cell). Nothing was changed. Ask the user whether to clear them or to insert a row above for the new text instead, and do neither unasked; once they choose clearing, send the mergeCells op with "clear": true`
 }
 
 export function mergesIn(tab: SheetTab, rect: CellRect): boolean {
@@ -279,25 +317,54 @@ export function findMatches(workbook: Workbook, engine: SheetEngine, options: Fi
   return out
 }
 
-function replaceText(text: string, options: FindOptions, replacement: string): string {
-  if (options.wholeCell) return replacement
-  const escaped = options.query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/**
+ * `query` (when given) is checked against `text` for a whole-cell match too; without it a
+ * whole-cell match is taken as found (the match list already said so).
+ */
+function replaceText(text: string, options: FindOptions, replacement: string, query?: string): string {
+  if (options.wholeCell) return query === undefined || matcher({ ...options, query })?.(text) ? replacement : text
+  const escaped = (query ?? options.query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return text.replace(new RegExp(escaped, options.matchCase ? 'g' : 'gi'), () => replacement)
+}
+
+/** A literal Find sees formatted: a number ("81,400" for 81400) or a typed date ("Nov 20, 2026"). */
+const shownDiffers = (cell: SheetCell): cell is SheetCell & { v: number | string } =>
+  typeof cell.v === 'number' || (typeof cell.v === 'string' && (cell.fmt === 'date' || cell.fmt === 'datetime'))
+
+/**
+ * Such a cell's text after the replacement. Find matched what the cell shows ("81,400"), but the
+ * cell holds 81400: try the typed-back value first, then the query without its thousands commas
+ * (so "81,400" → "90,000" keeps every decimal the cell holds), then what is shown.
+ */
+function replaceShown(cell: SheetCell & { v: number | string }, options: FindOptions, replacement: string): string | null {
+  const text = editText(cell)
+  const typed = replaceText(text, options, replacement, options.query)
+  if (typed !== text) return typed
+  const ungrouped = options.query.replace(/(\d),(?=\d{3}(\D|$))/g, '$1')
+  if (ungrouped !== options.query) {
+    const replaced = replaceText(text, options, replacement, ungrouped)
+    if (replaced !== text) return replaced
+  }
+  const shown = formatValue(cell.v, cell.fmt, cell)
+  const replaced = replaceText(shown, options, replacement, options.query)
+  return replaced !== shown ? replaced : null
 }
 
 /**
  * Replace in the given matches (from `findMatches`). Literal cells are edited as typed (so
  * "10" → "12" stays a number); formulas change only when searching inside formulas.
- * Returns how many cells changed.
+ * Returns how many cells changed, and how many matches were formula results left alone
+ * (Find counts what a formula shows, but replacing it would destroy the formula).
  */
 export function replaceMatches(
   workbook: Workbook,
   matches: FindMatch[],
   options: FindOptions,
   replacement: string,
-): { workbook: Workbook; count: number } {
+): { workbook: Workbook; count: number; formulaSkipped: number } {
   let next = workbook
   let count = 0
+  let formulaSkipped = 0
   const byTab = new Map<string, FindMatch[]>()
   for (const match of matches) byTab.set(match.tabId, [...(byTab.get(match.tabId) ?? []), match])
   for (const [tabId, list] of byTab) {
@@ -309,9 +376,17 @@ export function replaceMatches(
       const cell = tab.cells[address]
       if (!cell) continue
       if (cell.f !== undefined) {
-        if (!options.inFormulas) continue
+        if (!options.inFormulas) {
+          formulaSkipped++
+          continue
+        }
         const f = replaceText(cell.f, options, replacement)
         if (f !== cell.f && f.startsWith('=')) updates.set(address, { ...cell, f })
+        continue
+      }
+      if (shownDiffers(cell)) {
+        const replaced = replaceShown(cell, options, replacement)
+        if (replaced !== null) updates.set(address, applyInput(cell, replaced))
         continue
       }
       const text = editText(cell)
@@ -322,7 +397,7 @@ export function replaceMatches(
     next = setCells(next, tabId, updates)
     if (next !== before) count += updates.size
   }
-  return { workbook: next, count }
+  return { workbook: next, count, formulaSkipped }
 }
 
 // ---- defined names (named ranges)

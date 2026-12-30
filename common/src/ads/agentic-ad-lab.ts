@@ -35,6 +35,11 @@ export const labAdSchema = z
           return false
         }
       }, 'Use an HTTPS signup URL.'),
+    /** Creative `image_public_token` for the advertiser logo, when present. */
+    logoToken: z
+      .string()
+      .regex(/^[0-9a-f-]{36}$/i)
+      .optional(),
     /** The advertiser campaign (and ad) a Customize copy came from; variations keep it. */
     source: z
       .object({

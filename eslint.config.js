@@ -11,9 +11,13 @@ export default tseslint.config(
       '**/dist/*',
       '**/.next/*',
       '**/.contentlayer/*',
+      '**/.types/*',
       '**/node_modules/*',
       // Vendored Plunk: upstream code, linted upstream.
       'freebuff/plunk/**',
+      'packages/video-engine/vendor/**',
+      'packages/pdf-engine/wasm/**',
+      'packages/pdf-ocr/wasm/**',
     ],
   },
 

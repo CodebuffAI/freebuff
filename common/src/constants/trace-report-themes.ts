@@ -1,11 +1,10 @@
 /**
- * The fixed themes the daily trace report sorts findings into. They are fixed
- * so that a theme's share of sessions means the same thing from one day to the
- * next. A finding that fits none of them lands in OTHER and is listed by title,
- * so a new problem shows up there first; when the same one keeps appearing,
- * give it a theme here. Built from the 2026-10-22 review of 935 sessions.
+ * The fixed themes the daily trace report (retired 2026-12) sorted findings
+ * into, kept for the verification-claims eval's judge
+ * (evals/verification-claims/judge.ts). A finding that fits none of them
+ * lands in OTHER. Built from the 2026-10-22 review of 935 sessions.
  *
- * Ids are keys in the report history (docs/daily-trace-report.md): never reuse
+ * Ids were keys in the retired report's history: never reuse
  * one for a different theme.
  */
 

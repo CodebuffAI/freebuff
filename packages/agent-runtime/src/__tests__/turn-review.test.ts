@@ -13,6 +13,7 @@ import {
   setupDbSpies,
 } from '@codebuff/common/testing/mocks/database'
 import { getInitialSessionState } from '@codebuff/common/types/session-state'
+import { getAxiomOnlyLogEvent } from '@codebuff/common/util/axiom-only-log'
 import { promptSuccess } from '@codebuff/common/util/error'
 import { userMessage } from '@codebuff/common/util/messages'
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test'
@@ -68,6 +69,8 @@ describe('turn review', () => {
   const run = async (options: {
     onTurnReview?: (review: TurnReview | null) => void
     turnReviewPrompt?: string
+    resolvedModel?: string
+    model?: string
     parentId?: string
     logged?: any[]
   }) => {
@@ -92,7 +95,9 @@ describe('turn review', () => {
     const result = await loopAgentSteps({
       ...runtimeImpl,
       agentType: template.id,
-      localAgentTemplates: { [template.id]: template },
+      localAgentTemplates: {
+        [template.id]: { ...template, model: options.model ?? template.model },
+      },
       repoId: undefined,
       repoUrl: undefined,
       userInputId: 'test-user-input',
@@ -116,6 +121,7 @@ describe('turn review', () => {
       signal: new AbortController().signal,
       ...(options.onTurnReview ? { onTurnReview: options.onTurnReview } : {}),
       ...(options.turnReviewPrompt ? { turnReviewPrompt: options.turnReviewPrompt } : {}),
+      ...(options.resolvedModel ? { resolvedModel: options.resolvedModel } : {}),
     } as any)
     // The review runs in the background, after the loop returned.
     await new Promise((resolve) => setTimeout(resolve, 10))
@@ -178,6 +184,21 @@ describe('turn review', () => {
       outcome: 'unrecognized',
       action_count: 0,
     })
+  })
+
+  it('names the model a catalog handle stood for, so verdicts compare per model', async () => {
+    const handle = 'fbm1.AAEAAUabc'
+    const logged: any[] = []
+    await run({ onTurnReview: () => {}, model: handle, resolvedModel: 'fbc/deepseek-flash', logged })
+    const row = logged.find((entry) => entry.axiomEvent === 'turn_review')
+    expect(row).toMatchObject({ model: handle, resolved_model: 'fbc/deepseek-flash', verdict: 'needs_changes' })
+    // The allowlist ships it to Axiom.
+    expect(getAxiomOnlyLogEvent(row)?.data).toMatchObject({ resolved_model: 'fbc/deepseek-flash' })
+
+    // A handle is reissued every session: never logged as the resolved model.
+    const misused: any[] = []
+    await run({ onTurnReview: () => {}, model: handle, resolvedModel: handle, logged: misused })
+    expect(misused.find((entry) => entry.axiomEvent === 'turn_review')).not.toHaveProperty('resolved_model')
   })
 
   it("logs a review with nothing to suggest as empty, and reports null", async () => {
@@ -250,6 +271,11 @@ describe('turnReviewPrompt', () => {
   it('is the bare prompt without recent messages', () => {
     expect(turnReviewPrompt()).toBe(TURN_REVIEW_PROMPT)
     expect(turnReviewPrompt(['  ', ''])).toBe(TURN_REVIEW_PROMPT)
+  })
+
+  it('never lets a suggested prompt invent a fact about the user (DA-054)', () => {
+    for (const prompt of [TURN_REVIEW_PROMPT, TURN_REVIEW_CHAT_PROMPT])
+      expect(prompt).toContain("put a fact in the user's mouth (something they have, did or want) that this conversation does not show")
   })
 
   it("asks a Chat-mode turn for follow-ups and a next message, with no verdict", () => {

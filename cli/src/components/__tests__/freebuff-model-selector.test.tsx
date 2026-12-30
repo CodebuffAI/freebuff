@@ -249,6 +249,31 @@ test('a solo-session discount shows the price the row charges, Free when it cove
   expect(detailsOf('DeepSeek V4.1 Flash')).not.toContain('3x')
 })
 
+// Admission charges a Powerful row in full (product, 2026-11-09, Victor). The
+// CLI drew GPT-6 Luna at "1x" (20 less the 15 discount) while it charged "4x".
+test('a Powerful row takes no solo-session discount, even when the server lists none', async () => {
+  useFreebuffSessionStore.getState().setSession({
+    status: 'none',
+    accessTier: 'full',
+    freebucks: {
+      ...freebucksFixture(25, {
+        [FREEBUFF_GPT_6_LUNA_MODEL_ID]: 20,
+        [FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID]: 15,
+      }),
+      planRequiredModelIds: [],
+      soloDiscount: 15,
+    },
+  })
+  useFreebuffModelStore.getState().setSelectedModel(FREEBUFF_GLM_V53_FLASH_MODEL_ID)
+  const frame = (await renderSelector(60)).captureCharFrame()
+  const lines = frame.split('\n')
+  const detailsOf = (name: string) =>
+    lines[lines.findIndex((line) => line.includes(name)) + 1] ?? ''
+  expect(detailsOf('GPT-6 Luna')).toContain('4x')
+  expect(detailsOf('GPT-6 Luna')).not.toContain('1x')
+  expect(detailsOf('DeepSeek V4.1 Flash')).toContain('Free')
+})
+
 /**
  * LIMITED tier, which since 2026-08-31 is the only tier where the reward is a
  * MODEL you can select. At full access the reward is an extra premium session
@@ -371,7 +396,7 @@ describe('FreebuffModelSelector tier layout', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     await setup.renderOnce()
     const frame = setup.captureCharFrame()
-    expect(frame).toContain('› Solar Mini 4')
+    expect(frame).toContain('› Solar Mini 4.5')
     expect(frame).not.toContain('› MiMo v2.6 Flash Fast')
   })
 
@@ -761,7 +786,7 @@ describe('FreebuffModelSelector tier layout', () => {
       frame.split('\n').find((line) => line.includes(tagline)) ?? ''
     const frame = (await renderSelector()).captureCharFrame()
 
-    expect(rowOf(frame, 'Smart & Fast')).toContain('• High')
+    expect(rowOf(frame, 'Smart & Fast')).toContain('• Balanced')
     const lunaRow = rowOf(frame, 'GPT-6 Luna')
     expect(lunaRow).toContain('Strong all-around')
     expect(lunaRow).toContain('• High')
@@ -1680,15 +1705,15 @@ test.each([
     await setup.renderOnce()
     // Every priced row reads as its multiplier, a 1x row (5) included.
     expect(setup.captureCharFrame()).toMatch(
-      new RegExp(`Solar Mini 4[^\\n]*\\n[^\\n]*${price / 5}x`),
+      new RegExp(`Solar Mini 4\\.5[^\\n]*\\n[^\\n]*${price / 5}x`),
     )
     // Return to Solar if the price increase moved focus to a cheaper model.
     for (let i = 0; i < 12; i++) {
-      if (setup.captureCharFrame().includes('› Solar Mini 4')) break
+      if (setup.captureCharFrame().includes('› Solar Mini 4.5')) break
       flushSync(() => setup.mockInput.pressKey('ARROW_DOWN'))
       await setup.renderOnce()
     }
-    expect(setup.captureCharFrame()).toContain('› Solar Mini 4')
+    expect(setup.captureCharFrame()).toContain('› Solar Mini 4.5')
     flushSync(() => setup.mockInput.pressEnter())
     await setup.renderOnce()
     if (balance < price) {

@@ -6,6 +6,11 @@
  * type environment.
  */
 export const FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID = 'deepseek/deepseek-v4-flash'
+/** The model Freebuff subagents of a native Claude Code or Codex turn run on
+ *  (Desktop's `freebuff_subagents`). The server pays a subagent run from its
+ *  Freebucks hold only on this model; any other model needs its own session. */
+export const FREEBUFF_NATIVE_SUBAGENT_MODEL_ID =
+  FREEBUFF_DEEPSEEK_V4_FLASH_MODEL_ID
 export const FREEBUFF_DEEPSEEK_V4_PRO_MODEL_ID = 'deepseek/deepseek-v4-pro'
 export const FREEBUFF_MINIMAX_M3_MODEL_ID = 'minimax/minimax-m3'
 /** DeepSeek V4.1 Flash in FAST MODE: the same model as

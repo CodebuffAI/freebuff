@@ -4,7 +4,7 @@ import {
 } from '@codebuff/common/constants/freebuff-models'
 import { createTestRenderer } from '@opentui/core/testing'
 import { createRoot, flushSync } from '@opentui/react'
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import React from 'react'
 
 import { useFreebuffChatStore } from '../../state/freebuff-chat-store'
@@ -15,6 +15,13 @@ import {
   freebuffTurnRunning,
   useFreebuffChatAdmission,
 } from '../use-freebuff-chat-admission'
+
+// The stores outlive this file: a session left in one is the session a later
+// file's hook starts from.
+afterEach(() => {
+  useFreebuffChatStore.setState({ admission: undefined } as never)
+  useFreebuffSessionStore.getState().setSession(null)
+})
 
 describe('freebuffChatAdmissionMayStart', () => {
   const ready = { turnRunning: false, queuedCount: 1, queuePaused: false }
@@ -132,7 +139,6 @@ test.each([true, false])(
       if (spendWithoutAsking) expect(phase).not.toBe('confirm')
       else expect(phase).toBe('confirm')
     } finally {
-      useFreebuffChatStore.setState({ admission: undefined } as never)
       flushSync(() => root.unmount())
       setup.renderer.destroy()
       globalThis.fetch = realFetch

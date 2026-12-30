@@ -206,7 +206,7 @@ describe('removing the break arms moves nobody', () => {
   }
 })
 
-describe('shrinking the holdout in two steps', () => {
+describe('shrinking and retiring the holdout', () => {
   const moves = (from: string, to: string) => {
     const before = parseSponsorBreakSplitBps(from)
     const after = parseSponsorBreakSplitBps(to)
@@ -224,6 +224,7 @@ describe('shrinking the holdout in two steps', () => {
   const first =
     'control=5000,reduced=5000,reduced_spotlight=0,reduced_intermission=0'
   const second = 'control=1000,reduced=9000'
+  const retired = 'control=0,reduced=10000'
 
   test('a stale value that still gives Spotlight a share folds it into reduced and leaves control alone', () => {
     const { counts } = moves(original, first)
@@ -241,6 +242,16 @@ describe('shrinking the holdout in two steps', () => {
       'reduced>reduced',
     ])
     expect(counts.get('control>control')! / total).toBeCloseTo(0.1, 1)
+  })
+
+  test('retiring the holdout moves the remaining 10% control cohort into reduced with zero users left in control', () => {
+    const { counts, total } = moves(second, retired)
+    expect([...counts.keys()].sort()).toEqual([
+      'control>reduced',
+      'reduced>reduced',
+    ])
+    expect(counts.get('control>reduced')! / total).toBeCloseTo(0.1, 1)
+    expect(counts.get('reduced>reduced')! / total).toBeCloseTo(0.9, 1)
   })
 })
 

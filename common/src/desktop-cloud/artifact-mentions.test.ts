@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { ARTIFACT_KINDS } from './artifacts'
 import { framedQuote } from './artifact-quote-frame'
-import { artifactMention, artifactMentionKinds, readArtifactMentions } from './artifact-mentions'
+import { artifactMention, artifactMentionKinds, existingArtifactMention, readArtifactMentions } from './artifact-mentions'
 
 describe('artifact mention tokens', () => {
   test('each selected format survives a plain prompt round trip', () => {
@@ -22,6 +22,17 @@ describe('artifact mention tokens', () => {
   test('plain aliases, mismatched labels and malformed tokens remain ordinary text', () => {
     expect(artifactMentionKinds('@docs @design user@docs.com path/@sheets.ts')).toEqual([])
     expect(readArtifactMentions('@[Docs](artifact:design) @[Design](artifact:unknown) @[Docs](artifact:doc')).toEqual([])
+  })
+
+  test.each(['video', 'pdf'] as const)('an existing %s reference preserves its ID without requesting a new one', (kind) => {
+    const id = '00000000-0000-4000-8000-000000000001'
+    const ref = existingArtifactMention(kind, { id, title: 'Rough [cut]' })
+    expect(readArtifactMentions(ref)).toEqual([
+      { start: 0, end: ref.length, text: ref, kind, label: 'Rough cut', id },
+    ])
+    expect(artifactMentionKinds(ref)).toEqual([])
+    expect(artifactMentionKinds(`${ref} ${artifactMention(kind)}`)).toEqual([kind])
+    expect(readArtifactMentions(ref.replace(`artifact:${kind}:`, 'artifact:doc:'))).toEqual([])
   })
 
   test('formats are deduplicated in selection order and restricted to the offered kinds', () => {

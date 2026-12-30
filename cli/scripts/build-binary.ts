@@ -13,7 +13,6 @@ import {
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 
-import { freebuffModeDefine } from './freebuff-mode'
 import {
   ensureOpenTuiNativeBundle,
   type OpenTuiNativeTarget,
@@ -123,14 +122,11 @@ function getCliTargetLabel(targetInfo: TargetInfo): string {
 
 async function main() {
   const [, , binaryNameArg, version] = process.argv
-  const binaryName = binaryNameArg ?? 'codecane'
+  const binaryName = binaryNameArg ?? 'freebuff'
 
   if (!version) {
     throw new Error('Version argument is required when building a binary')
   }
-  // Before the slow prebuild steps, so a mislabelled free build fails at once.
-  const freebuffMode = freebuffModeDefine(binaryName, process.env)
-
   log(`Building ${binaryName} @ ${version}`)
 
   const targetInfo = getTargetInfo()
@@ -170,7 +166,6 @@ async function main() {
     ['process.env.CODEBUFF_IS_BINARY', '"true"'],
     ['process.env.CODEBUFF_CLI_VERSION', `"${version}"`],
     ['process.env.CODEBUFF_CLI_TARGET', `"${getCliTargetLabel(targetInfo)}"`],
-    ['process.env.FREEBUFF_MODE', `"${freebuffMode}"`],
     // Releases build on GitHub Actions. A binary built anywhere else keeps its
     // token out of the macOS Keychain (auth-token-store.ts).
     [

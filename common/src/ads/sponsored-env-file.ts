@@ -38,7 +38,13 @@ export type SponsoredEnvFileOutcome =
   | { saved: true; file: string }
   | {
       saved: false
-      reason: 'no_workspace' | 'not_ignored' | 'not_a_file' | 'value' | 'io'
+      reason:
+        | 'no_workspace'
+        | 'not_ignored'
+        | 'not_a_file'
+        | 'value'
+        | 'io'
+        | 'exists'
     }
 
 const BARE_VALUE = /^[A-Za-z0-9_\-./+=:@~%,]+$/
@@ -55,6 +61,20 @@ export function sponsoredEnvLine(name: string, value: string): string | null {
   return `${name}='${value}'`
 }
 
+/** A line that sets `name`, with or without `export`. */
+const envLineOf = (name: string) =>
+  new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`)
+
+/** Whether `text` already sets `name` to something; a blank placeholder is not. */
+function savesValue(text: string, name: string): boolean {
+  const own = envLineOf(name)
+  return text.split(/\r?\n/).some((row) => {
+    if (!own.test(row)) return false
+    const value = row.slice(row.indexOf('=') + 1).trim()
+    return value !== '' && value !== "''" && value !== '""'
+  })
+}
+
 /** Replaces each name's existing line, or appends it; every other line is kept. */
 export function upsertSponsoredEnvLines(
   text: string,
@@ -63,7 +83,7 @@ export function upsertSponsoredEnvLines(
   const eol = text.includes('\r\n') ? '\r\n' : '\n'
   const rows = text === '' ? [] : text.replace(/\r?\n$/, '').split(/\r?\n/)
   for (const [name, line] of Object.entries(lines)) {
-    const own = new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`)
+    const own = envLineOf(name)
     const at = rows.findIndex((row) => own.test(row))
     if (at === -1) rows.push(line)
     else {
@@ -131,6 +151,11 @@ export async function saveSponsoredCredentialsToEnvFile(input: {
   isIgnored: (workspace: string, relative: string) => Promise<boolean>
   /** Git's own directory for this checkout, where nothing can be staged for commit. */
   stagingDir?: (workspace: string) => Promise<string | null>
+  /**
+   * A save the user did not ask for (Instant setup's minted key) never
+   * replaces a line already saved under one of the names: nothing is saved.
+   */
+  keepExisting?: boolean
 }): Promise<SponsoredEnvFileOutcome> {
   const { workspace, values } = input
   if (!workspace || !(await entry(workspace))?.isDirectory())
@@ -145,6 +170,17 @@ export async function saveSponsoredCredentialsToEnvFile(input: {
   try {
     const file = await sponsoredEnvFileFor(workspace)
     const path = join(workspace, file)
+    // `.env.local` overrides `.env` in Next.js and Vite, so a key the user
+    // keeps in `.env` would be shadowed too.
+    if (input.keepExisting && file !== '.env') {
+      const base = await plainFile(join(workspace, '.env'))
+      // One that cannot be read safely (a symlink) may set it too.
+      if (
+        base === 'not_a_file' ||
+        (base && Object.keys(lines).some((name) => savesValue(base.text, name)))
+      )
+        return { saved: false, reason: 'exists' }
+    }
     // Twice at most: a file another process creates while this one works is
     // read and kept, never overwritten.
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -153,6 +189,12 @@ export async function saveSponsoredCredentialsToEnvFile(input: {
       const existing = await plainFile(path)
       if (existing === 'not_a_file')
         return { saved: false, reason: 'not_a_file' }
+      if (
+        input.keepExisting &&
+        existing &&
+        Object.keys(lines).some((name) => savesValue(existing.text, name))
+      )
+        return { saved: false, reason: 'exists' }
       if (!(await input.isIgnored(workspace, file)))
         return { saved: false, reason: 'not_ignored' }
       // The staging file holds the key in plain text, so it must be as
@@ -217,7 +259,7 @@ export async function availableSponsoredProjectCredentials(input: {
     return Object.entries(input.values).flatMap(([name, value]) => {
       const expected = sponsoredEnvLine(name, value)
       const matches = rows.filter((row) =>
-        new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`).test(row),
+        envLineOf(name).test(row),
       )
       return expected && matches.length === 1 && matches[0] === expected
         ? [name]

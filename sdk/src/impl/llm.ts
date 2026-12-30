@@ -30,6 +30,7 @@ import {
   TypeValidationError,
 } from 'ai'
 
+import { isExpectedFreeSessionStreamError } from './free-session-stream-error'
 import { getModelForRequest } from './model-provider'
 import type { CodebuffRequestHeadersProvider } from './model-provider'
 import { byokModelLimits } from '../byok'
@@ -227,6 +228,7 @@ export async function* promptAiSdkStream(
   params: ParamsOf<PromptAiSdkStreamFn> & {
     byok?: ResolvedByokConnection
     requestHeaders?: CodebuffRequestHeadersProvider
+    compressRequestBodies?: boolean
   },
   /** Internal: this is the one repeat of a request that timed out silently. */
   idleTimeoutRetried = false,
@@ -259,6 +261,7 @@ export async function* promptAiSdkStream(
     userId: params.userId,
     byok: params.byok,
     requestHeaders: params.requestHeaders,
+    compressRequestBodies: params.compressRequestBodies,
   })
 
   const response = streamText({
@@ -694,13 +697,18 @@ export async function* promptAiSdkStream(
         break
       }
 
-      logger.error(
+      // The free hour ending (410/428/409) is the gate doing its job. The CLI
+      // already stops the turn and says so. It is not a stream failure.
+      const sessionEnded = isExpectedFreeSessionStreamError(chunkValue.error)
+      ;(sessionEnded ? logger.warn : logger.error)(
         {
           chunk: { ...chunkValue, error: undefined },
           error: getErrorObject(chunkValue.error),
           model: params.model,
         },
-        'Error in AI SDK stream',
+        sessionEnded
+          ? 'Free session ended in AI SDK stream'
+          : 'Error in AI SDK stream',
       )
 
       // For all other errors, throw them -- they are fatal.
@@ -906,6 +914,7 @@ export async function promptAiSdk(
   params: ParamsOf<PromptAiSdkFn> & {
     byok?: ResolvedByokConnection
     requestHeaders?: CodebuffRequestHeadersProvider
+    compressRequestBodies?: boolean
   },
 ): ReturnType<PromptAiSdkFn> {
   const { logger } = params
@@ -928,6 +937,7 @@ export async function promptAiSdk(
     userId: params.userId,
     byok: params.byok,
     requestHeaders: params.requestHeaders,
+    compressRequestBodies: params.compressRequestBodies,
   })
 
   const response = await generateText({
@@ -990,6 +1000,7 @@ export async function promptAiSdkStructured<T>(
   params: PromptAiSdkStructuredInput<T> & {
     byok?: ResolvedByokConnection
     requestHeaders?: CodebuffRequestHeadersProvider
+    compressRequestBodies?: boolean
   },
 ): PromptAiSdkStructuredOutput<T> {
   const { logger } = params
@@ -1011,6 +1022,7 @@ export async function promptAiSdkStructured<T>(
     userId: params.userId,
     byok: params.byok,
     requestHeaders: params.requestHeaders,
+    compressRequestBodies: params.compressRequestBodies,
   })
 
   const response = await generateText({

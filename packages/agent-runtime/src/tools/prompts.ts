@@ -99,7 +99,7 @@ export async function getToolSet(params: {
         let description = toolDef.description ?? ''
         description = description.replace(
           AVAILABLE_SKILLS_PLACEHOLDER,
-          'There are no skills available. Do not use this tool because there are no skills to load.',
+          'No skills are installed, so there is nothing to load.',
         )
         toolSet[toolName] = {
           ...toolDef,

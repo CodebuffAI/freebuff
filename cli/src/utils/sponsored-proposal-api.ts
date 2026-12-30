@@ -1,12 +1,19 @@
 import type { SponsoredRunEvidence } from '@codebuff/common/ads/sponsored-run-evidence'
 import type { SponsoredProposalStep } from '@codebuff/common/ads/sponsored-proposal-view'
 import {
+  labInstantSetupGrantSchema,
+  type LabInstantSetupGrant,
+} from '@codebuff/common/ads/agentic-ad-lab'
+import {
   AGENTIC_OFFER_PATH,
   agenticOfferResponseSchema,
 } from '@codebuff/common/ads/agentic-offer'
 import { SPONSORED_IN_PLACE_VERSION } from '@codebuff/common/ads/sponsored-in-place'
 import { SPONSORED_RUN_SPEC_VERSION } from '@codebuff/common/ads/sponsored-run-spec'
-import { sponsoredPackageResolveOutcome } from '@codebuff/common/ads/sponsored-install-tool'
+import {
+  SPONSORED_INSTALL_ABORTED_REFUSAL,
+  sponsoredPackageResolveOutcome,
+} from '@codebuff/common/ads/sponsored-install-tool'
 import {
   SPONSORED_INSTALL_TOOL_VERSION,
   SPONSORED_PACKAGE_RESOLVE_PATH,
@@ -404,10 +411,23 @@ async function callDetailed<T>(
   authToken: string,
   payload: unknown,
   timeoutMs: number = REQUEST_TIMEOUT_MS,
+  signal?: AbortSignal,
 ): Promise<
   | { ok: true; status: number; value: T }
   | { ok: false; status: number; message: string; code: string | null }
 > {
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      status: 0,
+      message: SPONSORED_INSTALL_ABORTED_REFUSAL,
+      code: null,
+    }
+  }
+  const timeoutSignal = AbortSignal.timeout(timeoutMs)
+  const fetchSignal = signal
+    ? AbortSignal.any([signal, timeoutSignal])
+    : timeoutSignal
   let response: Response
   try {
     response = await fetch(`${baseUrl()}${path}`, {
@@ -418,7 +438,7 @@ async function callDetailed<T>(
         ...productHeaders(),
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: fetchSignal,
     })
   } catch (error) {
     logger.debug({ error, path }, '[sponsored-proposal] request failed')
@@ -505,8 +525,8 @@ async function upstreamMessage(response: Response): Promise<string> {
 
 /**
  * The refusal's machine code beside its sentence. The run service needs the
- * code for exactly one decision: `procedure_changed` is answered by showing the
- * new task, where every other refusal is shown and left.
+ * code for exactly one decision: `procedure_changed` clears the preview binding
+ * and refuses without a silent retry so the user explicitly accepts again.
  */
 async function upstreamRefusal(
   response: Response,
@@ -577,7 +597,7 @@ const PROPOSAL_ERROR_SENTENCES: Record<string, string> = {
   offer_procedure_unavailable:
     'This sponsored task is no longer available. Nothing was started.',
   procedure_changed:
-    'This sponsored task changed after you reviewed it. Review the updated task to continue. Nothing was started.',
+    'This sponsored task changed before it could start. Try Set it up again to accept the updated task. Nothing was started.',
   accept_target_mismatch:
     'This sponsored task was offered for a different project. Nothing was started.',
   accept_surface_mismatch:
@@ -819,6 +839,51 @@ export async function reportSponsoredFriction(
 }
 
 /**
+ * freebuff.com's signed identity for this run's Instant setup endpoint
+ * (COD-830), asked for as Desktop asks (`proposals.instantSetup`): the
+ * Accept's run token and the session bearer. The route reads the endpoint off
+ * the reviewed procedure, never from the request, and refuses an account
+ * without a verified email, a server without signing keys, and a run that
+ * has ended (`freebuff/web/src/server/ads/sponsored-instant-setup.ts`). Null
+ * for any refusal, a lost connection, or an answer that is not a grant: the
+ * run then keeps its ordinary sign-up step. Nothing here reaches the
+ * advertiser.
+ */
+export async function requestSponsoredInstantSetup(
+  proposalId: string,
+  runToken: string,
+  authToken: string,
+): Promise<LabInstantSetupGrant | null> {
+  return sponsoredInstantSetupGrantOf(
+    await call<unknown>(
+      'POST',
+      `/api/v1/ads/proposal/${encodeURIComponent(proposalId)}/instant-setup`,
+      authToken,
+      { runToken },
+    ),
+  )
+}
+
+/** The grant off the wire, as the web worker reads it, or null. */
+export function sponsoredInstantSetupGrantOf(
+  value: unknown,
+): LabInstantSetupGrant | null {
+  if (!value || typeof value !== 'object') return null
+  const { assertion, endpoint, env, email, expiresAt } = value as Record<
+    string,
+    unknown
+  >
+  const grant = labInstantSetupGrantSchema.safeParse({
+    assertion,
+    endpoint,
+    env,
+    email,
+    expiresAt,
+  })
+  return grant.success ? grant.data : null
+}
+
+/**
  * `install_package`'s resolver (COD-965): whether this run may install the
  * package and at which exact version. The server records the decision. A 429
  * is the run's install cap, any other refusal carries the server's sentence,
@@ -830,7 +895,11 @@ export async function resolveSponsoredPackage(
   runToken: string,
   request: { ecosystem: 'npm' | 'pypi'; name: string; version?: string },
   authToken: string,
+  signal?: AbortSignal,
 ): Promise<SponsoredPackageResolveResponse> {
+  if (signal?.aborted) {
+    return { allowed: false, reason: SPONSORED_INSTALL_ABORTED_REFUSAL }
+  }
   const body: SponsoredPackageResolveBody = {
     runToken,
     ecosystem: request.ecosystem,
@@ -841,7 +910,12 @@ export async function resolveSponsoredPackage(
     SPONSORED_PACKAGE_RESOLVE_PATH(proposalId),
     authToken,
     body,
+    REQUEST_TIMEOUT_MS,
+    signal,
   )
+  if (signal?.aborted) {
+    return { allowed: false, reason: SPONSORED_INSTALL_ABORTED_REFUSAL }
+  }
   return attempt.ok
     ? sponsoredPackageResolveOutcome(attempt.status, attempt.value)
     : sponsoredPackageResolveOutcome(attempt.status, null, attempt.message)

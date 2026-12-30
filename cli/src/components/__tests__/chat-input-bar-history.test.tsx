@@ -89,9 +89,6 @@ const mountComposerWithHistory = async () => {
         inputRef={inputRef}
         inputPlaceholder="Enter a coding task or / for commands"
         lastEditDueToNav={lastEditDueToNav}
-        agentMode="DEFAULT"
-        toggleAgentMode={() => {}}
-        setAgentMode={() => {}}
         hasSlashSuggestions={false}
         hasMentionSuggestions={false}
         hasSuggestionMenu={false}
@@ -106,12 +103,8 @@ const mountComposerWithHistory = async () => {
         shouldCenterInputVertically={false}
         inputBoxTitle={undefined}
         isCompactHeight
-        isNarrowWidth={false}
         feedbackMode={false}
         handleExitFeedback={() => {}}
-        publishMode={false}
-        handleExitPublish={() => {}}
-        handlePublish={async () => {}}
         handleSubmit={async () => {}}
         onPaste={() => {}}
         onInterruptStream={() => {}}

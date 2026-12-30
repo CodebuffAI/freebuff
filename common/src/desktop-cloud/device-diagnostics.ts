@@ -24,7 +24,7 @@ export function deviceRequestId(value: unknown): string | undefined {
 export function deviceRequestOperation(path: string): string {
   const parts = path.split('?')[0].split('/')
   const operation = parts.length === 1 ? parts[0] : parts.length === 2 ? parts[1] : ''
-  return ['capabilities', 'devices', 'register', 'prepare-chat', 'panels', 'read', 'chat',
+  return ['capabilities', 'devices', 'register', 'connect', 'prepare-chat', 'panels', 'read', 'chat',
     'project', 'panel-authorize', 'panel-results', 'active-runs', 'events', 'authorize',
     'progress', 'results', 'connection'].includes(operation) ? operation : 'unknown'
 }

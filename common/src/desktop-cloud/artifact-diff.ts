@@ -1,5 +1,5 @@
 import { joinDocSuggestions, splitDocSuggestions } from './artifact-kinds/doc-suggestions'
-import { carryDocBlockIds } from './artifact-kinds/doc-block-ids'
+import { carryDocBlockIds, docBlockIds } from './artifact-kinds/doc-block-ids'
 import { applyDocBodyEdit } from './artifact-kinds/doc-blocks'
 import { docTabs, parseTabMarker, splitBlocks, tabOfBlock, type DocBlockEdit, type DocTab } from './artifact-kinds/doc-tabs'
 import { colName, parseAddress, toAddress } from './artifact-kinds/sheet-address'
@@ -240,10 +240,15 @@ function compute(kind: ArtifactKind, before: string, after: string, ctx: Ctx): C
       diffDoc(before, after, c)
       return { ok: true, entries: c.entries }
     }
+    if (kind === 'video') {
+      diffVideoCode(before, after, c)
+      return { ok: true, entries: c.entries }
+    }
     const b = parseObject(before)
     const a = parseObject(after)
     if (!b || !a) return wholeBody(before, after, 'one version is not valid JSON')
     if (before === after || deepEqual(b, a)) return { ok: true, entries: [] }
+    if (kind === 'pdf') return wholeBody(before, after, 'a PDF has no versions to compare')
     JSON_DIFFS[kind](b, a, c, ctx)
     return { ok: true, entries: c.entries }
   } catch {
@@ -649,7 +654,11 @@ function blockLabel(source: string, index: number): string {
   return `Paragraph ${n}`
 }
 
-function docRestorer(plan: (blocks: readonly string[]) => DocBlockEdit | string): Restorer {
+/**
+ * `keep`: the restored block's id in the version restored from, given back to it when no other
+ * block of the current version holds it, so restoring every change returns the old body exactly.
+ */
+function docRestorer(plan: (blocks: readonly string[]) => DocBlockEdit | string, keep?: string): Restorer {
   return (current) => {
     const { content, suggestions } = splitDocSuggestions(current)
     const edit = plan(splitBlocks(content))
@@ -657,7 +666,9 @@ function docRestorer(plan: (blocks: readonly string[]) => DocBlockEdit | string)
     const next = applyDocBodyEdit(content, edit)
     if (next === null) return fail('The block changed again and cannot be restored')
     if (next === content) return fail('Nothing to restore: the current version already has the old text')
-    const records = carryDocBlockIds(content, suggestions, edit, next)
+    const ids = keep ? docBlockIds(content, suggestions) : []
+    const keepId = keep && (!ids.includes(keep) || ids[edit.index] === keep) ? keep : undefined
+    const records = carryDocBlockIds(content, suggestions, edit, next, keepId)
     if (records === null) return fail('Restoring this block would change the surrounding blocks')
     return { ok: true, body: joinDocSuggestions(next, records) }
   }
@@ -675,7 +686,9 @@ function uniqueBlock(blocks: readonly string[], source: string, what: string): n
 }
 
 function diffDoc(before: string, after: string, c: Collector) {
-  const bb = splitBlocks(splitDocSuggestions(before).content)
+  const beforeSplit = splitDocSuggestions(before)
+  const bb = splitBlocks(beforeSplit.content)
+  const beforeIds = docBlockIds(beforeSplit.content, beforeSplit.suggestions)
   const ab = splitBlocks(splitDocSuggestions(after).content)
   const pairs = lcsPairs(bb, ab, ALIGN_LCS_CELLS)
   if (!pairs) {
@@ -723,7 +736,7 @@ function diffDoc(before: string, after: string, c: Collector) {
       const at = uniqueBlock(blocks, ab[ai], what)
       if (typeof at === 'string') return at
       return { index: at, before: blocks[at], after: bb[bi] }
-    })
+    }, beforeIds[bi])
 
   for (const h of hunksOf(pairs, bb.length, ab.length)) {
     const removed: number[] = []
@@ -1335,17 +1348,30 @@ const WB_NAMES: Record<string, string> = {
   link: 'Link',
 }
 
-function whiteboardLabel(el: Obj | undefined, id: string): string {
+/** What the editor shows of an element: its text, title, alt or sticker. */
+const whiteboardText = (el: Obj | undefined) =>
+  (['text', 'title', 'alt', 'sticker'] as const).map((k) => el?.[k]).find((v): v is string => typeof v === 'string' && v !== '')
+
+/**
+ * An element as the editor names it. A connector is named by its label, else by what it joins as
+ * the editor shows them (`elementById`), so a change reads `Connector “Support” → “Hire”`, not
+ * `p4 → a5` (DA-109); an end with nothing to show keeps its id.
+ */
+function whiteboardLabel(el: Obj | undefined, id: string, elementById: (id: string) => Obj | undefined): string {
   const type = el && typeof el.type === 'string' ? el.type : 'element'
   const name = WB_NAMES[type] ?? capitalise(type)
   if (type === 'arrow' && el) {
     if (typeof el.label === 'string' && el.label) return `${name}${quoted(el.label)}`
+    const end = (bound: string | null) => {
+      if (bound === null) return 'point'
+      const text = whiteboardText(elementById(bound))
+      return text ? `“${oneLine(text, 30)}”` : bound
+    }
     const from = boundId(el.from)
     const to = boundId(el.to)
-    return from || to ? `${name} ${from ?? 'point'} → ${to ?? 'point'}` : `${name} ${id}`
+    return from || to ? `${name} ${end(from)} → ${end(to)}` : `${name} ${id}`
   }
-  const text = (['text', 'title', 'alt', 'sticker'] as const).map((k) => el?.[k]).find((v): v is string => typeof v === 'string' && v !== '')
-  return `${name}${quoted(text)}`
+  return `${name}${quoted(whiteboardText(el))}`
 }
 
 const elementsAt = rootList('elements', 'Element')
@@ -1362,9 +1388,13 @@ function arrowCheck(root: Obj, item: Obj): string | null {
 
 const diffWhiteboard: JsonDiff = (b, a, c) => {
   topLevel(b, a, ['elements'], c)
-  const items = diffKeyed(b.elements, a.elements, { geometry: ['x', 'y', 'w', 'h', 'points'] })
+  // A resize is a change of size, not a move (as for slides and designs): an agent that grew a
+  // section must not read "1 moved" (DA-109).
+  const items = diffKeyed(b.elements, a.elements, { geometry: ['x', 'y', 'points'] })
   if (!items) throw new NotComparable()
   const beforeIds = idsOf(b.elements)
+  const byId = new Map<string, Obj>()
+  for (const list of [b.elements, a.elements]) if (Array.isArray(list)) for (const e of list) if (isObj(e) && typeof e.id === 'string') byId.set(e.id, e)
   for (const d of items) {
     const el = d.after ?? d.before
     const isArrow = el?.type === 'arrow'
@@ -1373,7 +1403,7 @@ const diffWhiteboard: JsonDiff = (b, a, c) => {
         id: `${isArrow ? 'connector' : 'element'}:${d.id}`,
         unit: isArrow ? 'connector' : 'element',
         op: d.op,
-        label: whiteboardLabel(el, d.id),
+        label: whiteboardLabel(el, d.id, (id) => byId.get(id)),
         ...itemFields(d),
         ...itemText(d),
       },
@@ -1734,7 +1764,40 @@ const diffDesign: JsonDiff = (b, a, c) => {
   }
 }
 
-const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc'>, JsonDiff> = {
+/**
+ * A video's body is code, so two versions differ by lines. Each run of lines that changed is one
+ * change: lines only in the old code were removed, lines only in the new one added, both where
+ * the code was rewritten in place. Line numbers are the new code's (the old code's for a removal).
+ */
+function diffVideoCode(before: string, after: string, collector: Collector) {
+  const old = before.split('\n')
+  const now = after.split('\n')
+  // Lines compare without their indentation or end spaces: a reindented block did not change.
+  const key = (line: string) => line.trim()
+  const pairs = lcsPairs(old.map(key), now.map(key), ALIGN_LCS_CELLS)
+  if (!pairs) throw new NotComparable()
+  const range = (from: number, count: number) => (count === 1 ? `Line ${from + 1}` : `Lines ${from + 1} to ${from + count}`)
+  let o = 0
+  let n = 0
+  for (const [io, in_] of [...pairs, [old.length, now.length] as [number, number]]) {
+    const removed = old.slice(o, io).filter((line) => line.trim())
+    const added = now.slice(n, in_).filter((line) => line.trim())
+    if (removed.length || added.length) {
+      const op = !added.length ? 'removed' : !removed.length ? 'added' : 'changed'
+      collector.add({
+        id: `code:${op === 'removed' ? `-${o}` : n}`,
+        unit: 'code block',
+        op,
+        label: op === 'removed' ? `${range(o, io - o)} of the old code` : range(n, in_ - n),
+        ...textual(removed.length ? removed.join('\n') : undefined, added.length ? added.join('\n') : undefined),
+      })
+    }
+    o = io + 1
+    n = in_ + 1
+  }
+}
+
+const JSON_DIFFS: Record<Exclude<ArtifactKind, 'doc' | 'video' | 'pdf'>, JsonDiff> = {
   sheet: diffSheet,
   slides: diffSlides,
   data: diffData,

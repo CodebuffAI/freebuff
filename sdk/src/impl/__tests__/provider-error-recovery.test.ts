@@ -155,6 +155,25 @@ describe('classifyProviderErrorRecovery on real wire shapes', () => {
       undefined,
       PROVIDER_RATE_LIMIT_DEFAULT_DELAY_MS,
     ],
+    [
+      'RouterPlus mid-stream gateway failure',
+      {
+        id: 'chatcmpl-1',
+        object: 'chat.completion.chunk',
+        created: 1,
+        model: 'deepseek/deepseek-v4-flash',
+        provider: 'RouterPlus',
+        choices: [],
+        error: {
+          code: 'upstream_error',
+          message: 'upstream failure',
+          type: 'gateway_error',
+          metadata: { error_type: 'upstream_error' },
+        },
+      },
+      undefined,
+      PROVIDER_ERROR_DEFAULT_DELAY_MS,
+    ],
   ] as const)('retries %s', async (_label, event, statusCode, delayMs) => {
     const error = await errorPartFor(event)
     expect(APICallError.isInstance(error)).toBe(true)

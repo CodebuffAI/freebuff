@@ -428,7 +428,9 @@ export function kpiResult(dashboard: Dashboard, block: KpiBlock, state: FilterSt
     if (block.delta.vs === 'previous') {
       base = previous
       defaultLabel =
-        previousKey === null ? '' : `vs ${formatKey(previousKey, sparkType ?? 'string', true)}`
+        previousKey === null
+          ? ''
+          : `vs ${formatKey(previousKey, sparkType ?? 'string', true, monthlyDateKeys(dataset).has(block.sparkline ?? ''))}`
     } else {
       base = block.delta.vs
       defaultLabel = `vs ${formatValue(block.delta.vs, block.format, dashboard.currency, block.percentDigits)}`
@@ -522,6 +524,8 @@ export type ChartData = {
   rows: Array<Record<string, string | number | null>>
   series: ChartSeries[]
   xType: ColumnType
+  /** The x column holds months (every date the 1st): x values read "Mar 2026", not "Mar 1". */
+  xMonthly?: true
 }
 
 export const MAX_SPLIT_SERIES = 12
@@ -538,6 +542,7 @@ export const OTHER_LABEL = 'Other'
 /** A chart's points from given rows (the chart's own filters already applied). */
 export function chartFromRows(dataset: Dataset | undefined, block: ChartBlock, rows: DataRow[]): ChartData {
   const xType = findColumn(dataset, block.x)?.type ?? 'string'
+  const monthly = xType === 'date' && monthlyDateKeys(dataset).has(block.x) ? ({ xMonthly: true } as const) : {}
   const agg = block.agg ?? 'sum'
 
   if (block.type === 'scatter') {
@@ -554,7 +559,7 @@ export function chartFromRows(dataset: Dataset | undefined, block: ChartBlock, r
         series.push({ key: 't0', label: `${first.label} trend`, trend: true })
       }
     }
-    return { rows: points, series, xType }
+    return { rows: points, series, xType, ...monthly }
   }
 
   // Dates and numbers read left to right in order; categories keep the dataset's order.
@@ -635,7 +640,7 @@ export function chartFromRows(dataset: Dataset | undefined, block: ChartBlock, r
     }
   }
 
-  return { rows: out, series, xType }
+  return { rows: out, series, xType, ...monthly }
 }
 
 /** Marks the "Other" row of a top-N chart: it is not one category, so it never filters or drills. */
@@ -678,9 +683,10 @@ export function chartFacets(
   const dataset = findDataset(dashboard, block.datasetId)
   const rows = datasetRows(dashboard, block.datasetId, stateForBlock(state, block.id))
   const type = findColumn(dataset, block.facet)?.type ?? 'string'
+  const monthly = monthlyDateKeys(dataset).has(block.facet)
   return groupRows(rows, block.facet, type !== 'string')
     .slice(0, MAX_FACETS)
-    .map((g) => ({ key: g.key, label: formatKey(g.key, type), data: chartFromRows(dataset, block, g.rows) }))
+    .map((g) => ({ key: g.key, label: formatKey(g.key, type, false, monthly), data: chartFromRows(dataset, block, g.rows) }))
 }
 
 /** A log axis cannot show zero or less: the chart then draws linear and says why. */
@@ -832,10 +838,10 @@ export function heatScale(cells: Array<Cell | undefined>): (cell: Cell | undefin
   }
 }
 
-/** An axis tick: always short ("$80K", "45K", "12%"). */
+/** An axis tick: always short ("$80K", "45K", "12%"), whole-digit currency included. */
 export function formatAxis(value: number, format: ValueFormat, currency = 'USD'): string {
   if (format === 'percent') return formatPercent(value)
-  if (format === 'currency' && Math.abs(value) >= 1000) {
+  if ((format === 'currency' || format === 'currency-full') && Math.abs(value) >= 1000) {
     return numberFormat(`axis-${currency}`, {
       style: 'currency',
       currency,
@@ -843,7 +849,7 @@ export function formatAxis(value: number, format: ValueFormat, currency = 'USD')
       maximumFractionDigits: 1,
     }).format(value)
   }
-  return formatValue(value, format === 'currency' ? 'currency' : 'compact', currency)
+  return formatValue(value, format === 'currency' || format === 'currency-full' ? 'currency' : 'compact', currency)
 }
 
 /** The format a chart's values take: from its first series column. */
@@ -931,9 +937,10 @@ export function formatValue(value: number | null | undefined, format: ValueForma
     case 'compact':
       if (Math.abs(value) < 1000) return trimNumber(value, Math.abs(value) < 10 ? 2 : 1)
       return numberFormat('compact', { notation: 'compact', maximumFractionDigits: 1 }).format(value)
-    case 'currency': {
+    case 'currency':
+    case 'currency-full': {
       const abs = Math.abs(value)
-      if (abs >= 100_000) {
+      if (abs >= 100_000 && format === 'currency') {
         return numberFormat(`cc-${currency}`, {
           style: 'currency',
           currency,
@@ -959,6 +966,7 @@ export function formatValue(value: number | null | undefined, format: ValueForma
 const dateFormats = {
   short: new Intl.DateTimeFormat(LOCALE, { timeZone: 'UTC', month: 'short', day: 'numeric' }),
   long: new Intl.DateTimeFormat(LOCALE, { timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric' }),
+  month: new Intl.DateTimeFormat(LOCALE, { timeZone: 'UTC', month: 'short', year: 'numeric' }),
   // Date and time apart: ICU versions disagree on the joiner ("," or " at") when combined.
   stampDate: new Intl.DateTimeFormat(LOCALE, {
     timeZone: 'America/Los_Angeles',
@@ -980,11 +988,38 @@ function utcDate(iso: string): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-/** "2026-11-09" → "Nov 9, 2026" (or "Nov 9" when `short`). Anything else is returned as-is. */
-export function formatDate(iso: string, short = false): string {
+/**
+ * "2026-11-09" → "Nov 9, 2026" (or "Nov 9" when `short`); a date of a `monthly` column reads
+ * "Nov 2026" either way. Anything else is returned as-is.
+ */
+export function formatDate(iso: string, short = false, monthly = false): string {
   const date = utcDate(iso)
   if (!date) return iso
-  return (short ? dateFormats.short : dateFormats.long).format(date)
+  return (monthly ? dateFormats.month : short ? dateFormats.short : dateFormats.long).format(date)
+}
+
+/**
+ * Whether date values are months: two or more distinct dates, every one the 1st of its month.
+ * Decided over a whole column (never one cell), so a daily series' "Dec 1" stays a day.
+ */
+export function isMonthlyDates(values: Iterable<unknown>): boolean {
+  const seen = new Set<string>()
+  for (const value of values) {
+    if (value === null || value === undefined || value === '') continue
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-01$/.test(value) || !utcDate(value)) return false
+    seen.add(value)
+  }
+  return seen.size >= 2
+}
+
+/** The date columns of a dataset that hold months (`isMonthlyDates` over all its rows). */
+export function monthlyDateKeys(dataset: Dataset | undefined): ReadonlySet<string> {
+  const keys = new Set<string>()
+  if (!dataset) return keys
+  for (const column of dataset.columns) {
+    if (column.type === 'date' && isMonthlyDates(dataset.rows.map((row) => row[column.key]))) keys.add(column.key)
+  }
+  return keys
 }
 
 /** "Oct 5 – Nov 9, 2026"; the year once when both ends share it. */
@@ -1006,15 +1041,15 @@ export function formatAsOf(asOf: string): string {
 }
 
 /** A group or axis key: dates read as dates, numbers formatted. */
-export function formatKey(key: string | number, type: ColumnType, short = false): string {
-  if (type === 'date' && typeof key === 'string') return formatDate(key, short)
+export function formatKey(key: string | number, type: ColumnType, short = false, monthly = false): string {
+  if (type === 'date' && typeof key === 'string') return formatDate(key, short, monthly)
   if (typeof key === 'number') return formatCell(key, type)
   return key
 }
 
-export function formatCell(value: Cell | undefined, type: ColumnType, currency?: string): string {
+export function formatCell(value: Cell | undefined, type: ColumnType, currency?: string, monthly = false): string {
   if (value === null || value === undefined) return EMPTY
-  if (typeof value === 'string') return type === 'date' ? formatDate(value) : value
+  if (typeof value === 'string') return type === 'date' ? formatDate(value, false, monthly) : value
   if (type === 'currency') {
     return numberFormat(`cell-${currency ?? 'USD'}`, {
       style: 'currency',
@@ -1087,7 +1122,7 @@ export function explainKpi(dashboard: Dashboard, block: KpiBlock, state: FilterS
     const sparkType = block.sparkline ? findColumn(dataset, block.sparkline)?.type : undefined
     const where =
       result.period !== null && block.sparkline
-        ? ` for ${findColumn(dataset, block.sparkline)?.label ?? block.sparkline} ${formatKey(result.period, sparkType ?? 'string')}`
+        ? ` for ${findColumn(dataset, block.sparkline)?.label ?? block.sparkline} ${formatKey(result.period, sparkType ?? 'string', false, monthlyDateKeys(dataset).has(block.sparkline))}`
         : ''
     parts.push(`over ${result.rowCount} ${result.rowCount === 1 ? 'row' : 'rows'}${where}`)
   }
@@ -1216,7 +1251,7 @@ export function describeChart(dashboard: Dashboard, block: ChartBlock, state: Fi
       // A total of rates or averages means nothing: those read as their average.
       const additive = (block.agg === undefined || block.agg === 'sum' || block.agg === 'count') && format !== 'percent'
       const overall = additive ? `total ${show(total)}` : `average ${show(total / values.length)}`
-      let line = `${s.label}: ${overall}, high ${show(max)} (${formatKey(highAt, data.xType, true)}), low ${show(min)} (${formatKey(lowAt, data.xType, true)})`
+      let line = `${s.label}: ${overall}, high ${show(max)} (${formatKey(highAt, data.xType, true, data.xMonthly)}), low ${show(min)} (${formatKey(lowAt, data.xType, true, data.xMonthly)})`
       if (ordered && values.length > 1 && values[0] !== 0) {
         line += `, ${formatPercent((values[values.length - 1] - values[0]) / Math.abs(values[0]))} first to last`
       }
@@ -1227,11 +1262,11 @@ export function describeChart(dashboard: Dashboard, block: ChartBlock, state: Fi
     parts.push(`Target lines: ${block.references.map((r) => `${r.label ? `${r.label} ` : ''}${show(r.value)}`).join(', ')}.`)
   }
   if (block.annotations?.length) {
-    parts.push(`Marked: ${block.annotations.map((a) => `${a.label} (${formatKey(a.x, data.xType, true)})`).join(', ')}.`)
+    parts.push(`Marked: ${block.annotations.map((a) => `${a.label} (${formatKey(a.x, data.xType, true, data.xMonthly)})`).join(', ')}.`)
   }
   if (compare) parts.push(`Dashed: the same measure over ${formatDateRange(compare.from, compare.to)}.`)
   const points = data.rows.slice(-8).map((row) => {
-    const x = formatKey(row.x as string | number, data.xType, true)
+    const x = formatKey(row.x as string | number, data.xType, true, data.xMonthly)
     const ys = data.series.map((s) => show(row[s.key] as number | null))
     return `${x}: ${ys.join(' / ')}`
   })
@@ -1364,10 +1399,10 @@ export function cleanRefresh(input: { recipe: string; how?: RecipeHow | null; st
 // ---- Tables: formats, totals, search, TSV
 
 /** How a table cell reads: the block's format for that column when it sets one, else by type. */
-export function formatTableCell(block: TableBlock, column: DataColumn, value: Cell | undefined, currency?: string): string {
+export function formatTableCell(block: TableBlock, column: DataColumn, value: Cell | undefined, currency?: string, monthly = false): string {
   const format = block.formats?.[column.key]
   if (format && typeof value === 'number') return formatValue(value, format, currency)
-  return formatCell(value, column.type, currency)
+  return formatCell(value, column.type, currency, monthly)
 }
 
 export type TableTotal = { value: number | null; agg: 'sum' | 'avg' }
@@ -1388,19 +1423,38 @@ export function tableTotals(columns: DataColumn[], rows: DataRow[], skip: Readon
 }
 
 /** Rows whose shown text contains every word of the query (case-insensitive). */
-export function searchRows(rows: DataRow[], columns: DataColumn[], query: string, currency?: string): DataRow[] {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (words.length === 0) return rows
-  return rows.filter((row) => {
-    const text = columns
-      .map((c) => {
-        const v = row[c.key]
-        return v === null || v === undefined ? '' : `${String(v)} ${formatCell(v, c.type, currency)}`
-      })
-      .join(' ')
-      .toLowerCase()
-    return words.every((w) => text.includes(w))
-  })
+export function searchRows(
+  rows: DataRow[],
+  columns: DataColumn[],
+  query: string,
+  currency?: string,
+  /** Date columns shown as months (`monthlyDateKeys`): searched as shown. */
+  monthly: ReadonlySet<string> = new Set(),
+): DataRow[] {
+  return createTableSearch(columns, currency, monthly)(rows, query)
+}
+
+/** Reuse searchable text across keystrokes and filters over the same immutable table rows. */
+export function createTableSearch(columns: DataColumn[], currency?: string, monthly: ReadonlySet<string> = new Set()) {
+  const textByRow = new WeakMap<DataRow, string>()
+  return (rows: DataRow[], query: string): DataRow[] => {
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (words.length === 0) return rows
+    return rows.filter((row) => {
+      let text = textByRow.get(row)
+      if (text === undefined) {
+        text = columns
+          .map((column) => {
+            const value = row[column.key]
+            return value === null || value === undefined ? '' : `${String(value)} ${formatCell(value, column.type, currency, monthly.has(column.key))}`
+          })
+          .join(' ')
+          .toLowerCase()
+        textByRow.set(row, text)
+      }
+      return words.every((word) => text.includes(word))
+    })
+  }
 }
 
 /**
@@ -1458,20 +1512,34 @@ export function explainCell(dashboard: Dashboard, datasetId: string, columnKey: 
 // ---- The agent's readout: computed values, so it can check its own output
 
 /** Things worth fixing on a page as computed, in plain words (the agent reads these first). */
+/**
+ * How the readout names a dataset or a block to the agent (DA-103): the name the editor shows,
+ * then the id in parentheses for ops (dataset "Monthly revenue" (monthly), KPI "Margin" (kpi)).
+ * The agent repeats what it reads, so the name leads and an id never stands alone when there is one.
+ */
+const named = (name: string | undefined, id: string) => {
+  const flat = (name ?? '').replace(/\s+/g, ' ').trim()
+  return flat && flat !== id ? `"${flat.length > 60 ? `${flat.slice(0, 59)}…` : flat}" (${id})` : id
+}
+const datasetRef = (dataset: Dataset) => `dataset ${named(dataset.title, dataset.id)}`
+const BLOCK_NOUN: Record<DataBlock['kind'], string> = { kpi: 'KPI', chart: 'chart', table: 'table', text: 'text', section: 'section' }
+const blockRef = (block: DataBlock) => `${BLOCK_NOUN[block.kind]} ${named(blockTitle(block), block.id)}`
+
 export function dashboardChecks(dashboard: Dashboard, now: number): string[] {
   const out: string[] = []
   const state = defaultFilterState(dashboard)
   const doubts = new Map(datasetDoubts(dashboard).map((d) => [d.datasetId, d]))
   for (const dataset of dashboard.datasets) {
     const f = datasetFreshness(dashboard, dataset, now)
-    if (f.stale) out.push(`dataset ${dataset.id} is stale: fetched ${f.age}, its recipe allows ${f.staleAfterHours} hours`)
+    const ref = datasetRef(dataset)
+    if (f.stale) out.push(`${ref} is stale: fetched ${f.age}, its recipe allows ${f.staleAfterHours} hours`)
     const doubt = doubts.get(dataset.id)
-    if (doubt?.edited) out.push(`dataset ${dataset.id} was edited by hand (${doubt.edited.by}, ${doubt.edited.at}) and no longer matches its source`)
-    if (doubt?.failed) out.push(`dataset ${dataset.id}: the last refresh failed (${doubt.failed.slice(0, 200)})`)
-    if (doubt?.voidCertificate) out.push(`dataset ${dataset.id} changed since the owner certified it`)
-    for (const problem of doubt?.checks ?? []) out.push(`dataset ${dataset.id} ${problem}`)
+    if (doubt?.edited) out.push(`${ref} was edited by hand (${doubt.edited.by}, ${formatAsOf(doubt.edited.at)}) and no longer matches its source`)
+    if (doubt?.failed) out.push(`${ref}: the last refresh failed (${doubt.failed.slice(0, 200)})`)
+    if (doubt?.voidCertificate) out.push(`${ref} changed since the owner certified it`)
+    for (const problem of doubt?.checks ?? []) out.push(`${ref} ${problem}`)
     if (dataset.rows.length === 0 && dashboard.blocks.some((b) => blockDatasetId(b) === dataset.id)) {
-      out.push(`dataset ${dataset.id} has no rows but blocks read it`)
+      out.push(`${ref} has no rows but blocks read it`)
     }
     if (dataset.rows.length > 0) {
       for (const calc of dataset.calculated ?? []) {
@@ -1487,14 +1555,14 @@ export function dashboardChecks(dashboard: Dashboard, now: number): string[] {
   }
   for (const block of dashboard.blocks) {
     if (block.kind === 'kpi') {
-      if (kpiResult(dashboard, block, state).value === null) out.push(`kpi ${block.id} shows no value`)
+      if (kpiResult(dashboard, block, state).value === null) out.push(`${blockRef(block)} shows no value`)
     } else if (block.kind === 'chart') {
       const data = chartData(dashboard, block, state)
-      if (data.rows.length === 0) out.push(`chart ${block.id} has no points`)
-      else if (block.scale === 'log' && !logScaleUsable(data)) out.push(`chart ${block.id} asks for a log scale but has values of 0 or less; it draws linear`)
-      else if (data.rows.every((r) => data.series.every((s) => r[s.key] === null))) out.push(`chart ${block.id} has points but every value is empty`)
+      if (data.rows.length === 0) out.push(`${blockRef(block)} has no points`)
+      else if (block.scale === 'log' && !logScaleUsable(data)) out.push(`${blockRef(block)} asks for a log scale but has values of 0 or less; it draws linear`)
+      else if (data.rows.every((r) => data.series.every((s) => r[s.key] === null))) out.push(`${blockRef(block)} has points but every value is empty`)
     } else if (block.kind === 'table') {
-      if (datasetRows(dashboard, block.datasetId, state).length === 0) out.push(`table ${block.id} has no rows`)
+      if (datasetRows(dashboard, block.datasetId, state).length === 0) out.push(`${blockRef(block)} has no rows`)
     }
   }
   return out
@@ -1506,7 +1574,7 @@ function seriesLine(data: ChartData, key: string, label: string, show: (v: numbe
   if (values.length === 0) return `${label}: no values`
   const total = values.reduce((a, b) => a + b, 0)
   const x = (row: Record<string, unknown> | undefined) =>
-    row ? formatKey(row.x as string | number, data.xType, true) : ''
+    row ? formatKey(row.x as string | number, data.xType, true, data.xMonthly) : ''
   const first = data.rows.find((r) => typeof r[key] === 'number')
   const last = [...data.rows].reverse().find((r) => typeof r[key] === 'number')
   return `${label}: ${additive ? `total ${show(total)}` : `avg ${show(total / values.length)}`}, low ${show(Math.min(...values))}, high ${show(Math.max(...values))}, first ${show(values[0])} (${x(first)}), last ${show(values[values.length - 1])} (${x(last)})`
@@ -1528,14 +1596,15 @@ export function dashboardReadout(stored: Dashboard, now: number, limit = READOUT
   lines.push(checks.length ? `Checks: ${checks.join('; ')}.` : 'Checks: nothing to flag.')
   const fresh = dashboard.datasets.map((d) => {
     const f = datasetFreshness(dashboard, d, now)
-    const recipe = d.refresh ? `, ${d.refresh.how ? `${d.refresh.how.kind} ` : ''}recipe${d.refresh.staleAfterHours ? ` (stale after ${d.refresh.staleAfterHours}h)` : ''}` : ', no recipe'
+    const recipe = d.refresh ? `, ${d.refresh.how ? `${d.refresh.how.kind} ` : ''}recipe${d.refresh.staleAfterHours ? ` (stale after ${d.refresh.staleAfterHours}h)` : ''}` : ', no recipe (a static copy: it does not follow its source)'
+    // Times as the editor shows them (formatAsOf), never raw UTC: the agent repeats them.
     const change = d.lastChange
-      ? `, last change ${d.lastChange.at}: +${d.lastChange.added} -${d.lastChange.removed} ~${d.lastChange.changed} =${d.lastChange.unchanged}${d.lastChange.keyed ? '' : ' (unkeyed)'}`
+      ? `, last change ${formatAsOf(d.lastChange.at)}: +${d.lastChange.added} -${d.lastChange.removed} ~${d.lastChange.changed} =${d.lastChange.unchanged}${d.lastChange.keyed ? '' : ' (unkeyed)'}`
       : ''
-    const run = d.lastRun ? `, last run ${d.lastRun.status} ${d.lastRun.at}` : ''
+    const run = d.lastRun ? `, last run ${d.lastRun.status} ${formatAsOf(d.lastRun.at)}` : ''
     const mark = certification(d) === 'valid' ? ', certified' : certification(d) === 'void' ? ', certificate void' : ''
-    const edited = d.edited ? `, EDITED by ${d.edited.by}` : ''
-    return `${d.id} ${f.fetchedAt ? `fetched ${f.fetchedAt}${f.own ? '' : ' (page asOf)'}${f.stale ? ' STALE' : ''}` : 'no fetch time'}${recipe}${edited}${run}${change}${mark}`
+    const edited = d.edited ? `, EDITED by hand by ${d.edited.by}` : ''
+    return `${named(d.title, d.id)} ${f.fetchedAt ? `fetched ${f.label}${f.age ? ` (${f.age})` : ''}${f.own ? '' : ' (page as-of)'}${f.stale ? ' STALE' : ''}` : 'no fetch time'}${recipe}${edited}${run}${change}${mark}`
   })
   if (fresh.length) lines.push(`Freshness: ${fresh.join('; ')}.`)
   for (const block of dashboard.blocks) {
@@ -1543,7 +1612,7 @@ export function dashboardReadout(stored: Dashboard, now: number, limit = READOUT
       const r = kpiResult(dashboard, block, state)
       const rule = firstRule(block.rules, r.value)
       lines.push(
-        `kpi ${block.id} = ${formatValue(r.value, block.format, dashboard.currency, block.percentDigits)}${r.value === null ? '' : ` (raw ${Number(r.value.toPrecision(12))})`}${r.delta ? `, ${r.delta.text} ${r.delta.label}` : ''}${rule ? `, flagged ${ruleWord(rule)}` : ''}${r.period !== null ? `, period ${r.period}` : ''}, ${r.rowCount} rows`,
+        `${blockRef(block)} = ${formatValue(r.value, block.format, dashboard.currency, block.percentDigits)}${r.value === null ? '' : ` (raw ${Number(r.value.toPrecision(12))})`}${r.delta ? `, ${r.delta.text} ${r.delta.label}` : ''}${rule ? `, flagged ${ruleWord(rule)}` : ''}${r.period !== null ? `, period ${r.period}` : ''}, ${r.rowCount} rows`,
       )
     } else if (block.kind === 'chart') {
       const data = chartData(dashboard, block, state)
@@ -1557,11 +1626,35 @@ export function dashboardReadout(stored: Dashboard, now: number, limit = READOUT
           return seriesLine(data, s.key, s.label, show, additive)
         })
       const facets = block.facet ? `, ${chartFacets(dashboard, block, state).length} small multiples` : ''
-      lines.push(`chart ${block.id} (${block.type}) ${data.rows.length} points${facets}: ${series.join(' | ')}`)
+      lines.push(`${blockRef(block)} (${block.type}) ${data.rows.length} points${facets}: ${series.join(' | ')}`)
     } else if (block.kind === 'table') {
-      lines.push(`table ${block.id}: ${datasetRows(dashboard, block.datasetId, state).length} rows`)
+      const rows = datasetRows(dashboard, block.datasetId, state)
+      lines.push(`${blockRef(block)}: ${rows.length} rows${block.totals && rows.length ? `; ${totalsLine(dashboard, block, rows)}` : ''}`)
     }
   }
   const text = lines.join('\n')
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+}
+
+/**
+ * The totals row as DataTable draws it (before the reader searches) and the numeric columns it
+ * leaves blank, so a reply quotes only totals the reader can see (DA-038).
+ */
+function totalsLine(dashboard: Dashboard, block: TableBlock, rows: DataRow[]): string {
+  const columns = tableColumns(dashboard, block)
+  const calculated = new Set((findDataset(dashboard, block.datasetId)?.calculated ?? []).map((c) => c.key))
+  const totals = tableTotals(columns, rows, calculated)
+  const drawn = columns.flatMap((column) => {
+    const total = totals.get(column.key)
+    if (!total) return []
+    const format = block.formats?.[column.key]
+    const shown = total.value === null
+      ? '—'
+      : format
+        ? formatValue(total.value, format, dashboard.currency)
+        : formatTableCell(block, column, total.value, dashboard.currency)
+    return [`${column.label} ${total.agg === 'avg' ? 'Avg ' : ''}${shown}`]
+  })
+  const blank = columns.filter((column) => calculated.has(column.key) && isNumericType(column.type)).map((column) => column.label)
+  return `totals row shows ${drawn.length ? drawn.join(', ') : 'nothing'}${blank.length ? `; blank for ${blank.join(', ')} (calculated columns get no total)` : ''}`
 }

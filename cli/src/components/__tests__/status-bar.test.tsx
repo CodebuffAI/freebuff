@@ -7,7 +7,6 @@ import React from 'react'
 import { StatusBar } from '../status-bar'
 import { initializeThemeStore } from '../../hooks/use-theme'
 import { useChatStore } from '../../state/chat-store'
-import { IS_FREEBUFF } from '../../utils/constants'
 import { useByokSelectionStore } from '../../utils/byok'
 import { getStatusIndicatorState } from '../../utils/status-indicator-state'
 
@@ -58,7 +57,7 @@ describe('StatusBar', () => {
 
   // The idle session line (and therefore the context readout) only renders in
   // freebuff builds — useFreebuffSessionProgress returns null otherwise.
-  test.skipIf(!IS_FREEBUFF)(
+  test(
     'renders context usage next to the unlimited label',
     async () => {
       const now = Date.now()
@@ -131,7 +130,7 @@ describe('StatusBar', () => {
     },
   )
 
-  test.skipIf(!IS_FREEBUFF)(
+  test(
     'draws no clock on a row the server marks untimed',
     async () => {
       const now = Date.now()

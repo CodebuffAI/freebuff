@@ -474,6 +474,34 @@
    "files": {
     "requirements.txt": "fastapi==0.115.6\r\nuvicorn==0.34.0\r\n"
    }
+  },
+  "fixture/mobile-android": {
+   "complete": true,
+   "files": {
+    "app/build.gradle.kts": null,
+    "app/src/main/AndroidManifest.xml": null
+   }
+  },
+  "fixture/mobile-flutter": {
+   "complete": true,
+   "files": {
+    "android/app/src/main/AndroidManifest.xml": null,
+    "ios/Runner.xcodeproj/project.pbxproj": null,
+    "pubspec.yaml": null
+   }
+  },
+  "fixture/mobile-ios": {
+   "complete": true,
+   "files": {
+    "App.xcodeproj/project.pbxproj": null,
+    "Package.swift": null
+   }
+  },
+  "fixture/mobile-dart-pkg": {
+   "complete": true,
+   "files": {
+    "pubspec.yaml": null
+   }
   }
  }
 }

@@ -473,6 +473,159 @@ describe('no dependency installs in v1', () => {
       expect(commandInstallsDependencies(command)).toBe(false)
     }
   })
+
+  it('sees an install behind wrappers, control flow, substitutions, nested shells or line breaks', () => {
+    for (const command of [
+      'nohup npm ci > /tmp/npmci.log 2>&1 &',
+      'nohup >/tmp/npmci.log 2>&1 npm ci &',
+      'nohup >"/tmp/npm ci.log" 2>&1 npm ci &',
+      '>| /tmp/npmci.log npm ci',
+      'npm ci>/dev/null',
+      'npm ci&>/dev/null',
+      'nohup npm ci&>/tmp/npmci.log &',
+      'pnpm -w add lodash',
+      'pnpm -w install',
+      'pnpm -f install',
+      'yarn -W add lodash',
+      'npm -f ci',
+      'npm -f install left-pad',
+      'bun -f install',
+      'bun --filter api add lodash',
+      'bun -F api add lodash',
+      'pnpm -F web add lodash',
+      'npm -C app ci',
+      'npm install-test',
+      'npm it',
+      'npm install-ci-test',
+      'npm cit',
+      'pnpm install-test',
+      'ionice --class idle npm ci',
+      '<<< "npm ci" bash',
+      'powershell -File x.ps1 && npm ci',
+      'ubuntu run powershell -File x.ps1 || npm ci',
+      'uv pip --directory api install requests',
+      'python -um pip install requests',
+      'python "-m" pip install requests',
+      'python3 -Wmodule -m pip install requests',
+      'python3 -Ximporttime -m pip install requests',
+      'python >/tmp/out -m pip install requests',
+      'echo "npm ci" | bash > /tmp/out.log 2>&1',
+      'bash >/tmp/out.log <<< "npm ci"',
+      'uv run --with requests -- pip install requests',
+      'env npm install left-pad',
+      'env -i PATH=/usr/bin npm ci',
+      'timeout 600 npm ci',
+      'timeout -s KILL 10m pnpm install',
+      'nice -n 10 yarn install',
+      'ionice -c 3 npm ci',
+      'sudo npm i -g left-pad',
+      'sudo -u node npm ci',
+      'command npm ci',
+      'exec bun install',
+      'time npm ci',
+      'ls | xargs npm install',
+      'caffeinate npm ci',
+      'cross-env CI=1 npm ci',
+      'dotenv -- npm ci',
+      'corepack pnpm install',
+      'npm exec -- npm ci',
+      'npx npm ci',
+      "sh -c 'npm ci'",
+      "sh -c -- 'npm ci'",
+      'bash -c "npm ci"',
+      'bash -c -- "npm ci"',
+      'bash -o pipefail -c "npm ci"',
+      "bash -lc 'pnpm install --frozen-lockfile'",
+      'eval "npm ci"',
+      'eval npm ci',
+      'echo "npm ci" | bash',
+      'bash <<< "npm ci"',
+      'cmd /c "npm ci"',
+      'powershell -Command "npm ci"',
+      'pwsh -c "npm ci"',
+      'echo $(npm ci)',
+      'echo "$(npm ci)"',
+      'grep -rn "`npm install`" README.md',
+      'x=`npm ci`',
+      '(npm ci)',
+      '{ npm ci; }',
+      'cd app\nnpm ci',
+      'if true; then npm ci; fi',
+      'if npm ci; then echo ok; fi',
+      'while ! npm ci; do sleep 1; done',
+      'until npm ci; do :; done',
+      'CI=1 npm ci',
+      'FOO="a b" npm ci',
+      '/usr/bin/npm ci',
+      'npm.cmd ci',
+      'npm --prefix app ci',
+      'yarn workspace web add lodash',
+      'cd api && nohup pip install requests &',
+      'timeout 60 python -m pip install requests',
+      'nohup uv --directory api add httpx &',
+      'docker compose up && npm ci',
+    ]) {
+      expect({ command, installs: commandInstallsDependencies(command) }).toEqual({
+        command,
+        installs: true,
+      })
+    }
+  })
+
+  it('still lets a wrapped, conditional or quoted command that installs nothing through', () => {
+    for (const command of [
+      'grep -rn "npm install" .',
+      'grep -rn "bash -c \'npm install\'" .',
+      'grep -rn "(npm install)" .',
+      "grep -rn '`npm install`' README.md",
+      "echo 'run npm install first'",
+      "echo 'Run `npm install` to set up'",
+      "printf %s 'Run $(npm ci) to prepare'",
+      'echo "(npm install)"',
+      'printf "%s" "{ npm i"',
+      'git commit -m "Bump deps\n\nnpm install now works"',
+      'node -e "console.log(1)\nnpm ci"',
+      'env | grep NODE',
+      'env FOO=bar node script.js --msg "ready to go add"',
+      'timeout 60 npm test',
+      'timeout 60 npm test -- -t "refuses npm install"',
+      'timeout 60 bun test -t "handles pip install"',
+      'timeout 30 npx jest -t "can go fetch"',
+      "timeout 5 rg -F 'try npm install first' README.md",
+      'nohup node server.js > /tmp/server.log 2>&1 &',
+      "bash -c 'npm run build'",
+      'if [ ! -d node_modules ]; then echo "Please run npm install"; fi',
+      'for f in docs/*.md; do grep -n "use npm install" "$f"; done',
+      'if grep -q foo bar; then echo ok; else echo "run pnpm install"; fi',
+      'cat README.md\necho done',
+      'ssh -c aes128-ctr host',
+      'command -v npm install',
+      'command -V npm ci',
+      './do npm ci',
+      'yarn it',
+      'bun it',
+      'python -c"m" pip install requests',
+    ]) {
+      expect({ command, installs: commandInstallsDependencies(command) }).toEqual({
+        command,
+        installs: false,
+      })
+    }
+  })
+
+  it('handles long inputs, repeated wrappers and long quoted literals without stalling', () => {
+    const started = performance.now()
+    commandInstallsDependencies(`npm ${'--flag '.repeat(5000)}test`)
+    commandInstallsDependencies(`${'nohup '.repeat(5000)}node x`)
+    commandInstallsDependencies(`sh ${'-c '.repeat(2000)}x`)
+    commandInstallsDependencies(`${'$(nohup '.repeat(4000)}node x`)
+    commandInstallsDependencies(`command -${'v'.repeat(25_000)}!`)
+    commandInstallsDependencies(`${'1'.repeat(25_000)}${'>'.repeat(25_000)}`)
+    expect(
+      commandInstallsDependencies(`printf %s '${'{'.repeat(75_000)}'`),
+    ).toBe(false)
+    expect(performance.now() - started).toBeLessThan(2000)
+  })
 })
 
 /**

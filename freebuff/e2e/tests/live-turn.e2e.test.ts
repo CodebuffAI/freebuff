@@ -44,7 +44,7 @@ const ADMISSION_TAKEOVER = 'Enter: take over'
 const ADMISSION_OPEN = 'Esc: back to draft'
 // The `/model` picker's key hint, shown while it holds the composer's place.
 const MODEL_PICKER_OPEN = 'Enter select · Esc cancel'
-// Catalog labels can include a release date, e.g. "Flash 10/17". Keep the name
+// Catalog labels can include a release date, e.g. "Flash 12/14". Keep the name
 // boundary so "Flash Fast" cannot satisfy the selected-model assertion.
 const FLASH_FOOTER = new RegExp(
   `${FLASH_DISPLAY_NAME}(?: \\d{1,2}/\\d{1,2})?(?: • \\w+)? · `,
@@ -53,7 +53,7 @@ const FLASH_FOOTER = new RegExp(
 test('the Flash row is found past the Efficient, Slow and Fast rows that share its name', () => {
   const flash = focusedModelRow(FLASH_DISPLAY_NAME)
   expect('  › DeepSeek V4.1 Flash  10 Freebucks').toMatch(flash)
-  expect('  › DeepSeek V4.1 Flash 10/17 • Recommended').toMatch(flash)
+  expect('  › DeepSeek V4.1 Flash 12/14 • Recommended').toMatch(flash)
   for (const row of [
     '  › DeepSeek V4.1 Flash Efficient  1 hr',
     '  › DeepSeek V4.1 Flash Slow  10 Freebucks',
@@ -67,8 +67,8 @@ test('Flash footer accepts release dates without accepting Flash Fast', () => {
   for (const label of [
     'DeepSeek V4.1 Flash',
     'DeepSeek V4.1 Flash • high',
-    'DeepSeek V4.1 Flash 10/17',
-    'DeepSeek V4.1 Flash 10/17 • high',
+    'DeepSeek V4.1 Flash 12/14',
+    'DeepSeek V4.1 Flash 12/14 • high',
     'DeepSeek V4.1 Flash 1/7 • low',
   ]) {
     expect(`${label} · /tmp/freebuff-smoke · /model to change`).toMatch(
@@ -77,7 +77,7 @@ test('Flash footer accepts release dates without accepting Flash Fast', () => {
   }
   for (const label of [
     'DeepSeek V4.1 Flash Fast',
-    'DeepSeek V4.1 Flash Fast 10/17 • high',
+    'DeepSeek V4.1 Flash Fast 12/14 • high',
     'DeepSeek V4.1 Flash Fastest • high',
     'DeepSeek V4.1 Flash Slow • high',
     'DeepSeek V4.1 Flash Efficient',

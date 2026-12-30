@@ -16,7 +16,7 @@ import type { MCPConfig } from '@codebuff/common/types/mcp'
 import { getFreebuffModelDirectory } from '../state/freebuff-catalog-store'
 import { getSelectedFreebuffModel } from '../state/freebuff-model-store'
 import { getProjectRoot } from '../project-files'
-import { IS_FREEBUFF, type AgentMode } from './constants'
+import { type AgentMode } from './constants'
 import { getAgentIdForMode } from './freebuff-agent-selection'
 import { freebuffCatalogRootAgent } from './freebuff-catalog-agent'
 import { logger } from './logger'
@@ -67,7 +67,7 @@ let mcpServersCache: Record<string, MCPConfig> = {}
 export async function initializeAgentRegistry({
   agentDirs = getDefaultAgentDirs(),
 }: { agentDirs?: string[] } = {}): Promise<void> {
-  if (IS_FREEBUFF) setLocalMcpCredentialResolver(resolveCliImportedMcp)
+  setLocalMcpCredentialResolver(resolveCliImportedMcp)
   try {
     userAgentsCache = await sdkLoadLocalAgents({ verbose: false, agentDirs })
     // Build ID-to-filepath map by scanning the same agent directories
@@ -250,7 +250,7 @@ const cachedAgentsByMode: Map<string, LocalAgentInfo[]> = new Map()
 export const loadLocalAgents = (
   currentAgentMode?: AgentMode,
 ): LocalAgentInfo[] => {
-  const selectedFreebuffModel = IS_FREEBUFF ? getSelectedFreebuffModel() : null
+  const selectedFreebuffModel = getSelectedFreebuffModel()
   const cacheKey = selectedFreebuffModel
     ? `${currentAgentMode ?? 'all'}:${selectedFreebuffModel}`
     : (currentAgentMode ?? 'all')
@@ -267,7 +267,7 @@ export const loadLocalAgents = (
   // Filter bundled agents to only include subagents of the current mode's agent
   let filteredBundledAgents: LocalAgentInfo[]
   if (currentAgentMode) {
-    const currentAgentId = getAgentIdForMode(currentAgentMode)
+    const currentAgentId = getAgentIdForMode()
     const currentAgentDef = bundledAgents[currentAgentId]
       ? bundledAgents[currentAgentId]
       : undefined
@@ -338,7 +338,7 @@ export const loadAgentDefinitions = (): AgentDefinition[] => {
   // rebuilt on every load and only exists while a catalog row is selected.
   // Added before the merges below so it gets the same MCP servers and user
   // agents as every bundled root.
-  const catalogRoot = IS_FREEBUFF ? selectedFreebuffCatalogRoot() : undefined
+  const catalogRoot = selectedFreebuffCatalogRoot()
   if (catalogRoot) definitions.push(catalogRoot)
 
   // Get user agents from the SDK-loaded cache

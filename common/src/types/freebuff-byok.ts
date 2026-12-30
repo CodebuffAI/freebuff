@@ -1,3 +1,5 @@
+import { providerModelName } from '../util/freebuff-model-name'
+
 /**
  * Account-level "bring your own key" providers: stored with the Freebuff
  * account and used by Cloud runs from Desktop and the web. Distinct from
@@ -48,12 +50,12 @@ export function isKeylessProvider(provider: string) {
 }
 
 /**
- * A ChatGPT sign-in's model reads as just the model ("GPT-6-Sol"): it runs on the user's plan
+ * A ChatGPT sign-in's model reads as just the model ("GPT-6 Sol"): it runs on the user's plan
  * through any agent, so neither "(ChatGPT)", which the rows are saved with, nor "(Codex)", which
  * some were added with, belongs in a picker.
  */
 export function byokConnectionLabel(name: string) {
-  return name.replace(/ \((ChatGPT|Codex)\)$/, '')
+  return providerModelName(name)
 }
 
 /** Most saved account providers one account may keep. */

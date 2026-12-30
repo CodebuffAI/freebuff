@@ -1,8 +1,11 @@
+import {
+  SPONSORED_CONSENT_NO_NAME,
+  sponsoredConsentName,
+} from '@codebuff/common/ads/sponsored-consent'
+import { sanitizeTerminalText } from '@codebuff/common/util/terminal-safe-text'
+import { sponsoredCliShowsAccountNotice } from '../components/blocks/sponsored-proposal-block'
 import { useMessageBlockStore } from '../state/message-block-store'
-import { IS_FREEBUFF } from '../utils/constants'
-import { logger } from '../utils/logger'
-import { getSystemMessage } from '../utils/message-history'
-import { saveSettings, loadSettings } from '../utils/settings'
+import { useSponsoredRunStore } from '../state/sponsored-run-store'
 
 import { getAuthToken } from '../utils/auth'
 import { setSponsoredProposalPrefs } from '../utils/sponsored-proposal-api'
@@ -11,83 +14,6 @@ import { sponsoredCliUnavailableCopy } from '../utils/sponsored-availability'
 import { isSponsoredProposalBlock } from '../types/chat'
 
 import type { ChatMessage, SponsoredProposalContentBlock } from '../types/chat'
-
-export const handleAdsEnable = (): {
-  postUserMessage: (messages: ChatMessage[]) => ChatMessage[]
-} => {
-  logger.info('[gravity] Enabling ads')
-
-  saveSettings({ adsEnabled: true })
-
-  return {
-    postUserMessage: (messages) => [
-      ...messages,
-      getSystemMessage(
-        'Ads enabled. You will see contextual ads above the input and in the chat.',
-      ),
-    ],
-  }
-}
-
-/**
- * What `handleAdsDisable` answers on the Freebuff binary. It is a backstop, not
- * a reachable command: `FREEBUFF_REMOVED_COMMANDS` (command-registry.ts) and
- * `FREEBUFF_REMOVED_COMMAND_IDS` (slash-commands.ts) have dropped both ads
- * switches from Freebuff since its first build, so no Freebuff release has ever
- * written `adsEnabled` (freebuff-command-aliases.test.ts pins that).
- *
- * The backstop exists because the rail is part of free mode's price:
- * `getAdsEnabled()` below returns true unconditionally on this binary, while
- * the SAME settings file is read by the Codebuff client, where the key does
- * turn ads off. If the registry guard ever regressed, a write here would
- * silently preselect an ad-free Codebuff session.
- *
- * Do not "repair" a stored `adsEnabled: false` on either binary: with Freebuff
- * unable to write it, every such value is a Codebuff user's own choice
- * (including one made in Codebuff's old FREE mode, before 2026-04-18 when that
- * mode still forced ads on).
- */
-export const FREEBUFF_ADS_FIXED_COPY =
-  'Ads cannot be turned off in Freebuff - they pay for the free sessions. ' +
-  'This switch applies only to the Codebuff client.'
-
-export const handleAdsDisable = (
-  deps: {
-    /** Pinned for tests only; production reads the build constant. */
-    isFreebuff?: boolean
-    save?: typeof saveSettings
-  } = {},
-): {
-  postUserMessage: (messages: ChatMessage[]) => ChatMessage[]
-} => {
-  if (deps.isFreebuff ?? IS_FREEBUFF) {
-    logger.info('[gravity] Ads: disable refused (free mode has no ad switch)')
-    return {
-      postUserMessage: (messages) => [
-        ...messages,
-        getSystemMessage(FREEBUFF_ADS_FIXED_COPY),
-      ],
-    }
-  }
-
-  logger.info('[gravity] Disabling ads')
-  ;(deps.save ?? saveSettings)({ adsEnabled: false })
-
-  return {
-    postUserMessage: (messages) => [
-      ...messages,
-      getSystemMessage('Ads disabled.'),
-    ],
-  }
-}
-
-export const getAdsEnabled = (): boolean => {
-  if (IS_FREEBUFF) return true
-
-  // Codebuff LITE is a paid mode now, so use the normal saved setting.
-  const settings = loadSettings()
-  return settings.adsEnabled ?? false
-}
 
 /**
  * The sponsored-proposal channel controls, reachable from `/ads` as well as
@@ -209,25 +135,39 @@ export const handleProposalNeverAdvertiser = (
   )
 
 /**
- * `/ads:accept-proposal` — open the consent screen for the offer in the dock.
+ * `/ads:accept-proposal` — accept and start the offer in the dock.
  *
- * IT STARTS NOTHING. The command is the gesture, as the dock's `Set it up`
- * button and its menu item are; the consent is the decision, and only the
- * consent can approve a run (COD-336 item 4, adapted for a terminal in
- * `utils/sponsored-run.ts`). Returns null when it opened one.
+ * Goes through the same one-click Accept callback as the card's `[ Set it up ]`
+ * button and menu item, refusing nameless offers and only asserting
+ * `accountNoticeShown` when the card is currently on screen showing the notice.
  */
 export function handleProposalAccept(messages: ChatMessage[]): string | null {
   const block = liveSponsoredProposal(messages)
-  if (!block) return 'No sponsored proposal on screen.'
+  if (!block || block.dockReleased) return 'No sponsored proposal on screen.'
   if (block.refreshUnavailable) return proposalRefreshUnavailableMessage()
-  if (block.proposal.state !== 'offered') {
+  const runSnapshot = useSponsoredRunStore.getState().snapshot
+  const hasRun =
+    runSnapshot !== null &&
+    runSnapshot.proposalId === block.proposal._id &&
+    runSnapshot.phase !== 'idle'
+  if (block.proposal.state !== 'offered' || hasRun) {
     return 'That sponsored task has already been answered.'
   }
   const unavailable = sponsoredCliUnavailableCopy()
   if (unavailable) return unavailable
+  if (
+    !sponsoredConsentName(sanitizeTerminalText(block.proposal.advertiser_name))
+  ) {
+    return SPONSORED_CONSENT_NO_NAME
+  }
+  const noticeShown = sponsoredCliShowsAccountNotice({
+    block,
+    canRun: true,
+    hasRun: false,
+  })
   useMessageBlockStore
     .getState()
-    .callbacks.onSponsoredProposalAccept(block.target)
+    .callbacks.onSponsoredProposalAccept(block.target, noticeShown)
   return null
 }
 

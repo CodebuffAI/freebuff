@@ -1,5 +1,6 @@
 /**
- * Tabs in a doc. A doc stays one Markdown body; a tab starts at a marker block of its own:
+ * Tabs in a doc. The web shows a doc as one page and makes no tabs: a tab's name is drawn as a heading.
+ * The phone apps still show tabs. A doc stays one Markdown body; a tab starts at a marker block of its own:
  *
  *   [//]: # "tab: Launch notes"
  *
@@ -13,6 +14,8 @@
  * returns address those blocks by index and exact source, the shape of the doc view's
  * `DocEdit` `kind: 'block'`: applied one at a time, each to the body the previous one left.
  */
+
+import { fenceAfter } from './doc-blocks'
 
 /** One edit of the body's top-level blocks (see `DocEdit` in the doc view's doc-edit.ts). */
 export type DocBlockEdit = {
@@ -36,7 +39,7 @@ export type DocTab = {
   end: number
 }
 
-export const DOC_TAB_LIMITS = { name: 60, tabs: 50 } as const
+export const DOC_TAB_LIMITS = { name: 60 } as const
 
 /** What the unnamed first tab is called until it is renamed. */
 export const FIRST_TAB_NAME = 'Tab 1'
@@ -66,18 +69,21 @@ export function cleanTabName(input: string): string {
 /** The marker block for a tab named `name` (already cleaned, non-empty). */
 export const tabMarker = (name: string) => `[//]: # "tab: ${cleanTabName(name)}"`
 
-const slug = (text: string) =>
-  text
+/** `Launch checks` → `launch-checks`; text without a-z0-9 (`計画`) → `<prefix>:8a08-753b`, its code points, so the id follows the text. */
+export function slugId(text: string, prefix: string): string {
+  const slug = text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
+  return slug || `${prefix}:${Array.from(text, (character) => character.codePointAt(0)!.toString(16)).join('-')}`
+}
 
 /** The doc's tabs, in order. Always at least one. */
 export function docTabs(blocks: readonly string[]): DocTab[] {
   const tabs: DocTab[] = []
   const used = new Set<string>()
   const id = (name: string) => {
-    const base = slug(name) || 'tab'
+    const base = slugId(name, 'tab')
     let next = base
     for (let n = 2; used.has(next); n++) next = `${base}-${n}`
     used.add(next)
@@ -133,10 +139,10 @@ export function applyBlockEdit(blocks: readonly string[], edit: DocBlockEdit): s
 export function splitBlocks(markdown: string): string[] {
   const blocks: string[] = []
   let current: string[] = []
-  let fenced = false
+  let fence: string | null = null
   for (const line of markdown.replace(/\r\n?/g, '\n').split('\n')) {
-    if (line.trimStart().startsWith('```')) fenced = !fenced
-    if (!fenced && line.trim() === '') {
+    fence = fenceAfter(fence, line)
+    if (fence === null && line.trim() === '') {
       if (current.length) blocks.push(current.join('\n'))
       current = []
     } else current.push(line)
@@ -145,7 +151,15 @@ export function splitBlocks(markdown: string): string[] {
   return blocks
 }
 
-export type TabChange = { edits: DocBlockEdit[]; /** The tab to show afterwards. */ select?: string } | { error: string }
+export type TabChange =
+  | {
+      edits: DocBlockEdit[]
+      /** The tab to show afterwards. */
+      select?: string
+      /** Each remaining tab's id afterwards, by its id before: same-named tabs' ids follow their order. */
+      ids?: Record<string, string>
+    }
+  | { error: string }
 
 /** The unnamed first tab, given a marker of its own (so it can move, and keeps its place). */
 function nameFirst(tabs: DocTab[]): DocBlockEdit | null {
@@ -153,17 +167,12 @@ function nameFirst(tabs: DocTab[]): DocBlockEdit | null {
   return { index: 0, span: 0, before: '', after: tabMarker(tabs[0].name) }
 }
 
-/** The name `Tab N` for a new tab, unused in the doc. */
-function freshName(tabs: DocTab[]) {
-  const names = new Set(tabs.map((tab) => tab.name.toLowerCase()))
-  for (let n = tabs.length + 1; ; n++) if (!names.has(`tab ${n}`)) return `Tab ${n}`
-}
-
-/** A sequence of edits, with the tab to select found in the result. */
+/** A sequence of edits, with the tab to select found in the result; `place` maps a tab's position before to after. */
 function sequence(
   blocks: readonly string[],
   edits: Array<DocBlockEdit | ((current: string[]) => DocBlockEdit)>,
   select: (tabs: DocTab[]) => DocTab | undefined,
+  place: (position: number) => number = (position) => position,
 ): TabChange {
   let current = [...blocks]
   const out: DocBlockEdit[] = []
@@ -174,26 +183,14 @@ function sequence(
     out.push(edit)
     current = next
   }
-  return { edits: out, select: select(docTabs(current))?.id }
-}
-
-/**
- * A new tab at the end (named `name`, or `Tab N`). The first tab of an unmarked doc gets its own
- * marker first, so emptying it later never makes it vanish: two edits then, one otherwise.
- */
-export function addTab(blocks: readonly string[], name?: string): TabChange {
-  const tabs = docTabs(blocks)
-  if (tabs.length >= DOC_TAB_LIMITS.tabs) return { error: `A doc has at most ${DOC_TAB_LIMITS.tabs} tabs.` }
-  const clean = cleanTabName(name ?? '') || freshName(tabs)
-  const first = nameFirst(tabs)
-  const marker = tabMarker(clean)
-  if (first && blocks.length === 0)
-    return sequence(blocks, [{ index: 0, span: 0, before: '', after: `${first.after}\n\n${marker}` }], (next) => next.at(-1))
-  return sequence(
-    blocks,
-    [...(first ? [first] : []), (current) => ({ index: current.length, span: 0, before: '', after: marker })],
-    (next) => next.at(-1),
+  const tabs = docTabs(current)
+  const ids = Object.fromEntries(
+    docTabs(blocks).flatMap((tab, n) => {
+      const next = tabs[place(n)]
+      return next ? [[tab.id, next.id]] : []
+    }),
   )
+  return { edits: out, select: select(tabs)?.id, ids }
 }
 
 export function renameTab(blocks: readonly string[], tabId: string, name: string): TabChange {
@@ -208,7 +205,30 @@ export function renameTab(blocks: readonly string[], tabId: string, name: string
     tab.marker === null
       ? { index: 0, span: 0, before: '', after: tabMarker(clean) }
       : { index: tab.marker, before: blocks[tab.marker], after: tabMarker(clean) }
-  return sequence(blocks, [edit], (next) => next[index])
+  const renamed = applyBlockEdit(blocks, edit)!
+  const ids = new Map(docTabs(renamed).flatMap((next, n) => (next.id === tabs[n].id ? [] : [[tabs[n].id, next.id] as const])))
+  const links = renamed.flatMap((block, at) => {
+    const after = retargetTabLinks(block, ids)
+    return after === block ? [] : [{ index: at, before: block, after }]
+  })
+  return sequence(blocks, [edit, ...links], (next) => next[index])
+}
+
+/** `block` with its `](#tab=<id>)` links, outside code fences, moved to the tabs' new ids. */
+function retargetTabLinks(block: string, ids: ReadonlyMap<string, string>): string {
+  let fence: string | null = null
+  return block
+    .split('\n')
+    .map((line) => {
+      const open = fence
+      fence = fenceAfter(fence, line)
+      if (open !== null || fence !== null) return line
+      return line.replace(/\]\(#tab=([^\s)]+)(?=[\s)])/g, (link, id: string) => {
+        const next = ids.get(id)
+        return next ? `](#tab=${next}` : link
+      })
+    })
+    .join('\n')
 }
 
 /** Deletes a tab and everything in it. The last tab cannot go. */
@@ -221,7 +241,12 @@ export function deleteTab(blocks: readonly string[], tabId: string): TabChange {
   const { from, to } = ownBlocks(tab)
   if (to === from) return { error: 'That tab is gone.' }
   const edit: DocBlockEdit = { index: from, span: to - from, before: blocks.slice(from, to).join('\n\n'), after: '' }
-  return sequence(blocks, [edit], (next) => next[Math.min(index, next.length - 1)] ?? next[0])
+  return sequence(
+    blocks,
+    [edit],
+    (next) => next[Math.min(index, next.length - 1)] ?? next[0],
+    (n) => (n === index ? -1 : n > index ? n - 1 : n),
+  )
 }
 
 /**
@@ -250,7 +275,16 @@ export function moveTab(blocks: readonly string[], tabId: string, to: number): T
     const source = current.slice(start, end).join('\n\n')
     return { index: start, span, before: source, after: source, moveTo }
   })
-  return sequence(blocks, steps, (next) => next[target])
+  return sequence(
+    blocks,
+    steps,
+    (next) => next[target],
+    (n) => {
+      if (n === from) return target
+      const rest = n > from ? n - 1 : n
+      return rest >= target ? rest + 1 : rest
+    },
+  )
 }
 
 /** The tab holding block `index` (a marker belongs to its own tab). */

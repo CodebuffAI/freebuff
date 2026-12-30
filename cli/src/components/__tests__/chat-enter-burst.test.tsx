@@ -12,8 +12,11 @@ import {
 import { initializeThemeStore } from '../../hooks/use-theme'
 import { setProjectRoot, tryGetProjectRoot } from '../../project-files'
 import { useChatStore } from '../../state/chat-store'
+import { freebuffChatModel } from '../../state/freebuff-chat-store'
+import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import { useMessageBlockStore } from '../../state/message-block-store'
 import { stopActiveRun } from '../../utils/active-run'
+import { useByokSelectionStore } from '../../utils/byok'
 
 import type { ChatRuntime } from '../../contexts/chat-runtime-context'
 import type { MultilineInputHandle } from '../multiline-input'
@@ -35,13 +38,19 @@ async function mountChatWithTurnRunning(draft: string) {
   const projectRoot = tryGetProjectRoot()
   setProjectRoot(process.cwd())
   useChatStore.getState().reset()
+  // A turn is running, so the chat's model holds a live Freebuff session:
+  // a queued submit needs no admission, whatever BYOK selection the settings
+  // file holds.
+  useByokSelectionStore.setState({ selected: undefined })
+  useFreebuffSessionStore.setState({
+    session: { status: 'active', model: freebuffChatModel() } as never,
+  })
   const inputRef = { current: null as MultilineInputHandle | null }
   let runtime!: ChatRuntime
   function Host() {
     runtime = useChatRuntime()
     return (
       <Chat
-        consumeInitialPrompt={() => null}
         fileTree={[]}
         inputRef={inputRef}
         setIsAuthenticated={() => {}}
@@ -92,6 +101,7 @@ async function mountChatWithTurnRunning(draft: string) {
     setup.renderer.destroy()
     useChatStore.getState().reset()
     useMessageBlockStore.getState().reset()
+    useFreebuffSessionStore.setState({ session: null })
     setProjectRoot(projectRoot ?? process.cwd())
   }
   return {

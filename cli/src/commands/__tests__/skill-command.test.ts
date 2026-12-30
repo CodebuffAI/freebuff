@@ -22,7 +22,7 @@ const TEST_SKILL: SkillDefinition = {
 
 const createMockParams = (overrides: Partial<RouterParams> = {}): RouterParams =>
   ({
-    agentMode: 'DEFAULT',
+    agentMode: 'LITE',
     inputRef: { current: null },
     inputValue: '',
     isChainInProgressRef: { current: false },

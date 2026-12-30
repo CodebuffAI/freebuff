@@ -10,12 +10,18 @@ export interface FixedWindowRateLimiter {
   limited(key: string, now: number): boolean
 }
 
+/** A limiter whose caller can give a counted request back (one that turned out not to count). */
+export interface RefundableFixedWindowRateLimiter extends FixedWindowRateLimiter {
+  /** Takes one request off `key`'s count in its current window, if it has one. */
+  refund(key: string, now: number): void
+}
+
 export function createFixedWindowRateLimiter(opts: {
   windowMs: number
   max: number
   /** Prune expired entries once the map grows past this. Defaults to 10k. */
   maxKeys?: number
-}): FixedWindowRateLimiter {
+}): RefundableFixedWindowRateLimiter {
   const { windowMs, max, maxKeys = 10_000 } = opts
   const hits = new Map<string, { count: number; resetAt: number }>()
   let lastPruneAt = 0
@@ -35,6 +41,10 @@ export function createFixedWindowRateLimiter(opts: {
       }
       entry.count++
       return entry.count > max
+    },
+    refund(key: string, now: number): void {
+      const entry = hits.get(key)
+      if (entry && now < entry.resetAt && entry.count > 0) entry.count--
     },
   }
 }

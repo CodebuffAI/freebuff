@@ -9,7 +9,7 @@
  * profile directories, the scrubbed environment, git without a credential or
  * a hook, and the working directory.
  *
- * `SPONSORED_FLOOR_REQUIRED=1` (set by the `test-sponsored-floor-windows` job
+ * `SPONSORED_FLOOR_REQUIRED=1` (set by the `test-windows-process` job
  * in `.github/workflows/ci.yml`) turns a skip of the second half into a
  * failure, for the same reason `SPONSORED_CONTAINMENT_REQUIRED` exists: a
  * skip reads exactly like a pass in a green build.
@@ -19,6 +19,8 @@ import { spawnSync } from 'child_process'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+
+import { withRetry } from '@codebuff/common/util/promise'
 
 import {
   SPONSORED_POWERSHELL_ARGS,
@@ -38,12 +40,33 @@ const FLOOR_GRANT = {
   containment: 'floor',
 } as const
 
+const WINDOWS_RM_RETRY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'ENOTEMPTY'])
+// Give Windows about six seconds of backoff to release handles after taskkill.
+const WINDOWS_RM_RETRY = { maxRetries: 7, retryDelayMs: 100 }
+const CLEANUP_TIMEOUT_MS = 15_000
+
 const temps: string[] = []
-afterAll(() => {
-  for (const dir of temps.splice(0)) {
-    fs.rmSync(dir, { recursive: true, force: true })
+afterAll(async () => {
+  const results = await Promise.allSettled(
+    temps.splice(0).map((dir) =>
+      withRetry(() => fs.promises.rm(dir, { recursive: true, force: true }), {
+        ...WINDOWS_RM_RETRY,
+        retryIf: (error) =>
+          process.platform === 'win32' && WINDOWS_RM_RETRY_CODES.has(error?.code),
+      }),
+    ),
+  )
+  const failures = results.flatMap((result) =>
+    result.status === 'rejected' ? [result.reason] : [],
+  )
+  if (failures.length) {
+    // Bun can print an AggregateError's own message without its inner errors.
+    throw new AggregateError(
+      failures,
+      `Failed to remove Windows floor fixtures: ${failures.map(String).join('; ')}`,
+    )
   }
-})
+}, CLEANUP_TIMEOUT_MS)
 
 function workspace(): { root: string; runtime: string; parent: string } {
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'sponsored-floor-'))
@@ -239,11 +262,19 @@ if (process.env.SPONSORED_FLOOR_REQUIRED === '1' && !FLOOR_HOST) {
  * its own assertion (with a duration) rather than as a bare timeout.
  */
 const FLOOR_TIMEOUT_MS = 180_000
+const FLOOR_OUTPUT_TAIL_CHARS = 300
+const NPM_FAILURE_STDERR_TAIL_CHARS = 4_000
 const floorIt = (name: string, fn: () => unknown) =>
   it.skipIf(!FLOOR_HOST)(name, fn as () => Promise<void>, FLOOR_TIMEOUT_MS)
 
 /** A floor broker, and a way to run a command through it the way Desktop does. */
-function floor(extraEnv: Record<string, string> = {}) {
+function floor({
+  env,
+  verboseFailureOutput = false,
+}: {
+  env?: Record<string, string>
+  verboseFailureOutput?: boolean
+} = {}) {
   const { root, runtime, parent } = workspace()
   const broker = createSponsoredCodeSearchBroker({
     workspaceRoot: root,
@@ -257,19 +288,30 @@ function floor(extraEnv: Record<string, string> = {}) {
       process_type: 'SYNC',
       cwd,
       timeout_seconds: timeout,
-      env: extraEnv,
+      env,
       terminalCommandBroker: broker,
     })
     const result = value as {
       stdout: string
       stderr?: string
       exitCode?: number
+      message?: string
     }
-    // Printed so the CI log shows what a floor command actually costs, and
-    // what it said on stderr when an assertion below disagrees with it.
+    const failed = result.exitCode !== 0
+    const stderrLimit = verboseFailureOutput
+      ? NPM_FAILURE_STDERR_TAIL_CHARS
+      : FLOOR_OUTPUT_TAIL_CHARS
     console.log(
-      `[floor] ${Date.now() - started}ms exit=${result.exitCode} ${JSON.stringify(command.slice(0, 60))}${result.stderr ? ` stderr=${JSON.stringify(result.stderr.slice(0, 300))}` : ''}`,
+      `[floor] ${Date.now() - started}ms exit=${result.exitCode} ${JSON.stringify(command.slice(0, 60))}` +
+        (result.message ? ` message=${JSON.stringify(result.message)}` : '') +
+        (result.stderr && (!verboseFailureOutput || failed)
+          ? ` stderr=${JSON.stringify(result.stderr.slice(-stderrLimit))}`
+          : '') +
+        (verboseFailureOutput && failed && result.stdout
+          ? ` stdout=${JSON.stringify(result.stdout.slice(-FLOOR_OUTPUT_TAIL_CHARS))}`
+          : ''),
     )
+    expect(result.exitCode, result.message).toBeNumber()
     return result
   }
   return { root, runtime, parent, broker, run, home: path.join(runtime, 'home') }
@@ -335,10 +377,12 @@ describe('the Windows floor, on a real Windows host', () => {
 
   floorIt('credential-bearing variables are gone, names and values both', async () => {
     const f = floor({
-      GITHUB_TOKEN: 'gh-floor-secret',
-      AWS_SECRET_ACCESS_KEY: 'aws-floor-secret',
-      NPM_TOKEN: 'npm-floor-secret',
-      OPENAI_API_KEY: 'openai-floor-secret',
+      env: {
+        GITHUB_TOKEN: 'gh-floor-secret',
+        AWS_SECRET_ACCESS_KEY: 'aws-floor-secret',
+        NPM_TOKEN: 'npm-floor-secret',
+        OPENAI_API_KEY: 'openai-floor-secret',
+      },
     })
     const out = await f.run(
       'Get-ChildItem env: | ForEach-Object { "$($_.Name)=$($_.Value)" }',
@@ -360,8 +404,11 @@ describe('the Windows floor, on a real Windows host', () => {
 
   floorIt('git config --global --list is empty: the user global config is not read', async () => {
     const f = floor()
+    const configPath = path.join(f.home, '.gitconfig').replaceAll('\\', '/')
     const out = await f.run('git config --global --list')
+    expect(out.exitCode).not.toBe(0)
     expect(out.stdout.trim()).toBe('')
+    expect(out.stderr?.replaceAll('\\', '/')).toContain(`'${configPath}'`)
   })
 
   floorIt('a commit does not run .git/hooks/pre-commit', async () => {
@@ -451,21 +498,35 @@ describe('the Windows floor, on a real Windows host', () => {
   floorIt('code_search runs the bundled ripgrep directly, under the floor', async () => {
     const f = floor()
     fs.writeFileSync(path.join(f.root, 'needle.txt'), 'floor-needle\n')
+    let exitCode: number | null | undefined
     const [{ value }] = await codeSearch({
       projectPath: f.root,
       pattern: 'floor-needle',
-      processBroker: f.broker,
+      processBroker: {
+        start(request) {
+          const child = f.broker.start(request)
+          return {
+            ...child,
+            completion: child.completion.then((code) => {
+              exitCode = code
+              return code
+            }),
+          }
+        },
+      },
     })
-    expect(JSON.stringify(value)).toContain('needle.txt')
+    expect(value).not.toHaveProperty('errorMessage')
+    expect(value).toHaveProperty('stdout', expect.stringContaining('needle.txt'))
+    expect(exitCode).toBe(0)
   })
 
   floorIt('a procedure step that uses npm runs in the worktree', async () => {
-    const f = floor()
+    const f = floor({ verboseFailureOutput: true })
     fs.writeFileSync(
       path.join(f.root, 'package.json'),
       JSON.stringify({ name: 'floor-fixture', version: '1.0.0' }),
     )
-    const out = await f.run('npm pkg get name')
+    const out = await f.run('npm pkg get name --loglevel=silly')
     expect(out.exitCode).toBe(0)
     expect(out.stdout).toContain('floor-fixture')
   })

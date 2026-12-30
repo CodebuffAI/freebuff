@@ -144,6 +144,50 @@ export const ENGAGEMENT_ENDED_BY = [
   'expired',
 ] as const
 /**
+ * Why an ad the server returned to the web workspace (so a fill, and an
+ * `ad_impression` row) was thrown away on the client WITHOUT ever being drawn:
+ * no frame mounted, so no exposure record and no impression ack. Sent once per
+ * `impUrl`, as a record of its own, only at the point the ad is gone for good.
+ * - `next_turn`: the next turn started before it drew (the receipt moved on).
+ * - `thread_switch`: the chat or pane moved to another thread.
+ * - `policy_changed`: the ad policy stopped serving this style (or the turn
+ *   became one that never carries inline ads).
+ * - `turn_failed`: the reply failed.
+ * - `superseded`: the reply's opportunity or the pacing it leased changed.
+ * - `unmounted`: the reply's ad slot unmounted (a remount cannot draw it).
+ * - `aborted`: the request was cancelled after the answer arrived.
+ * - `window_close`: the page went away while it was still held.
+ * - `other`: none of the above could be named.
+ *
+ * Its own field, not new `exit` values, for the reason {@link ENGAGEMENT_ENDED_BY} gives;
+ * an unknown value is dropped, not refused.
+ */
+export const ENGAGEMENT_NOT_DRAWN = [
+  'next_turn',
+  'thread_switch',
+  'policy_changed',
+  'turn_failed',
+  'superseded',
+  'unmounted',
+  'aborted',
+  'window_close',
+  'other',
+] as const
+/**
+ * What was holding a fetched ad back from drawing when it was thrown away
+ * (beside {@link ENGAGEMENT_NOT_DRAWN}); absent when nothing was:
+ * - `not_completed`: the reply had not finished (inline ads draw at the end);
+ * - `never_focused`: the window was hidden or unfocused;
+ * - `panel_billboard`: a Gravity ad waits while the panel billboard is up;
+ * - `no_owner`: the slot remounted and lost the request that fetched it.
+ */
+export const ENGAGEMENT_NOT_DRAWN_HELD_BY = [
+  'not_completed',
+  'never_focused',
+  'panel_billboard',
+  'no_owner',
+] as const
+/**
  * Why a drawn ad stopped being shown while another ad took the screen (one ad on screen at a time):
  * - `inline_card_in_view`: the slot above the input gave way to an end-of-answer card in the transcript viewport;
  * - `network_ad_on_screen`: one of our own ads gave way to an ad-network ad on screen;
@@ -629,6 +673,14 @@ export const adEngagementSchema = z.object({
    * An unknown value is dropped, not refused: the record's timings stay.
    */
   endedBy: z.enum(ENGAGEMENT_ENDED_BY).optional().catch(undefined),
+  /**
+   * The server returned this ad but the client threw it away without ever
+   * drawing it; see {@link ENGAGEMENT_NOT_DRAWN}. A record carrying it has no
+   * exposure fields. An unknown value is dropped, not refused.
+   */
+  notDrawn: z.enum(ENGAGEMENT_NOT_DRAWN).optional().catch(undefined),
+  /** What held the ad back when it was thrown away; see {@link ENGAGEMENT_NOT_DRAWN_HELD_BY}. */
+  notDrawnHeldBy: z.enum(ENGAGEMENT_NOT_DRAWN_HELD_BY).optional().catch(undefined),
   /**
    * keystrokes while the ad was visible, BUCKETED: an exact count beside the exposure's own `visibleMs` would be a
    * typing-rate measurement finer than `attn.typingSpeed`, so only the coarse bucket is accepted

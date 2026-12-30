@@ -1,5 +1,5 @@
-import { DESIGN_SIZE, type Deck, type Slide, type SlideElement } from './slides'
-import { connectorLine, contrastRatio, deckPalette, tokensFixPalette } from './slides-r5'
+import { DESIGN_SIZE, type Deck, type ElementColor, type Slide, type SlideElement } from './slides'
+import { backgroundInk, connectorLine, contrastRatio, deckPalette, mixHex, tokensFixPalette } from './slides-r5'
 import { slidesOverflowIssues, slidesTextRegions, type SlideTextRegion } from './slides-overflow'
 
 /**
@@ -110,13 +110,16 @@ function boxOf(slide: Slide, element: SlideElement): Box {
   return { x: Math.min(line.x1, line.x2), y: Math.min(line.y1, line.y2), w: Math.abs(line.x2 - line.x1), h: Math.abs(line.y2 - line.y1) }
 }
 
-export function slidesLayoutReport(deck: Deck): SlideLayoutReport[] {
+export function slidesLayoutReport(deck: Deck, slideId?: string): SlideLayoutReport[] {
   const { width, height } = DESIGN_SIZE[deck.aspect]
-  const overflow = slidesOverflowIssues(deck)
-  const regions = slidesTextRegions(deck)
+  const index = slideId === undefined ? 0 : deck.slides.findIndex((slide) => slide.id === slideId)
+  if (index < 0) return []
+  const focused = slideId === undefined ? deck : { ...deck, slides: [deck.slides[index]!] }
+  const overflow = slidesOverflowIssues(focused)
+  const regions = slidesTextRegions(focused)
   const palettes = tokensFixPalette(deck) ? [{ mode: '', colors: deckPalette(deck, 'light') }] : (['light', 'dark'] as const).map((mode) => ({ mode: ` in ${mode} mode`, colors: deckPalette(deck, mode) }))
-  return deck.slides.map((slide, index) => {
-    const slideNumber = index + 1
+  return focused.slides.map((slide, offset) => {
+    const slideNumber = index + offset + 1
     const issues: LayoutIssue[] = []
     const add = (kind: LayoutIssueKind, message: string, elements?: string[]) =>
       issues.push({ kind, slideId: slide.id, slideNumber, message, ...(elements?.length ? { elements } : {}) })
@@ -124,8 +127,11 @@ export function slidesLayoutReport(deck: Deck): SlideLayoutReport[] {
     for (const issue of overflow) if (issue.slideId === slide.id) add('overflow', `${issue.region}: ${issue.message}`, issue.region.startsWith('text box "') ? [issue.region.slice(10, -1)] : undefined)
 
     const hasTitle = Boolean(slide.title?.trim())
-    if (!hasTitle && TITLED.includes(slide.layout))
-      add('missing-title', 'no title: screen readers, the outline and the exported file can only call it "Slide ' + slideNumber + '". Give it a short title.')
+    // A slide with nothing on it yet (a new one, showing only its placeholders) is not missing
+    // a title: it is unwritten.
+    const untouched = ![slide.subtitle, slide.body, ...(slide.columns ?? [])].some((text) => text?.trim()) && !slide.elements?.length
+    if (!hasTitle && !untouched && TITLED.includes(slide.layout))
+      add('missing-title', `shows as "Slide ${slideNumber}" in the outline, the export and to screen readers.`)
 
     let images = 0
     let missingAlt = 0
@@ -136,6 +142,22 @@ export function slidesLayoutReport(deck: Deck): SlideLayoutReport[] {
         add('missing-alt', "the slide's picture has no alt text: describe it in a sentence (what it shows and why it is there).")
       }
     }
+
+    // A slide with its own background draws its text in the ink the canvas picks for it
+    // (`backgroundInk`), its softer text that ink at 72% over the background.
+    const background = slide.background
+    const ownInk = background ? backgroundInk(deck.tokens?.colors?.ink, background) : null
+    const onSlide = (colors: Record<string, string>, role: string) =>
+      ownInk && background && role === 'ink' ? ownInk : ownInk && background && role === 'soft' ? mixHex(ownInk, background, 0.72) : colors[role]
+    const layoutText = [slide.title, slide.subtitle, slide.body, ...(slide.columns ?? [])].some((text) => text?.trim())
+    if (background && layoutText)
+      for (const { mode, colors } of palettes) {
+        const ratio = contrastRatio(onSlide(colors, 'ink'), background)
+        if (ratio < 4.5) {
+          add('contrast', `the slide's text is ${ratio}:1 on its background colour${mode} (needs 4.5:1). Pick a lighter or darker background.`)
+          break
+        }
+      }
 
     const elements = slide.elements ?? []
     const placements: ElementPlacement[] = elements.map((element) => {
@@ -164,18 +186,25 @@ export function slidesLayoutReport(deck: Deck): SlideLayoutReport[] {
       if ((element.type === 'text' || element.type === 'rect' || element.type === 'ellipse') && element.text?.trim()) {
         const size = element.size ?? 24
         if (size < SMALL_TEXT) add('small-text', `text in "${element.id}" is ${size}px; under ${SMALL_TEXT}px is hard to read on a projected slide.`, [element.id])
-        // Its colour against what is behind it: its own fill, else the slide.
-        const fill = element.fill && element.fill !== 'none' ? element.fill : 'paper'
+        // Its colour against what is behind it: its own fill, else the topmost filled shape
+        // under it (DA-024: a label on a band was judged against the slide), else the slide.
+        const behind = backdrop(elements, i)
         const ink = element.color ?? 'ink'
         const large = size >= 24 || (element.bold === true && size >= 19)
         const needed = large ? 3 : 4.5
-        for (const { mode, colors } of palettes) {
-          const ratio = contrastRatio(colors[ink], colors[fill])
-          if (ratio < needed) {
-            add('contrast', `"${element.id}": ${ink} text on ${fill === 'paper' ? 'the slide' : `a ${fill} fill`} is ${ratio}:1${mode}; text this size needs ${needed}:1. Change its colour or fill.`, [element.id])
-            break
+        if (behind !== 'image')
+          for (const { mode, colors } of palettes) {
+            // As the canvas draws it: a filled element takes the deck's inks back for its own
+            // text and fill; text on the slide or over another element's fill keeps the slide's.
+            const own = behind.fill !== undefined && behind.from === element.id
+            const text = own ? colors[ink] : onSlide(colors, ink)
+            const ratio = contrastRatio(text, behind.fill ? colors[behind.fill] : (slide.background ?? colors.paper))
+            if (ratio < needed) {
+              const on = behind.fill ? `${behind.from === element.id ? 'a' : `"${behind.from}"'s`} ${behind.fill} fill` : 'the slide'
+              add('contrast', `"${element.id}": ${ink} text on ${on} is ${ratio}:1${mode}; text this size needs ${needed}:1. Change its colour or fill.`, [element.id])
+              break
+            }
           }
-        }
       }
     })
 
@@ -218,8 +247,31 @@ export function slidesLayoutReport(deck: Deck): SlideLayoutReport[] {
 }
 
 /** Every finding in the deck, slide by slide (the Checks list). */
-export function slidesLayoutIssues(deck: Deck): LayoutIssue[] {
-  return slidesLayoutReport(deck).flatMap((slide) => slide.issues)
+export function slidesLayoutIssues(deck: Deck, slideId?: string): LayoutIssue[] {
+  return slidesLayoutReport(deck, slideId).flatMap((slide) => slide.issues)
+}
+
+type Fill = Exclude<ElementColor, 'none'>
+const filled = (element: SlideElement): Fill | undefined =>
+  'fill' in element && element.fill && element.fill !== 'none' ? element.fill : undefined
+
+/**
+ * What text element `index` is drawn on: its own fill, else the topmost earlier element (drawn
+ * under it) with a fill or a picture whose box holds the whole text box, else the slide (no fill).
+ * A picture is 'image': its colours are unknown, so contrast is not judged.
+ */
+function backdrop(elements: SlideElement[], index: number): { fill?: Fill; from?: string } | 'image' {
+  const element = elements[index]!
+  const own = filled(element)
+  if (own) return { fill: own, from: element.id }
+  for (let i = index - 1; i >= 0; i--) {
+    const under = elements[i]!
+    if (under.rotation || element.rotation || !contains(under, element)) continue
+    if (under.type === 'image') return 'image'
+    const fill = filled(under)
+    if (fill) return { fill, from: under.id }
+  }
+  return {}
 }
 
 /** The axis-aligned bounds of a box turned `degrees` about its centre. */

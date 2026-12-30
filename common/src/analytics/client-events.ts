@@ -44,6 +44,24 @@ const symbolName = (max: number) =>
     .max(max)
     .regex(/^[A-Za-z0-9_$.:<>\-[\]]+$/)
 
+/**
+ * iOS names a crash by its Mach exception and signal (`EXC_BAD_ACCESS/SIGSEGV`,
+ * CrashReports.swift `machName`). Only that shape may hold a slash.
+ */
+const crashTypeName = z.union([
+  symbolName(100),
+  z.string().max(100).regex(/^EXC_[A-Z0-9_]+\/SIG[A-Z0-9_]+$/),
+])
+
+/** iOS sends an unsymbolicated frame, `<binary>+0x<offset>` (`topFrame`). */
+const crashFrameName = z.union([
+  symbolName(CLIENT_EVENT_MAX_STRING_LENGTH),
+  z
+    .string()
+    .max(CLIENT_EVENT_MAX_STRING_LENGTH)
+    .regex(/^[A-Za-z0-9_.-]+\+0x[0-9a-f]+$/),
+])
+
 const shortVersion = z
   .string()
   .min(1)
@@ -77,6 +95,8 @@ export const CLIENT_EVENT_PROP_SCHEMAS = {
       'sites_publish',
       'artifact_opened',
       'artifact_edited',
+      // The app threw unsaved artifact edits away after a failed save (`failEdits`, COD-2069).
+      'artifact_rollback',
     ]),
     /** An artifact kind (`doc`, `sheet`, ...), never an artifact id. */
     kind: z
@@ -87,15 +107,35 @@ export const CLIENT_EVENT_PROP_SCHEMAS = {
       .optional(),
     outcome: z.enum(['succeeded', 'failed']).optional(),
   },
+  /**
+   * The standard project KPI event (docs/project-kpis.md), from the apps. The
+   * server sends it to PostHog as `project_event` with `surface: 'mobile'`.
+   * `project` and `action` are required (an event without both is dropped);
+   * the other keys are the bounded properties projects use so far. Add a key
+   * here, never a free-form one.
+   */
+  'mobile.project_event': {
+    /** A project id from common/src/kpis/projects.ts. */
+    project: z.string().min(1).max(48).regex(/^[a-z][a-z0-9_]*$/),
+    /** snake_case verb: `permission_state`, `created`. */
+    action: z.string().min(1).max(48).regex(/^[a-z][a-z0-9_]*$/),
+    result: z.enum(['success', 'failure']).optional(),
+    duration_ms: z.number().finite().nonnegative().optional(),
+    /** A bounded state, e.g. notifications' `allowed | denied | not_asked`. */
+    state: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
+    kind: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
+    trigger: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
+    channel: z.string().min(1).max(32).regex(/^[a-z][a-z0-9_]*$/).optional(),
+  },
   'mobile.crash_report': {
     kind: z.enum(['crash', 'hang', 'exception']),
-    /** Class name only (`NullPointerException`), never the message. */
-    exceptionType: symbolName(100),
+    /** Class name (`NullPointerException`) or Mach exception, never the message. */
+    exceptionType: crashTypeName,
     appVersion: shortVersion,
     osVersion: shortVersion,
     ageSec: z.number().finite().nonnegative(),
-    /** Function name only, never a file path or line. */
-    topFrame: symbolName(CLIENT_EVENT_MAX_STRING_LENGTH).optional(),
+    /** Function name, or a binary and offset; never a file path or line. */
+    topFrame: crashFrameName.optional(),
   },
 } as const satisfies Record<string, Record<string, z.ZodType>>
 

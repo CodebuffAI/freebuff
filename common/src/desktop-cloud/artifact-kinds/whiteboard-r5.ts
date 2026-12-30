@@ -194,6 +194,8 @@ export const ARTIFACT_KIND_LABEL: Record<LinkArtifact['kind'], string> = {
   data: 'Data',
   whiteboard: 'Whiteboard',
   design: 'Design',
+  pdf: 'PDF',
+  video: 'Video',
 }
 
 // ---- mind maps

@@ -7,10 +7,9 @@ ensureCliTestEnv()
 const { createExitCliCleanly } = await import('../exit-cleanly')
 
 describe('createExitCliCleanly', () => {
-  test('runs local cleanup before bounded remote cleanup and exits once', async () => {
+  test('runs local cleanup before bounded remote cleanup, releases the session, and exits once', async () => {
     const events: string[] = []
     const exitCleanly = createExitCliCleanly({
-      isFreebuff: false,
       cleanupLocal: () => events.push('local-cleanup'),
       stopEngagementTracking: () => events.push('stop-engagement'),
       flushAnalytics: async () => {
@@ -42,49 +41,13 @@ describe('createExitCliCleanly', () => {
     expect(events).toEqual([
       'flush-ad-engagement',
       'local-cleanup',
+      'stop-engagement',
       'wait-start',
       'flush-analytics',
       'flush-logs',
+      'end-session',
       'wait-finish',
       'exit-7',
-    ])
-  })
-
-  test('also stops engagement and releases the Freebuff session', async () => {
-    const events: string[] = []
-    const exitCleanly = createExitCliCleanly({
-      isFreebuff: true,
-      cleanupLocal: () => events.push('local-cleanup'),
-      stopEngagementTracking: () => events.push('stop-engagement'),
-      flushAnalytics: async () => {
-        events.push('flush-analytics')
-      },
-      drainClientLogs: async () => {
-        events.push('flush-logs')
-      },
-      flushAdEngagement: async () => {
-        events.push('flush-ad-engagement')
-      },
-      endFreebuffSession: async () => {
-        events.push('end-session')
-      },
-      settleSponsoredRun: async () => null,
-      writeNotice: () => {},
-      waitForRemoteCleanup: async (tasks) => {
-        await Promise.allSettled(tasks)
-      },
-      exit: () => {},
-    })
-
-    await exitCleanly()
-
-    expect(events).toEqual([
-      'flush-ad-engagement',
-      'local-cleanup',
-      'stop-engagement',
-      'flush-analytics',
-      'flush-logs',
-      'end-session',
     ])
   })
 
@@ -92,7 +55,6 @@ describe('createExitCliCleanly', () => {
     const events: string[] = []
     let releaseTransport: (() => void) | undefined
     const exitCleanly = createExitCliCleanly({
-      isFreebuff: false,
       cleanupLocal: () => events.push('local-cleanup'),
       stopEngagementTracking: () => {},
       flushAnalytics: async () => {},
@@ -130,7 +92,6 @@ describe('createExitCliCleanly', () => {
   test('a throwing ad flush never blocks the exit', async () => {
     const exitCodes: number[] = []
     const exitCleanly = createExitCliCleanly({
-      isFreebuff: false,
       cleanupLocal: () => {},
       stopEngagementTracking: () => {},
       flushAnalytics: async () => {},
@@ -156,7 +117,6 @@ describe('createExitCliCleanly', () => {
     let cleanupCalls = 0
     const exitCodes: number[] = []
     const exitCleanly = createExitCliCleanly({
-      isFreebuff: false,
       cleanupLocal: () => cleanupCalls++,
       stopEngagementTracking: () => {},
       flushAnalytics: async () => {},

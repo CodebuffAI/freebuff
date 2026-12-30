@@ -26,16 +26,17 @@ export type ThreadOutcome = (typeof THREAD_OUTCOMES)[number]
 
 /**
  * Who pays for a thread's model turns: Freebuff (its sessions and credits), or the user's own Codex
- * (ChatGPT) or Claude login, or their own API key. A cloud thread runs Codex or Claude Code on the
+ * (ChatGPT), Claude or Antigravity (Google) login, or their own API key. A cloud thread runs Codex or Claude Code on the
  * account's ChatGPT sign-in or saved Claude Code key (`./agents`); any other cloud thread is Freebuff.
  */
-export const THREAD_FUNDINGS = ['freebuff', 'codex', 'claude', 'byok'] as const
+export const THREAD_FUNDINGS = ['freebuff', 'codex', 'claude', 'antigravity', 'byok'] as const
 export type ThreadFunding = (typeof THREAD_FUNDINGS)[number]
 
 export const THREAD_FUNDING_LABELS: Record<ThreadFunding, string> = {
   freebuff: 'Freebuff',
   codex: 'Codex',
   claude: 'Claude',
+  antigravity: 'Antigravity',
   byok: 'Own key',
 }
 

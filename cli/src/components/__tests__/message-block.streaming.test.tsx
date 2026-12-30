@@ -40,9 +40,6 @@ const baseProps = {
   autoCollapsedAgents: new Set<string>(),
   streamingAgents: new Set<string>(),
   onToggleCollapsed: () => {},
-  onBuildFast: () => {},
-  onBuildMax: () => {},
-  onBuildLite: () => {},
   setCollapsedAgents: () => {},
   addAutoCollapsedAgent: () => {},
 }

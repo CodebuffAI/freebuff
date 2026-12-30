@@ -1,13 +1,5 @@
 import type { ToolName } from '@codebuff/sdk'
 
-import { getCliEnv } from './env'
-
-/**
- * Freebuff build-time flag. When true, the CLI is built as Freebuff (free-only variant).
- * Injected via --define at compile time; enables dead-code elimination by the bundler.
- */
-export const IS_FREEBUFF = getCliEnv().FREEBUFF_MODE === 'true'
-
 /** Message shown when the user ends a freebuff session early. */
 export const END_SESSION_MESSAGE =
   'Ending session. Your next message starts a new one; /model changes the model.'
@@ -138,10 +130,7 @@ export const isMultiPromptEditor = (agentType: string): boolean => {
 }
 
 /**
- * Which harness the CLI's DEFAULT and LITE modes run.
- *
- * base3 runs Codebuff DEFAULT and LITE plus every Freebuff picker model. MAX
- * and PLAN remain on their purpose-built base2 roots below.
+ * Which harness the Freebuff picker models run.
  *
  * Unlike Web and Cloud, the CLI has no server-side base3 kill switch: changing
  * this routing after release requires another CLI release. The earlier Flash
@@ -151,52 +140,16 @@ export const isMultiPromptEditor = (agentType: string): boolean => {
  */
 export const CLI_HARNESS: 'base2' | 'base3' = 'base3'
 
-/** The only two modes that follow CLI_HARNESS. MAX and PLAN never moved, so
- *  they are not in here — listing them per harness would invite editing one row
- *  and not the other. */
-const HARNESS_MODE_IDS = {
-  base2: { DEFAULT: 'base2', LITE: 'base2-lite' },
-  base3: { DEFAULT: 'base3', LITE: 'base3-lite' },
-} as const
-
 /**
- * Mapping from agent mode to agent ID.
- * Single source of truth for all agent modes (order = cycling order).
- *
- * Freebuff resolves LITE through the selected freebuff model at send time;
- * this fallback stays on base2-free for non-runtime callers. Regular
- * Codebuff maps LITE to a paid lite root which charges credits normally.
- *
- * MAX and PLAN never moved to base3 and are unaffected by CLI_HARNESS. MAX is
- * the mode users pick when they want the multi-prompt editor and the reviewer
- * fan-out — the ceremony IS the product there. PLAN never touches a file, so
- * windowed reads and single-loop-instead-of-subagents buy it nothing, and its
- * `<PLAN>` flow (see sdk-event-handlers.ts) is tuned against base2's plan-only
- * prompt. Same reasoning that kept the Freebuff Cloud planner on base2.
+ * The CLI's one agent mode. Its root resolves through the selected freebuff
+ * model at send time (getAgentIdForMode).
  */
-export const AGENT_MODE_TO_ID = {
-  DEFAULT: HARNESS_MODE_IDS[CLI_HARNESS].DEFAULT,
-  LITE: IS_FREEBUFF ? 'base2-free' : HARNESS_MODE_IDS[CLI_HARNESS].LITE,
-  MAX: 'base2-max',
-  PLAN: 'base2-plan',
-} as const
-
-export type AgentMode = keyof typeof AGENT_MODE_TO_ID
-export const AGENT_MODES = Object.keys(AGENT_MODE_TO_ID) as AgentMode[]
+export type AgentMode = 'LITE'
 
 /**
- * Maps CLI agent mode to cost mode for billing.
- *
- * Freebuff's LITE maps to 'free' cost mode (session gate, rate limits, 0 credits
- * for allowlisted agent+model combos). Regular Codebuff's LITE maps to 'lite' —
- * a normal paid mode (charges credits, no session gate, no country restrictions).
+ * Maps CLI agent mode to cost mode for billing: 'free' is the session gate,
+ * rate limits, and 0 credits for allowlisted agent+model combos.
  */
 export const AGENT_MODE_TO_COST_MODE = {
-  DEFAULT: 'normal',
-  LITE: IS_FREEBUFF ? 'free' : 'lite',
-  MAX: 'max',
-  PLAN: 'normal',
-} as const satisfies Record<
-  AgentMode,
-  'free' | 'lite' | 'normal' | 'max' | 'experimental' | 'ask'
->
+  LITE: 'free',
+} as const satisfies Record<AgentMode, 'free'>

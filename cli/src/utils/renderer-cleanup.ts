@@ -1,6 +1,5 @@
 import { resetTerminalTitle } from './terminal-title'
 import { stopActiveRun } from './active-run'
-import { IS_FREEBUFF } from './constants'
 import { getCliEnv } from './env'
 import { exitCliCleanly, registerExitCleanup } from './exit-cleanly'
 import { recordFatalCrashSync } from './fatal-crash-report'
@@ -169,9 +168,9 @@ export function exitCliWithFatalError(label: string, error: unknown): never {
   // next launch ships this as `cli.fatal_crash` (see fatal-crash-report.ts).
   let heldFreebuffSession = false
   try {
-    heldFreebuffSession =
-      IS_FREEBUFF &&
-      holdsLiveFreebuffSlot(useFreebuffSessionStore.getState().session)
+    heldFreebuffSession = holdsLiveFreebuffSlot(
+      useFreebuffSessionStore.getState().session,
+    )
   } catch {}
   recordFatalCrashSync(label, error, { heldFreebuffSession })
   const resetCompletedSynchronously = cleanup() || resetTerminalState()
@@ -193,12 +192,10 @@ export function exitCliWithFatalError(label: string, error: unknown): never {
 // launch resumes it (consumeCrashedFreebuffSession). Quitting from inside
 // the app (Ctrl+C, /exit) still ends it.
 function handleExternalExit(): void {
-  if (IS_FREEBUFF) {
-    try {
-      useFreebuffSessionStore.getState().keepSlotForResume()
-    } catch {
-      // Never let session bookkeeping block the exit.
-    }
+  try {
+    useFreebuffSessionStore.getState().keepSlotForResume()
+  } catch {
+    // Never let session bookkeeping block the exit.
   }
   void exitCliCleanly()
 }
@@ -262,7 +259,6 @@ export function installProcessCleanupHandlers(cliRenderer: CliRenderer): void {
   // have just paid for so the relaunched binary resumes it.
   process.on('SIGTERM', () => {
     if (
-      IS_FREEBUFF &&
       process.platform !== 'win32' &&
       isLauncherUpdateTermination({
         launcherPid,

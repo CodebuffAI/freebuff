@@ -36,9 +36,6 @@ const mountInput = async (
         inputRef={inputRef}
         inputPlaceholder="composer"
         lastEditDueToNav={false}
-        agentMode="DEFAULT"
-        toggleAgentMode={() => {}}
-        setAgentMode={() => {}}
         hasSlashSuggestions={false}
         hasMentionSuggestions={false}
         hasSuggestionMenu={false}
@@ -54,12 +51,8 @@ const mountInput = async (
         inputBoxTitle=" ▸ queued task   click to expand "
         onQueuePreviewClick={onQueuePreviewClick}
         isCompactHeight={options.compact ?? false}
-        isNarrowWidth
         feedbackMode={false}
         handleExitFeedback={() => {}}
-        publishMode={false}
-        handleExitPublish={() => {}}
-        handlePublish={async () => {}}
         handleSubmit={async () => {}}
         onPaste={() => {}}
         onInterruptStream={() => {}}

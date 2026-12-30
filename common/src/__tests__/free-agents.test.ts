@@ -485,7 +485,6 @@ describe('free mode agent model allowlist', () => {
 
   test('allows Gemini helper agents only with the stable bundled model', () => {
     for (const agentId of [
-      'file-picker-max',
       'file-lister',
       'researcher-web',
       'researcher-docs',
@@ -511,7 +510,6 @@ describe('free mode agent model allowlist', () => {
 
   test('allows the migrated helper agents on 3.5 flash-lite too', () => {
     for (const agentId of [
-      'file-picker-max',
       'file-lister',
       'researcher-web',
       'researcher-docs',
@@ -1033,8 +1031,12 @@ describe('canonical root prompt openings match their source definitions', () => 
 
   test('base3 createBase3 prompt (desktop thread roots)', () => {
     const source = read('agents', 'base3.ts')
+    // The opening is interpolated from its constant.
     expect(source).toContain(
-      'systemPrompt: `You are Buffy, the coding agent behind Codebuff.',
+      'systemPrompt: `${BASE3_FREEBUFF_OPENING}\n',
+    )
+    expect(FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS).toContain(
+      'You are Buffy, the coding agent behind Freebuff.',
     )
     expect(FREEBUFF_ROOT_SYSTEM_PROMPT_OPENINGS).toContain(
       'You are Buffy, the coding agent behind Codebuff.',
@@ -1138,8 +1140,6 @@ describe('free tier helper agents (small-request exemption)', () => {
     }
     const sources: Record<string, string[]> = {
       'file-picker': ['agents', 'file-explorer', 'file-picker.ts'],
-      // createFilePicker('max'): same definition.
-      'file-picker-max': ['agents', 'file-explorer', 'file-picker.ts'],
       'file-lister': ['agents', 'file-explorer', 'file-lister.ts'],
       'researcher-web': ['agents', 'researcher', 'researcher-web.ts'],
       'researcher-docs': ['agents', 'researcher', 'researcher-docs.ts'],
@@ -1154,6 +1154,22 @@ describe('free tier helper agents (small-request exemption)', () => {
       // FREE_TIER_AGENT_MODELS (and to modelConstants above).
       expect(constant && modelConstants[constant]).toBeTruthy()
       expect(isFreeAgentModel(agentId, modelConstants[constant!]!)).toBe(true)
+    }
+  })
+})
+
+describe('Object member names are not free-mode agents', () => {
+  // A plain lookup read these as Object's own members, and the allowlist threw
+  // (a 500 with no refusal logged) instead of refusing.
+  test('the allowlist refuses them without throwing', () => {
+    const names = ['constructor', 'toString', '__proto__', 'hasOwnProperty']
+    for (const agentId of names) {
+      expect(
+        isFreeModeAllowedAgentModel(agentId, LIMITED_FREEBUFF_MODEL_ID),
+      ).toBe(false)
+      expect(isFreeModeAllowedAgentModel(`codebuff/${agentId}`, 'x')).toBe(
+        false,
+      )
     }
   })
 })

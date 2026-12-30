@@ -34,6 +34,7 @@ import {
   type SponsoredRepoFacts,
   type SponsoredSkillFitVerdict,
 } from './sponsored-skill-fit'
+import { sponsoredFitGlobDecidable } from './sponsored-skill-fit-format'
 import {
   sponsoredSkillFitEcosystems,
   sponsoredSkillGlob,
@@ -88,7 +89,7 @@ export function benchRunToolchains(
   // The route this repository takes: the first the skill offers that the
   // repository has a manifest for, else the skill's first.
   const route =
-    routes.find((r) => (r === 'node' ? hasNode : hasPython)) ?? routes[0]
+    routes.find((r) => (r === 'node' && hasNode) || (r === 'python' && hasPython)) ?? routes[0]
   const needs = new Set<BenchToolchain>()
   if (route === 'node') needs.add('node')
   if (route === 'python') {
@@ -126,10 +127,21 @@ function staticallyDecidable(
   check: SponsoredSkillCheck,
   snapshot: BenchSnapshot,
 ): boolean {
+  // `^` matches any text, so an absent `^` check is decided by presence
+  // alone, mobile build files included (a mobile fit's `mustNotExist`).
+  if (
+    check.kind === 'file_contains' &&
+    check.absent &&
+    check.pattern === '^' &&
+    check.changedOnly === false
+  )
+    return sponsoredFitGlobDecidable(check.path)
   if (!sponsoredFitCheckDecidable(check)) return false
   if (check.kind === 'file_contains') {
-    // `^` matches any text, so an absent `^` check is decided by presence alone.
-    if (check.absent && check.pattern === '^') return true
+    const re = sponsoredSkillGlob(check.path)
+    if (contentless(snapshot).some((path) => re.test(path))) return false
+  }
+  if (check.kind === 'npm_version_floor') {
     const re = sponsoredSkillGlob(check.path)
     if (contentless(snapshot).some((path) => re.test(path))) return false
   }

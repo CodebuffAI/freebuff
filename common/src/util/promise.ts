@@ -78,15 +78,36 @@ export function deadlineSignal(
  * @param timeoutMessage Optional message for the timeout error
  * @returns A promise that resolves with the result of the original promise or rejects with a timeout error
  */
+/**
+ * The timer pair `withTimeout` waits on. Production uses the event loop.
+ * Narrower than `typeof setTimeout` so a test can pass a plain function
+ * (the Node timer overloads include `__promisify__`).
+ */
+export type TimeoutTimers = {
+  setTimeout(callback: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
+}
+
 export async function withTimeout<T>(
   promise: Promise<T>,
   timeoutMs: number,
   timeoutMessage: string = `Operation timed out after ${timeoutMs}ms`,
+  timers?: TimeoutTimers,
 ): Promise<T> {
-  let timeoutId: ReturnType<typeof setTimeout> | undefined
+  // Looked up at the call, not at import: a test that spies on clearTimeout,
+  // and the process fake clock, keep seeing the event loop. An explicit
+  // `timers` does not.
+  const active = timers ?? {
+    setTimeout: (callback: () => void, ms: number) =>
+      globalThis.setTimeout(callback, ms),
+    clearTimeout: (handle: unknown) => {
+      globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>)
+    },
+  }
+  let timeoutId: unknown
 
   const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(() => {
+    timeoutId = active.setTimeout(() => {
       reject(new Error(timeoutMessage))
     }, timeoutMs)
   })
@@ -95,7 +116,7 @@ export async function withTimeout<T>(
     return await Promise.race([promise, timeoutPromise])
   } finally {
     if (timeoutId !== undefined) {
-      clearTimeout(timeoutId)
+      active.clearTimeout(timeoutId)
     }
   }
 }
@@ -126,4 +147,37 @@ export async function withTimeoutOr<T, F>(
       clearTimeout(timeoutId)
     }
   }
+}
+
+/** Runs `run` over `items` with at most `concurrency` calls in flight (a
+ *  fraction rounds down, but never below one), taking items in order as calls
+ *  finish. After a rejection no further item starts; the calls already running
+ *  finish, then the first rejection is thrown. */
+export async function forEachConcurrently<T>(
+  items: readonly T[],
+  concurrency: number,
+  run: (item: T) => Promise<void>,
+): Promise<void> {
+  if (!(concurrency > 0))
+    throw new RangeError(`concurrency must be above 0, got ${concurrency}`)
+  let next = 0
+  let failure: { error: unknown } | undefined
+  const worker = async () => {
+    while (!failure && next < items.length) {
+      try {
+        await run(items[next++]!)
+      } catch (error) {
+        failure ??= { error }
+      }
+    }
+  }
+  await Promise.all(
+    Array.from(
+      {
+        length: Math.min(Math.max(1, Math.floor(concurrency)), items.length),
+      },
+      worker,
+    ),
+  )
+  if (failure) throw failure.error
 }

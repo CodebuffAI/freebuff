@@ -1,0 +1,193 @@
+{
+  "format": "artifact-merge-vectors/1",
+  "kind": "video",
+  "vectors": [
+    {
+      "name": "a text moved on one side and a clip trimmed on the other: both land",
+      "class": "disjoint",
+      "base": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "mine": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={320} y={240} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "theirs": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={5} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "expect": {
+        "ok": true,
+        "body": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={5} />\n        <text id=\"t1\" x={320} y={240} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n"
+      },
+      "rule": {
+        "live": "merged",
+        "stale": "merged",
+        "liveBody": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={5} />\n        <text id=\"t1\" x={320} y={240} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n"
+      }
+    },
+    {
+      "name": "two props of one element changed, one on each side: both land",
+      "class": "disjoint",
+      "base": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "mine": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={320} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "theirs": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={120} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "expect": {
+        "ok": true,
+        "body": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={320} y={120} fontSize={120} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n"
+      },
+      "rule": {
+        "live": "merged",
+        "stale": "merged",
+        "liveBody": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={320} y={120} fontSize={120} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n"
+      }
+    },
+    {
+      "name": "an element added by each side at one place: both are kept, theirs first",
+      "class": "disjoint",
+      "base": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "mine": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n        <text id=\"t2\" x={160} y={900} fontSize={48} color=\"#ffffff\">Mine</text>\n      </scene>\n    </stage>\n  )\n}\n",
+      "theirs": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n        <rect id=\"r1\" x={0} y={0} width={1920} height={8} fill=\"#ff5500\" />\n      </scene>\n    </stage>\n  )\n}\n",
+      "expect": {
+        "ok": true,
+        "body": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n        <rect id=\"r1\" x={0} y={0} width={1920} height={8} fill=\"#ff5500\" />\n        <text id=\"t2\" x={160} y={900} fontSize={48} color=\"#ffffff\">Mine</text>\n      </scene>\n    </stage>\n  )\n}\n"
+      },
+      "rule": {
+        "live": "merged",
+        "stale": "merged",
+        "liveBody": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n        <rect id=\"r1\" x={0} y={0} width={1920} height={8} fill=\"#ff5500\" />\n        <text id=\"t2\" x={160} y={900} fontSize={48} color=\"#ffffff\">Mine</text>\n      </scene>\n    </stage>\n  )\n}\n"
+      }
+    },
+    {
+      "name": "the same prop set to different values is a competing replacement",
+      "class": "competing_replacement",
+      "base": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "mine": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={120} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "theirs": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={72} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "expect": {
+        "ok": false,
+        "whole": false,
+        "conflicts": [
+          {
+            "key": "code:6",
+            "class": "competing_replacement",
+            "scope": "unit",
+            "settleable": true,
+            "base": "        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>",
+            "mine": "        <text id=\"t1\" x={160} y={120} fontSize={120} color=\"#ffffff\" start={0} end={4}>",
+            "theirs": "        <text id=\"t1\" x={160} y={120} fontSize={72} color=\"#ffffff\" start={0} end={4}>"
+          }
+        ]
+      },
+      "rule": {
+        "live": "mine",
+        "stale": "reject",
+        "liveBody": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={120} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n"
+      }
+    },
+    {
+      "name": "an element deleted on one side and edited on the other",
+      "class": "delete_vs_edit",
+      "base": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "mine": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "theirs": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={320} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "expect": {
+        "ok": false,
+        "whole": false,
+        "conflicts": [
+          {
+            "key": "code:9",
+            "class": "delete_vs_edit",
+            "scope": "unit",
+            "settleable": true,
+            "base": "        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />",
+            "theirs": "        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={320} start={0} end={6} />"
+          }
+        ]
+      },
+      "rule": {
+        "live": "theirs",
+        "stale": "reject",
+        "liveBody": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={320} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n"
+      }
+    },
+    {
+      "name": "an element moved on one side and edited on the other is never kept twice",
+      "class": "reorder_vs_edit",
+      "base": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "mine": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "theirs": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={320} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "expect": {
+        "ok": false,
+        "whole": false,
+        "conflicts": [
+          {
+            "key": "code:9",
+            "class": "delete_vs_edit",
+            "scope": "unit",
+            "settleable": true,
+            "base": "        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />",
+            "theirs": "        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={320} start={0} end={6} />"
+          }
+        ]
+      },
+      "rule": {
+        "live": "reject",
+        "stale": "reject"
+      }
+    },
+    {
+      "name": "Buffy and a person set the same prop: the person wins",
+      "class": "buffy_vs_person",
+      "base": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "mine": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-6} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "theirs": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-18} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "options": {
+        "authors": {
+          "mine": "buffy",
+          "theirs": "person"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "whole": false,
+        "conflicts": [
+          {
+            "key": "code:10",
+            "class": "competing_replacement",
+            "scope": "unit",
+            "settleable": true,
+            "base": "        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />",
+            "mine": "        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-6} />",
+            "theirs": "        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-18} />"
+          }
+        ]
+      },
+      "rule": {
+        "live": "theirs",
+        "stale": "theirs",
+        "liveBody": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-18} />\n      </scene>\n    </stage>\n  )\n}\n"
+      }
+    },
+    {
+      "name": "resolve names the lines and returns the code and what it settled",
+      "class": "competing_replacement",
+      "base": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={96} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "mine": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={120} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "theirs": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={72} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+      "options": {
+        "resolve": {
+          "code:6": "theirs"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "body": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={72} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n",
+        "resolved": [
+          {
+            "key": "code:6",
+            "class": "competing_replacement",
+            "side": "theirs"
+          }
+        ]
+      },
+      "rule": {
+        "live": "mine",
+        "stale": "reject",
+        "liveBody": "export default function Video() {\n  return (\n    <stage>\n      <scene id=\"s1\" width={1920} height={1080} background=\"#101014\">\n        <video id=\"v1\" src=\"intro.mp4\" start={0} end={6} />\n        <text id=\"t1\" x={160} y={120} fontSize={120} color=\"#ffffff\" start={0} end={4}>\n          Launch day\n        </text>\n        <image id=\"i1\" src=\"logo.png\" x={1600} y={60} width={240} start={0} end={6} />\n        <audio id=\"a1\" src=\"music.mp3\" start={0} end={6} volume={-12} />\n      </scene>\n    </stage>\n  )\n}\n"
+      }
+    }
+  ]
+}

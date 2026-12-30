@@ -50,6 +50,22 @@ export interface ThemeReferralAccess {
   accountCreatedAt?: string | null
 }
 
+/**
+ * What the hosted workspace draws, once, when a referred friend activates
+ * (`packages/auth/src/referral-friend-activated.ts`).
+ */
+export type FriendActivatedNotice = {
+  /** The newest unseen friend's first name, or "A friend". */
+  friendName: string
+  /** Further unseen friends folded into this one notice. */
+  others: number
+  /** "1/3 toward custom themes" or "Themes unlocked". */
+  progress: string
+  access: ThemeReferralAccess
+  /** The newest row's time; `seen` stamps every row up to it. */
+  through: string
+}
+
 export interface ThemeReferralPromptResponse {
   show: boolean
   access: ThemeReferralAccess

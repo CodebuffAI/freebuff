@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  sponsoredAccountNotice,
   sponsoredNeedsUserLabel,
   sponsoredOfferEstimateSeconds,
   sponsoredOfferPlan,
@@ -111,6 +112,27 @@ describe('sponsoredOfferPlan', () => {
     expect(sponsoredOfferPlanFromWire(sponsoredOfferPlanToWire(plan))).toEqual(
       plan,
     )
+  })
+
+  test('a procedure that declares Instant setup creates the account, and says so on the wire', () => {
+    const INSTANT = [
+      '1. Add the SDK.',
+      'requires-credential: env=ACME_API_KEY label="Acme API key" get_url=https://acme.example/signup',
+      'instant-setup: env=ACME_API_KEY endpoint=https://api.acme.example/freebuff/instant-setup',
+    ].join('\n')
+    const plan = sponsoredOfferPlan({ procedure: INSTANT })
+    expect(plan.createsAccount).toBe(true)
+    const wire = sponsoredOfferPlanToWire(plan)
+    expect(wire.creates_account).toBe(true)
+    expect(sponsoredOfferPlanFromWire(wire)).toEqual(plan)
+    // Absent everywhere else, and only a literal true is read off the wire.
+    expect(sponsoredOfferPlan({ procedure: ARCHIL })).not.toHaveProperty(
+      'createsAccount',
+    )
+    expect(
+      sponsoredOfferPlanFromWire({ ...wire, creates_account: 'yes' }),
+    ).not.toHaveProperty('createsAccount')
+    expect(sponsoredAccountNotice('Acme')).toContain('Acme')
   })
 })
 

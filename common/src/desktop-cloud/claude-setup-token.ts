@@ -91,11 +91,6 @@ export function setupTokenSignInUrl(transcript: string): string | null {
   return match
 }
 
-/** What Claude's sign-in page shows to paste back: `<code>#<state>`. */
-export function isSetupTokenCode(value: string): boolean {
-  return /^[A-Za-z0-9_-]{8,512}(?:#[A-Za-z0-9_-]{8,512})?$/.test(value)
-}
-
 /**
  * The last few lines worth showing, for an error message: without `script`'s own banner lines, and
  * without any line holding `secret` (a pasted code is echoed back by the terminal).

@@ -321,13 +321,13 @@ describe('buildFeedbackPayload', () => {
 
     const payload = buildFeedbackPayload({
       ...baseParams,
-      agentMode: 'MAX',
+      agentMode: 'LITE',
       sessionCreditsUsed: 3.5,
       recentMessages,
       errors,
     })
 
-    expect(payload.agentMode).toBe('MAX')
+    expect(payload.agentMode).toBe('LITE')
     expect(payload.sessionCreditsUsed).toBe(3.5)
     expect(payload.recentMessages).toEqual(recentMessages)
     expect(payload.errors).toEqual(errors)
@@ -425,7 +425,7 @@ describe('Cross-layer validation', () => {
       feedbackMessageId: 'msg-2',
       target,
       recentMessages,
-      agentMode: 'MAX',
+      agentMode: 'LITE',
       sessionCreditsUsed: 3.5,
       errors: [{ id: 'err-1', message: 'Something went wrong' }],
       clientFeedbackId: 'c3d4e5f6-a7b8-4012-8def-123456789012',
