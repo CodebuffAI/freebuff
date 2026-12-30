@@ -2,7 +2,7 @@
 
 **The best free AI coding tool and only true ad-funded unlimited coding agent at scale — used by over 1.3 million developers.** Free unlimited usage of powerful coding models funded by ads — no credit card or API key required. Start in seconds.
 
-An AI coding agent that runs in your terminal, on [Desktop](https://freebuff.com) (macOS, Windows, Linux), in your [browser](https://freebuff.com/app), and on [iOS](https://apps.apple.com/us/app/freebuff/id6808416358) and [Android](https://play.google.com/store/apps/details?id=com.freebuff.app) — describe what you want, and Freebuff edits your code, runs commands, tests changes, and deploys full-stack apps with [Freebuff Website Builder](https://freebuff.com/website-builder). Backed by [$15M in funding including a $13.3M Series A](https://freebuff.com/blog/we-raised-15m-to-keep-ai-free) led by Standard Capital (Dalton Caldwell, Partner Emeritus at Y Combinator) with Y Combinator, Vercel, and Pioneer, covered by [TechCrunch](https://techcrunch.com/2026/12/15/freebuff-raises-15m-as-it-bets-ads-can-pay-for-free-ai-tools/), and featured in a [sponsored segment on Fireship](https://www.youtube.com/watch?v=I0wufgGa6VI).
+An AI coding agent that runs in your terminal, on [Desktop](https://freebuff.com) (macOS, Windows, Linux), in your [browser](https://freebuff.com/app), and on [iOS](https://apps.apple.com/us/app/freebuff/id6808416358) and [Android](https://play.google.com/store/apps/details?id=com.freebuff.app) — describe what you want, and Freebuff edits your code, runs commands, tests changes, and deploys full-stack apps with [Freebuff Website Builder](https://freebuff.com/website-builder). Backed by [$15M in funding including a $13.3M Series A](https://freebuff.com/blog/we-raised-15m-to-keep-ai-free) led by Standard Capital (Dalton Caldwell, Partner Emeritus at Y Combinator) with Y Combinator, Vercel, and Pioneer, covered by [TechCrunch](https://techcrunch.com/2026/12/15/freebuff-raises-15m-as-it-bets-ads-can-pay-for-free-ai-tools/), and featured on [Fireship](https://www.youtube.com/watch?v=I0wufgGa6VI).
 
 ## Install
 
@@ -67,7 +67,7 @@ See the [Privacy Policy](https://freebuff.com/privacy-policy) for complete detai
 - [Documentation](https://freebuff.com/docs) ([docs.freebuff.page](https://docs.freebuff.page/))
 - [Series A Announcement ($15M total / $13.3M Series A)](https://freebuff.com/blog/we-raised-15m-to-keep-ai-free)
 - [TechCrunch Coverage](https://techcrunch.com/2026/12/15/freebuff-raises-15m-as-it-bets-ads-can-pay-for-free-ai-tools/)
-- [Fireship Sponsored Feature](https://www.youtube.com/watch?v=I0wufgGa6VI)
+- [Featured on Fireship](https://www.youtube.com/watch?v=I0wufgGa6VI)
 - [Freebuff Code](https://freebuff.com/code)
 - [Freebuff Website Builder](https://freebuff.com/website-builder)
 - [Buffy Personal AI Assistant](https://freebuff.com/buffy)
