@@ -358,7 +358,7 @@ export const AGENTIC_OFFER_NONE_REASONS = [
   'ineligible_client',
   /**
    * No price tier for this request's geo. Named for its original meaning
-   * (outside Tier 1); since COD-665 (2026-09-25) Tier 2 is served at $1, so
+   * (outside Tier 1); since COD-665 (2026-09-25) Tier 2 is eligible, so
    * this now answers only an UNRESOLVED country. Kept, not renamed: the enum
    * is closed and dashboards group by it.
    */

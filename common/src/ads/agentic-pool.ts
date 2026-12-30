@@ -31,9 +31,3 @@ export const AGENTIC_POOL_CLIENT_VERSION = 1
 
 /** US list price for new agentic campaigns. Existing campaigns store their own price. */
 export const DEFAULT_AGENTIC_CPC_CENTS = 450
-
-/**
- * Final ceiling for the limited-access ad tier (country tier 4). Applied
- * after country pricing. It stays independent of the new-campaign default.
- */
-export const AGENTIC_TIER2_ACCEPT_PRICE_CENTS = 300
