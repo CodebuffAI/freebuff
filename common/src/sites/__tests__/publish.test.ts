@@ -101,29 +101,38 @@ function fakeSites(
 }
 
 test('a published Next.js environment can fail at runtime after a successful receipt', async () => {
-  const run = async (kind: 'next' | 'static', environment: 'production' | 'preview') => {
+  const run = async (
+    kind: 'next' | 'static',
+    environment: 'production' | 'preview',
+    status: 500 | 502 | undefined,
+  ) => {
     const sites = fakeSites({ url: 'https://live.freebuff.site' })
     return readSitePublishStream(sitePublishResponse(async (onEvent) => {
       await publishSite({
         environment,
         tool: sites.tool,
         prepare: async () => prepared({ kind }),
-        nextRootUnavailable: async (url) => url === 'https://live.freebuff.site',
+        nextRootFailure: async (url) =>
+          url === 'https://live.freebuff.site' ? status : undefined,
         onEvent,
       })
     }, new AbortController().signal))
   }
-  const failure = await run('next', 'production')
-  expect(failure).toMatchObject({
-    type: 'error',
-    code: 'runtime_failed',
-    reason: 'next_root_502',
-  })
-  // The upload already committed. An automatic second deployment could
-  // create another site on a first publish.
-  expect(sitePublishAutoFixable(failure)).toBe(false)
-  expect((await run('next', 'preview')).type).toBe('done')
-  expect((await run('static', 'production')).type).toBe('done')
+  for (const environment of ['production', 'preview'] as const) {
+    for (const status of [500, 502] as const) {
+      const failure = await run('next', environment, status)
+      expect(failure).toMatchObject({
+        type: 'error',
+        code: 'runtime_failed',
+        reason: `next_root_${status}`,
+      })
+      // The upload already committed. An automatic second deployment could
+      // create another site on a first publish.
+      expect(sitePublishAutoFixable(failure)).toBe(false)
+    }
+    expect((await run('next', environment, undefined)).type).toBe('done')
+    expect((await run('static', environment, 500)).type).toBe('done')
+  }
 })
 
 test('publishing a new project creates its site, then deploys it with no agent', async () => {

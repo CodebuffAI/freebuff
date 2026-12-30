@@ -555,8 +555,8 @@ export async function publishSite(options: {
   tool: (name: string, args: Record<string, unknown>) => Promise<unknown>
   /** The button can read one resource directly. Tool-only callers still use sites_inspect. */
   read?: (parts: string[]) => Promise<unknown>
-  /** Cloud checks the public root after confirming production publication. */
-  nextRootUnavailable?: (url: string) => Promise<boolean>
+  /** Cloud checks the public root after confirming publication. */
+  nextRootFailure?: (url: string) => Promise<500 | 502 | undefined>
   prepare: () => Promise<SitePreparationResult>
   onEvent: (event: SitePublishEvent) => void
   id?: () => string
@@ -707,16 +707,15 @@ export async function publishSite(options: {
         'The deployment succeeded, but this environment is unpublished. Check Publication in Manage site.',
         'deploy_rejected',
       )
-    if (
-      environment === 'production' &&
-      prepared.kind === 'next' &&
-      (await options.nextRootUnavailable?.(current.url))
-    )
-      return fail(
-        'The site deployed, but the home page repeatedly returned HTTP 502. Check the Next.js server code and production bindings.',
-        'runtime_failed',
-        'next_root_502',
-      )
+    if (prepared.kind === 'next' && options.nextRootFailure) {
+      const status = await options.nextRootFailure(current.url)
+      if (status)
+        return fail(
+          `The site deployed, but the home page repeatedly returned HTTP ${status}. Check the Next.js server code and ${environment} bindings.`,
+          'runtime_failed',
+          `next_root_${status}`,
+        )
+    }
     const event = {
       type: 'done' as const,
       siteId,
