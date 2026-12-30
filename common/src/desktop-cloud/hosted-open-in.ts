@@ -10,7 +10,8 @@ export type HostedOpenTarget = {
   kind: 'editor' | 'terminal' | 'system'
 }
 
-/** Selectors only. Native resolves the project's or chat's folder and never returns it. */
+/** Selectors only. Native resolves the project's or chat's folder and never returns it.
+ * `path` is project-relative, or an image outside the project where the host has `outsideImages`. */
 export type HostedOpenInRequest =
   | { projectId: string; targetId: HostedOpenTargetId }
   | (HostedBrowserScope & { targetId: HostedOpenTargetId; path?: string; line?: number })
@@ -18,6 +19,8 @@ export type HostedOpenInRequest =
 export type HostedOpenInResult = { ok: true; fallback: boolean } | { ok: false; error: string }
 
 export type HostedOpenInHost = {
+  /** The shell opens an image outside the project; builds without this refuse every such path. */
+  outsideImages?: true
   targets(): Promise<HostedOpenTarget[]>
   open(input: HostedOpenInRequest): Promise<HostedOpenInResult>
 }
