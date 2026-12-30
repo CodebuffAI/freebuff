@@ -261,7 +261,9 @@ export function asCostLadderAdminArm(value: unknown): CostLadderAdminArm | null 
  * Ultra. Null keeps the account's own. The plans page and Billing read it
  * (web's subscriptions route), and buying is off while it stands, since
  * checkout acts on the real account. On the `unified` slider it also decides
- * which stops are open; anywhere else it grants nothing.
+ * which stops and which of a plan's own models are open; anywhere else it
+ * grants nothing. `premium_held` and `ultra_held` are the two bought before
+ * the slider, which keep their models.
  */
 export const COST_LADDER_ADMIN_PLANS = [
   'none',
@@ -270,11 +272,34 @@ export const COST_LADDER_ADMIN_PLANS = [
   'pro',
   'premium',
   'ultra',
+  'premium_held',
+  'ultra_held',
 ] as const
 export type CostLadderAdminPlan = (typeof COST_LADDER_ADMIN_PLANS)[number]
 
 export function isCostLadderAdminPlan(value: unknown): value is CostLadderAdminPlan {
   return (COST_LADDER_ADMIN_PLANS as readonly unknown[]).includes(value)
+}
+
+/** The plan a test plan shows as held (null: none), and whether it came from
+ *  before the slider, so it keeps the models it was sold with. */
+export function costLadderAdminHeldPlan(plan: CostLadderAdminPlan): {
+  tierId: 'starter' | 'plus' | 'pro' | 'premium' | 'ultra' | null
+  keepsModels: boolean
+} {
+  switch (plan) {
+    case 'none':
+      return { tierId: null, keepsModels: false }
+    case 'premium':
+    case 'ultra':
+      return { tierId: plan, keepsModels: false }
+    case 'premium_held':
+      return { tierId: 'premium', keepsModels: true }
+    case 'ultra_held':
+      return { tierId: 'ultra', keepsModels: true }
+    default:
+      return { tierId: plan, keepsModels: true }
+  }
 }
 
 export interface CostLadderAdminView {
