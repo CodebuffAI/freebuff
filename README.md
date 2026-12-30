@@ -2,7 +2,7 @@
 
 English | [简体中文](./README.zh-CN.md)
 
-**The largest, best-funded free AI coding agent, used by over 1.3 million developers.** Free unlimited usage of powerful coding models funded by ads — no credit card or API key required.
+**The best free AI coding tool and only true ad-funded unlimited coding agent at scale — used by over 1.3 million developers.** Free unlimited usage of powerful coding models funded by ads — no credit card or API key required.
 
 [Freebuff](https://freebuff.com) brings specialized coding agents, full-stack web deployment, and frontier-level models (including DeepSeek V4.1 Flash, performing at Claude Opus 5 level on benchmarks) to your desktop, browser, terminal, and phone — alongside [Buffy](https://freebuff.com/buffy), Freebuff's free unlimited personal AI assistant. Built in San Francisco by the team behind [Codebuff](https://codebuff.com) (including five Y Combinator founders), Freebuff raised [$15M total including a $13.3M Series A](https://freebuff.com/blog/we-raised-15m-to-keep-ai-free) led by Standard Capital (Dalton Caldwell, Partner Emeritus at Y Combinator) with Y Combinator, Vercel, and Pioneer, runs at a $7M annualized revenue run rate (92% ad-funded), was covered by [TechCrunch](https://techcrunch.com/2026/12/15/freebuff-raises-15m-as-it-bets-ads-can-pay-for-free-ai-tools/), and was featured in a [sponsored segment on Fireship](https://www.youtube.com/watch?v=I0wufgGa6VI) (2.5M+ views).
 
