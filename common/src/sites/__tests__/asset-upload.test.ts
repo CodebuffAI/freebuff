@@ -494,6 +494,19 @@ test('equal read counts can still put a publish over the upload allowance', () =
     [...mixed].sort((a, b) => a.path.localeCompare(b.path)),
   )
 
+  // Filling each 10 MiB read to 16 MiB took 16 uploads. Pairing two
+  // 10 + 2 MiB reads leaves room for the check in the same minute.
+  const clips = Array.from({ length: 42 }, (_, i) => ({
+    path: '/clip/' + i,
+    size: [2, 8, 10][i % 3]! * MiB,
+  }))
+  const paired = siteMissingAssetChunks(Object.freeze(clips))
+  expect(paired.length + 1).toBeLessThanOrEqual(15)
+  expect(paired.flatMap(siteUploadChunks).length).toBeLessThanOrEqual(21)
+  expect(paired.flat().sort((a, b) => a.path.localeCompare(b.path))).toEqual(
+    [...clips].sort((a, b) => a.path.localeCompare(b.path)),
+  )
+
   // Fourteen sets of 3, 6 and 11 MiB took 18 uploads. Filling the paired
   // 6s first leaves seven 11 MiB reads to combine with seven 14 MiB reads.
   const media = Array.from({ length: 42 }, (_, i) => ({

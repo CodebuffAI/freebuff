@@ -254,6 +254,12 @@ export function siteMissingAssetChunks<
     const order = bestFitOrder(ascending)
     if (order) consider(siteUploadChunks(order))
   }
+  // Two full 16 MiB reads cannot share a 25 MiB upload. Try grouping
+  // files in pairs of half an upload before applying the usual read limits.
+  if (best.length > minimum && ascending) {
+    const paired = packSorted(ascending, SITE_UPLOAD_CHUNK_BYTES / 2)
+    consider(siteUploadChunks(paired))
+  }
   return best
 }
 
