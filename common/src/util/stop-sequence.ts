@@ -23,14 +23,18 @@ export class StopSequenceHandler {
     this.buffer += text
     let longestOverlap = ''
 
+    let stopIndex = -1
     for (const stopSequence of this.stopSequences) {
       const index = this.buffer.indexOf(stopSequence)
-      if (index !== -1) {
-        this.finished = true
-        return {
-          text: this.buffer.slice(0, index),
-          endOfStream: true,
-        }
+      if (index !== -1 && (stopIndex === -1 || index < stopIndex)) {
+        stopIndex = index
+      }
+    }
+    if (stopIndex !== -1) {
+      this.finished = true
+      return {
+        text: this.buffer.slice(0, stopIndex),
+        endOfStream: true,
       }
     }
 
