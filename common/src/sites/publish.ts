@@ -555,7 +555,7 @@ export async function publishSite(options: {
   tool: (name: string, args: Record<string, unknown>) => Promise<unknown>
   /** The button can read one resource directly. Tool-only callers still use sites_inspect. */
   read?: (parts: string[]) => Promise<unknown>
-  /** Cloud checks the public root after confirming publication. */
+  /** Check the public root after confirming publication. */
   nextRootFailure?: (url: string) => Promise<500 | 502 | undefined>
   prepare: () => Promise<SitePreparationResult>
   onEvent: (event: SitePublishEvent) => void
