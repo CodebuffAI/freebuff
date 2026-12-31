@@ -70,7 +70,12 @@ export async function exportConversation(
 
     // path.resolve honors absolute paths and `..`, so without this check
     // `/export ../../.zshrc` writes outside the project entirely.
-    if (path.relative(projectRoot, filePath).startsWith('..')) {
+    const relativePath = path.relative(projectRoot, filePath)
+    if (
+      relativePath === '..' ||
+      relativePath.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relativePath)
+    ) {
       return {
         ok: false,
         error: `refusing to write outside the project root (${filePath})`,

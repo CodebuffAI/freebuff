@@ -82,6 +82,18 @@ describe('exportConversation', () => {
     expect(writes).toHaveLength(0)
   })
 
+  test('exports to an in-project filename beginning with two dots', async () => {
+    const { deps, writes } = makeDeps()
+    const result = await exportConversation(
+      [msg('user', { content: 'hi' })],
+      '..notes.md',
+      deps,
+    )
+
+    expect(result).toMatchObject({ ok: true, filePath: '/project/..notes.md' })
+    expect(writes[0].filePath).toBe('/project/..notes.md')
+  })
+
   test('refuses to overwrite an existing file', async () => {
     const { deps, writes } = makeDeps()
     deps.fileExists = () => true
