@@ -1398,9 +1398,11 @@ test.each([
     ? [
         ['pnpm', 'vite build'],
         ['pnpm', 'pnpm exec vite build'],
+        ['pnpm', 'pnpm build:client'],
       ]
     : []),
   ['bun', 'vite build'],
+  ['bun', 'bun build:client'],
   ['npm', 'vite build'],
   ['npm', 'npm exec -- vite build'],
   ['npm', 'npm run build:client'],

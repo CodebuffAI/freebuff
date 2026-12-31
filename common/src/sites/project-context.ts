@@ -19,8 +19,9 @@ export const SITE_VITE_BUILD_SCRIPT = new RegExp(
 // The target can use the same runner as a direct Vite build. It must end
 // at Vite, without flags, another alias or more commands.
 const gate = `(?:${runner}${typeCheck})?`
+// npm requires "run". The other managers also accept the script name directly.
 export const SITE_VITE_BUILD_ALIAS = new RegExp(
-  `^${gate}(?:npm|pnpm|yarn|bun) run (build-only|build:client|build:web)$`,
+  `^${gate}(?:npm run|(?:pnpm|yarn|bun)(?: run)?) (build-only|build:client|build:web)$`,
 )
 export const SITE_VITE_BUILD_TARGET = new RegExp(`^${gate}${runner}vite build$`)
 
