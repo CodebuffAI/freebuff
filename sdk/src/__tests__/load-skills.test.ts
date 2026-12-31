@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import os from 'os'
 import path from 'path'
 
@@ -123,6 +123,40 @@ describe('loadSkills', () => {
     expect(skills['global-claude-skill']?.filePath).toBe(
       path.join(homeDir, '.claude', 'skills', 'global-claude-skill', 'SKILL.md'),
     )
+  })
+
+  test('discovers nested skills without following cycles or entering skill resources', async () => {
+    const skillsRoot = path.join(homeDir, '.agents', 'skills')
+    const groupedRoot = path.join(skillsRoot, 'bundle', 'group')
+    const nestedFile = writeSkill({
+      skillsRoot: groupedRoot,
+      skillDirName: 'nested-skill',
+    })
+    writeSkill({
+      skillsRoot,
+      skillDirName: 'shared-skill',
+      description: 'Flat',
+    })
+    writeSkill({
+      skillsRoot: groupedRoot,
+      skillDirName: 'shared-skill',
+      description: 'Nested duplicate',
+    })
+    writeSkill({
+      skillsRoot: path.join(groupedRoot, 'nested-skill', 'resources'),
+      skillDirName: 'example-skill',
+    })
+    symlinkSync(
+      skillsRoot,
+      path.join(groupedRoot, 'loop'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    )
+
+    const skills = await loadSkills({ cwd: projectDir, includeHomeSkills: true })
+
+    expect(Object.keys(skills).sort()).toEqual(['nested-skill', 'shared-skill'])
+    expect(skills['nested-skill']?.filePath).toBe(nestedFile)
+    expect(skills['shared-skill']?.description).toBe('Flat')
   })
 
   test('loads skills from an explicit skillsPath only', async () => {
