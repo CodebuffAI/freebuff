@@ -537,8 +537,11 @@ export function operationFailureMessage(operation: Operation): string {
   // that is not Next.js is refused however many times it is retried (83 refused
   // deploys from 61 people in the 7 days to 2026-12-15; 33 of them never landed
   // another deploy on that environment, and 29 of those 33 made a new site).
+  // Naming that escape is the point of the last sentence: the binding is kept
+  // for the life of the environment and there is no route to remove it, so a
+  // new environment is the only way to stop being a Next.js app.
   if (result?.error === 'opennext_manifest_required')
-    return 'This environment is set up for a Next.js app, so only a Next.js build deploys to it: `sites_prepare_next` writes the manifest that deploy needs. Retrying a build that is not Next.js is refused the same way.'
+    return 'This environment is set up for a Next.js app, so only a Next.js build deploys to it: `sites_prepare_next` writes the manifest that deploy needs. Retrying a build that is not Next.js is refused the same way, so deploy a site that is no longer Next.js to a new environment instead.'
   // Freebuff's own check refused the content, and it names no reason: the same
   // sentence the Sites client already shows for `site_content_refused`.
   if (result?.error === 'site_content_refused')

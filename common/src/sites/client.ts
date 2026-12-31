@@ -585,7 +585,7 @@ export class SitesClient {
             data.message ?? 'Update Freebuff, then deploy again.',
           sites_busy: 'Sites is busy. Try again shortly.',
           opennext_manifest_required:
-            'This environment uses Next.js caching. Run sites_prepare_next and deploy the OpenNext manifest it writes.',
+            'This environment uses Next.js caching. Run sites_prepare_next and deploy the OpenNext manifest it writes, or deploy to a new environment if this site is no longer a Next.js app.',
           opennext_binding_conflict:
             'An existing resource uses a reserved Next.js binding name. Rename it before deploying Next.js.',
           opennext_cache_missing:
