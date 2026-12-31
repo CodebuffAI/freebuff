@@ -971,11 +971,19 @@ try {
       lines.includes("clean(new URL('../dist/client', import.meta.url).pathname)") ||
       ['dist', 'distDir', 'distRoot'].some(name => lines.includes('const ' + name + ' = ' + dist));
     if (!unsafe) return false;
-    // 117 starters shipped this exact cleanup before #15477–79. Its only
-    // effect was removing dotfiles and maps. Never substitute a custom step.
+    // Before #15477–79 these scripts only stripped dotfiles and source maps.
+    // Other starters also copy Workers or check the bundle. Never skip those.
+    const cleanup = createHash('sha256').update(lines.join('\n')).digest('hex');
+    const cleanupOnly = [
+      '070f9bd655a308fe2db694f00cf3ba59f6822967605595b240ec6856ef5f58f0', // 117 starters
+      '76118b03d0b939512df627c6dc4c2879e4bb082555f576b801f61cf5dd4782f5', // bedwars
+      'efa6c324596221b4d9ac7006adae12293306ff892d42b0661c0c69251c188215', // json-api
+      '3600771bf1300b3026f1089375e5b69c8122e37b6244620aa9cb719aa44eb641', // minicraft-skyward
+      '35b6928772cdb5f213d9b121b26c6bc55c201e02172af00a7bfb6fe2453f4c16', // spokes
+      '5e1b00aba5028692fc76d7e0fe5be2b4f0a671140e47347e9d96b71cd77a7203', // web-app
+    ];
     if (manifestFile !== 'deploy.json' || !has('vite') || scripts.prebuild || scripts.postbuild ||
-        build !== 'vite build && node scripts/postbuild.mjs' ||
-        createHash('sha256').update(lines.join('\n')).digest('hex') !== '070f9bd655a308fe2db694f00cf3ba59f6822967605595b240ec6856ef5f58f0')
+        build !== 'vite build && node scripts/postbuild.mjs' || !cleanupOnly.includes(cleanup))
       throw unsafeCleanup();
     return true;
   };

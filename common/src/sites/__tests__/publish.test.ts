@@ -1158,6 +1158,7 @@ clean(new URL('../dist', import.meta.url).pathname)
       "fs.writeFileSync('dist/client/.env','private')",
     ].join('\n'),
     'My%20Site/dist/keep.map': 'keep',
+    'My%20Site/dist/client/keep.map': 'keep',
   })
   const site = join(root, 'My Site')
   const prepared = await prepareSiteLocally(site)
@@ -1169,6 +1170,14 @@ clean(new URL('../dist', import.meta.url).pathname)
   expect(await readFile(join(site, 'deploy.json'), 'utf8')).toBe(JSON.stringify(manifest))
   expect(await readFile(join(site, 'dist/client/app.js.map'), 'utf8')).toBe('private')
   expect(await readFile(join(root, 'My%20Site/dist/keep.map'), 'utf8')).toBe('keep')
+
+  // The old Bedwars script targeted just the public subdirectory.
+  const clientCleanup = cleanup.replace("'../dist'", "'../dist/client'").replaceAll('\n', '\r\n')
+  await writeFile(join(site, 'scripts/postbuild.mjs'), clientCleanup)
+  const client = await prepareSiteLocally(site)
+  const staged = await bundleSite(site, client.manifestPath!)
+  expect(staged.assets?.map(asset => asset.path)).toEqual(['/index.html'])
+  expect(await readFile(join(root, 'My%20Site/dist/client/keep.map'), 'utf8')).toBe('keep')
 
   await writeFile(join(site, 'scripts/postbuild.mjs'), cleanup + 'process.exit(1)\n')
   const failure = await prepareSiteLocally(site).catch((error: Error) => sitePublishFailureReason(error.message))
