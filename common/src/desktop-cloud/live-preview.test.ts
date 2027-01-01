@@ -5,7 +5,11 @@
  */
 import { expect, test } from 'bun:test'
 
-import { cloudPreviewToolInputs, validCloudPreview } from './live-preview'
+import {
+  cloudPreviewToolInputs,
+  validCloudPreview,
+  type CloudPreviewPart,
+} from './live-preview'
 
 const preview = {
   base: '12',
@@ -33,4 +37,35 @@ test('malformed calls are dropped without touching the parts', () => {
     expect(cloudPreviewToolInputs(malformed)).toEqual([])
   }
   expect(cloudPreviewToolInputs(preview)).toEqual([])
+})
+
+test('reasoning parts keep their agent and previews without one still validate', () => {
+  const parts: CloudPreviewPart[] = [
+    { kind: 'reasoning', text: 'ALPHA line 1', agentId: 'alpha' },
+    { kind: 'reasoning', text: 'BRAVO line 1', agentId: 'bravo' },
+    { kind: 'text', text: 'Done.' },
+  ]
+  expect(validCloudPreview({ ...preview, parts })).toBe(true)
+  expect(validCloudPreview(preview)).toBe(true)
+})
+
+test('a non-string agentId rejects the preview', () => {
+  for (const agentId of [1, null, true, {}, ['alpha']]) {
+    const malformed = {
+      ...preview,
+      parts: [{ kind: 'reasoning', text: 'ALPHA line 1', agentId }],
+    } as never
+    expect(validCloudPreview(malformed)).toBe(false)
+  }
+})
+
+test('malformed parts still reject the preview', () => {
+  for (const parts of [
+    'nope',
+    [{ kind: 'tool', text: 'x' }],
+    [{ kind: 'text', text: 1 }],
+    [{ kind: 'text', text: 'x'.repeat(64 * 1024 + 1) }],
+  ]) {
+    expect(validCloudPreview({ ...preview, parts } as never)).toBe(false)
+  }
 })
