@@ -100,6 +100,11 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     aliases: ['export-chat'],
   },
   {
+    id: 'rename',
+    label: 'rename',
+    description: 'Name this chat: /rename <title>',
+  },
+  {
     id: 'feedback',
     label: 'feedback',
     description: 'Share general feedback about Freebuff',
