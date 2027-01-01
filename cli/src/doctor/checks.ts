@@ -17,6 +17,20 @@ type Fs = Pick<typeof fs, 'existsSync' | 'readdirSync' | 'statSync' | 'readFileS
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 const mb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`
 
+/** A single history file this big can explain an out-of-memory report: opening the chat reads it whole. */
+export const LARGE_HISTORY_FILE_BYTES = 100 * 1024 ** 2
+/** How many of the largest history files the note lists. */
+const LARGEST_HISTORY_FILES = 5
+const sizeText = (bytes: number) => bytes >= 1024 ** 3
+  ? `${(bytes / 1024 ** 3).toFixed(2)} GB`
+  : bytes >= 1024 ** 2 ? `${Math.round(bytes / 1024 ** 2)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
+const lastChanged = (now: number, mtimeMs: number) => {
+  const days = Math.floor(Math.max(0, now - mtimeMs) / 86_400_000)
+  return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`
+}
+/** Human name for the history files known today; anything else falls back to its file name (best effort). */
+const historyFileName = (name: string) => name === 'chat-messages.json' ? 'message log' : name === 'run-state.json' ? 'run state' : name === 'log.jsonl' ? 'log' : name
+
 export function compareVersions(a: string, b: string) {
   const parts = (v: string) => v.split(/[.+-]/).map(n => Number.parseInt(n, 10)).map(n => (Number.isFinite(n) ? n : 0))
   const x = parts(a)
@@ -182,14 +196,25 @@ export function authFindings(input: { configDir: string; platform: string; redac
 
 // ---------------------------------------------------------------- history, crashes, logs
 
-/** Size of local history, newest log tail, and the last fatal crash the CLI recorded. */
-export function historyFindings(input: { configDir: string; now: number; fs?: Fs; maxEntries?: number }): { findings: DoctorFinding[]; newestLog: string | null } {
+/** One of the largest files under the CLI's `projects` folder, named without the user's paths. */
+export type HistoryFile = { label: string; chatId: string | null; name: string; size: number; mtimeMs: number }
+
+/** A history file named as `<chatId>/<file>` (never an absolute path or the project folder name). */
+function historyFileLabel(projects: string, file: string): { label: string; chatId: string | null; name: string } {
+  const parts = path.relative(projects, file).split(path.sep)
+  const chatId = parts[1] === 'chats' && parts.length >= 4 ? parts[2]! : null
+  return { label: chatId ? parts.slice(2).join('/') : parts.slice(1).join('/') || path.basename(file), chatId, name: path.basename(file) }
+}
+
+/** Size of local history, its largest files, newest log tail, and the last fatal crash the CLI recorded. */
+export function historyFindings(input: { configDir: string; now: number; fs?: Fs; maxEntries?: number }): { findings: DoctorFinding[]; newestLog: string | null; largestFiles: HistoryFile[]; largeFile: HistoryFile | null } {
   const files = input.fs ?? fs
   const projects = path.join(input.configDir, 'projects')
   let bytes = 0
   let unreadable = 0
   let newest: { file: string; mtime: number } | null = null
   let seen = 0
+  const largest: HistoryFile[] = []
   const stack = [projects]
   while (stack.length && seen < (input.maxEntries ?? 20_000)) {
     const dir = stack.pop()!
@@ -204,6 +229,11 @@ export function historyFindings(input: { configDir: string; now: number; fs?: Fs
       else {
         bytes += stats.size
         if (name === 'log.jsonl' && (!newest || stats.mtimeMs > newest.mtime)) newest = { file: full, mtime: stats.mtimeMs }
+        if (stats.size > 0 && (largest.length < LARGEST_HISTORY_FILES || stats.size > largest[largest.length - 1]!.size)) {
+          largest.push({ ...historyFileLabel(projects, full), size: stats.size, mtimeMs: stats.mtimeMs })
+          largest.sort((a, b) => b.size - a.size)
+          if (largest.length > LARGEST_HISTORY_FILES) largest.length = LARGEST_HISTORY_FILES
+        }
       }
     }
   }
@@ -213,7 +243,20 @@ export function historyFindings(input: { configDir: string; now: number; fs?: Fs
       'Some saved chats cannot be opened, so `--continue` may not find them.', ['Check that your user owns the CLI\'s config folder.']))
   if (bytes > 2 * 1024 ** 3)
     out.push(finding('history.large', 'info', 'state', `Local history uses ${mb(bytes)}`,
-      'Old chats are kept until you remove them.', ['Delete project folders you no longer need under the CLI\'s `projects` folder.']))
+      largest.length
+        ? `Old chats are kept until you remove them. The largest files: ${largest.map(f => `${f.label} (${sizeText(f.size)}, last changed ${lastChanged(input.now, f.mtimeMs)})`).join(', ')}.`
+        : 'Old chats are kept until you remove them.',
+      ['Delete project folders you no longer need under the CLI\'s `projects` folder.']))
+  const largeFile = largest.find(f => f.size >= LARGE_HISTORY_FILE_BYTES) ?? null
+  if (largeFile) {
+    const where = largeFile.chatId
+      ? `Chat ${largeFile.chatId} has a ${sizeText(largeFile.size)} ${historyFileName(largeFile.name)}, last changed ${lastChanged(input.now, largeFile.mtimeMs)}.`
+      : `${largeFile.label} uses ${sizeText(largeFile.size)}, last changed ${lastChanged(input.now, largeFile.mtimeMs)}.`
+    out.push(finding('history.large-file', 'warning', 'state', `${largeFile.chatId ? 'One chat file' : 'One history file'} uses ${sizeText(largeFile.size)}`,
+      `${where} The CLI reads the whole file into memory when it opens or checkpoints that chat, so a file this large can run it out of memory.`,
+      ['Delete that chat from /history (it removes the chat folder).',
+       `If you need to keep the chat, move its \`${largeFile.name}\` out of the chat folder first.`]))
+  }
   try {
     const crash = JSON.parse(files.readFileSync(path.join(input.configDir, 'last-fatal-crash.json'), 'utf8') as string) as { errorName?: unknown; crashedAt?: unknown; crashedVersion?: unknown }
     const at = typeof crash.crashedAt === 'string' ? Date.parse(crash.crashedAt) : NaN
@@ -222,17 +265,22 @@ export function historyFindings(input: { configDir: string; now: number; fs?: Fs
         `The last run stopped on a fatal error${typeof crash.errorName === 'string' ? ` (${crash.errorName.slice(0, 60)})` : ''}${typeof crash.crashedVersion === 'string' ? ` in version ${crash.crashedVersion.slice(0, 20)}` : ''}.`,
         ['Update to the current version.', 'If it happens again, send this report to support.']))
   } catch { /* no crash recorded */ }
-  return { findings: out, newestLog: newest?.file ?? null }
+  return { findings: out, newestLog: newest?.file ?? null, largestFiles: largest, largeFile }
 }
 
-export function logFindings(file: string | null, files: Fs = fs): DoctorFinding[] {
+export function logFindings(file: string | null, files: Fs = fs, largeFile: HistoryFile | null = null): DoctorFinding[] {
   if (!file) return []
   let text: string
   try {
     const raw = files.readFileSync(file, 'utf8') as string
     text = raw.length > 512 * 1024 ? raw.slice(-512 * 1024) : raw
   } catch { return [] }
-  return logScanFindings(scanLogText(text, COMMON_LOG_SIGNATURES), 'the most recent chat log')
+  const findings = logScanFindings(scanLogText(text, COMMON_LOG_SIGNATURES), 'the most recent chat log')
+  if (largeFile?.chatId) {
+    const oom = findings.find(f => f.id === 'log.out-of-memory')
+    if (oom) oom.detail = `${oom.detail} Chat ${largeFile.chatId} has a ${sizeText(largeFile.size)} ${historyFileName(largeFile.name)}; loading it needs several GB of RAM.`
+  }
+  return findings
 }
 
 // ---------------------------------------------------------------- Node and npm

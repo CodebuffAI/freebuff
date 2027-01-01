@@ -83,7 +83,7 @@ export async function buildDoctorReport(input: {
     { id: 'auth', area: 'auth', run: () => authFindings({ configDir: input.configDir, platform, redact, command: input.packageName }) },
     { id: 'history', area: 'state', run: () => {
       const history = historyFindings({ configDir: input.configDir, now })
-      return [...history.findings, ...logFindings(history.newestLog)]
+      return [...history.findings, ...logFindings(history.newestLog, fs, history.largeFile)]
     } },
     { id: 'config-location', area: 'state', run: () => {
       const provider = syncProviderFor(input.configDir)

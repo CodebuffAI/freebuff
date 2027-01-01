@@ -104,6 +104,51 @@ describe('sign-in and history', () => {
     expect(logs.map(f => f.id)).toEqual(['log.tls-intercepted'])
     expect(JSON.stringify(logs)).not.toContain('secret prompt')
   })
+
+  test('lists the largest history files and flags one over 100 MB', () => {
+    const dir = scratch()
+    const now = Date.UTC(2026, 11, 20, 12)
+    const MB = 1024 ** 2
+    const put = (chatId: string, file: string, bytes: number, daysAgo: number) => {
+      const chat = path.join(dir, 'projects', 'app', 'chats', chatId)
+      fs.mkdirSync(chat, { recursive: true })
+      const full = path.join(chat, file)
+      fs.writeFileSync(full, '')
+      fs.truncateSync(full, bytes)
+      const at = new Date(now - daysAgo * 86_400_000)
+      fs.utimesSync(full, at, at)
+      return full
+    }
+    put('2026-11-01', 'chat-messages.json', 1280 * MB, 3.5)
+    for (let i = 0; i < 6; i++) put(`small-${i}`, 'chat-messages.json', (i + 1) * 50 * MB, 1.5)
+    const history = historyFindings({ configDir: dir, now })
+    expect(history.largeFile).toMatchObject({ chatId: '2026-11-01', name: 'chat-messages.json', size: 1280 * MB })
+    expect(history.largestFiles).toHaveLength(5)
+    expect(history.largestFiles[0]).toMatchObject({ label: '2026-11-01/chat-messages.json', chatId: '2026-11-01', name: 'chat-messages.json' })
+    const flag = history.findings.find(f => f.id === 'history.large-file')!
+    expect(flag.severity).toBe('warning')
+    expect(flag.detail).toContain('Chat 2026-11-01 has a 1.25 GB message log, last changed 3 days ago.')
+    const total = history.findings.find(f => f.id === 'history.large')!
+    expect(total.detail).toContain('2026-11-01/chat-messages.json (1.25 GB, last changed 3 days ago)')
+    expect(total.detail).toContain('last changed yesterday')
+    expect(JSON.stringify(history.findings)).not.toContain(dir)
+  })
+
+  test('an out-of-memory log names the large chat file behind it', () => {
+    const dir = scratch()
+    const now = Date.UTC(2026, 11, 20, 12)
+    const chat = path.join(dir, 'projects', 'app', 'chats', '2026-11-01')
+    fs.mkdirSync(chat, { recursive: true })
+    fs.writeFileSync(path.join(chat, 'log.jsonl'), '{"msg":"JavaScript heap out of memory"}\n')
+    const big = path.join(chat, 'chat-messages.json')
+    fs.writeFileSync(big, '')
+    fs.truncateSync(big, 1280 * 1024 ** 2)
+    const history = historyFindings({ configDir: dir, now })
+    expect(history.largeFile?.chatId).toBe('2026-11-01')
+    const oom = logFindings(history.newestLog, undefined, history.largeFile).find(f => f.id === 'log.out-of-memory')!
+    expect(oom.detail).toContain('Chat 2026-11-01 has a 1.25 GB message log; loading it needs several GB of RAM.')
+    expect(logFindings(history.newestLog).find(f => f.id === 'log.out-of-memory')!.detail).not.toContain('loading it needs several GB')
+  })
 })
 
 describe('command', () => {
