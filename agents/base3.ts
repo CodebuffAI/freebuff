@@ -23,6 +23,7 @@ import {
   WORKSPACE_QUESTION_GUIDANCE,
 } from '@codebuff/common/constants/agent-work-style'
 
+import { buildFreeTeamGuidance, getFreeTeamAgents } from './base3-team'
 import { leanContextGuidance } from './lean-context'
 import {
   gravityIndexGuidance,
@@ -280,6 +281,9 @@ export function createBase3CliRoot(
     compiledModelId?: string
     /** See createBase3. On for CLI roots; the sponsored root turns it off. */
     batching?: boolean
+    /** Explicitly opt this Freebuff CLI root into the free-only team mode.
+     *  Off by default so existing sessions keep their single-agent loop. */
+    team?: boolean
   },
 ): Omit<SecretAgentDefinition, 'id'> {
   const {
@@ -294,6 +298,15 @@ export function createBase3CliRoot(
     compiledModelId: options.compiledModelId,
     batching: options.batching ?? true,
   })
+  const teamEnabled =
+    isFreebuff && options.team === true && !noAskUser && !noWeb
+  const teamAgents = teamEnabled
+    ? getFreeTeamAgents({
+        model,
+        compiledModelId: options.compiledModelId,
+      })
+    : []
+  const teamGuidance = buildFreeTeamGuidance(teamAgents)
 
   const root: Omit<SecretAgentDefinition, 'id'> = {
     ...base3,
@@ -302,7 +315,8 @@ export function createBase3CliRoot(
     // ask-user panel, the followup cards, service discovery, rendered UI and
     // skills; generate_image makes art for the project. (The shipped-agents
     // CI guard checks this toolset by importing the definitions, so it may be
-    // assembled rather than restated.)
+    // assembled rather than restated.) Team mode adds `spawn_agents` and the
+    // free-only spawnable list returned by getFreeTeamAgents.
     toolNames: [
       ...base3.toolNames!,
       'web_search',
@@ -313,9 +327,13 @@ export function createBase3CliRoot(
       'render_ui',
       'skill',
       'generate_image',
+      ...(teamAgents.length > 0 ? (['spawn_agents'] as const) : []),
     ],
+    ...(teamAgents.length > 0
+      ? { spawnableAgents: teamAgents.map((agent) => agent.id) }
+      : {}),
     systemPrompt: `${base3.systemPrompt}
-${extraSystemPrompt ? `${extraSystemPrompt}\n` : ''}${buildCliAppendix({
+${teamGuidance ? `${teamGuidance}\n` : ''}${extraSystemPrompt ? `${extraSystemPrompt}\n` : ''}${buildCliAppendix({
       isFreebuff,
       model: options.modelLabel ?? model,
     })}`,
