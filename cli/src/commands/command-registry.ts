@@ -38,6 +38,7 @@ import { useThemeStore } from '../hooks/use-theme'
 import { LOGIN_WEBSITE_URL } from '../login/constants'
 import { startNewChat } from '../project-files'
 import { useChatStore } from '../state/chat-store'
+import { formatTeamSummary, useTeamStore } from '../state/team-store'
 import { stopActiveRun } from '../utils/active-run'
 import { useFeedbackStore } from '../state/feedback-store'
 import { useLoginStore } from '../state/login-store'
@@ -96,6 +97,7 @@ export type CommandResult = {
   openReviewScreen?: boolean
   openQueuePanel?: boolean
   openTodoPanel?: boolean
+  openAgentsPanel?: boolean
 } | void
 
 export type CommandHandler = (
@@ -200,7 +202,55 @@ const clearInput = (params: RouterParams) => {
 }
 
 export const COMMAND_REGISTRY: CommandDefinition[] = [
-  defineCommand({ name: 'import', handler: handleSetupImport }),
+  defineCommand({
+    name: 'import',
+    handler: handleSetupImport,
+  }),
+  defineCommand({
+    name: 'agents',
+    handler: (params) => {
+      params.saveToHistory(params.inputValue.trim())
+      clearInput(params)
+      return { openAgentsPanel: true }
+    },
+  }),
+  defineCommandWithArgs({
+    name: 'goal',
+    aliases: ['goals'],
+    handler: (params, args) => {
+      const trimmed = args.trim()
+      const team = useTeamStore.getState()
+      let message: string
+      if (!trimmed || trimmed === 'list') {
+        message = formatTeamSummary()
+      } else if (trimmed === 'clear') {
+        team.clearFinished()
+        message = 'Cleared finished agents.'
+      } else if (trimmed.startsWith('done ')) {
+        const goalId = trimmed.slice('done '.length).trim()
+        if (!team.goals.some((goal) => goal.id === goalId)) {
+          message = `Goal not found: ${goalId}`
+        } else {
+          team.completeGoal(goalId)
+          message = `Goal ${goalId} marked done.`
+        }
+      } else if (trimmed.startsWith('cancel ')) {
+        const goalId = trimmed.slice('cancel '.length).trim()
+        if (!team.goals.some((goal) => goal.id === goalId)) {
+          message = `Goal not found: ${goalId}`
+        } else {
+          team.cancelGoal(goalId)
+          message = `Goal ${goalId} cancelled.`
+        }
+      } else {
+        const goal = team.spawnTeamAgent(trimmed)
+        message = `Goal ${goal.id} started with agent ${goal.agentId}. Open /agents to follow it.`
+      }
+      params.setMessages((prev) => [...prev, getSystemMessage(message)])
+      params.saveToHistory(params.inputValue.trim())
+      clearInput(params)
+    },
+  }),
   // The sponsored-proposal channel's controls (COD-376).
   //
   // THE CARD ITSELF BINDS NO BARE KEYS while its menu is closed, so these are

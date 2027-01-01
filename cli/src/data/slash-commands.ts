@@ -75,6 +75,17 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     aliases: ['todos'],
   },
   {
+    id: 'agents',
+    label: 'agents',
+    description: 'View and control the parallel agent team',
+  },
+  {
+    id: 'goal',
+    label: 'goal',
+    description: 'Start an agent on a goal, or list and manage goals',
+    aliases: ['goals'],
+  },
+  {
     id: 'new',
     label: 'new',
     description: 'Clear the conversation history and start a new chat',

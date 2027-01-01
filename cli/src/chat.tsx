@@ -75,6 +75,7 @@ import {
   type SuggestedPromptSelection,
 } from './components/suggested-prompts'
 import { TodoPanel } from './components/todo-panel'
+import { AgentsPanel } from './components/agents-panel'
 import { TopBanner } from './components/top-banner'
 import { useChatRuntime } from './contexts/chat-runtime-context'
 import { getSlashCommandsWithSkills } from './data/slash-commands'
@@ -195,9 +196,11 @@ export const Chat = ({
   const headerRef = useRef<BoxRenderable | null>(null)
   const [isHeaderVisible, setIsHeaderVisible] = useState(true)
   const [todoPanelOpen, setTodoPanelOpen] = useState(false)
+  const [agentsPanelOpen, setAgentsPanelOpen] = useState(false)
   const adReportPrompt = useAdReportPrompt()
   const chatSessionId = useChatStore((state) => state.chatSessionId)
   useEffect(() => setTodoPanelOpen(false), [chatSessionId])
+  useEffect(() => setAgentsPanelOpen(false), [chatSessionId])
 
   // First-time onboarding: show clickable starter prompts until the user
   // submits their first prompt ever (persisted in settings).
@@ -1227,6 +1230,7 @@ export const Chat = ({
       sponsoredProposalMenuOpen
     ) {
       setTodoPanelOpen(false)
+      setAgentsPanelOpen(false)
     }
   }, [
     reviewMode,
@@ -1268,7 +1272,15 @@ export const Chat = ({
           setMessages((prev) => [...prev, getSystemMessage('Nothing queued.')])
       }
 
-      if (result.openTodoPanel) setTodoPanelOpen(true)
+      if (result.openTodoPanel) {
+        setAgentsPanelOpen(false)
+        setTodoPanelOpen(true)
+      }
+
+      if (result.openAgentsPanel) {
+        setTodoPanelOpen(false)
+        setAgentsPanelOpen(true)
+      }
     },
     [
       saveCurrentInput,
@@ -1439,6 +1451,12 @@ export const Chat = ({
 
   const handleCloseTodoPanel = useCallback(() => {
     setTodoPanelOpen(false)
+    setInputFocused(true)
+    inputRef.current?.focus()
+  }, [setInputFocused, inputRef])
+
+  const handleCloseAgentsPanel = useCallback(() => {
+    setAgentsPanelOpen(false)
     setInputFocused(true)
     inputRef.current?.focus()
   }, [setInputFocused, inputRef])
@@ -1829,6 +1847,7 @@ export const Chat = ({
       reviewMode ||
       queuePanelOpen ||
       todoPanelOpen ||
+      agentsPanelOpen ||
       sponsoredProposalMenuOpen ||
       freebuffControlsOpen,
   })
@@ -2034,6 +2053,7 @@ export const Chat = ({
     reviewMode ||
     queuePanelOpen ||
     todoPanelOpen ||
+    agentsPanelOpen ||
     sponsoredProposalMenuOpen ||
     isFreebuffSessionOver ||
     freebuffControlsOpen
@@ -2308,6 +2328,11 @@ export const Chat = ({
           <TodoPanel
             messages={messages}
             onClose={handleCloseTodoPanel}
+            maxVisibleRows={isCompactHeight ? 4 : 8}
+          />
+        ) : agentsPanelOpen && !askUserState && !sponsoredProposalMenuOpen ? (
+          <AgentsPanel
+            onClose={handleCloseAgentsPanel}
             maxVisibleRows={isCompactHeight ? 4 : 8}
           />
         ) : (
