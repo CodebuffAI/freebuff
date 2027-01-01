@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Freebuff — Look & Voice</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0b0d10; --card:#151a21; --line:#26303b; --text:#eef2f6; --muted:#9aa7b4; --accent:#63e6be; --accent2:#ffd166; --danger:#ff6b6b; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; background:radial-gradient(1200px 600px at 50% -10%, #16222b 0%, var(--bg) 55%); color:var(--text); font:16px/1.55 system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
+    main { max-width:680px; margin:0 auto; padding:20px 16px 48px; }
+    header { padding:8px 0 14px; }
+    h1 { font-size:1.45rem; margin:0 0 4px; letter-spacing:-.02em; }
+    header p { margin:0; color:var(--muted); font-size:.92rem; }
+    .card { background:linear-gradient(180deg, rgba(255,255,255,.03), transparent), var(--card); border:1px solid var(--line); border-radius:18px; padding:16px; margin:14px 0; box-shadow:0 12px 30px rgba(0,0,0,.25); }
+    .card h2 { font-size:1.08rem; margin:0 0 4px; display:flex; gap:8px; align-items:center; }
+    .card .hint { color:var(--muted); font-size:.86rem; margin:0 0 12px; }
+    button, .filebtn { appearance:none; border:0; border-radius:12px; padding:13px 16px; font:inherit; font-weight:650; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:48px; text-decoration:none; }
+    button:disabled { opacity:.5; cursor:default; }
+    .primary { background:var(--accent); color:#07231c; width:100%; }
+    .secondary { background:#222c37; color:var(--text); border:1px solid var(--line); width:100%; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; }
+    .row > * { flex:1 1 140px; }
+    input[type=file] { position:absolute; inline-size:1px; block-size:1px; opacity:0; overflow:hidden; }
+    label.filebtn { width:100%; }
+    .preview { margin-top:12px; border-radius:14px; overflow:hidden; border:1px solid var(--line); display:none; }
+    .preview img { display:block; width:100%; max-height:340px; object-fit:contain; background:#06080a; }
+    .out { margin-top:12px; background:#0c1116; border:1px solid var(--line); border-radius:12px; padding:12px; min-height:48px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:.95rem; }
+    .out:empty { display:none; }
+    .ok { color:var(--accent); } .err { color:var(--danger); } .muted { color:var(--muted); }
+    .status { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; font-size:.78rem; }
+    .pill { border:1px solid var(--line); border-radius:999px; padding:4px 10px; color:var(--muted); }
+    .pill.ok { color:var(--accent); border-color:#1f6d5b; } .pill.bad { color:var(--danger); border-color:#703437; }
+    .recording { animation:pulse 1.1s ease-in-out infinite; }
+    @keyframes pulse { 50% { box-shadow:0 0 0 8px rgba(255,107,107,.14); } }
+    select { width:100%; min-height:46px; border-radius:12px; background:#0c1116; color:var(--text); border:1px solid var(--line); padding:0 12px; font:inherit; margin-bottom:10px; }
+    code { direction:ltr; unicode-bidi:embed; background:#0c1116; border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:.86em; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Freebuff — Look &amp; Voice</h1>
+    <p>ارفع صورة أو سجّل صوت من الهاتف. كل شي يبقى محلي على الحاسوب: بلا سحابة وبلا مفتاح.</p>
+  </header>
+
+  <section class="card">
+    <h2>📷 صورة أو لقطة</h2>
+    <p class="hint">صوّر من الكاميرا أو اختر صورة. تنحفظ في مجلد <code>inbox</code>، ومن بعد في الـ CLI اكتب <code>/look photo</code>.</p>
+    <div class="row">
+      <label class="filebtn primary" for="camera">📸 التقط صورة</label>
+      <input id="camera" type="file" accept="image/*" capture="environment">
+      <label class="filebtn secondary" for="gallery">🖼️ اختر من المعرض</label>
+      <input id="gallery" type="file" accept="image/*">
+    </div>
+    <div class="preview" id="imagePreview"><img id="imagePreviewImg" alt=""></div>
+    <div class="out" id="imageOut" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>🎤 صوت → نص</h2>
+    <p class="hint">اختر اللغة، سجّل، وانتظر التفريغ المحلي بـ whisper.cpp. النص يظهر هنا وينسخ بضغطة.</p>
+    <select id="language" aria-label="Language">
+      <option value="auto">اكتشاف تلقائي (auto)</option>
+      <option value="ar">العربية / الدارجة</option>
+      <option value="fr">Français</option>
+      <option value="en">English</option>
+    </select>
+    <button id="recordBtn" class="primary" type="button">🎙️ ابدأ التسجيل</button>
+    <div class="row" style="margin-top:10px">
+      <label class="filebtn secondary" for="audioFile">📁 سجّل بتطبيق الهاتف / ارفع ملف صوت</label>
+      <input id="audioFile" type="file" accept="audio/*" capture>
+    </div>
+    <p class="hint" id="micHint" style="margin:10px 0 0"></p>
+    <div class="out" id="audioOut" aria-live="polite"></div>
+    <div class="row" id="copyRow" style="margin-top:10px; display:none">
+      <button id="copyBtn" class="secondary" type="button">📋 انسخ النص</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>⚙️ حالة الحاسوب</h2>
+    <div class="status" id="status"><span class="pill">جاري الفحص…</span></div>
+  </section>
+</main>
+
+<script>
+  const $ = (id) => document.getElementById(id)
+  const imageOut = $('imageOut')
+  const audioOut = $('audioOut')
+  let lastText = ''
+
+  function setOut(el, text, kind) {
+    el.textContent = text
+    el.className = 'out' + (kind ? ' ' + kind : '')
+  }
+
+  async function uploadImage(file) {
+    if (!file) return
+    $('imagePreview').style.display = 'block'
+    $('imagePreviewImg').src = URL.createObjectURL(file)
+    setOut(imageOut, '⏳ جاري رفع الصورة…')
+    const form = new FormData()
+    form.append('image', file, file.name || 'photo.jpg')
+    try {
+      const response = await fetch('/api/look', { method: 'POST', body: form })
+      const data = await response.json()
+      if (!response.ok || !data.ok) throw new Error(data.error || 'فشل الرفع')
+      setOut(imageOut, '✅ ' + data.message + '\n' + data.path, 'ok')
+    } catch (error) {
+      setOut(imageOut, '❌ ' + error.message, 'err')
+    }
+  }
+
+  $('camera').addEventListener('change', (event) => uploadImage(event.target.files[0]))
+  $('gallery').addEventListener('change', (event) => uploadImage(event.target.files[0]))
+
+  async function uploadAudio(blob, name) {
+    if (!blob) return
+    setOut(audioOut, '⏳ جاري إرسال الصوت وتفريغه محلياً… قد يأخذ شوية.')
+    $('copyRow').style.display = 'none'
+    const form = new FormData()
+    form.append('audio', blob, name || 'voice.webm')
+    form.append('language', $('language').value)
+    try {
+      const response = await fetch('/api/transcribe', { method: 'POST', body: form })
+      const data = await response.json()
+      if (!response.ok || !data.ok) throw new Error(data.error || 'فشل التفريغ')
+      lastText = data.text
+      setOut(audioOut, lastText, 'ok')
+      $('copyRow').style.display = 'flex'
+    } catch (error) {
+      setOut(audioOut, '❌ ' + error.message, 'err')
+    }
+  }
+
+  let recorder = null
+  let chunks = []
+  let recording = false
+
+  async function startRecording() {
+    if (recording) return stopRecording()
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      recorder = new MediaRecorder(stream)
+      chunks = []
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data) }
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop())
+        const type = recorder.mimeType || 'audio/webm'
+        const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'
+        uploadAudio(new Blob(chunks, { type }), 'voice.' + ext)
+      }
+      recorder.start()
+      recording = true
+      $('recordBtn').textContent = '⏹️ وقف التسجيل'
+      $('recordBtn').classList.add('recording')
+    } catch (error) {
+      setOut(audioOut, '❌ تعذّر فتح الميكروفون: ' + error.message + '\nاستعمل زر "سجّل بتطبيق الهاتف / ارفع ملف صوت".', 'err')
+    }
+  }
+
+  function stopRecording() {
+    if (!recording) return
+    recording = false
+    $('recordBtn').textContent = '🎙️ ابدأ التسجيل'
+    $('recordBtn').classList.remove('recording')
+    if (recorder && recorder.state !== 'inactive') recorder.stop()
+  }
+
+  $('recordBtn').addEventListener('click', startRecording)
+  $('audioFile').addEventListener('change', (event) => {
+    const file = event.target.files[0]
+    if (file) uploadAudio(file, file.name)
+  })
+  $('copyBtn').addEventListener('click', async () => {
+    if (!lastText) return
+    try {
+      await navigator.clipboard.writeText(lastText)
+      $('copyBtn').textContent = '✅ تنسخ'
+      setTimeout(() => { $('copyBtn').textContent = '📋 انسخ النص' }, 1500)
+    } catch {
+      const range = document.createRange()
+      range.selectNodeContents(audioOut)
+      const selection = window.getSelection()
+      selection.removeAllRanges()
+      selection.addRange(range)
+    }
+  })
+
+  async function checkStatus() {
+    const box = $('status')
+    try {
+      const response = await fetch('/api/status')
+      const data = await response.json()
+      const items = [
+        ['whisper.cpp', data.whisperCli],
+        ['نموذج whisper', data.whisperModel],
+        ['ffmpeg', data.ffmpeg],
+      ]
+      box.innerHTML = items.map(([name, ok]) =>
+        `<span class="pill ${ok ? 'ok' : 'bad'}">${ok ? '✅' : '❌'} ${name}</span>`
+      ).join('')
+    } catch {
+      box.innerHTML = '<span class="pill bad">❌ تعذّر قراءة الحالة</span>'
+    }
+  }
+
+  const secureMic = window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia
+  if (!secureMic) {
+    $('recordBtn').disabled = true
+    $('micHint').textContent = 'الميكروفون المباشر يحتاج HTTPS أو localhost. على HTTP استعمل زر "سجّل بتطبيق الهاتف / ارفع ملف صوت" — يفتح مسجّل الهاتف مباشرة.'
+  } else {
+    $('micHint').textContent = 'الميكروفون المباشر متاح. اضغط ابدأ التسجيل، ومن بعد وقف التسجيل.'
+  }
+
+  checkStatus()
+</script>
+</body>
+</html>
