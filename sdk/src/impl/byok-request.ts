@@ -83,9 +83,14 @@ const reasoningRejected = new Set<string>()
 const rejectionKey = (connection: Pick<ResolvedByokConnection, 'id' | 'revision'>) =>
   `${connection.id}:${connection.revision}`
 
+/** Parameters a provider refused by name, per connection revision. */
+const unsupportedParametersRejected = new Map<string, Set<string>>()
+const MAX_REJECTED_CONNECTION_REVISIONS = 64
+
 export function clearByokReasoningRejections(): void {
   reasoningRejected.clear()
   replayRejected.clear()
+  unsupportedParametersRejected.clear()
 }
 
 /** Error text that names the field we added, not merely any 400. */
@@ -230,6 +235,136 @@ function stripReasoningEffort(
   if (body.reasoning_effort !== effort) return undefined
   const { reasoning_effort: _effort, ...rest } = body
   return rest
+}
+
+/**
+ * Optional request fields a strict OpenAI-compatible provider may refuse by
+ * name. Only fields with a real provider repro are listed: `stream_options`
+ * (issue #1906) and `max_tokens`/`stop` (Azure OpenAI GPT-5, support 10-21).
+ * Dropping one still leaves a usable request; required fields and fields that
+ * change the request's contract are never dropped.
+ */
+const DROPPABLE_PARAMETERS = new Set(['stream_options', 'max_tokens', 'stop'])
+
+function topLevelParameter(path: string): string | undefined {
+  const cleaned = path.trim().replace(/^['"`]+|['"`]+$/g, '')
+  const withoutBody = cleaned.startsWith('body.') ? cleaned.slice(5) : cleaned
+  return withoutBody.split(/[.[\]]/)[0] || undefined
+}
+
+const UNSUPPORTED_PARAMETER_MESSAGE =
+  /\bunsupported parameter[\s:=]*\\?['"`]?((?:body\.)?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_-]+)*)/i
+
+/**
+ * The top-level request parameter a provider's 400/422 body names as
+ * unsupported, when it is one this module can safely drop — else undefined.
+ * Only the classified name leaves this function; the provider's text never
+ * reaches a user-facing message.
+ */
+export function byokRejectedParameter(errorText: string): string | undefined {
+  const text = errorText.slice(0, 16_384)
+  if (!text) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    parsed = undefined
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const root = parsed as Record<string, unknown>
+    const error =
+      root.error && typeof root.error === 'object' && !Array.isArray(root.error)
+        ? (root.error as Record<string, unknown>)
+        : root
+    const code = typeof error.code === 'string' ? error.code : undefined
+    const param = typeof error.param === 'string' ? error.param : undefined
+    if (code?.toLowerCase() === 'unsupported_parameter' && param) {
+      const name = topLevelParameter(param)
+      if (name && DROPPABLE_PARAMETERS.has(name)) return name
+    }
+    const message =
+      typeof error.message === 'string' ? error.message : undefined
+    if (message) {
+      const match = UNSUPPORTED_PARAMETER_MESSAGE.exec(message)
+      const name = match?.[1] ? topLevelParameter(match[1]) : undefined
+      if (name && DROPPABLE_PARAMETERS.has(name)) return name
+    }
+  }
+  const match = UNSUPPORTED_PARAMETER_MESSAGE.exec(text)
+  const name = match?.[1] ? topLevelParameter(match[1]) : undefined
+  return name && DROPPABLE_PARAMETERS.has(name) ? name : undefined
+}
+
+/**
+ * When a 400/422 says a request parameter is unsupported and names one this
+ * module can safely drop, the same request body without it — else undefined.
+ * The rejection is remembered for the connection revision, so later requests
+ * skip the field too.
+ */
+export function byokUnsupportedParameterRetryBody(
+  connection: ResolvedByokConnection,
+  requestBody: unknown,
+  status: number,
+  errorText: string,
+): string | undefined {
+  if (status !== 400 && status !== 422) return undefined
+  if (typeof requestBody !== 'string') return undefined
+  const parameter = byokRejectedParameter(errorText)
+  if (!parameter) return undefined
+  let body: Record<string, unknown>
+  try {
+    const parsed: unknown = JSON.parse(requestBody)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return undefined
+    body = parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+  if (!(parameter in body)) return undefined
+  const rest = { ...body }
+  delete rest[parameter]
+  const key = rejectionKey(connection)
+  const rejected = unsupportedParametersRejected.get(key) ?? new Set<string>()
+  rejected.add(parameter)
+  unsupportedParametersRejected.delete(key)
+  unsupportedParametersRejected.set(key, rejected)
+  if (unsupportedParametersRejected.size > MAX_REJECTED_CONNECTION_REVISIONS) {
+    const oldest = unsupportedParametersRejected.keys().next().value
+    if (oldest !== undefined) unsupportedParametersRejected.delete(oldest)
+  }
+  return JSON.stringify(rest)
+}
+
+/**
+ * The serialized request body without parameters this connection's provider
+ * rejected earlier, or undefined when there is nothing to drop. The AI SDK
+ * adds `stream_options` after `byokRequestTransform`, so the fetch wrapper
+ * applies remembered rejections to the final body.
+ */
+export function byokStripRejectedParameters(
+  connection: Pick<ResolvedByokConnection, 'id' | 'revision'>,
+  requestBody: unknown,
+): string | undefined {
+  if (typeof requestBody !== 'string') return undefined
+  const rejected = unsupportedParametersRejected.get(rejectionKey(connection))
+  if (!rejected) return undefined
+  let body: Record<string, unknown>
+  try {
+    const parsed: unknown = JSON.parse(requestBody)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+      return undefined
+    body = parsed as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+  let changed = false
+  for (const parameter of rejected) {
+    if (parameter in body) {
+      delete body[parameter]
+      changed = true
+    }
+  }
+  return changed ? JSON.stringify(body) : undefined
 }
 
 /**
