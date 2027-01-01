@@ -10,6 +10,13 @@ import {
   toolXmlName,
 } from '@codebuff/common/tools/constants'
 
+import {
+  createToolCallMarkupFilterState,
+  filterToolCallMarkup,
+} from './tool-call-markup-filter'
+
+import type { ToolCallMarkupFilterState } from './tool-call-markup-filter'
+
 // Use flexible tag matching without requiring specific newlines
 const startToolTag = `<${toolXmlName}>`
 const endToolTag = `</${toolXmlName}>`
@@ -26,6 +33,8 @@ export type StreamParserState = {
   insideToolCall: boolean
   /** Body of the open tool call, joined once its end tag arrives */
   toolCallBody: string[]
+  /** Filter state for leaked non-Codebuff tool-call markup */
+  toolCallMarkupFilter: ToolCallMarkupFilterState
 }
 
 export type ParseResult = {
@@ -43,6 +52,7 @@ export function createStreamParserState(): StreamParserState {
     buffer: '',
     insideToolCall: false,
     toolCallBody: [],
+    toolCallMarkupFilter: createToolCallMarkupFilterState(),
   }
 }
 
@@ -117,7 +127,20 @@ export function parseStreamChunk(
     }
   }
 
-  return { filteredText, toolCalls }
+  return {
+    filteredText: filterToolCallMarkup(
+      filteredText,
+      state.toolCallMarkupFilter,
+    ),
+    toolCalls,
+  }
+}
+
+/**
+ * Releases or drops text held back at the end of the stream.
+ */
+export function flushStreamParser(state: StreamParserState): string {
+  return filterToolCallMarkup('', state.toolCallMarkupFilter, true)
 }
 
 /**

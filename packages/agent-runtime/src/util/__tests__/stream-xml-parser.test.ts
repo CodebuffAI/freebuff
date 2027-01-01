@@ -268,6 +268,31 @@ Thinking about the task...
         { toolName: 'write_file', input: { content } },
       ])
     })
+
+    it('filters a foreign tool-call XML block instead of leaking it as text', () => {
+      const fullText = [
+        'Answer text.',
+        '<tool_calls>',
+        '<invoke name="example_tool">',
+        '<parameter name="value">123</parameter>',
+        '</invoke>',
+        '</tool_calls>',
+      ].join('\n')
+
+      expect(streamInChunks(fullText, 1).text).toBe('Answer text.\n')
+      expect(streamInChunks(fullText, 3).text).toBe('Answer text.\n')
+      expect(streamInChunks(fullText, 7).toolCalls).toEqual([])
+    })
+
+    it('filters stray closing control tags from a reply', () => {
+      const state = createStreamParserState()
+      const result = parseStreamChunk(
+        'Answer text.</parameter></invoke></tool_calls>',
+        state,
+      )
+
+      expect(result.filteredText).toBe('Answer text.')
+    })
   })
 })
 

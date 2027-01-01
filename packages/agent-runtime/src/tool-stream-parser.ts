@@ -1,5 +1,6 @@
 import {
   createStreamParserState,
+  flushStreamParser,
   parseStreamChunk,
 } from './util/stream-xml-parser'
 
@@ -107,6 +108,14 @@ export async function* processStreamWithTools(params: {
     chunk: StreamChunk | undefined,
   ): AsyncGenerator<StreamChunk> {
     if (chunk === undefined) {
+      const trailingText = flushStreamParser(xmlParserState)
+      if (trailingText) {
+        buffer += trailingText
+        yield {
+          type: 'text',
+          text: trailingText,
+        }
+      }
       await flush()
       streamCompleted = true
       return
