@@ -272,6 +272,24 @@ export const getFreebuffSupersededReason = (
   return 'taken_over'
 }
 
+/**
+ * The server closed the hour before this request started. The same message is
+ * sent as a `session_superseded` run error or thrown. Unlike a takeover or a
+ * refunded purchase, the fix is a fresh session on the same message, so the
+ * CLI can regenerate the turn instead of asking the user to send it again.
+ */
+export const isFreebuffSessionClosedError = (error: unknown): boolean => {
+  const details = getCliApiErrorDetails(error)
+  const code = getFreebuffGateCode({
+    error: details.errorCode,
+    statusCode: details.statusCode,
+  })
+  return (
+    code === 'session_superseded' &&
+    getFreebuffSupersededReason(details.message) === 'session_closed'
+  )
+}
+
 /** Appended to the server's refund message: retrying the same model may only
  *  fail again, so name the way out. */
 export const FREEBUFF_REFUNDED_START_HINT =
