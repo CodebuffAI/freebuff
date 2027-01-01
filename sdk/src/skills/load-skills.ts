@@ -42,52 +42,82 @@ function loadSkillFromFile(
 }
 
 /**
- * Discovers skills from a skills directory.
- * Looks for <skillsDir>/<skill-name>/SKILL.md files.
+ * Maximum directory depth searched below a skills directory (the skills
+ * directory itself is depth 0). A flat `<skillsDir>/<name>/SKILL.md` layout is
+ * depth 1, and grouping folders such as `<skillsDir>/Language Tools/<name>/`
+ * add a level per folder. Bounded so unrelated deep trees (node_modules, a
+ * vendored repo) are never walked in full.
+ */
+const MAX_SKILL_SEARCH_DEPTH = 3
+
+/**
+ * Discovers skills from a skills directory, including under grouping folders.
+ * A directory containing SKILL.md is a skill leaf; other directories are
+ * searched for nested skills, up to MAX_SKILL_SEARCH_DEPTH.
+ *
+ * Only skill leaf directory names must be valid skill names. Grouping folder
+ * names are deliberately unconstrained (e.g. "Language Tools").
  */
 function discoverSkillsFromDirectory(
   skillsDir: string,
   verbose: boolean,
 ): SkillsMap {
   const skills: SkillsMap = {}
+  const directories: Array<{ dir: string; depth: number }> = [
+    { dir: skillsDir, depth: 0 },
+  ]
+  const visitedDirectories = new Set<string>()
 
-  let entries: string[]
-  try {
-    entries = fs.readdirSync(skillsDir)
-  } catch {
-    return skills
-  }
-
-  for (const entry of entries) {
-    const skillDir = path.join(skillsDir, entry)
-
-    // Skip non-directories and invalid skill names
+  // Breadth-first traversal preserves shallow-skill precedence when the same
+  // skill is also present under a grouping directory.
+  for (let index = 0; index < directories.length; index++) {
+    const { dir: currentDir, depth } = directories[index]
+    let realPath: string
+    let entries: string[]
     try {
-      const stat = fs.statSync(skillDir)
-      if (!stat.isDirectory()) continue
+      realPath = fs.realpathSync(currentDir)
+      if (visitedDirectories.has(realPath)) continue
+      visitedDirectories.add(realPath)
+      entries = fs.readdirSync(currentDir)
     } catch {
       continue
     }
 
-    if (!isValidSkillName(entry)) {
-      if (verbose) {
-        console.warn(`Skipping invalid skill directory name: ${entry}`)
+    for (const entry of entries) {
+      const skillDir = path.join(currentDir, entry)
+      try {
+        if (!fs.statSync(skillDir).isDirectory()) continue
+      } catch {
+        continue
       }
-      continue
-    }
 
-    const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
+      const skillFilePath = path.join(skillDir, SKILL_FILE_NAME)
+      let hasSkillFile = false
+      try {
+        fs.statSync(skillFilePath)
+        hasSkillFile = true
+      } catch {
+        // A directory without SKILL.md may be a grouping directory.
+      }
 
-    // Check if SKILL.md exists
-    try {
-      fs.statSync(skillFilePath)
-    } catch {
-      continue
-    }
+      if (!hasSkillFile) {
+        if (depth + 1 < MAX_SKILL_SEARCH_DEPTH) {
+          directories.push({ dir: skillDir, depth: depth + 1 })
+        }
+        continue
+      }
 
-    const skill = loadSkillFromFile(skillDir, skillFilePath, verbose)
-    if (skill) {
-      skills[skill.name] = skill
+      if (!isValidSkillName(entry)) {
+        if (verbose) {
+          console.warn(`Skipping invalid skill directory name: ${entry}`)
+        }
+        continue
+      }
+
+      const skill = loadSkillFromFile(skillDir, skillFilePath, verbose)
+      if (skill && !Object.hasOwn(skills, skill.name)) {
+        skills[skill.name] = skill
+      }
     }
   }
 
