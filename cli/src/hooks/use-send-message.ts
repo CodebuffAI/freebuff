@@ -16,7 +16,10 @@ import { useCallback, useEffect, useRef } from 'react'
 import { setCurrentChatId } from '../project-files'
 import { createStreamController } from './stream-state'
 import { useChatStore } from '../state/chat-store'
-import { getFreebuffInstanceId } from './use-freebuff-session'
+import {
+  getFreebuffInstanceId,
+  markFreebuffSessionEnded,
+} from './use-freebuff-session'
 import {
   getSelectedFreebuffReasoningEffort,
   getSelectedFreebuffModel,
@@ -30,6 +33,7 @@ import {
 } from '../utils/byok'
 import { AGENT_MODE_TO_COST_MODE } from '../utils/constants'
 import {
+  isFreebuffSessionClosedError,
   isPromptPolicyRefusal,
   WAKE_TURN_FAILED_MESSAGE,
 } from '../utils/error-handling'
@@ -83,6 +87,7 @@ import {
   drainSteeringMessages as drainSteeringBuffer,
 } from '../utils/steering-buffer'
 import {
+  finalizeQueueState,
   handleRunCompletion,
   handleRunError,
   prepareUserMessage as prepareUserMessageHelper,
@@ -97,6 +102,7 @@ import type { BackgroundWake } from '../utils/background-wake'
 import type { PendingAttachment } from '../types/store'
 import type { ChatMessage } from '../types/chat'
 import type {
+  ResumedSend,
   SendMessageFn,
   SponsoredSend,
 } from '../types/contracts/send-message'
@@ -108,10 +114,11 @@ import {
 } from '@codebuff/sdk'
 
 import type { MessageContent, RunState } from '@codebuff/sdk'
+import type { MultilineInputHandle } from '../components/multiline-input'
 
 
 interface UseSendMessageOptions {
-  inputRef: React.MutableRefObject<any>
+  inputRef: React.MutableRefObject<MultilineInputHandle | null>
   activeSubagentsRef: React.MutableRefObject<Set<string>>
   isChainInProgressRef: React.MutableRefObject<boolean>
   setStreamStatus: (status: StreamStatus) => void
@@ -132,6 +139,7 @@ interface UseSendMessageOptions {
   requeueMessageAtFront?: (message: {
     content: string
     attachments: PendingAttachment[]
+    resume?: ResumedSend
   }) => void
   /** Pause the queue. Used when requeueing an undelivered steering message
    *  after a user interrupt, so the held text doesn't auto-start a new turn
@@ -151,6 +159,9 @@ interface UseSendMessageOptions {
   getClient?: typeof getCodebuffClient
 }
 
+
+/** How many times a closed hour automatically regenerates the same turn. */
+const MAX_SESSION_CLOSED_REGENERATIONS = 2
 
 // Respect bash context, but avoid sending empty prompts when only images are attached.
 const buildPromptWithContext = (
@@ -340,6 +351,7 @@ export const useSendMessage = ({
       attachments,
       sponsored,
       wake,
+      resume,
     }) => {
       // CRITICAL: Set chain in progress immediately (synchronously) before any async work.
       // This ensures the router can detect that we're busy and queue subsequent messages.
@@ -375,6 +387,7 @@ export const useSendMessage = ({
           requeueMessageAtFront?.({
             content,
             attachments: attachments ?? capturePendingAttachments(),
+            ...(resume ? { resume } : {}),
           })
         }
         resetEarlyReturnState({
@@ -584,13 +597,27 @@ export const useSendMessage = ({
         settleSponsored(false)
       }
 
+      // Capture pending attachments before preparation clears them, so a
+      // session-closed regeneration can put the same attachments in the queue.
+      const resolvedAttachments =
+        !sponsored && !wake && !resume
+          ? (attachments ?? capturePendingAttachments())
+          : attachments
+
       // Prepare user message (bash context, images, text attachments, mode divider)
       let userMessageId: string
       let messageContent: MessageContent[] | undefined
       let bashContextForPrompt: string | undefined
       let finalContent: string
 
-      if (sponsored) {
+      if (resume) {
+        // Regeneration of the same user turn: reuse its transcript row and
+        // prepared prompt, without adding a second user bubble.
+        userMessageId = resume.userMessageId
+        messageContent = resume.messageContent
+        bashContextForPrompt = resume.bashContextForPrompt
+        finalContent = resume.finalContent
+      } else if (sponsored) {
         // NO USER BUBBLE: the user did not say this. The anchor row marks
         // where the sponsor's stretch of the conversation begins, and the
         // prompt is ours plus the advertiser's reviewed procedure.
@@ -615,7 +642,7 @@ export const useSendMessage = ({
           const prepared = await prepareUserMessage({
             content,
             postUserMessage,
-            attachments,
+            attachments: resolvedAttachments,
             signal: abortController.signal,
           })
           userMessageId = prepared.userMessageId
@@ -823,6 +850,58 @@ export const useSendMessage = ({
       // called at the start of sendMessage to ensure they happen synchronously
       // before any async work, so the router can correctly detect busy state.
       let actualCredits: number | undefined
+
+      /**
+       * The free hour closed before this request started. Drop the empty reply
+       * shell, keep the user's row, put the turn back at the head of the queue
+       * and request a new session. The queue then regenerates it automatically
+       * once admission succeeds (or shows the normal admission question).
+       */
+      const regenerateAfterSessionClosed = async (): Promise<boolean> => {
+        if (sponsored || shouldUseByok || wake) return false
+        if (abortController.signal.aborted || !runChatIsCurrent()) return false
+        if (hasReceivedContentRef.current) return false
+        const retryCount = (resume?.sessionClosedRetries ?? 0) + 1
+        if (retryCount > MAX_SESSION_CLOSED_REGENERATIONS) return false
+        logger.info(
+          { retryCount },
+          '[send-message] Free session closed; regenerating automatically',
+        )
+        const nextResume: ResumedSend = {
+          userMessageId,
+          messageContent,
+          bashContextForPrompt: bashContextForPrompt ?? '',
+          finalContent,
+          sessionClosedRetries: retryCount,
+        }
+        updater.dispose()
+        timerController.stop('error')
+        setMessages((prev) => prev.filter((msg) => msg.id !== aiMessageId))
+        markFreebuffSessionEnded()
+        requeueMessageAtFront?.({
+          content,
+          attachments: resolvedAttachments ?? [],
+          resume: nextResume,
+        })
+        requestFreebuffChatAdmission()
+        finalizeQueueState({
+          setStreamStatus,
+          setCanProcessQueue,
+          updateChainInProgress,
+          isProcessingQueueRef,
+          isQueuePausedRef,
+          resumeQueue,
+        })
+        await settleCheckpointSave()
+        if (runChatIsCurrent()) {
+          saveChatState(
+            previousRunStateRef.current ?? latestRunStateSnapshot,
+            useChatStore.getState().messages,
+            runChatDir,
+          )
+        }
+        return true
+      }
 
       // Checkpoint the turn to disk immediately so that killing the process
       // (closed terminal, crash) can't lose the user's prompt, then keep the
@@ -1170,6 +1249,16 @@ export const useSendMessage = ({
             'The sponsored task stopped with an error.'
         }
 
+        // A closed free hour before the request started is regenerated on a
+        // fresh session instead of ending the turn with an error banner.
+        if (
+          !abortController.signal.aborted &&
+          runChatIsCurrent() &&
+          isFreebuffSessionClosedError(runState.output)
+        ) {
+          if (await regenerateAfterSessionClosed()) return
+        }
+
         // Only adopt and persist the result while this run's chat is still
         // the active one. After a mid-run chat switch (/new, resuming from
         // /history) the store's messages and run state belong to the new
@@ -1282,6 +1371,13 @@ export const useSendMessage = ({
         // may have started. Uses per-run abortController.signal (not shared
         // streamRefs) so a newer run's reset() can't clear this flag.
         if (!abortController.signal.aborted) {
+          if (
+            runChatIsCurrent() &&
+            isFreebuffSessionClosedError(error) &&
+            (await regenerateAfterSessionClosed())
+          ) {
+            return
+          }
           dropCopiesIfRefused(error)
           handleRunError({
             error,
