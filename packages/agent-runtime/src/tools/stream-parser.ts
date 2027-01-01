@@ -102,13 +102,19 @@ export const FOLLOWUP_SUGGESTION_LIMIT_MESSAGE = `Your previous response was cut
  * response fans out to a few dozen calls at most.
  */
 export const MAX_TOOL_CALLS_PER_RESPONSE = 100
-/** Tools adjacent calls of which run at once, as none changes the workspace; the rest run in order. */
+/** Read-only tools whose adjacent calls run at once; the rest run in order. */
 export const CONCURRENT_READ_TOOLS: ReadonlySet<string> = new Set([
   'read_files',
   'code_search',
   'glob',
   'list_directory',
+  'read_subtree',
+  'read_tool_output',
   'generate_image',
+  'web_search',
+  'read_url',
+  'read_docs',
+  'lookup_agent_info',
 ])
 export const MAX_CONCURRENT_READS = 8
 export const TOOL_CALL_LIMIT_TAG = 'TOOL_CALL_LIMIT'
@@ -204,7 +210,7 @@ export async function processStream(
      *  whether a still-open `<think>` was cut off or was the answer. */
     streamFinishReason?: () => string | undefined
   } & Omit<
-    ExecuteToolCallParams<any>,
+    ExecuteToolCallParams,
     | 'currentAssistantMessages'
     | 'fileProcessingState'
     | 'fromHandleSteps'
