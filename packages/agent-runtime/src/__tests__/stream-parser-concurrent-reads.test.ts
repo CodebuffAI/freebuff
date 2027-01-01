@@ -8,7 +8,11 @@ import { getInitialSessionState } from '@codebuff/common/types/session-state'
 import { describe, expect, it } from 'bun:test'
 
 import { mockFileContext } from './test-utils'
-import { MAX_CONCURRENT_READS, processStream } from '../tools/stream-parser'
+import {
+  CONCURRENT_READ_TOOLS,
+  MAX_CONCURRENT_READS,
+  processStream,
+} from '../tools/stream-parser'
 
 import type { AgentTemplate } from '../templates/types'
 import type { StreamChunk } from '@codebuff/common/types/contracts/llm'
@@ -24,7 +28,12 @@ const template: AgentTemplate = {
   includeMessageHistory: true,
   inheritParentSystemPrompt: false,
   mcpServers: {},
-  toolNames: ['code_search', 'list_directory', 'run_terminal_command'],
+  toolNames: [
+    'code_search',
+    'list_directory',
+    'run_terminal_command',
+    'write_file',
+  ],
   spawnableAgents: [],
   systemPrompt: 'Test system prompt',
   instructionsPrompt: 'Test instructions',
@@ -43,6 +52,18 @@ const terminal = (id: string): StreamChunk => ({
   toolName: 'run_terminal_command',
   input: { command: 'true' },
 })
+const write = (id: string, path: string): StreamChunk => ({
+  type: 'tool-call',
+  toolCallId: id,
+  toolName: 'write_file',
+  input: { path, content: `content ${id}` },
+})
+const listDir = (id: string, path: string): StreamChunk => ({
+  type: 'tool-call',
+  toolCallId: id,
+  toolName: 'list_directory',
+  input: { path },
+})
 
 type Request = { toolName: string; input: { pattern?: string } }
 const nameOf = (request: Request) => request.input.pattern ?? 't'
@@ -50,6 +71,7 @@ const nameOf = (request: Request) => request.input.pattern ?? 't'
 async function run(
   chunks: StreamChunk[],
   requestToolCall: (request: Request) => Promise<void>,
+  requestOptionalFile?: (params: { filePath: string }) => Promise<string | null>,
 ) {
   async function* stream(): AsyncGenerator<
     StreamChunk,
@@ -87,6 +109,7 @@ async function run(
     streamFinishReason: () => 'tool_calls',
     onCostCalculated: async () => {},
     onResponseChunk: () => {},
+    requestOptionalFile: requestOptionalFile ?? (async () => null),
     requestToolCall: async (request: Request) => {
       await requestToolCall(request)
       return {
@@ -131,6 +154,72 @@ describe('processStream — concurrent reads', () => {
       'end b',
     ])
     expect(results).toEqual(['a', 't', 'b'])
+  })
+
+  it('writes different files at once, but the same file one after another', async () => {
+    let active = 0
+    let peak = 0
+    await run(
+      [write('a', 'a.txt'), write('b', 'b.txt')],
+      async () => {},
+      async () => {
+        peak = Math.max(peak, ++active)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        active--
+        return null
+      },
+    )
+    expect(peak).toBe(2)
+
+    active = 0
+    peak = 0
+    await run(
+      [write('a', 'a.txt'), write('b', 'a.txt')],
+      async () => {},
+      async () => {
+        peak = Math.max(peak, ++active)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        active--
+        return null
+      },
+    )
+    expect(peak).toBe(1)
+  })
+
+  it('keeps reads and writes of nested paths out of the same concurrent run', async () => {
+    for (const chunks of [
+      [listDir('l', 'src'), write('w', 'src/foo.ts')],
+      [write('w', 'src/foo.ts'), listDir('l', 'src')],
+      [write('a', 'src'), write('b', 'src/foo.ts')],
+      [listDir('l', './src/'), write('w', 'src/sub/../foo.ts')],
+    ]) {
+      let active = 0
+      let peak = 0
+      const track = async () => {
+        active++
+        peak = Math.max(peak, active)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        active--
+      }
+      await run(
+        chunks,
+        async (request) => {
+          // write_file also asks the host to write after its optional-file read;
+          // only count the optional-file step for writes, and the client call
+          // for reads.
+          if (request.toolName !== 'write_file') await track()
+        },
+        async () => {
+          await track()
+          return null
+        },
+      )
+      expect(peak).toBe(1)
+    }
+  })
+
+  it('keeps spawn_agents sequential because subagents can write files', () => {
+    expect(CONCURRENT_READ_TOOLS.has('spawn_agents')).toBe(false)
   })
 
   it('caps how many reads run at once', async () => {
