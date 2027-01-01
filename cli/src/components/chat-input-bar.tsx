@@ -12,6 +12,7 @@ import { InputModeBanner } from './input-mode-banner'
 import { MultilineInput, type MultilineInputHandle } from './multiline-input'
 import { SponsoredAccountPrompt } from './sponsored-account-prompt'
 import { SuggestionMenu, type SuggestionItem } from './suggestion-menu'
+import { useFocusable } from '../focus/focus-react'
 import { useAskUserBridge } from '../hooks/use-ask-user-bridge'
 import { useEvent } from '../hooks/use-event'
 import { getProjectRoot, tryGetProjectRoot } from '../project-files'
@@ -139,6 +140,13 @@ export const ChatInputBar = ({
     !sponsoredAccountAsk &&
     !feedbackMode &&
     !askUserState
+  // The composer is the base chat layer's keyboard owner. A modal
+  // layer above it, such as the ad-report dialog, suspends it without
+  // the composer knowing; terminal focus only stops the cursor.
+  const composer = useFocusable('composer', {
+    enabled: composerVisible,
+    autoFocus: true,
+  })
   React.useEffect(() => {
     if (composerVisible)
       captureCliFunnel(
@@ -427,7 +435,7 @@ export const ChatInputBar = ({
             onTypedText={recordComposerTyped}
             onKeyIntercept={handleKeyIntercept}
             placeholder={effectivePlaceholder}
-            focused={inputFocused && !feedbackMode}
+            focused={composer.isKeyboardOwner && inputFocused}
             maxHeight={compactMaxHeight}
             ref={inputRef}
             cursorPosition={cursorPosition}
@@ -524,7 +532,7 @@ export const ChatInputBar = ({
                 onTypedText={recordComposerTyped}
                 onKeyIntercept={handleKeyIntercept}
                 placeholder={effectivePlaceholder}
-                focused={inputFocused && !feedbackMode}
+                focused={composer.isKeyboardOwner && inputFocused}
                 maxHeight={Math.floor(terminalHeight / 2)}
                 ref={inputRef}
                 cursorPosition={cursorPosition}

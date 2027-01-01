@@ -5,6 +5,11 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from './button'
 import { ClickableTitleBox } from './clickable-title-box'
 import { MultilineInput } from './multiline-input'
+import {
+  FocusLayer,
+  useFocusable,
+  useKeyboardOwner,
+} from '../focus/focus-react'
 import { useTheme } from '../hooks/use-theme'
 import { truncateToSingleLinePreview } from '../utils/agent-display'
 import { clamp } from '../utils/math'
@@ -43,7 +48,13 @@ function windowStart(
   return clamp(selectedIndex - Math.floor(visible / 2), 0, total - visible)
 }
 
-export const QueuePanel: React.FC<QueuePanelProps> = ({
+export const QueuePanel: React.FC<QueuePanelProps> = (props) => (
+  <FocusLayer id="queue" modal>
+    <QueuePanelInner {...props} />
+  </FocusLayer>
+)
+
+const QueuePanelInner: React.FC<QueuePanelProps> = ({
   queuedMessages,
   onEdit,
   onDelete,
@@ -60,6 +71,17 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
     queuedMessages[0]?.id ?? null,
   )
   const [editingId, setEditingId] = useState<string | null>(null)
+  useFocusable('list', {
+    order: 0,
+    enabled: editingId === null,
+    autoFocus: editingId === null,
+  })
+  const queueEditor = useFocusable('editor', {
+    order: 1,
+    enabled: editingId !== null,
+    autoFocus: editingId !== null,
+  })
+  const keyboardOwner = useKeyboardOwner()
   const [draft, setDraft] = useState({ text: '', cursorPosition: 0 })
   const [notice, setNotice] = useState<string | null>(null)
 
@@ -118,6 +140,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
 
   const handleKey = useCallback(
     (key: KeyEvent) => {
+      if (keyboardOwner && keyboardOwner.layerId !== 'queue') return
       const action = resolveQueuePanelAction(key, {
         editing: editingId !== null,
       })
@@ -172,6 +195,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
       queuedMessages,
       selected,
       selectedIndex,
+      keyboardOwner,
     ],
   )
 
@@ -242,7 +266,7 @@ export const QueuePanel: React.FC<QueuePanelProps> = ({
             }
             onSubmit={commitEdit}
             onPaste={pasteIntoDraft}
-            focused
+            focused={queueEditor.isKeyboardOwner}
             maxHeight={5}
           />
         </>

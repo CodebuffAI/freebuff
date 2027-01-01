@@ -5,6 +5,7 @@ import { Button } from './button'
 import { MultilineInput } from './multiline-input'
 import { SelectableList } from './selectable-list'
 import { useSearchableList } from '../hooks/use-searchable-list'
+import { FocusLayer, useFocusable } from '../focus/focus-react'
 import { useTerminalLayout } from '../hooks/use-terminal-layout'
 import { useTheme } from '../hooks/use-theme'
 import {
@@ -36,12 +37,19 @@ interface ChatHistoryScreenProps {
   onNewChat: () => void
 }
 
-export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
+export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = (props) => (
+  <FocusLayer id="chat-history" modal>
+    <ChatHistoryScreenInner {...props} />
+  </FocusLayer>
+)
+
+const ChatHistoryScreenInner: React.FC<ChatHistoryScreenProps> = ({
   onSelectChat,
   onCancel,
   onNewChat,
 }) => {
   const theme = useTheme()
+  const searchInput = useFocusable('search', { autoFocus: true })
   const { terminalWidth, terminalHeight } = useTerminalLayout()
 
   // Layout calculations - use full width
@@ -303,7 +311,7 @@ export const ChatHistoryScreen: React.FC<ChatHistoryScreenProps> = ({
             onPaste={() => {}}
             onKeyIntercept={handleKeyIntercept}
             placeholder="Search chats..."
-            focused={true}
+            focused={searchInput.isKeyboardOwner}
             maxHeight={1}
             minHeight={1}
             cursorPosition={searchQuery.length}

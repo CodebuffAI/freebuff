@@ -8,6 +8,7 @@ import { useKeyboard } from '@opentui/react'
 import React, { useState, useSyncExternalStore } from 'react'
 
 import { Button } from './button'
+import { FocusLayer, useFocusable } from '../focus/focus-react'
 import { MultilineInput } from './multiline-input'
 import {
   adReports,
@@ -23,8 +24,26 @@ export function useAdReportPrompt(registry: AdReportRegistry = adReports) {
   return useSyncExternalStore(registry.subscribe, registry.getPrompt)
 }
 
-/** A private client form: never the composer, history, transcript, or model. */
-export function AdReportPrompt({
+/**
+ * A private client form: never the composer, history, transcript, or
+ * model. Keyboard ownership lives in the KeyboardFocusManager: this
+ * dialog is a modal layer whose explanation field, Submit button, and
+ * Cancel button are its Tab-ordered elements. While sending, every
+ * element is disabled, so the layer has no keyboard owner and keys
+ * cannot fall through to the composer below.
+ */
+export function AdReportPrompt(props: {
+  prompt: ReportPrompt
+  registry?: AdReportRegistry
+}) {
+  return (
+    <FocusLayer id="ad-report" modal tabNavigation>
+      <AdReportForm {...props} />
+    </FocusLayer>
+  )
+}
+
+function AdReportForm({
   prompt,
   registry = adReports,
 }: {
@@ -34,10 +53,16 @@ export function AdReportPrompt({
   const theme = useTheme()
   const [value, setValue] = useState('')
   const [cursor, setCursor] = useState(0)
-  const [field, setField] = useState(0)
   const { status } = prompt
   const busy = status === 'sending'
   const valid = AdReportReasonSchema.safeParse(value).success
+  const explanation = useFocusable('explanation', {
+    order: 0,
+    enabled: !busy,
+    autoFocus: true,
+  })
+  const submitButton = useFocusable('submit', { order: 1, enabled: !busy })
+  const cancelButton = useFocusable('cancel', { order: 2, enabled: !busy })
   const submit = () => {
     if (valid && !busy) void registry.submit(value)
   }
@@ -49,13 +74,12 @@ export function AdReportPrompt({
     } else if (key.ctrl && key.name === 's') {
       key.preventDefault()
       submit()
-    } else if (key.name === 'tab') {
+    } else if (!explanation.isKeyboardOwner && isPlainEnterKey(key)) {
+      // Tab is handled by the focus layer; Enter activates whichever
+      // button currently owns the keyboard.
       key.preventDefault()
-      setField((current) => (current + (key.shift ? 2 : 1)) % 3)
-    } else if (field !== 0 && isPlainEnterKey(key)) {
-      key.preventDefault()
-      if (field === 1) submit()
-      else registry.cancel()
+      if (submitButton.isKeyboardOwner) submit()
+      else if (cancelButton.isKeyboardOwner) registry.cancel()
     }
   })
   const change = ({
@@ -83,7 +107,7 @@ export function AdReportPrompt({
       <text style={{ fg: theme.secondary }}>
         {`Explain the problem (${AD_REPORT_REASON_MIN_LENGTH}–${AD_REPORT_REASON_MAX_LENGTH} characters).`}
       </text>
-      <box onMouseDown={() => setField(0)}>
+      <box onMouseDown={() => explanation.claim()}>
         <MultilineInput
           value={value}
           cursorPosition={cursor}
@@ -101,7 +125,7 @@ export function AdReportPrompt({
           }}
           onPaste={createTextPasteHandler(value, cursor, change)}
           placeholder="What is wrong with this ad?"
-          focused={field === 0 && !busy}
+          focused={explanation.isKeyboardOwner}
           minHeight={3}
           maxHeight={5}
         />
@@ -115,14 +139,24 @@ export function AdReportPrompt({
         </text>
       )}
       <box style={{ flexDirection: 'row', gap: 2 }}>
-        <Button onClick={submit}>
+        <Button
+          onClick={() => {
+            submitButton.claim()
+            submit()
+          }}
+        >
           <text style={{ fg: valid && !busy ? theme.primary : theme.muted }}>
-            {`${field === 1 ? '› ' : ''}[${busy ? 'Sending…' : 'Submit report'}]`}
+            {`${submitButton.isKeyboardOwner ? '› ' : ''}[${busy ? 'Sending…' : 'Submit report'}]`}
           </text>
         </Button>
-        <Button onClick={() => registry.cancel()}>
+        <Button
+          onClick={() => {
+            cancelButton.claim()
+            registry.cancel()
+          }}
+        >
           <text style={{ fg: busy ? theme.muted : theme.secondary }}>
-            {`${field === 2 ? '› ' : ''}[Cancel]`}
+            {`${cancelButton.isKeyboardOwner ? '› ' : ''}[Cancel]`}
           </text>
         </Button>
       </box>

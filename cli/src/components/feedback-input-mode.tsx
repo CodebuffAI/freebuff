@@ -4,6 +4,7 @@ import React, { useRef, useState } from 'react'
 import { Button } from './button'
 import { MultilineInput, type MultilineInputHandle } from './multiline-input'
 import { Separator } from './separator'
+import { useFocusable } from '../focus/focus-react'
 import { useTheme } from '../hooks/use-theme'
 import { useChatStore } from '../state/chat-store'
 import { createTextPasteHandler } from '../utils/strings'
@@ -103,6 +104,14 @@ const FeedbackTextSection: React.FC<FeedbackTextSectionProps> = ({
   isSubmitting = false,
 }) => {
   const inputFocused = useChatStore((state) => state.inputFocused)
+  // The feedback input takes the composer's place in the chat layer
+  // and owns the keyboard while it is mounted. While a submission is
+  // in flight it is disabled, so nobody owns the keyboard; terminal
+  // focus only stops the cursor.
+  const feedbackInput = useFocusable('feedback', {
+    enabled: !isSubmitting,
+    autoFocus: true,
+  })
 
   return (
     <>
@@ -131,7 +140,7 @@ const FeedbackTextSection: React.FC<FeedbackTextSectionProps> = ({
             onCursorChange(cursorPosition)
           })}
           placeholder={placeholder}
-          focused={inputFocused && !isSubmitting}
+          focused={feedbackInput.isKeyboardOwner && inputFocused}
           maxHeight={5}
           minHeight={3}
           ref={inputRef}
