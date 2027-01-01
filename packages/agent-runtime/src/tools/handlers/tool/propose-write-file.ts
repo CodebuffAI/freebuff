@@ -42,7 +42,10 @@ export const handleProposeWriteFile = (async (
   const getProposedOrDiskContent = async (): Promise<string | null> => {
     const proposedContent = getProposedContent(runId, path)
     if (proposedContent !== undefined) {
-      return proposedContent
+      const content = await proposedContent
+      if (content !== null) {
+        return content
+      }
     }
     return requestOptionalFile({ ...params, filePath: path })
   }
