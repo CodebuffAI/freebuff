@@ -48,6 +48,9 @@ export const handleCreatePlan = (async (params: {
     messages: [],
     toolCallId: toolCall.toolCallId,
   }
+  if (!fileProcessingState.promisesByPath[path]) {
+    fileProcessingState.promisesByPath[path] = []
+  }
   fileProcessingState.promisesByPath[path].push(Promise.resolve(change))
   fileProcessingState.allPromises.push(Promise.resolve(change))
 
