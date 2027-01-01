@@ -33,6 +33,9 @@ import {
 } from './prompt-builders'
 import { runBashCommand } from './router'
 import { handleByokCommand } from './byok'
+import { handleLookCommand } from './look'
+import { handleSpeakCommand } from './speak'
+import { handleVoiceCommand } from './voice'
 import { returnToFreebuffLanding } from '../hooks/use-freebuff-session'
 import { useThemeStore } from '../hooks/use-theme'
 import { LOGIN_WEBSITE_URL } from '../login/constants'
@@ -657,6 +660,18 @@ export const COMMAND_REGISTRY: CommandDefinition[] = [
     name: 'byok',
     aliases: ['provider'],
     handler: handleByokCommand,
+  }),
+  defineCommandWithArgs({
+    name: 'look',
+    handler: handleLookCommand,
+  }),
+  defineCommandWithArgs({
+    name: 'voice',
+    handler: handleVoiceCommand,
+  }),
+  defineCommandWithArgs({
+    name: 'speak',
+    handler: handleSpeakCommand,
   }),
   defineCommand({
     name: 'model',
