@@ -91,6 +91,13 @@ describe('log signatures', () => {
     expect(ids).toEqual(expect.arrayContaining(['log.sqlite-corrupt', 'log.git-dubious-ownership', 'log.disk-full', 'log.tls-intercepted', 'log.illegal-instruction', 'log.file-busy']))
     expect(findings.find(f => f.id === 'log.disk-full')!.detail).toContain('Seen 2 times')
     expect(JSON.stringify(findings)).not.toContain('alice')
+
+    const plenty = logScanFindings(scanLogText(log, COMMON_LOG_SIGNATURES), 'the engine log', { diskSpace: 'plenty' })
+    const disk = plenty.find(f => f.id === 'log.disk-full')!
+    expect(disk.severity).toBe('info')
+    expect(disk.title).toBe('The log mentions a full disk')
+    // Only the disk line is downgraded: the other failures in this log stay errors.
+    expect(plenty.some(f => f.id !== 'log.disk-full' && f.severity === 'error')).toBe(true)
   })
 })
 

@@ -10,7 +10,7 @@ import {
   clockFinding, dnsFindings, endpointFindings, environmentFindings, hostsFileEntries, hostsFilePath, hostsFinding,
   inspectTls, probeEndpoint, proxyFindings, readClockSkew, tlsFinding,
 } from '@codebuff/common/doctor/node/network'
-import { architectureFinding, diskFinding, longPathFinding, memoryFinding, syncProviderFor, tempDirFinding, watcherLimitFinding } from '@codebuff/common/doctor/node/system'
+import { architectureFinding, diskFinding, diskFreeBytes, longPathFinding, memoryFinding, syncProviderFor, tempDirFinding, watcherLimitFinding } from '@codebuff/common/doctor/node/system'
 import { gitFolderFinding, gitFolderState, gitInstallFindings, runCommand, type RunCommand } from '@codebuff/common/doctor/node/git'
 import { processTable } from '@codebuff/common/doctor/node/processes'
 
@@ -81,9 +81,10 @@ export async function buildDoctorReport(input: {
     { id: 'leftovers', area: 'install', run: () => leftoverFindings({ configDir: input.configDir, now, isAlive: isPidAlive }) },
     { id: 'node', area: 'install', run: () => nodeFindings({ run, env, platform }) },
     { id: 'auth', area: 'auth', run: () => authFindings({ configDir: input.configDir, platform, redact, command: input.packageName }) },
-    { id: 'history', area: 'state', run: () => {
+    { id: 'history', area: 'state', run: async () => {
       const history = historyFindings({ configDir: input.configDir, now })
-      return [...history.findings, ...logFindings(history.newestLog)]
+      const freeBytes = history.newestLog ? await diskFreeBytes(path.dirname(history.newestLog)) : null
+      return [...history.findings, ...logFindings(history.newestLog, fs, freeBytes)]
     } },
     { id: 'config-location', area: 'state', run: () => {
       const provider = syncProviderFor(input.configDir)
