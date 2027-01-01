@@ -1030,6 +1030,40 @@ describe('loadLocalAgents', () => {
       ).toEqual(['mine'])
       expect(marker in globalThis).toBe(false)
     })
+
+    // Other tools install hook scripts under the shared ~/.agents/hooks;
+    // importing them attached stdin listeners (MaxListenersExceededWarning)
+    // and scheduled process.exit(0) in the CLI.
+    test('skips hooks/', async () => {
+      const marker = '__codebuffHooksImported'
+      const dataListeners = process.stdin.listenerCount('data')
+      const endListeners = process.stdin.listenerCount('end')
+      mkdirSync(path.join(agentsDir, 'hooks'), { recursive: true })
+      writeAgentFile(
+        agentsDir,
+        'a.ts',
+        `export default { id: 'mine', displayName: 'mine', model: '${MODEL_NAME}' }`,
+      )
+      writeAgentFile(
+        path.join(agentsDir, 'hooks'),
+        'gsd-windsurf-pre-command.js',
+        `
+          process.stdin.on('data', () => {})
+          process.stdin.on('end', () => {})
+          globalThis.${marker} = true
+        `,
+      )
+
+      expect(listLocalAgentFiles(agentsDir)).toEqual([
+        path.join(agentsDir, 'a.ts'),
+      ])
+      expect(
+        Object.keys(await loadLocalAgents({ agentsPath: agentsDir })),
+      ).toEqual(['mine'])
+      expect(marker in globalThis).toBe(false)
+      expect(process.stdin.listenerCount('data')).toBe(dataListeners)
+      expect(process.stdin.listenerCount('end')).toBe(endListeners)
+    })
   })
 
   describe('getDefaultAgentDirs', () => {
