@@ -36,6 +36,7 @@ import {
 import { createEventHandlerState } from '../utils/create-event-handler-state'
 import { captureCliFunnel, cliFunnelKey } from '../utils/cli-product-funnel'
 import { createCliRunFunnel } from '../utils/cli-run-funnel'
+import { createTurnUsageAccumulator } from '../utils/turn-usage'
 import { createRunConfig } from '../utils/create-run-config'
 import { getAgentIdForMode } from '../utils/freebuff-agent-selection'
 import {
@@ -823,6 +824,14 @@ export const useSendMessage = ({
       // called at the start of sendMessage to ensure they happen synchronously
       // before any async work, so the router can correctly detect busy state.
       let actualCredits: number | undefined
+      // The turn's tokens, summed as its usage receipts arrive, and the model
+      // it ran on: both land on the reply as `metadata.usage` / `metadata.model`
+      // so chat files carry what usage trackers (ccusage) need. The model is
+      // read once, here, so a pick made mid-run can't relabel this turn. An
+      // own-key turn neither spends Freebuff credits nor runs a Freebuff model,
+      // so it records neither.
+      const turnUsage = createTurnUsageAccumulator()
+      const turnModel = shouldUseByok ? undefined : getSelectedFreebuffModel()
 
       // Checkpoint the turn to disk immediately so that killing the process
       // (closed terminal, crash) can't lose the user's prompt, then keep the
@@ -962,6 +971,11 @@ export const useSendMessage = ({
                 runKills.event(event)
               },
               observeChunk: (chunk) => runFunnel.chunk(chunk),
+              // Only a Freebuff turn's receipts belong in the chat file: an
+              // own-key turn's tokens are not Freebuff usage.
+              ...(shouldUseByok
+                ? {}
+                : { onUsage: (receipt) => turnUsage.add(receipt) }),
               signal: abortController.signal,
               // BYOK never enters the Freebuff free-mode admission or budget path.
               costMode: byok ? 'normal' : AGENT_MODE_TO_COST_MODE[agentMode],
@@ -1242,6 +1256,8 @@ export const useSendMessage = ({
         handleRunCompletion({
           runState,
           actualCredits,
+          usage: turnUsage.get(),
+          model: turnModel,
           timerController,
           updater,
           aiMessageId,

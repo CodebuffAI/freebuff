@@ -43,7 +43,7 @@ import type {
   PendingImageAttachment,
   PendingTextAttachment,
 } from '../../types/store'
-import type { ChatMessage } from '../../types/chat'
+import type { ChatMessage, ChatTurnUsage } from '../../types/chat'
 import type { FreebuffGateErrorKind } from '../../utils/error-handling'
 import type { SendMessageTimerController } from '../../utils/send-message-timer'
 import type { StreamController } from '../stream-state'
@@ -323,6 +323,10 @@ export const setupStreamingContext = (params: {
 export const handleRunCompletion = (params: {
   runState: RunState
   actualCredits: number | undefined
+  /** The turn's summed token usage, when the provider reported any. */
+  usage?: ChatTurnUsage
+  /** Provider model id the turn ran on. */
+  model?: string
   timerController: SendMessageTimerController
   updater: BatchedMessageUpdater
   aiMessageId: string
@@ -345,6 +349,8 @@ export const handleRunCompletion = (params: {
   const {
     runState,
     actualCredits,
+    usage,
+    model,
     timerController,
     updater,
     wasAbortedByUser,
@@ -459,6 +465,13 @@ export const handleRunCompletion = (params: {
   updater.markComplete({
     ...(completionTime && { completionTime }),
     ...(actualCredits !== undefined && { credits: actualCredits }),
+    // Written to chat-messages.json for usage trackers that read it.
+    ...((usage || model) && {
+      metadata: {
+        ...(model && { model }),
+        ...(usage && { usage }),
+      },
+    }),
   })
 }
 

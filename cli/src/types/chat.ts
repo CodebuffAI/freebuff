@@ -223,9 +223,29 @@ export type AgentMessage = {
   subAgentCount?: number
 }
 
+/**
+ * Provider-reported token counts for one assistant turn, summed over its model
+ * requests. Written to `metadata.usage` in chat-messages.json, where usage
+ * trackers (ccusage and others) read it. Cache writes are not in the provider
+ * receipt, so they are absent rather than zero.
+ */
+export type ChatTurnUsage = {
+  inputTokens: number
+  outputTokens: number
+  /** Cached prompt tokens read back on this turn. */
+  cacheReadInputTokens: number
+  totalTokens: number
+  /** Present only when every receipt of the turn reported it. */
+  reasoningOutputTokens?: number
+}
+
 export type ChatMessageMetadata = {
   /** Working directory where a bash command was executed */
   bashCwd?: string
+  /** Provider model id this turn ran on, e.g. `deepseek/deepseek-v4-flash`. */
+  model?: string
+  /** The turn's token usage, for usage trackers that read chat files. */
+  usage?: ChatTurnUsage
   /** UI-only marker for a response created in this process. Restored messages
    * strip it so ads are never fetched retroactively into settled history. */
   allowInlineAds?: boolean
