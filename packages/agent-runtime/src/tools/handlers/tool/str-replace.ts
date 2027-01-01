@@ -41,6 +41,10 @@ export const handleStrReplace = (async (
   } = params
   const { path, replacements } = toolCall.input
 
+  // Wait for the previous call before starting any work: a conflicting read or
+  // write must finish before this edit reads the file or changes it.
+  await previousToolCallFinished
+
   if (!fileProcessingState.promisesByPath[path]) {
     fileProcessingState.promisesByPath[path] = []
   }
@@ -77,8 +81,6 @@ export const handleStrReplace = (async (
 
   fileProcessingState.promisesByPath[path].push(newPromise)
   fileProcessingState.allPromises.push(newPromise)
-
-  await previousToolCallFinished
 
   const strReplaceResult = await newPromise
   const clientToolResult = await postStreamProcessing<'str_replace'>(
