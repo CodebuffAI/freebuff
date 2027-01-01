@@ -223,7 +223,8 @@ test('a large site uploads only the files hosting lacks, then deploys by hash wi
   // Neither the check nor an upload is an operation.
   expect(calls.slice(0, -1).every((call) => call.key === null)).toBe(true)
   const deployment = calls.at(-1)!
-  expect(deployment.key).toBe('request-1234')
+  // The deploy's key carries the body's fingerprint (see scopedIdempotencyKey).
+  expect(deployment.key).toMatch(/^request-1234-[0-9a-f]{12}$/)
   const assets = Object.fromEntries(
     deployment.body.assets.map((asset: { path: string }) => [
       asset.path,

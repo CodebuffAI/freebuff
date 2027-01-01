@@ -588,7 +588,8 @@ describe('a rejected argument says which one', () => {
       )
     expect(await publish()).toEqual({ operation: { id: 'op-2', state: 'succeeded' } })
     expect(keys).toHaveLength(2)
-    expect(keys[0]).toBe(used)
+    // A converging write's key carries its body's fingerprint (see scopedIdempotencyKey).
+    expect(keys[0]).toMatch(new RegExp(`^${used}-[0-9a-f]{12}$`))
     expect(keys[1]).toMatch(/^[0-9a-f-]{36}$/)
 
     // Never a loop: a second conflict is reported.
@@ -616,7 +617,8 @@ describe('a rejected argument says which one', () => {
       fetcher: async (url, init) => {
         const key = new Headers(init.headers).get('Idempotency-Key')
         calls.push({ path: new URL(url).pathname, key })
-        if (key === 'reused-request-1')
+        // A converging write sends `reused-request-1-<fingerprint>`; everything else sends the key itself.
+        if (key?.startsWith('reused-request-1'))
           return Response.json({ error: 'idempotency_conflict' }, { status: 409 })
         return Response.json({ operation: { id: 'op-2', state: 'succeeded' } })
       },
@@ -644,6 +646,44 @@ describe('a rejected argument says which one', () => {
       expect({ path, method, attempts: await attempts(path, method, body) }).toEqual({ path, method, attempts: 1 })
   })
 
+  test('a reused request id over changed deploy contents lands on the first send, and an unchanged body keeps its key', async () => {
+    const site = '11111111-1111-4111-8111-111111111111'
+    const path = `/${site}/environments/preview/deployments`
+    const keys: (string | null)[] = []
+    const client = new SitesClient({
+      getToken: () => 'token',
+      host: 'https://example.invalid',
+      originApp: 'web',
+      fetcher: async (_url, init) => {
+        keys.push(new Headers(init.headers).get('Idempotency-Key'))
+        return Response.json({ operation: { id: 'op-1', state: 'succeeded' } })
+      },
+    })
+    const deploy = (files: unknown) => client.request(path, 'POST', { files }, 'request-1')
+
+    await deploy(['a.html'])
+    // The next change under the same request id used to be refused and re-sent whole.
+    expect(await deploy(['a.html', 'b.html'])).toEqual({ operation: { id: 'op-1', state: 'succeeded' } })
+    expect(keys).toHaveLength(2)
+    expect(new Set(keys).size).toBe(2)
+    for (const key of keys) expect(key).toMatch(/^request-1-[0-9a-f]{12}$/)
+
+    // Publish and unpublish send no body and differ only by method, which is how
+    // Sites tells their operation kinds apart, so they ask under different keys.
+    keys.length = 0
+    const publication = `/${site}/environments/preview/publication`
+    await client.request(publication, 'PUT', undefined, 'request-1')
+    await client.request(publication, 'DELETE', undefined, 'request-1')
+    expect(new Set(keys).size).toBe(2)
+
+    // The same body under the same request id asks under the same key, so Sites replays
+    // it instead of deploying twice.
+    keys.length = 0
+    await deploy(['a.html'])
+    await deploy(['a.html'])
+    expect(new Set(keys).size).toBe(1)
+  })
+
   test('a renewed usage cooldown stays within the caller’s total wait budget', async () => {
     const publish = (seconds: number[], signal?: AbortSignal, mode?: string) => {
       const key = crypto.randomUUID()
@@ -653,7 +693,8 @@ describe('a rejected argument says which one', () => {
         originApp: 'web',
         preMutationRetryDelayMs: 0,
         fetcher: async (_url, init) => {
-          if (new Headers(init.headers).get('Idempotency-Key') !== key)
+          // A converging write sends `<key>-<fingerprint>` (see scopedIdempotencyKey).
+          if (!new Headers(init.headers).get('Idempotency-Key')?.startsWith(key))
             return Response.json({ error: 'unexpected_key' }, { status: 409 })
           const delay = seconds.shift()
           return delay === undefined
@@ -739,7 +780,9 @@ describe('a rejected argument says which one', () => {
       ),
     ).toEqual({ operation: { id: 'op-1', state: 'succeeded' } })
     expect(usageCalls).toBe(2)
-    expect(seenKeys).toEqual([idempotencyKey, idempotencyKey])
+    // One key across both attempts, so the retry replays instead of deploying twice.
+    expect(new Set(seenKeys).size).toBe(1)
+    expect(seenKeys[0]).toMatch(new RegExp(`^${idempotencyKey}-[0-9a-f]{12}$`))
 
     // sites_busy retries up to twice (3 total attempts).
     let busyCalls = 0

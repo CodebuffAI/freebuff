@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod/v4'
 import { gzipOnePass } from '../util/zlib-one-pass'
 import {
@@ -212,6 +212,25 @@ function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
 // Only these writes converge on the state asked for, so running one again under
 // a new key cannot add a second resource. Every other keyed write keeps its refusal.
 const CONVERGING_WRITE_PATH = /\/environments\/[^/]+\/(deployments|publication)$/
+// Agents keep one request id across the next change, so Sites sees that key over
+// a different request, refuses the write (409 idempotency_conflict) before
+// reading it, and the retry below sends the whole deploy a second time under a
+// fresh key. Sites tells two requests apart by the operation kind and the body's
+// hash, so scoping a converging write's key by the same two things makes the key
+// already new when the request is new and the first send lands; an identical
+// request keeps its key and still replays rather than running twice.
+function scopedIdempotencyKey(
+  key: string,
+  method: string,
+  encoded: string | undefined,
+): string {
+  const fingerprint = createHash('sha256')
+    .update(`${method}\n${encoded ?? ''}`)
+    .digest('hex')
+    .slice(0, 12)
+  // The header allows 128 characters: leave room for the fingerprint.
+  return `${key.slice(0, 115)}-${fingerprint}`
+}
 const planSchema = z.object({
   missing: z.array(z.string()),
   inline: z.array(z.string()),
@@ -275,7 +294,6 @@ export class SitesClient {
     const canRetryGet = method === 'GET'
     const retryDelayMs =
       this.options.getRetryDelayMs ?? DEFAULT_GET_RETRY_DELAY_MS
-    let requestKey = idempotencyKey
     let remainingUsageWaitMs = 0
     let encoded: string | undefined
     try {
@@ -285,6 +303,11 @@ export class SitesClient {
         'Could not prepare the Sites request. Check arguments and workspace files.',
       )
     }
+    const firstKey =
+      idempotencyKey !== undefined && CONVERGING_WRITE_PATH.test(path)
+        ? scopedIdempotencyKey(idempotencyKey, method, encoded)
+        : idempotencyKey
+    let requestKey = firstKey
     let compressed =
       method === 'POST' &&
       encoded &&
@@ -416,7 +439,7 @@ export class SitesClient {
         if (
           data.error === 'idempotency_conflict' &&
           idempotencyKey !== undefined &&
-          requestKey === idempotencyKey &&
+          requestKey === firstKey &&
           CONVERGING_WRITE_PATH.test(path) &&
           !signal?.aborted
         ) {
