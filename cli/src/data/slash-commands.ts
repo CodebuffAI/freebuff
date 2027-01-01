@@ -113,7 +113,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   {
     id: 'theme:toggle',
     label: 'theme:toggle',
-    description: 'Between light and dark mode',
+    description: 'Toggle between light and dark mode',
   },
   {
     id: 'byok',
