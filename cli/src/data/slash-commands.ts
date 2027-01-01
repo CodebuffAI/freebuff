@@ -113,13 +113,28 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   {
     id: 'theme:toggle',
     label: 'theme:toggle',
-    description: 'Toggle between light and dark mode',
+    description: 'Between light and dark mode',
   },
   {
     id: 'byok',
     label: 'byok',
     description: 'Manage direct OpenRouter or OpenAI-compatible inference',
     aliases: ['provider'],
+  },
+  {
+    id: 'look',
+    label: 'look',
+    description: 'Attach a screenshot (/look), phone photo (/look photo), or image path',
+  },
+  {
+    id: 'voice',
+    label: 'voice',
+    description: 'Record and transcribe locally with whisper.cpp',
+  },
+  {
+    id: 'speak',
+    label: 'speak',
+    description: 'Read replies aloud with a local voice: /speak on|off|status|<text>',
   },
   {
     id: 'model',

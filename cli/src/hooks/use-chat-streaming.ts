@@ -4,7 +4,7 @@
 
 import { RECONNECTION_MESSAGE_DURATION_MS } from '@codebuff/sdk'
 import { useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useState, useTransition } from 'react'
+import { useCallback, useEffect, useRef, useState, useTransition } from 'react'
 
 import { authQueryKeys } from './use-auth-query'
 import { useConnectionStatus } from './use-connection-status'
@@ -15,6 +15,9 @@ import { useTimeout } from './use-timeout'
 import { useChatRuntime } from '../contexts/chat-runtime-context'
 import { useChatStore } from '../state/chat-store'
 import { setConnectionMonitorBusy } from '../utils/connection-monitor'
+import { getSystemMessage } from '../utils/message-history'
+import { speakText } from '../utils/voice'
+import { loadVoiceSettings } from '../utils/voice/settings'
 import {
   sponsoredTurnHoldsQueue,
   useSponsoredRunStore,
@@ -137,6 +140,39 @@ export function useChatStreaming({
     setConnectionMonitorBusy(isStreaming || isChainInProgress)
     return () => setConnectionMonitorBusy(false)
   }, [isStreaming, isChainInProgress])
+
+  // Read a finished assistant reply aloud when `/speak on` is active. Only the
+  // streaming -> idle edge speaks, so each reply is read once and synthetic
+  // system rows stay silent.
+  const wasStreamingRef = useRef(false)
+  const lastSpokenIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    const wasStreaming = wasStreamingRef.current
+    wasStreamingRef.current = isStreaming
+    if (!wasStreaming || isStreaming || isWaitingForResponse) return
+    if (streamMessageIdRef.current) return
+    if (!loadVoiceSettings().speakEnabled) return
+    const messages = useChatStore.getState().messages
+    const last = [...messages]
+      .reverse()
+      .find(
+        (message) =>
+          message.variant === 'ai' &&
+          !message.id.startsWith('sys-') &&
+          message.content.trim().length > 0,
+      )
+    if (!last || last.id === lastSpokenIdRef.current) return
+    lastSpokenIdRef.current = last.id
+    const result = speakText(last.content, loadVoiceSettings().voiceLanguage ?? 'auto')
+    if (!result.ok) {
+      useChatStore
+        .getState()
+        .setMessages((prev) => [
+          ...prev,
+          getSystemMessage(`🔇 Could not speak the reply: ${result.error}`),
+        ])
+    }
+  }, [isStreaming, isWaitingForResponse, streamMessageIdRef])
 
   // Queue UI
   const {
