@@ -79,6 +79,16 @@ describe('cli/utils/env', () => {
       expect(env.CODEBUFF_CLI_VERSION).toBe('1.0.0')
     })
 
+    test('returns current process.env values for launcher self-path vars', () => {
+      process.env.FREEBUFF_BINARY_PATH = '/cache/freebuff'
+      process.env.FREEBUFF_LOADER_PATH = '/cache/ld-musl-aarch64.so.1'
+      process.env.FREEBUFF_LIBRARY_PATH = '/cache'
+      const env = getCliEnv()
+      expect(env.FREEBUFF_BINARY_PATH).toBe('/cache/freebuff')
+      expect(env.FREEBUFF_LOADER_PATH).toBe('/cache/ld-musl-aarch64.so.1')
+      expect(env.FREEBUFF_LIBRARY_PATH).toBe('/cache')
+    })
+
     test('returns undefined for unset env vars', () => {
       delete process.env.KITTY_WINDOW_ID
       delete process.env.VSCODE_PID

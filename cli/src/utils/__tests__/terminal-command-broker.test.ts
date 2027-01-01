@@ -8,8 +8,8 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from 'fs'
-import type { writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import path from 'path'
 
@@ -20,8 +20,10 @@ import {
 } from '@codebuff/sdk'
 
 import {
+  brokerChildEnv,
   classifyTerminalBrokerFailure,
   createTerminalCommandBroker,
+  defaultBrokerInvocation,
   setTerminalStopsOnSignal,
   isTerminalCommandBrokerInvocation,
   parseProcStat,
@@ -137,6 +139,125 @@ describe('terminal command broker', () => {
     expect(sanitizeWindowsCliVersion('private path/and details')).toBe(
       'unknown',
     )
+  })
+
+  test('broker child env scrubs LD_PRELOAD only under a loader launch', () => {
+    const requestEnv = {
+      PATH: '/bin',
+      LD_PRELOAD: '/cache/libucontext.so.1',
+    }
+    const untouched = brokerChildEnv(requestEnv, {})
+    expect(untouched).toBe(requestEnv)
+    expect(untouched.LD_PRELOAD).toBe('/cache/libucontext.so.1')
+
+    const scrubbed = brokerChildEnv(requestEnv, {
+      FREEBUFF_LOADER_PATH: '/cache/ld-musl-aarch64.so.1',
+    })
+    expect(scrubbed).toEqual({ PATH: '/bin' })
+    expect(scrubbed.LD_PRELOAD).toBeUndefined()
+    expect(requestEnv.LD_PRELOAD).toBe('/cache/libucontext.so.1')
+  })
+
+  test('broker child processes scrub LD_PRELOAD only under a loader launch', async () => {
+    const original = process.env.FREEBUFF_LOADER_PATH
+    const run = async () => {
+      const started = createTestBroker().start({
+        executable: process.execPath,
+        args: [
+          '-e',
+          'process.stdout.write(process.env.LD_PRELOAD ?? "unset")',
+        ],
+        cwd: process.cwd(),
+        env: {
+          PATH: process.env.PATH ?? '',
+          LD_PRELOAD: '/cache/libucontext.so.1',
+        },
+      })
+      let stdout = ''
+      started.stdout.on('data', (data) => (stdout += data))
+      await started.completion
+      return stdout
+    }
+    try {
+      delete process.env.FREEBUFF_LOADER_PATH
+      expect(await run()).toBe('/cache/libucontext.so.1')
+      process.env.FREEBUFF_LOADER_PATH = '/cache/ld-musl-aarch64.so.1'
+      expect(await run()).toBe('unset')
+    } finally {
+      if (original === undefined) delete process.env.FREEBUFF_LOADER_PATH
+      else process.env.FREEBUFF_LOADER_PATH = original
+    }
+  })
+
+  test('dev-mode broker invocation is unchanged by loader env', () => {
+    const entry = path.join(
+      import.meta.dir,
+      '..',
+      '..',
+      'entry.ts',
+    )
+    const dev = defaultBrokerInvocation({}, '/usr/bin/bun')
+    expect(dev).toEqual({
+      executable: '/usr/bin/bun',
+      args: [entry, '--terminal-command-broker'],
+    })
+    expect(
+      defaultBrokerInvocation(
+        {
+          FREEBUFF_BINARY_PATH: '/cache/freebuff',
+          FREEBUFF_LOADER_PATH: '/cache/ld-musl-aarch64.so.1',
+          FREEBUFF_LIBRARY_PATH: '/cache',
+        },
+        '/usr/bin/bun',
+      ),
+    ).toEqual({
+      executable: '/usr/bin/bun',
+      args: [entry, '--terminal-command-broker'],
+    })
+  })
+
+  test('compiled-mode broker invocation uses the loader only under a loader launch', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'codebuff-broker-self-'))
+    const binary = path.join(dir, 'freebuff')
+    const loader = path.join(dir, 'ld-musl-aarch64.so.1')
+    writeFileSync(binary, '')
+    writeFileSync(loader, '')
+    try {
+      const launch = {
+        CODEBUFF_IS_BINARY: 'true',
+        FREEBUFF_BINARY_PATH: binary,
+        FREEBUFF_LIBRARY_PATH: dir,
+      }
+      expect(defaultBrokerInvocation(launch, loader)).toEqual({
+        executable: binary,
+        args: ['--terminal-command-broker'],
+      })
+      expect(
+        defaultBrokerInvocation(
+          { ...launch, FREEBUFF_LOADER_PATH: loader },
+          loader,
+        ),
+      ).toEqual({
+        executable: loader,
+        args: [
+          '--library-path',
+          dir,
+          binary,
+          '--terminal-command-broker',
+        ],
+      })
+      expect(
+        defaultBrokerInvocation(
+          { CODEBUFF_IS_BINARY: 'true', FREEBUFF_LOADER_PATH: loader },
+          loader,
+        ),
+      ).toEqual({
+        executable: loader,
+        args: ['--terminal-command-broker'],
+      })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   test('requires its private environment marker and flag before --', () => {

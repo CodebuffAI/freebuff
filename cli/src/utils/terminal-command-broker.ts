@@ -20,6 +20,7 @@ import type { ChildProcess } from 'child_process'
 
 import { getCliEnv, getSystemProcessEnv } from './env'
 import { trackHelperProcess } from './helper-process-telemetry'
+import { selfInvocation } from './self-path'
 import { reportWindowsTerminalFailure } from './windows-terminal-health'
 
 export const TERMINAL_COMMAND_BROKER_FLAG = '--terminal-command-broker'
@@ -529,6 +530,23 @@ async function readRequest(): Promise<TerminalCommandSpawnRequest> {
   return value
 }
 
+/**
+ * Environment for a shell child started by the broker. Under an ELF-loader
+ * launch (Termux musl) LD_PRELOAD points at the bundled libucontext, which
+ * needs musl libc: leaking it to bionic shell children makes every command
+ * fail to link. Without FREEBUFF_LOADER_PATH the request env is passed
+ * through untouched.
+ */
+export function brokerChildEnv(
+  requestEnv: NodeJS.ProcessEnv,
+  systemEnv: NodeJS.ProcessEnv = getSystemProcessEnv(),
+): NodeJS.ProcessEnv {
+  if (!systemEnv.FREEBUFF_LOADER_PATH) return requestEnv
+  const childEnv = { ...requestEnv }
+  delete childEnv.LD_PRELOAD
+  return childEnv
+}
+
 /** Run inside the detached helper process. It never initializes OpenTUI. */
 export async function serveTerminalCommandBroker(): Promise<void> {
   const stop: { signal?: StopSignal } = {}
@@ -548,7 +566,7 @@ export async function serveTerminalCommandBroker(): Promise<void> {
       if (stop.signal) return { ok: true, exitCode: null }
       const child = spawn(request.executable, request.args, {
         cwd: request.cwd,
-        env: request.env,
+        env: brokerChildEnv(request.env),
         // Commands are non-interactive. Their output is relayed through the
         // broker, while stdin is EOF and no console handle exists to inherit.
         stdio: ['ignore', 'inherit', 'inherit'],
@@ -687,20 +705,32 @@ function isProcessGroupAlive(child: ChildProcess): boolean {
   }
 }
 
-function defaultBrokerInvocation(): {
+export type DefaultBrokerInvocationEnv = {
+  CODEBUFF_IS_BINARY?: string | undefined
+  FREEBUFF_BINARY_PATH?: string | undefined
+  FREEBUFF_LOADER_PATH?: string | undefined
+  FREEBUFF_LIBRARY_PATH?: string | undefined
+}
+
+export function defaultBrokerInvocation(
+  env: DefaultBrokerInvocationEnv = getCliEnv(),
+  execPath: string = process.execPath,
+): {
   executable: string
   args: string[]
 } {
-  return {
-    executable: process.execPath,
-    args:
-      getCliEnv().CODEBUFF_IS_BINARY === 'true'
-        ? [TERMINAL_COMMAND_BROKER_FLAG]
-        : [
-            path.join(import.meta.dir, '..', 'entry.ts'),
-            TERMINAL_COMMAND_BROKER_FLAG,
-          ],
+  if (env.CODEBUFF_IS_BINARY !== 'true') {
+    return {
+      executable: execPath,
+      args: [
+        path.join(import.meta.dir, '..', 'entry.ts'),
+        TERMINAL_COMMAND_BROKER_FLAG,
+      ],
+    }
   }
+  // Loader launches (Termux musl): execPath is the loader, respawn
+  // through it with the real binary (utils/self-path.ts).
+  return selfInvocation([TERMINAL_COMMAND_BROKER_FLAG], env, execPath)
 }
 
 let terminalStopsOnSignal = () => false

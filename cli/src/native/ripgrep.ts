@@ -3,19 +3,27 @@ import path from 'path'
 import { getBundledRgPath } from '@codebuff/sdk'
 
 import { extractRipgrep } from './ripgrep-extraction'
+import { resolveRipgrepSource } from './ripgrep-source'
 import { getConfigDir } from '../utils/config-dir'
 import { getCliEnv } from '../utils/env'
 import { logger } from '../utils/logger'
+import { resolveBinaryDir } from '../utils/self-path'
 
 const getRipgrepPath = async (): Promise<string> => {
   const env = getCliEnv()
+  const source = resolveRipgrepSource(env, resolveBinaryDir(env))
   // In dev mode, use the SDK's bundled ripgrep binary
-  if (!env.CODEBUFF_IS_BINARY) {
+  if (source.kind === 'bundled') {
     return getBundledRgPath()
   }
+  // Compiled mode: a launcher-provided rg (android musl bundle, Nix wrapper)
+  // can actually execute; the embedded glibc rg may not.
+  if (source.kind === 'env') {
+    return source.path
+  }
 
-  // Compiled mode - self-extract the embedded binary to the same directory as the current binary
-  const binaryDir = path.dirname(process.execPath)
+  // Compiled mode - self-extract the embedded binary to the resolved binary's directory
+  const binaryDir = source.binaryDir
   const rgFileName = process.platform === 'win32' ? 'rg.exe' : 'rg'
   const outPath = path.join(binaryDir, rgFileName)
 
