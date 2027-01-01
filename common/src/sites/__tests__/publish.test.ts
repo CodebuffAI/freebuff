@@ -996,6 +996,17 @@ test.skipIf(process.platform === 'win32')('invalid manifest fields and paths out
       JSON.stringify({ ...manifest, ...change }),
       'files_outside_workspace',
     ]),
+    ...[
+      { modules: [{ ...manifest.modules[0], path: './private-detail.js' }] },
+      { modules: [
+        { name: 'other.js', type: 'esm', path: 'worker.js' },
+        { ...manifest.modules[0], path: 'private-detail/server.js' },
+      ] },
+      { assetsDirectory: './private-detail/client' },
+    ].map((change) => [
+      JSON.stringify({ ...manifest, ...change }),
+      'files_not_found',
+    ]),
   ]) {
     await writeFile(file, content)
     const result = await publishSite({

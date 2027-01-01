@@ -752,6 +752,7 @@ export async function publishSite(options: {
         const reason = sitePublishFailureReason(error.message)
         if (
           reason === 'files_asset_bytes' ||
+          reason === 'files_not_found' ||
           reason === 'files_outside_workspace' ||
           reason === 'manifest_invalid'
         )
@@ -1200,8 +1201,8 @@ ${SITE_PUBLISH_ASSET_CHECK}
 
   if (kind === 'manifest') {
     // A first publish can create a site and storage before the bundler
-    // sees these paths. Inspect only the finished root manifest, never its
-    // targets. Leave links, unreadable files and full validation to bundling.
+    // sees these paths. Read only the finished root manifest. Leave links,
+    // unreadable files and full validation to bundling.
     const readManifest = async () => {
       // A staged starter needs the manifest to preserve its Worker. On
       // Windows without O_NOFOLLOW, verify the opened file's identity
@@ -1274,6 +1275,22 @@ ${SITE_PUBLISH_ASSET_CHECK}
       const entries = manifest?.[field];
       if (Array.isArray(entries) && entries.some(entry => outside(entry?.path)))
         throw safeError('Site files must be inside this workspace. Check the paths in the manifest’s ' + field + ' list. Each must point to a build file inside the project.');
+    }
+    if (manifest && !stageStarter) {
+      // A successful build can still leave out the Worker or an entire
+      // output folder. Only lstat a direct child, never walk a manifest
+      // path through a link. Defer anything except a definite ENOENT.
+      const checkOutput = async (path, field) => {
+        if (!path || isAbsolute(path)) return;
+        const child = relative(project, resolve(project, path)).split(sep)[0];
+        if (!child || privateName(child) || child.includes(':')) return;
+        const present = await exists(join(project, child)).catch(() => true);
+        if (!present)
+          throw safeError('Site file not found in this chat workspace. Check ' + field + ' in ' + manifestFile + ' and make sure the build produces that output.');
+      };
+      const entry = manifest.modules.findIndex(m => m.type === 'esm' && m.name === manifest.entrypoint);
+      await checkOutput(manifest.modules[entry].path, 'modules[' + entry + '].path');
+      await checkOutput(manifest.assetsDirectory, 'assetsDirectory');
     }
     let manifestPath = manifestFile;
     if (stageStarter) {
