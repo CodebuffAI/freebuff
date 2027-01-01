@@ -102,15 +102,132 @@ export const FOLLOWUP_SUGGESTION_LIMIT_MESSAGE = `Your previous response was cut
  * response fans out to a few dozen calls at most.
  */
 export const MAX_TOOL_CALLS_PER_RESPONSE = 100
-/** Tools adjacent calls of which run at once, as none changes the workspace; the rest run in order. */
+/** Read-only tools whose adjacent calls run at once with each other and with
+ *  safe edits to other files; the rest run in order. `spawn_agents` stays
+ *  sequential: spawned agents can write files, despite the call being a read
+ *  from the root's point of view. */
 export const CONCURRENT_READ_TOOLS: ReadonlySet<string> = new Set([
   'read_files',
   'code_search',
   'glob',
   'list_directory',
+  'read_subtree',
+  'read_tool_output',
   'generate_image',
+  'web_search',
+  'read_url',
+  'read_docs',
+  'lookup_agent_info',
+])
+/** File-writing tools that may run beside other calls when they touch a
+ *  different path. Writes to the same path, and everything after a tool that
+ *  may touch any path, still run in call order. */
+export const CONCURRENT_WRITE_TOOLS: ReadonlySet<string> = new Set([
+  'write_file',
+  'str_replace',
 ])
 export const MAX_CONCURRENT_READS = 8
+
+type ToolTouchInfo =
+  | { kind: 'none' }
+  | { kind: 'all' }
+  | { kind: 'paths'; paths: string[] }
+
+function normalizeTouchPath(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const raw = value.trim().replace(/\\/g, '/')
+  if (!raw) return null
+  const absolute = raw.startsWith('/')
+  const segments: string[] = []
+  for (const segment of raw.split('/')) {
+    if (!segment || segment === '.') continue
+    if (segment === '..') {
+      if (segments.length > 0 && segments[segments.length - 1] !== '..') {
+        segments.pop()
+      } else if (!absolute) {
+        segments.push('..')
+      }
+      continue
+    }
+    segments.push(segment)
+  }
+  const joined = segments.join('/')
+  if (absolute) return `/${joined}`
+  return joined || '.'
+}
+
+/** Two touched paths conflict when one is the other or lives inside it, so a
+ *  directory listing and a write inside that directory never run together. */
+function isParentPath(path: string): boolean {
+  return path === '..' || path.startsWith('../')
+}
+
+function pathsOverlap(a: string, b: string): boolean {
+  if (a === b) return true
+  if (a === '.') return !isParentPath(b)
+  if (b === '.') return !isParentPath(a)
+  return a.startsWith(`${b}/`) || b.startsWith(`${a}/`)
+}
+
+/** What files a tool call may read or write. `all` is the conservative answer
+ *  for tools whose reach cannot be known from their input. */
+function toolTouchInfo(
+  toolName: string,
+  input: Record<string, unknown> | undefined,
+): ToolTouchInfo {
+  if (!input) return { kind: 'none' }
+  switch (toolName) {
+    case 'write_file': {
+      const path = normalizeTouchPath(input.path)
+      return path ? { kind: 'paths', paths: [path] } : { kind: 'all' }
+    }
+    case 'str_replace': {
+      const edits = Array.isArray(input.edits) ? input.edits : []
+      const paths = edits.flatMap((edit) => {
+        const path = normalizeTouchPath(
+          edit && typeof edit === 'object'
+            ? (edit as Record<string, unknown>).path
+            : undefined,
+        )
+        return path ? [path] : []
+      })
+      const single = normalizeTouchPath(input.path)
+      if (single) paths.push(single)
+      return paths.length > 0 ? { kind: 'paths', paths } : { kind: 'all' }
+    }
+    case 'read_files': {
+      const rawPaths = Array.isArray(input.paths) ? input.paths : []
+      const paths = rawPaths.flatMap((entry) => {
+        const path = normalizeTouchPath(
+          typeof entry === 'string'
+            ? entry
+            : entry && typeof entry === 'object'
+              ? (entry as Record<string, unknown>).path
+              : undefined,
+        )
+        return path ? [path] : []
+      })
+      return paths.length > 0 ? { kind: 'paths', paths } : { kind: 'all' }
+    }
+    case 'read_subtree': {
+      const rawPaths = Array.isArray(input.paths) ? input.paths : []
+      const paths = rawPaths
+        .map((entry) => normalizeTouchPath(entry))
+        .filter((entry): entry is string => Boolean(entry))
+      return paths.length > 0 ? { kind: 'paths', paths } : { kind: 'all' }
+    }
+    case 'list_directory': {
+      const path = normalizeTouchPath(input.path)
+      return path ? { kind: 'paths', paths: [path] } : { kind: 'all' }
+    }
+    case 'glob':
+    case 'code_search':
+    case 'read_tool_output':
+      return { kind: 'all' }
+    default:
+      return { kind: 'none' }
+  }
+}
 export const TOOL_CALL_LIMIT_TAG = 'TOOL_CALL_LIMIT'
 export const TOOL_CALL_LIMIT_MESSAGE = `Your previous response was cut off because it made more than ${MAX_TOOL_CALLS_PER_RESPONSE} tool calls. The first ${MAX_TOOL_CALLS_PER_RESPONSE} ran and their results are above. Do not repeat a call whose result you already have; if more work is needed, make fewer calls per response.`
 
@@ -204,7 +321,7 @@ export async function processStream(
      *  whether a still-open `<think>` was cut off or was the answer. */
     streamFinishReason?: () => string | undefined
   } & Omit<
-    ExecuteToolCallParams<any>,
+    ExecuteToolCallParams,
     | 'currentAssistantMessages'
     | 'fileProcessingState'
     | 'fromHandleSteps'
@@ -318,9 +435,14 @@ export async function processStream(
     agentId: agentState.agentId,
     parentAgentId: agentState.parentId,
   })
-  // What the current run of concurrent reads waits for, and how many it holds.
+  // What the current run of concurrent calls waits for, how many it holds,
+  // and which paths it reads or writes. Reads may overlap each other; writes
+  // may not overlap any read, write or all-path query in the same run.
   let readGate: Promise<void> | null = null
   let readsBehindGate = 0
+  const concurrentGroupReadPaths = new Set<string>()
+  const concurrentGroupWritePaths = new Set<string>()
+  let concurrentGroupReadTouchesAll = false
 
   const fileProcessingState: FileProcessingState = {
     promisesByPath: {},
@@ -465,16 +587,58 @@ export async function processStream(
             : previousToolCallFinished
 
         // A batched response reads many files; adjacent reads run side by side.
-        // Anything else waits for them, and their results keep call order.
-        const concurrentRead =
-          !isXmlMode && isNativeTool && CONCURRENT_READ_TOOLS.has(toolName)
+        // Safe edits to different files join them when their paths are not
+        // nested inside a path touched by the group. A tool whose reach cannot
+        // be narrowed runs after anything that writes; results keep call order.
+        const isWriteTool = CONCURRENT_WRITE_TOOLS.has(toolName)
+        const candidateConcurrent =
+          !isXmlMode &&
+          isNativeTool &&
+          (CONCURRENT_READ_TOOLS.has(toolName) || isWriteTool)
+        const touchInfo = toolTouchInfo(toolName, input)
+        const groupHasWrite = concurrentGroupWritePaths.size > 0
+        const overlapsWrites = (paths: readonly string[]) =>
+          paths.some((path) =>
+            [...concurrentGroupWritePaths].some((written) =>
+              pathsOverlap(path, written),
+            ),
+          )
+        let concurrentRead = candidateConcurrent
+        if (candidateConcurrent && isWriteTool) {
+          concurrentRead =
+            touchInfo.kind === 'paths' &&
+            !concurrentGroupReadTouchesAll &&
+            !overlapsWrites(touchInfo.paths) &&
+            touchInfo.paths.every((path) =>
+              [...concurrentGroupReadPaths].every(
+                (readPath) => !pathsOverlap(path, readPath),
+              ),
+            )
+        } else if (candidateConcurrent) {
+          if (touchInfo.kind === 'all') {
+            concurrentRead = !groupHasWrite
+          } else if (touchInfo.kind === 'paths') {
+            concurrentRead = !overlapsWrites(touchInfo.paths)
+          }
+        }
         if (!concurrentRead || readsBehindGate >= MAX_CONCURRENT_READS) {
           readGate = null
           readsBehindGate = 0
+          concurrentGroupReadPaths.clear()
+          concurrentGroupWritePaths.clear()
+          concurrentGroupReadTouchesAll = false
         }
         if (concurrentRead) {
           readGate ??= previousPromise
           readsBehindGate++
+          if (touchInfo.kind === 'paths') {
+            const target = isWriteTool
+              ? concurrentGroupWritePaths
+              : concurrentGroupReadPaths
+            for (const path of touchInfo.paths) target.add(path)
+          } else if (touchInfo.kind === 'all' && !isWriteTool) {
+            concurrentGroupReadTouchesAll = true
+          }
         }
 
         // Determine which executor to use and with what parameters

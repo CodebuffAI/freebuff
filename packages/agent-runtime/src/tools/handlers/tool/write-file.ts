@@ -93,6 +93,10 @@ export const handleWriteFile = (async (
   } = params
   const { path, content } = toolCall.input
 
+  // Wait for the previous call before starting any work: a conflicting read or
+  // write must finish before this write reads the file or changes it.
+  await previousToolCallFinished
+
   const fileProcessingPromisesByPath = fileProcessingState.promisesByPath
   const fileProcessingPromises = fileProcessingState.allPromises
 
@@ -148,8 +152,6 @@ export const handleWriteFile = (async (
     }))
   fileProcessingPromisesByPath[path].push(newPromise)
   fileProcessingPromises.push(newPromise)
-
-  await previousToolCallFinished
 
   return {
     output: await postStreamProcessing<'write_file'>(
