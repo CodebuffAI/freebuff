@@ -10,6 +10,7 @@ import {
   getFreebuffRateLimitErrorMessage,
   getFreebuffSupersededReason,
   getFreeModeUnavailableErrorMessage,
+  isFreebuffSessionClosedError,
   isFreeModeUnavailableError,
   getCountryBlockFromFreeModeError,
   FREE_MODE_UNAVAILABLE_MESSAGE,
@@ -658,6 +659,50 @@ describe('getFreebuffSupersededReason', () => {
       ),
     ).toBe('taken_over')
     expect(getFreebuffSupersededReason(undefined)).toBe('taken_over')
+  })
+})
+
+describe('isFreebuffSessionClosedError', () => {
+  const closed =
+    'Your session ended before this request started. Send your message again to start a new one.'
+
+  test('matches a closed hour in a run output or a thrown API error', () => {
+    expect(
+      isFreebuffSessionClosedError({
+        type: 'error',
+        error: 'session_superseded',
+        statusCode: 409,
+        message: closed,
+      }),
+    ).toBe(true)
+    expect(
+      isFreebuffSessionClosedError({
+        message: 'Conflict',
+        statusCode: 409,
+        responseBody: JSON.stringify({
+          error: 'session_superseded',
+          message: closed,
+        }),
+      }),
+    ).toBe(true)
+  })
+
+  test('does not match a takeover or a refunded start', () => {
+    expect(
+      isFreebuffSessionClosedError({
+        error: 'session_superseded',
+        statusCode: 409,
+        message:
+          'Another instance of freebuff has taken over this session. Only one instance per account is allowed.',
+      }),
+    ).toBe(false)
+    expect(
+      isFreebuffSessionClosedError({
+        error: 'session_superseded',
+        statusCode: 409,
+        message: 'This model purchase was refunded. Start a new session to try again.',
+      }),
+    ).toBe(false)
   })
 })
 

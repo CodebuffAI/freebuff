@@ -14,7 +14,10 @@ import {
 } from '../use-agent-validation'
 import { setProjectRoot, tryGetProjectRoot } from '../../project-files'
 import { useChatStore } from '../../state/chat-store'
-import { freebuffChatModel } from '../../state/freebuff-chat-store'
+import {
+  freebuffChatModel,
+  useFreebuffChatStore,
+} from '../../state/freebuff-chat-store'
 import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import { useByokSelectionStore } from '../../utils/byok'
 import { stopActiveRun } from '../../utils/active-run'
@@ -30,11 +33,14 @@ import {
 } from '@codebuff/sdk'
 
 import type { RunState } from '@codebuff/sdk'
-import type { SendMessageFn } from '../../types/contracts/send-message'
+import type { Message } from '@codebuff/common/types/messages/codebuff-message'
+import type { ResumedSend, SendMessageFn } from '../../types/contracts/send-message'
+import type { PendingAttachment } from '../../types/store'
+import { getCodebuffClient } from '../../utils/codebuff-client'
 import type { ElapsedTimeTracker } from '../use-elapsed-time'
 
 type RunCall = {
-  runConfig: any
+  runConfig: unknown
   resolve: (state: RunState) => void
   reject: (error: unknown) => void
 }
@@ -42,6 +48,11 @@ type RunCall = {
 let sendMessageFromHost: SendMessageFn | null = null
 let runCalls: RunCall[] = []
 let droppedCopies: string[] = []
+let requeuedMessages: Array<{
+  content: string
+  attachments: PendingAttachment[]
+  resume?: ResumedSend
+}> = []
 let testRoot: string
 let originalProjectRoot: string
 let useHostedValidation = false
@@ -52,7 +63,7 @@ let validateBeforeSend = async () => ({
 const originalFetch = globalThis.fetch
 
 const fakeClient = {
-  run: (runConfig: any) =>
+  run: (runConfig: unknown) =>
     new Promise<RunState>((resolve, reject) => {
       runCalls.push({ runConfig, resolve, reject })
     }),
@@ -70,7 +81,7 @@ const makeTimer = (): ElapsedTimeTracker => ({
 
 const Host = () => {
   const validation = useAgentValidation()
-  const inputRef = useRef<any>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
   const activeSubagentsRef = useRef(new Set<string>())
   const isChainInProgressRef = useRef(false)
   const isQueuePausedRef = useRef(false)
@@ -91,12 +102,14 @@ const Host = () => {
     isQueuePausedRef,
     isProcessingQueueRef,
     resumeQueue: () => {},
-    requeueMessageAtFront: () => {},
+    requeueMessageAtFront: (message) => {
+      requeuedMessages.push(message)
+    },
     dropQueuedCopies: (content) => {
       droppedCopies.push(content)
     },
     continueChat: false,
-    getClient: async () => fakeClient as any,
+    getClient: async () => fakeClient as unknown as ReturnType<typeof getCodebuffClient>,
   })
 
   useEffect(() => {
@@ -150,10 +163,12 @@ const makeCancelledRunState = (
 
 const historyTexts = (state: RunState | undefined) =>
   (state?.sessionState?.mainAgentState.messageHistory ?? []).map(
-    (message: any) =>
+    (message: Message) =>
       typeof message.content === 'string'
         ? message.content
-        : message.content.map((part: any) => part.text ?? '').join(''),
+        : message.content.map((part) =>
+            'text' in part ? (part.text ?? '') : '',
+          ).join(''),
   )
 
 const savedRunState = () =>
@@ -169,6 +184,8 @@ beforeEach(() => {
   sendMessageFromHost = null
   runCalls = []
   droppedCopies = []
+  requeuedMessages = []
+  useFreebuffChatStore.setState({ admission: null, nextModel: null })
   useHostedValidation = false
   validateBeforeSend = async () => ({ success: true, errors: [] })
   testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'use-send-message-'))
@@ -243,7 +260,7 @@ describe('useSendMessage continuation state', () => {
           id: 'my-agent',
           displayName: 'My agent',
           model: 'openai/gpt-5',
-        } as any,
+        } as unknown,
       })
       globalThis.fetch = Object.assign(respond, {
         preconnect: originalFetch.preconnect,
@@ -585,6 +602,74 @@ describe('useSendMessage continuation state', () => {
       }
     },
   )
+
+  test('regenerates the same turn automatically when the free hour closed before it started', async () => {
+    const { setup, root } = await mountHost()
+    const runs: Promise<void>[] = []
+    try {
+      runs.push(sendMessageFromHost!({ content: 'hello', agentMode: 'LITE' }))
+      await waitFor('first SDK run', () => runCalls.length === 1)
+      runCalls[0].resolve({
+        ...makeRunState('closed'),
+        output: {
+          type: 'error',
+          error: 'session_superseded',
+          statusCode: 409,
+          message:
+            'Your session ended before this request started. Send your message again to start a new one.',
+        },
+      } as unknown as RunState)
+      await runs[0]
+
+      // The turn went back to the front of the queue with its prepared
+      // payload, and a fresh session was requested without an error banner.
+      expect(requeuedMessages).toHaveLength(1)
+      expect(requeuedMessages[0]).toMatchObject({
+        content: 'hello',
+        resume: {
+          finalContent: 'hello',
+          bashContextForPrompt: '',
+          sessionClosedRetries: 1,
+        },
+      })
+      const afterClose = useChatStore.getState().messages
+      expect(afterClose).toHaveLength(1)
+      expect(afterClose[0]?.variant).toBe('user')
+      expect(afterClose.some((m) => m.userError)).toBe(false)
+      expect(useFreebuffChatStore.getState().admission?.phase).toBe(
+        'requested',
+      )
+
+      // Once admission succeeds the queued retry runs, reusing the shown user
+      // message and the prepared prompt.
+      useFreebuffChatStore.setState({ admission: null, nextModel: null })
+      useFreebuffSessionStore.setState({
+        session: { status: 'active', model: freebuffChatModel() } as never,
+      })
+      const requeued = requeuedMessages[0]!
+      runs.push(
+        sendMessageFromHost!({
+          content: requeued.content,
+          agentMode: 'LITE',
+          attachments: requeued.attachments,
+          resume: requeued.resume,
+        }),
+      )
+      await waitFor('regenerated SDK run', () => runCalls.length === 2)
+      expect(runCalls[1].runConfig.prompt).toBe('hello')
+      expect(
+        useChatStore
+          .getState()
+          .messages.filter((m) => m.variant === 'user'),
+      ).toHaveLength(1)
+    } finally {
+      useFreebuffChatStore.setState({ admission: null, nextModel: null })
+      settlePendingRuns()
+      await Promise.all(runs)
+      flushSync(() => root.unmount())
+      setup.renderer.destroy()
+    }
+  })
 
   test('any other failed run leaves the queue alone', async () => {
     const { setup, root } = await mountHost()
