@@ -70,10 +70,9 @@ import {
   logTerminalCommandTiming,
   runTerminalCommand,
 } from './tools/run-terminal-command'
-import type {
-  BackgroundCommandExit,
-  TerminalCommandBroker,
-} from './tools/run-terminal-command'
+import type { TerminalCommandBroker } from './tools/run-terminal-command'
+import { applyTerminalCommandHook } from './tools/terminal-command-hook'
+import type { TerminalCommandHook } from './tools/terminal-command-hook'
 
 import type { CustomToolDefinition } from './custom-tool'
 import type { CodebuffRequestHeadersProvider } from './impl/model-provider'
@@ -250,6 +249,11 @@ export type CodebuffClientOptions = {
   /** Optional host process boundary that keeps terminal tools away from an
    * interactive console. Headless consumers can omit it. */
   terminalCommandBroker?: TerminalCommandBroker
+  /** Opt-in Bash-tool pre-execution hook: the user's own command, which may
+   * rewrite a command before it runs (Claude Code's `PreToolUse` contract).
+   * Unset runs every command exactly as the model wrote it; a hook that fails,
+   * times out or answers nothing usable leaves the command alone. */
+  terminalCommandHook?: TerminalCommandHook
 
   /** Every event but `tool_input`, which goes to `handleToolInput` alone. */
   handleEvent?: (event: PrintModeEvent) => void | Promise<void>
@@ -775,6 +779,7 @@ async function runOnce({
   maxAgentSteps = MAX_AGENT_STEPS_DEFAULT,
   env,
   terminalCommandBroker,
+  terminalCommandHook,
 
   handleEvent,
   handleToolInput,
@@ -1114,6 +1119,7 @@ async function runOnce({
         fs,
         env: toolEnv,
         terminalCommandBroker,
+        terminalCommandHook,
         byok,
         signal,
         logger,
@@ -1599,6 +1605,7 @@ async function handleToolCall({
   fs,
   env,
   terminalCommandBroker,
+  terminalCommandHook,
   byok,
   signal,
   logger,
@@ -1613,6 +1620,7 @@ async function handleToolCall({
   fs: CodebuffFileSystem
   env?: Record<string, string>
   terminalCommandBroker?: TerminalCommandBroker
+  terminalCommandHook?: TerminalCommandHook
   byok?: ResolvedByokConnection
   signal?: AbortSignal
   logger?: Logger
@@ -1721,9 +1729,25 @@ async function handleToolCall({
       })
     } else if (toolName === 'run_terminal_command') {
       const resolvedCwd = requireCwd(cwd, 'run_terminal_command')
+      const resolvedPath = path.resolve(resolvedCwd, input.cwd ?? '.')
+      const command = terminalCommandHook
+        ? (
+            await applyTerminalCommandHook({
+              hook: terminalCommandHook,
+              command: input.command,
+              cwd: resolvedPath,
+              env,
+              signal,
+              // For the host's log only: hook stderr never reaches the model.
+              onStderr: (stderr) =>
+                logger?.debug?.({ stderr }, 'Bash pre-execution hook stderr'),
+            })
+          ).command
+        : input.command
       result = await runTerminalCommand({
         ...input,
-        cwd: path.resolve(resolvedCwd, input.cwd ?? '.'),
+        command,
+        cwd: resolvedPath,
         env,
         scrubEnvironmentKeys: byok
           ? [
