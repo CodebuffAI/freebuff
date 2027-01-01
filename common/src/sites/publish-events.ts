@@ -191,6 +191,9 @@ const FAILURE_MESSAGES: [start: string, reason: string][] = [
   ['Could not create the storage bucket ', 'storage_not_created'],
   ['Publication was not confirmed.', 'publication_unconfirmed'],
   ['The deployment succeeded, but this environment is unpublished.', 'unpublished_after_deploy'],
+  // Desktop can forward runtime_failed without the orchestrator's reason.
+  ['The site deployed, but the home page repeatedly returned HTTP 500.', 'next_root_500'],
+  ['The site deployed, but the home page repeatedly returned HTTP 502.', 'next_root_502'],
   ['Publishing failed. Try again, or ask the agent to publish.', 'exception'],
   ['Publishing stopped before it finished.', 'stream_ended'],
   ['This chat is already publishing.', 'already_publishing'],

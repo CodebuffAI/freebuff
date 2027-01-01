@@ -126,6 +126,9 @@ test('a published Next.js environment can fail at runtime after a successful rec
         code: 'runtime_failed',
         reason: `next_root_${status}`,
       })
+      // Shipped Desktop bridges forward the message without the reason.
+      expect(failure.type === 'error' && sitePublishFailureReason(failure.message))
+        .toBe(`next_root_${status}`)
       // The upload already committed. An automatic second deployment could
       // create another site on a first publish.
       expect(sitePublishAutoFixable(failure)).toBe(false)
