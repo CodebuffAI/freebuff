@@ -39,6 +39,8 @@ export type {
 } from '@codebuff/common/tools/list'
 export * from './client'
 export * from './custom-tool'
+export { runTeam } from './run-team'
+export type { TeamRunTask, TeamRunResult, RunTeamOptions } from './run-team'
 export * from './native/ripgrep'
 export * from './run-state'
 export {
