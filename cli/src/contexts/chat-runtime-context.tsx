@@ -178,6 +178,7 @@ export const ChatRuntimeProvider = ({
         content: message.content,
         agentMode,
         attachments: message.attachments,
+        ...(message.resume ? { resume: message.resume } : {}),
       }) ?? Promise.resolve(),
     isChainInProgressRef,
     activeAgentStreamsRef,

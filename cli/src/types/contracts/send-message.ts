@@ -1,3 +1,4 @@
+import type { MessageContent } from '@codebuff/sdk'
 import type { PendingAttachment } from '../store'
 import type { AgentMode } from '../../utils/constants'
 import type { ChatMessage } from '../chat'
@@ -35,6 +36,20 @@ export type WakeSend = {
   anchor: ChatMessage
 }
 
+/**
+ * The already shown user turn and prepared prompt, carried through the queue
+ * when a closed free hour is regenerated automatically. The retry reuses the
+ * transcript row and the prepared content instead of adding a second user
+ * message or losing attachments and bash context.
+ */
+export type ResumedSend = {
+  userMessageId: string
+  messageContent?: MessageContent[]
+  bashContextForPrompt: string
+  finalContent: string
+  sessionClosedRetries: number
+}
+
 export type SendMessageFn = (params: {
   content: string
   agentMode: AgentMode
@@ -42,4 +57,5 @@ export type SendMessageFn = (params: {
   attachments?: PendingAttachment[]
   sponsored?: SponsoredSend
   wake?: WakeSend
+  resume?: ResumedSend
 }) => Promise<void>
