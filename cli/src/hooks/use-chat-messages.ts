@@ -10,24 +10,12 @@ import {
   hasAnyExpandedBlocks,
 } from '../utils/collapse-helpers'
 import { buildMessageTree } from '../utils/message-tree-utils'
+import {
+  getMessagePaginationWindow,
+  loadPreviousMessageWindow,
+} from '../utils/message-pagination'
 
 import type { ChatMessage, ContentBlock } from '../types/chat'
-
-/**
- * Batch size for message pagination.
- *
- * This is a frame-cost knob, not a layout preference. A re-render lays out
- * every rendered node, and the cost is linear in that count whether or not the
- * node changed — an unchanged 1,500-node transcript measures ~60 ms per frame
- * against ~0.1 ms when nothing re-renders, so memoizing cannot rescue it. A
- * streamed chunk re-renders the whole page, which is why a long conversation
- * used to fall behind its own output.
- *
- * One page at 15 messages measured ~11.5k nodes and ~60 ms per frame; six
- * costs roughly a third of that. `LoadPreviousButton` already offers the rest,
- * so the trade is one click of history for frames that keep up with the stream.
- */
-const MESSAGE_BATCH_SIZE = 6
 
 /**
  * Options for useChatMessages hook.
@@ -74,16 +62,17 @@ export function useChatMessages({
   messages,
   setMessages,
 }: UseChatMessagesOptions): UseChatMessagesReturn {
-  // Message pagination state
-  const [visibleMessageCount, setVisibleMessageCount] =
-    useState(MESSAGE_BATCH_SIZE)
+  // Number of older top-level messages hidden by pagination. Null means the
+  // reader has not loaded older messages yet, so the newest batch is shown.
+  const [hiddenMessageCount, setHiddenMessageCount] = useState<number | null>(
+    null,
+  )
 
-  // Reset visible message count when messages are cleared or conversation changes
+  // Reset pagination when the conversation changes or is cleared.
+  const firstMessageId = messages[0]?.id
   useEffect(() => {
-    if (messages.length <= MESSAGE_BATCH_SIZE) {
-      setVisibleMessageCount(MESSAGE_BATCH_SIZE)
-    }
-  }, [messages.length])
+    setHiddenMessageCount(null)
+  }, [firstMessageId])
 
   // Ref to track user-initiated collapse (prevents auto-scroll during collapse)
   const isUserCollapsingRef = useRef<boolean>(false)
@@ -213,13 +202,6 @@ export function useChatMessages({
   )
 
   /**
-   * Loads more previous messages by increasing the visible count.
-   */
-  const handleLoadPreviousMessages = useCallback(() => {
-    setVisibleMessageCount((prev) => prev + MESSAGE_BATCH_SIZE)
-  }, [])
-
-  /**
    * Toggles all collapsible blocks in all AI responses.
    * Primary action is to collapse all. Only expands if everything is already collapsed.
    */
@@ -263,22 +245,37 @@ export function useChatMessages({
     [messages],
   )
 
-  // Compute visible messages slice (from the end)
-  const visibleTopLevelMessages = useMemo(() => {
-    if (topLevelMessages.length <= visibleMessageCount) {
-      return topLevelMessages
-    }
-    return topLevelMessages.slice(-visibleMessageCount)
-  }, [topLevelMessages, visibleMessageCount])
+  /**
+   * Loads one more batch of previous messages.
+   */
+  const handleLoadPreviousMessages = useCallback(() => {
+    setHiddenMessageCount((prev) =>
+      loadPreviousMessageWindow(topLevelMessages.length, prev),
+    )
+  }, [topLevelMessages.length])
 
-  const hiddenMessageCount =
-    topLevelMessages.length - visibleTopLevelMessages.length
+  // Compute visible messages slice (from the end).
+  const pagination = useMemo(
+    () =>
+      getMessagePaginationWindow(
+        topLevelMessages.length,
+        hiddenMessageCount,
+      ),
+    [topLevelMessages.length, hiddenMessageCount],
+  )
+  const visibleTopLevelMessages = useMemo(
+    () =>
+      pagination.hiddenCount === 0
+        ? topLevelMessages
+        : topLevelMessages.slice(pagination.hiddenCount),
+    [topLevelMessages, pagination.hiddenCount],
+  )
 
   return {
     messageTree,
     topLevelMessages,
     visibleTopLevelMessages,
-    hiddenMessageCount,
+    hiddenMessageCount: pagination.hiddenCount,
     handleCollapseToggle,
     isUserCollapsing,
     handleLoadPreviousMessages,
