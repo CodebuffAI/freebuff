@@ -51,6 +51,7 @@ export type CliEnv = BaseEnv & {
   ZED_TERM?: string
   ZED_SHELL?: string
   COLORTERM?: string
+  NO_COLOR?: string
 
   // VS Code family detection
   VSCODE_THEME_KIND?: string
