@@ -4,6 +4,7 @@ import os from 'os'
 import path from 'path'
 
 import {
+  MAX_SKILL_NESTING_DEPTH,
   SKILL_DESCRIPTION_MAX_LENGTH,
   SKILL_FILE_NAME,
   SKILL_NAME_MAX_LENGTH,
@@ -294,6 +295,89 @@ describe('loadSkills', () => {
     expect(skills['custom-skill']?.filePath).toBe(
       path.join(customSkillsDir, 'custom-skill', 'SKILL.md'),
     )
+  })
+
+  describe('nested category folders', () => {
+    let skillsRoot: string
+
+    beforeEach(() => {
+      skillsRoot = path.join(projectDir, '.agents', 'skills')
+    })
+
+    test('discovers skills under category folders, named by the SKILL.md folder', async () => {
+      writeSkill({ skillsRoot: path.join(skillsRoot, 'devops'), skillDirName: 'deploy' })
+      writeSkill({ skillsRoot: path.join(skillsRoot, 'devops', 'k8s'), skillDirName: 'rollout' })
+      writeSkill({ skillsRoot, skillDirName: 'top-level' })
+
+      const skills = await loadSkills({ cwd: projectDir })
+
+      expect(Object.keys(skills).sort()).toEqual(['deploy', 'rollout', 'top-level'])
+      expect(skills['rollout']?.filePath).toBe(
+        path.join(skillsRoot, 'devops', 'k8s', 'rollout', 'SKILL.md'),
+      )
+    })
+
+    test('keeps the first of two same-named skills and warns when verbose', async () => {
+      writeSkill({
+        skillsRoot: path.join(skillsRoot, 'a-first'),
+        skillDirName: 'dup',
+        description: 'from a-first',
+      })
+      writeSkill({
+        skillsRoot: path.join(skillsRoot, 'b-second'),
+        skillDirName: 'dup',
+        description: 'from b-second',
+      })
+      const warn = spyOn(console, 'warn').mockImplementation(() => {})
+
+      const skills = await loadSkills({ cwd: projectDir, verbose: true })
+
+      expect(skills['dup']?.description).toBe('from a-first')
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0]?.[0])).toContain("duplicate skill name 'dup'")
+    })
+
+    test('does not warn about duplicates unless verbose', async () => {
+      writeSkill({ skillsRoot: path.join(skillsRoot, 'a'), skillDirName: 'dup' })
+      writeSkill({ skillsRoot: path.join(skillsRoot, 'b'), skillDirName: 'dup' })
+      const warn = spyOn(console, 'warn').mockImplementation(() => {})
+
+      await loadSkills({ cwd: projectDir })
+
+      expect(warn).not.toHaveBeenCalled()
+    })
+
+    test('stops descending past the nesting limit', async () => {
+      const within = Array.from({ length: MAX_SKILL_NESTING_DEPTH }, (_, i) => `l${i}`)
+      writeSkill({ skillsRoot: path.join(skillsRoot, ...within), skillDirName: 'deep-ok' })
+      writeSkill({
+        skillsRoot: path.join(skillsRoot, ...within, 'one-more'),
+        skillDirName: 'too-deep',
+      })
+
+      const skills = await loadSkills({ cwd: projectDir })
+
+      expect(Object.keys(skills)).toEqual(['deep-ok'])
+    })
+
+    test('skips hidden and node_modules folders', async () => {
+      writeSkill({ skillsRoot: path.join(skillsRoot, '.cache'), skillDirName: 'hidden' })
+      writeSkill({ skillsRoot: path.join(skillsRoot, 'node_modules'), skillDirName: 'vendored' })
+      writeSkill({ skillsRoot: path.join(skillsRoot, 'tools'), skillDirName: 'visible' })
+
+      const skills = await loadSkills({ cwd: projectDir })
+
+      expect(Object.keys(skills)).toEqual(['visible'])
+    })
+
+    test('does not look for skills inside a skill folder', async () => {
+      writeSkill({ skillsRoot, skillDirName: 'outer' })
+      writeSkill({ skillsRoot: path.join(skillsRoot, 'outer', 'examples'), skillDirName: 'inner' })
+
+      const skills = await loadSkills({ cwd: projectDir })
+
+      expect(Object.keys(skills)).toEqual(['outer'])
+    })
   })
 })
 
