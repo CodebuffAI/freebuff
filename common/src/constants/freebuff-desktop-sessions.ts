@@ -181,6 +181,10 @@ export const FREEBUFF_DESKTOP_ATTEMPT_HEADER = 'x-freebuff-desktop-attempt-id'
  *  charge once. */
 export const FREEBUFF_SESSION_RENEWAL_HEADER = 'x-freebuff-session-renewal-id'
 
+/** The CLI renews a running turn's hour in its last minute. With more left than
+ *  this, the computer's clock is wrong: the server answers with the running hour. */
+export const FREEBUFF_CLI_RENEWAL_WINDOW_MS = 5 * 60_000
+
 /** Versioned opt-in: instance ids become single-use execution claims. */
 export const FREEBUFF_PURCHASE_CONTINUITY_HEADER =
   'x-freebuff-purchase-continuity'

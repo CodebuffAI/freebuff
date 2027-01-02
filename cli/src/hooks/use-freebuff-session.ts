@@ -7,7 +7,7 @@ import {
   getSubscriptionInfo,
 } from '@codebuff/common/types/freebuff-session'
 import { randomUUID } from 'node:crypto'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 
 import { startNewChat } from '../project-files'
 import {
@@ -542,11 +542,18 @@ export function useFreebuffSession({
     session?.status === 'active' && freebuffCliAttemptId(session.instanceId)
       ? { instanceId: session.instanceId, expiresAt: session.expiresAt }
       : null
+  // The hour's end on this computer's clock, counted from when the server said
+  // how much is left. `expiresAt` is the server's time: on a clock hours ahead
+  // every renewed hour looked due at once, and the renewals never stopped.
+  const endsAt = useMemo(
+    () =>
+      session?.status === 'active' ? Date.now() + session.remainingMs : NaN,
+    [session],
+  )
   useEffect(() => {
     if (!enabled || !onCostLadder || !turnRunning || !liveClaim) return
     const { instanceId, expiresAt } = liveClaim
-    const due =
-      Date.parse(expiresAt) - RUNNING_TURN_RENEWAL_LEAD_MS - Date.now()
+    const due = endsAt - RUNNING_TURN_RENEWAL_LEAD_MS - Date.now()
     if (!Number.isFinite(due)) return
     const timer = setTimeout(
       () => void renewRunningTurnHour(instanceId, expiresAt),

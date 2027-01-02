@@ -1024,7 +1024,9 @@ export const FREEBUFF_IMMEDIATE_CANCEL_PHRASE =
 /**
  * Case-insensitive, ignoring surrounding and repeated whitespace, quotation
  * marks around the sentence, and a trailing `.`, `!` or `…` (phone keyboards
- * add a full stop on a double space). The words must still match in order.
+ * add a full stop on a double space). The label reads "Type <sentence> to
+ * confirm", so its own words around the sentence are ignored too. The words of
+ * the sentence must still match in order.
  */
 export function freebuffImmediateCancelPhraseMatches(typed: string): boolean {
   const normalize = (value: string) =>
@@ -1032,7 +1034,10 @@ export function freebuffImmediateCancelPhraseMatches(typed: string): boolean {
       .replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».!…]+$/g, '')
       .replace(/\s+/g, ' ')
       .toLowerCase()
-  return normalize(typed) === normalize(FREEBUFF_IMMEDIATE_CANCEL_PHRASE)
+  const sentence = normalize(typed)
+    .replace(/^type /, '')
+    .replace(/ to confirm$/, '')
+  return normalize(sentence) === normalize(FREEBUFF_IMMEDIATE_CANCEL_PHRASE)
 }
 
 /**

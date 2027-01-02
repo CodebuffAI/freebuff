@@ -30,7 +30,10 @@ import {
 import * as auth from '../../utils/auth'
 import { useFreebuffSessionStore } from '../../state/freebuff-session-store'
 import { useFreebuffModelStore } from '../../state/freebuff-model-store'
+import { useFreebuffCatalogStore } from '../../state/freebuff-catalog-store'
+import { useChatStore } from '../../state/chat-store'
 import { freebuffSessionMetadata } from '../../utils/freebuff-session-identity'
+import { catalogFixture } from '../../utils/__tests__/freebuff-catalog-fixtures'
 import { consumeFreebuffSessionRelaunch } from '../../utils/freebuff-session-relaunch'
 import * as cli from '../use-freebuff-session'
 
@@ -621,5 +624,40 @@ if (process.env.CLI_MULTI_SESSION_TEST !== '1') {
       cli.markFreebuffSessionEnded()
     }
     expect(requests.filter((r) => r.method === 'POST')).toHaveLength(3)
+  })
+
+  // The server's `expiresAt` was compared with the computer's clock: 6 hours
+  // ahead, every hour was due at once and renewed without end (2027-01-01).
+  test("a running turn's hour is renewed when it ends, whatever the computer's clock says", async () => {
+    const HOUR = 3_600_000
+    const catalog = useFreebuffCatalogStore.getState().catalog
+    const renewals = () =>
+      requests.filter((r) => r.headers.get('x-freebuff-session-renewal-id'))
+    await mount()
+    await cli.startFreebuffSession(FREEBUFF_MIMO_V25_MODEL_ID)
+    const id = cli.getFreebuffInstanceId()!
+    const hour = (remainingMs: number): Active => ({
+      ...active(id),
+      expiresAt: new Date(Date.now() - 6 * HOUR + remainingMs).toISOString(),
+      remainingMs,
+    })
+    try {
+      useFreebuffCatalogStore.setState({
+        catalog: { ...catalogFixture([]), costLadder: {} } as never,
+      })
+      useChatStore.setState({ isChainInProgress: true })
+      useFreebuffSessionStore.getState().setSession(hour(HOUR))
+      await Bun.sleep(50)
+      expect(renewals()).toHaveLength(0)
+
+      rows.set(id, hour(HOUR))
+      useFreebuffSessionStore.getState().setSession(hour(60_020))
+      await until(() => renewals().length > 0)
+      await Bun.sleep(50)
+      expect(renewals()).toHaveLength(1)
+    } finally {
+      useChatStore.setState({ isChainInProgress: false })
+      useFreebuffCatalogStore.setState({ catalog })
+    }
   })
 }

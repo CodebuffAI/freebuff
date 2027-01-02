@@ -40,9 +40,22 @@ describe('freebuffImmediateCancelPhraseMatches', () => {
       expect(freebuffImmediateCancelPhraseMatches(typed)).toBe(true)
   })
 
+  // A subscriber typed the label's "to confirm" too and could not cancel.
+  test("accepts the label's own words around the phrase", () => {
+    for (const typed of [
+      'I understand my plan ends immediately to confirm',
+      'I understand my plan ends immediately to confirm.',
+      'Type I understand my plan ends immediately to confirm',
+      '"I understand my plan ends immediately" to confirm',
+    ])
+      expect(freebuffImmediateCancelPhraseMatches(typed)).toBe(true)
+  })
+
   test('rejects anything short of the full phrase', () => {
     for (const typed of [
       '',
+      'to confirm',
+      'I understand my plan ends to confirm',
       '".”',
       'I understand',
       '"I understand my plan ends"',
