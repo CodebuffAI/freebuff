@@ -86,6 +86,14 @@ See the [Privacy Policy](https://freebuff.com/privacy-policy) for complete detai
 
 <!-- END GENERATED FREEBUFF DATA USE -->
 
+## herdr integration (fork)
+
+This fork's `herdr-integration` branch reports Freebuff's agent state
+(working / blocked / idle), session identity, and resume command natively to
+[herdr](https://herdr.dev) when running inside a herdr pane — sidebar state,
+notifications, `agent wait`, and restart restore, with zero behaviour change
+outside herdr. See [docs/herdr.md](./docs/herdr.md).
+
 ## Contributing
 
 Freebuff is a TypeScript monorepo built with Bun. Contributions to the products, agents, tools, documentation, and underlying runtime are welcome.

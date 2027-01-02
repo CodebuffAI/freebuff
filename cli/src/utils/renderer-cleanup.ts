@@ -1,3 +1,4 @@
+import { getProgramStatusReporter } from './program-status'
 import { resetTerminalTitle } from './terminal-title'
 import { stopActiveRun } from './active-run'
 import { getCliEnv } from './env'
@@ -5,6 +6,7 @@ import { exitCliCleanly, registerExitCleanup } from './exit-cleanly'
 import { recordFatalCrashSync } from './fatal-crash-report'
 import { holdsLiveFreebuffSlot } from './freebuff-session-api'
 import { isProcessAlive } from './freebuff-session-relaunch'
+import { getHerdrClient } from './herdr'
 import { isLauncherUpdateTermination } from './launcher-update-restart'
 import { logger } from './logger'
 import { flushLiveChatState } from './run-state-storage'
@@ -39,7 +41,9 @@ export const CLI_RENDERER_EXIT_SIGNALS: NodeJS.Signals[] = [
 let renderer: CliRenderer | null = null
 
 /** Give a local terminal workflow exclusive input (including masked credential prompts). */
-export async function withSuspendedRenderer<T>(run: () => Promise<T>): Promise<T> {
+export async function withSuspendedRenderer<T>(
+  run: () => Promise<T>,
+): Promise<T> {
   const active = renderer
   active?.suspend()
   try {
@@ -50,6 +54,11 @@ export async function withSuspendedRenderer<T>(run: () => Promise<T>): Promise<T
 }
 
 let handlersInstalled = false
+
+/** Whether installProcessCleanupHandlers has taken over signal handling. */
+export function processCleanupHandlersInstalled(): boolean {
+  return handlersInstalled
+}
 let cleanupStarted = false
 let stdoutErrorsIgnored = false
 
@@ -81,6 +90,7 @@ function resetTerminalState(): boolean {
   try {
     // Reset terminal title to default
     resetTerminalTitle()
+    getProgramStatusReporter().clear()
     if (!process.stdout.isTTY) return true
 
     const resetCompletedSynchronously = writeTerminalControlSync(
@@ -173,6 +183,14 @@ export function exitCliWithFatalError(label: string, error: unknown): never {
     )
   } catch {}
   recordFatalCrashSync(label, error, { heldFreebuffSession })
+  // Best-effort herdr release on the crash path: releaseNow spawns the
+  // herdr CLI synchronously (unref'd child), so it still clears the pane
+  // even though process.exit() below never lets us await it. If even the
+  // spawn fails, herdr clears the pane itself once it is back at an idle
+  // shell prompt (~0.5s, verified against upstream 0.9.5).
+  try {
+    void getHerdrClient().releaseNow()
+  } catch {}
   const resetCompletedSynchronously = cleanup() || resetTerminalState()
   if (resetCompletedSynchronously) {
     stopTerminalWatchdog()
