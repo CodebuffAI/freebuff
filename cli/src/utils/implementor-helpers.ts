@@ -441,10 +441,11 @@ function hasToolResultOutput(toolBlock: ToolContentBlock): boolean {
  *
  * Real edit tool calls render immediately with input only, then receive output
  * once the edit completes. Wait for that result before showing diffs so create
- * operations never briefly flash an input-derived full-file diff.
+ * operations never briefly flash an input-derived full-file diff. New files
+ * show their content once the result arrives, like any other edit.
  */
 export function shouldShowEditDiff(toolBlock: ToolContentBlock): boolean {
-  if (!extractDiff(toolBlock) || isCreateFile(toolBlock)) {
+  if (!extractDiff(toolBlock)) {
     return false
   }
 

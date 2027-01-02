@@ -136,7 +136,7 @@ export function useChatMessages({
                 return {
                   ...block,
                   thinkingCollapseState: isExpanded
-                    ? ('preview' as const)
+                    ? ('hidden' as const)
                     : ('expanded' as const),
                   userOpened: !isExpanded, // Mark as user-opened if expanding
                 }
