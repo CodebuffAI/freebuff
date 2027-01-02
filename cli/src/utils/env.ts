@@ -27,6 +27,9 @@ export const getCliEnv = (): CliEnv => ({
   TERM: process.env.TERM,
   TMUX: process.env.TMUX,
   STY: process.env.STY,
+  FREEBUFF_BINARY_PATH: process.env.FREEBUFF_BINARY_PATH,
+  FREEBUFF_LOADER_PATH: process.env.FREEBUFF_LOADER_PATH,
+  FREEBUFF_LIBRARY_PATH: process.env.FREEBUFF_LIBRARY_PATH,
   // Per-terminal theme fallbacks (terminal-color-detection.ts)
   TERM_PROGRAM_VERSION: process.env.TERM_PROGRAM_VERSION,
   XTERM_VERSION: process.env.XTERM_VERSION,

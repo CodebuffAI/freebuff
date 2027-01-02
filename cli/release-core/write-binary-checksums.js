@@ -37,6 +37,7 @@ const TARGET_KEYS = [
   'darwin-arm64',
   'win32-x64',
   'win32-x64-baseline',
+  'android-arm64',
 ]
 
 const SHA256_HEX = /^[0-9a-f]{64}$/

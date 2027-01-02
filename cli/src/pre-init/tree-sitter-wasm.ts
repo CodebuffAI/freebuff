@@ -34,7 +34,9 @@ import { dirname, isAbsolute, join, resolve } from 'path'
 // always a real disk path, never bunfs. execPath is kept as a fallback
 // for environments where argv[0] is something exotic.
 const candidates = (
-  [process.argv[0], process.execPath] as Array<string | undefined>
+  [process.env.FREEBUFF_BINARY_PATH, process.argv[0], process.execPath] as Array<
+    string | undefined
+  >
 )
   .filter((p): p is string => typeof p === 'string' && p.length > 0)
   .map((p) => (isAbsolute(p) ? p : resolve(p)))

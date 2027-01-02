@@ -6,16 +6,22 @@ import { extractRipgrep } from './ripgrep-extraction'
 import { getConfigDir } from '../utils/config-dir'
 import { getCliEnv } from '../utils/env'
 import { logger } from '../utils/logger'
+import { resolveBinaryDir } from '../utils/self-path'
 
 const getRipgrepPath = async (): Promise<string> => {
   const env = getCliEnv()
+  // Launcher-provided rg (android musl bundle) wins: the embedded
+  // glibc rg cannot exec on Termux.
+  if (env.CODEBUFF_RG_PATH) {
+    return env.CODEBUFF_RG_PATH
+  }
   // In dev mode, use the SDK's bundled ripgrep binary
   if (!env.CODEBUFF_IS_BINARY) {
     return getBundledRgPath()
   }
 
   // Compiled mode - self-extract the embedded binary to the same directory as the current binary
-  const binaryDir = path.dirname(process.execPath)
+  const binaryDir = resolveBinaryDir()
   const rgFileName = process.platform === 'win32' ? 'rg.exe' : 'rg'
   const outPath = path.join(binaryDir, rgFileName)
 

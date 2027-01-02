@@ -20,6 +20,10 @@ export type CliEnv = BaseEnv & {
   TERM?: string
   TMUX?: string
   STY?: string
+  // Own binary/loader paths from the launcher (utils/self-path.ts)
+  FREEBUFF_BINARY_PATH?: string
+  FREEBUFF_LOADER_PATH?: string
+  FREEBUFF_LIBRARY_PATH?: string
   // Per-terminal theme evidence used by terminal-color-detection.ts (BaseEnv
   // already carries TERM_PROGRAM / TERM_BACKGROUND / COLORFGBG).
   TERM_PROGRAM_VERSION?: string
