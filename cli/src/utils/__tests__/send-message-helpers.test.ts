@@ -428,7 +428,7 @@ describe('appendTextToRootStream', () => {
     expect(result).toHaveLength(2)
     expect((result[1] as TextContentBlock).textType).toBe('reasoning')
     expect((result[1] as TextContentBlock).thinkingCollapseState).toBe(
-      'preview',
+      'hidden',
     )
   })
 
@@ -919,7 +919,7 @@ describe('appendTextToAgentBlock with native reasoning', () => {
     )
     expect(
       (agentBlock.blocks![0] as TextContentBlock).thinkingCollapseState,
-    ).toBe('preview')
+    ).toBe('hidden')
     // Native reasoning has thinkingOpen undefined
     expect(
       (agentBlock.blocks![0] as TextContentBlock).thinkingOpen,

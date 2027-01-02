@@ -57,7 +57,14 @@ interface PatchOperationItemProps {
 
 const PatchOperationItem = ({ operation }: PatchOperationItemProps) => {
   if (operation.type === 'create_file') {
-    return <EditHeader name="Create" filePath={operation.path} />
+    return (
+      <box style={{ flexDirection: 'column', width: '100%' }}>
+        <EditHeader name="Create" filePath={operation.path} />
+        <box style={{ paddingLeft: 2, width: '100%' }}>
+          <DiffViewer diffText={operation.diff} />
+        </box>
+      </box>
+    )
   }
 
   if (operation.type === 'delete_file') {

@@ -32,7 +32,7 @@ export const ThinkingBlock = memo(
       .join('')
       .trim()
 
-    const thinkingCollapseState = firstBlock?.thinkingCollapseState ?? 'preview'
+    const thinkingCollapseState = firstBlock?.thinkingCollapseState ?? 'hidden'
     const offset = isNested ? NESTED_WIDTH_OFFSET : WIDTH_OFFSET
     const availWidth = Math.max(10, availableWidth - offset)
 

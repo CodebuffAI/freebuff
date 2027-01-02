@@ -114,7 +114,7 @@ const createReasoningBlock = (
   type: 'text',
   content,
   textType: 'reasoning',
-  thinkingCollapseState: 'preview',
+  thinkingCollapseState: 'hidden',
   thinkingOpen,
   thinkingId,
 })
@@ -325,7 +325,7 @@ const appendNativeReasoningToBlocks = (
     type: 'text',
     content: text,
     textType: 'reasoning',
-    thinkingCollapseState: 'preview',
+    thinkingCollapseState: 'hidden',
     thinkingId: generateThinkingId(),
   }
 
